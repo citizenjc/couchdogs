@@ -1,0 +1,53 @@
+# ROM folder names -> ES-DE system names.
+#
+# Each line: the ES-DE system name, then the names other tools use for the
+# same system (quote names with spaces). Matching is case-insensitive.
+# A folder already named as the ES-DE system wins over an alias match.
+# Folders that match nothing are logged and not mounted; add a line here.
+#
+# Tested on a real library: RomM (IGDB slugs).
+# Seeded from the documented ES-DE, RomM and Batocera names; untested ones may
+# need fixing.
+
+3do         "3do" "Panasonic 3DO"
+amiga       "Commodore Amiga"
+arcade      mame fbneo "Arcade"
+atari2600   "Atari 2600"
+atari7800   "Atari 7800"
+c64         "Commodore 64"
+dreamcast   dc "Sega Dreamcast"
+fds         famicom-disk-system "Famicom Disk System"
+gamegear    gg "Sega Game Gear"
+gb          "Game Boy" "Nintendo Game Boy"
+gba         "Game Boy Advance" "Nintendo Game Boy Advance"
+gbc         "Game Boy Color" "Nintendo Game Boy Color"
+gc          ngc gamecube "Nintendo GameCube"
+genesis     genesis-slash-megadrive "Sega Genesis"
+megadrive   "Sega Mega Drive"
+mastersystem sms "Sega Master System"
+n3ds        3ds "Nintendo 3DS"
+n64         "Nintendo 64"
+nds         "Nintendo DS"
+neogeo      "Neo Geo"
+nes         famicom "Nintendo Entertainment System"
+ngp         neo-geo-pocket "Neo Geo Pocket"
+ngpc        neo-geo-pocket-color "Neo Geo Pocket Color"
+pcengine    "PC Engine"
+ps2         "PlayStation 2" "Sony PlayStation 2"
+ps3         "PlayStation 3" "Sony PlayStation 3"
+psp         "PlayStation Portable" "Sony PlayStation Portable"
+psvita      "PlayStation Vita"
+psx         ps ps1 "PlayStation" "Sony PlayStation"
+saturn      "Sega Saturn"
+sega32x     sega32 "Sega 32X"
+segacd      "Sega CD" "Sega Mega-CD"
+snes        sfc "Super Nintendo" "Super Nintendo Entertainment System"
+switch      "Nintendo Switch"
+tg16        turbografx16--1 turbografx16 "TurboGrafx-16"
+tg-cd       turbografx-cd pcenginecd "TurboGrafx-CD"
+virtualboy  "Virtual Boy"
+wii         "Nintendo Wii"
+wiiu        "Wii U" "Nintendo Wii U"
+wonderswan  "WonderSwan"
+wonderswancolor "WonderSwan Color"
+xbox        "Microsoft Xbox"
