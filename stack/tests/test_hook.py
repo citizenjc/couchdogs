@@ -9,9 +9,9 @@ from conftest import STACK
 HOOK = STACK / "overlays/cont-init/50-couchdogs.sh"
 
 
-def run_hook(home: Path, overlay: Path = STACK / "overlays") -> str:
+def run_hook(home: Path, overlay: Path = STACK / "overlays", path: str | None = None) -> str:
     env = {
-        "PATH": os.environ["PATH"],
+        "PATH": path or os.environ["PATH"],
         "COUCHDOGS_OVERLAY": str(overlay),
         "COUCHDOGS_HOME": str(home),
         "PUID": str(os.getuid()),
@@ -131,3 +131,18 @@ def test_game_settings_dirs_created(home: Path):
     run_hook(home)
     assert (home / ".local/share/dolphin-emu/GameSettings/GFYE69.ini").is_file()
     assert (home / ".local/share/dolphin-emu").stat().st_uid == os.getuid()
+
+
+def test_created_dirs_chowned(home: Path, tmp_path: Path):
+    # Tests run as the PUID user, so a real chown proves nothing: log the calls.
+    bin_dir, log = tmp_path / "bin", tmp_path / "chown.log"
+    bin_dir.mkdir()
+    (bin_dir / "chown").write_text(f'#!/bin/bash\necho "$@" >> {log}\n')
+    (bin_dir / "chown").chmod(0o755)
+    run_hook(home, path=f"{bin_dir}:{os.environ['PATH']}")
+    chowned = {Path(a) for line in log.read_text().splitlines() for a in line.split()[1:] if a.startswith("/")}
+    for d in [".config", ".config/dolphin-emu", ".local", ".local/share",
+              ".local/share/dolphin-emu", ".local/share/dolphin-emu/GameSettings",
+              ".local/share/dolphin-emu/GameSettings/GFYE69.ini"]:
+        assert home / d in chowned, d
+    assert home not in chowned

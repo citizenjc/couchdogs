@@ -1,11 +1,15 @@
 import os
 import subprocess
 
+import tomlkit
+
 from conftest import STACK
 
 OURS = STACK / "overlays/es-de/startup-app.sh"
-# Saved from ghcr.io/games-on-whales/es-de:fedora (sha256:c9cb739c...). If the
-# image's file changes, refresh this copy and carry the change into ours.
+# Exact copy of /opt/gow/startup-app.sh from this image. es-de.toml pins the
+# same digest, so bumping the image fails test_image_matches_fixture until
+# this copy is refreshed and the change carried into ours.
+UPSTREAM_IMAGE = "ghcr.io/games-on-whales/es-de@sha256:c9cb739c4115844bedd0fd29b624a10069bf1e6152306131c0a549d4622fef12"
 UPSTREAM = STACK / "tests/fixtures/upstream-startup-app.sh"
 QUOTED = '"/Applications/esde.AppImage --appimage-extract-and-run --no-update-check"'
 
@@ -25,3 +29,8 @@ def test_executable():
 
 def test_bash_syntax():
     subprocess.run(["bash", "-n", str(OURS)], check=True)
+
+
+def test_image_matches_fixture():
+    entry = tomlkit.parse((STACK / "wolf-config/apps/es-de.toml").read_text())
+    assert entry["runner"]["image"] == UPSTREAM_IMAGE

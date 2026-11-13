@@ -16,7 +16,7 @@ Couchdogs is a distribution of Wolf: upstream parts, assembled and configured fo
 
 ```
 App (e.g. Dolphin, X11)
-  -> Gamescope + XWayland inside the app container (ADR 0003)
+  -> Gamescope + XWayland inside the ES-DE container (ADR 0003; other apps keep upstream's sway)
   -> gst-wayland-display (Wolf's per-session Wayland compositor)
   -> Wolf GStreamer pipeline: encode H.264/HEVC on the GPU
   -> network (loopback)

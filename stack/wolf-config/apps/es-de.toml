@@ -17,7 +17,9 @@ base_create_json = '''{
 devices = []
 # Gamescope: one app full screen, the console behaviour (ADR 0003).
 env = [ 'RUN_GAMESCOPE=1', 'MOZ_ENABLE_WAYLAND=1', 'GOW_REQUIRED_DEVICES=/dev/input/* /dev/dri/* /dev/nvidia*' ]
-image = 'ghcr.io/games-on-whales/es-de:fedora'
+# Pinned by digest: we replace its startup-app.sh (ADR 0005), so an update
+# must refresh stack/tests/fixtures/upstream-startup-app.sh (the test fails until then).
+image = 'ghcr.io/games-on-whales/es-de@sha256:c9cb739c4115844bedd0fd29b624a10069bf1e6152306131c0a549d4622fef12'
 mounts = []
 name = 'WolfES-DE'
 ports = []

@@ -19,6 +19,7 @@ set -euo pipefail
 
 overlay=${COUCHDOGS_OVERLAY:-/couchdogs/overlay}
 home=${COUCHDOGS_HOME:-/home/${UNAME:-retro}}
+home=${home%/}
 owner="${PUID:-1000}:${PGID:-1000}"
 
 if [[ ! -d "$overlay" ]]; then
@@ -90,7 +91,7 @@ ensure_dir() {
         dirs+=("$d")
         d=${d%/*}
     done
-    if ((${#dirs[@]})); then chown "$owner" "${dirs[@]}"; fi
+    if ((${#dirs[@]})); then chown -h "$owner" "${dirs[@]}"; fi  # -h: never follow a symlinked dir as root
 }
 
 # Merge every $1/*.ini into the directory $2. $3 prefixes the log name.

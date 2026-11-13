@@ -20,4 +20,4 @@ Fix: drop the quotes.
 launcher /Applications/esde.AppImage --appimage-extract-and-run --no-update-check
 ```
 
-Tested with the `fedora` tag on an AMD GPU: ES-DE starts under Gamescope, launches Dolphin full screen, and still works with `RUN_SWAY=1`. (Re-check the sway case before posting.)
+Tested with the image pinned in `stack/wolf-config/apps/es-de.toml` on an AMD GPU: ES-DE starts under Gamescope, launches Dolphin full screen, Not yet checked with `RUN_SWAY=1`; do that before posting.
