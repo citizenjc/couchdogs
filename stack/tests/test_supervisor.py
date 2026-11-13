@@ -140,12 +140,15 @@ def test_closes_error_dialog(runs, tmp_path: Path):
     assert "Qt Critical: Connection terminated" in r.log()  # Moonlight's output is passed on
 
 
-def test_closes_moonlight_left_open_after_stats(runs, tmp_path: Path):
+def test_decoder_reset_mid_stream_not_treated_as_end(runs, tmp_path: Path):
+    # Moonlight prints its video stats whenever it rebuilds the decoder, also
+    # in the middle of a healthy stream.
     fake_moonlight(tmp_path, 'echo "Global video stats"\nwhile :; do sleep 0.1; done')
     r = start(runs, tmp_path)
-    r.wait_for(lambda l: streams(l) >= 2)
+    r.wait_for(lambda l: streams(l) == 1)
+    time.sleep(1.5)  # three times END_GRACE
+    assert "term" not in r.lines() and streams(r.lines()) == 1
     r.stop()
-    assert "term" in r.lines()
 
 
 def test_backs_off_on_quick_failures(runs, tmp_path: Path):
@@ -163,7 +166,8 @@ def test_sigterm_stops_without_new_stream(runs, tmp_path: Path):
     r.wait_for(lambda l: streams(l) == 1)
     assert r.stop() == 0
     lines = r.lines()
-    assert lines[-1] == "term"
+    # Moonlight is stopped, then the Wolf session is ended (not left for the next start).
+    assert lines[-2:] == ["term", "quit 127.0.0.1"]
     assert streams(lines) == 1
 
 
@@ -203,7 +207,41 @@ def test_control_restart_needs_token(runs, tmp_path: Path):
     r.wait_for(lambda l: streams(l) == 2)
     r.stop()
     assert r.lines()[:4] == ["quit 127.0.0.1", r.lines()[1], "term", "quit 127.0.0.1"]
+    assert r.lines()[1].startswith("stream ")
     assert TOKEN not in r.log()
+
+
+def test_restart_requests_never_skip_teardown_wait(runs, tmp_path: Path):
+    # Wolf needs SLEEP seconds after a quit before a new stream; a second
+    # button press must not cut that short.
+    calls = tmp_path / "calls"
+    fake = tmp_path / "moonlight"
+    fake.write_text(
+        "#!/bin/bash\n"
+        f'echo "$(date +%s.%N) $1" >> {calls}\n'
+        '[ "$1" = stream ] || exit 0\n'
+        "trap 'exit 0' TERM\n"
+        "while :; do sleep 0.1; done\n"
+    )
+    fake.chmod(0o755)
+    port = free_port()
+    r = start(runs, tmp_path, SLEEP="1", TV_CONTROL_TOKEN=TOKEN, TV_CONTROL_PORT=str(port),
+              TV_CONTROL_BIND="127.0.0.1")
+    wait_listening(port)
+    r.wait_for(lambda l: sum(x.endswith(" stream") for x in l) == 1)
+    for _ in range(3):
+        assert request(port, "POST", "/restart", TOKEN)[0] == 202
+        time.sleep(0.2)
+    r.wait_for(lambda l: sum(x.endswith(" stream") for x in l) == 2)
+    time.sleep(1.5)
+    r.stop()
+    events = [(float(x.split()[0]), x.split()[1]) for x in r.lines()]
+    last_quit = None
+    for t, what in events:
+        if what == "quit":
+            last_quit = t
+        elif what == "stream":
+            assert last_quit is not None and t - last_quit >= 1.0, events
 
 
 def test_control_off_without_token(runs, tmp_path: Path):

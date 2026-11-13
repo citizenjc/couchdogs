@@ -169,10 +169,15 @@ VALUES
         cp -p "$ENV_FILE" "$backup"
         echo "backed up the old file as ${backup#"$REPO"/}"
     fi
-    {
-        echo "# Written by ./couchdogs setup on $(date +%F); see .env.example. Edit freely."
-        echo "$values"
-    } > "$ENV_FILE"
+    # Private: it can hold TV_CONTROL_TOKEN. chmod too, for a rewritten file.
+    (
+        umask 077
+        {
+            echo "# Written by ./couchdogs setup on $(date +%F); see .env.example. Edit freely."
+            echo "$values"
+        } > "$ENV_FILE"
+    )
+    chmod 600 "$ENV_FILE"
     echo "wrote stack/.env"
     echo "next: cd stack && docker compose up -d"
 }

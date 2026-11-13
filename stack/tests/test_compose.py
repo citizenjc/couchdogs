@@ -29,6 +29,8 @@ def test_tv_never_killed_fast():
     tv = COMPOSE["services"]["tv"]
     assert tv["stop_grace_period"] == "15s"
     assert tv["restart"] == "unless-stopped"
+    # The supervisor is PID 1 otherwise and would not reap orphans.
+    assert tv["init"] is True
 
 
 def test_wolf_container_name_kept():

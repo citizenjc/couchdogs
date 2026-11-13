@@ -201,6 +201,7 @@ def test_rewrite_keeps_control_token_without_printing_it(repo, tmp_path):
     assert env["TV_CONTROL_PORT"] == "9000"
     assert token not in r.stdout + r.stderr
     assert "TV_CONTROL_TOKEN=(set, not shown)" in r.stdout
+    assert (repo / "stack/.env").stat().st_mode & 0o077 == 0  # holds the token
 
 
 def test_control_off_by_default(repo, tmp_path):

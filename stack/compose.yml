@@ -57,12 +57,14 @@ services:
   tv:
     build: ./tv
     network_mode: host
-    # Never kill a live client: that orphans Wolf pipelines. Stopping only
-    # disconnects; the next start quits the old session first.
+    # Never kill a live client: that orphans Wolf pipelines. On stop the
+    # supervisor ends the stream, then the Wolf session, within this grace.
     stop_grace_period: 15s
     # The supervisor inside restarts the stream; this restarts the container
     # itself after a crash or a host reboot (ADR 0006).
     restart: unless-stopped
+    # A real init as PID 1 reaps orphaned children; the supervisor does not.
+    init: true
     mem_limit: 1g
     memswap_limit: 1g
     depends_on:

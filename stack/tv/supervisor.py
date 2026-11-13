@@ -8,7 +8,7 @@ memory runaway.
 Moonlight's `stream` exits after a clean end, but after an error it shows a
 dialog and waits for someone to dismiss it, so the TV would sit on that
 dialog. A stream therefore also counts as ended when Moonlight logs an error
-or its end-of-stream stats and is still running END_GRACE seconds later.
+and is still running END_GRACE seconds later.
 
 With TV_CONTROL_TOKEN set, a small HTTP API lets Home Assistant restart the
 stream: POST /restart, GET /status, both with "Authorization: Bearer <token>".
@@ -24,10 +24,11 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-# Moonlight log lines that mean the stream is over (checked in moonlight-qt
-# 6.2: errors go through a dialog and are logged as "Qt Critical"; every
-# ended session prints its stats).
-ENDED = ("Qt Critical", "Global video stats")
+# Moonlight log line that means the stream is over (checked in moonlight-qt
+# 6.2: errors go through a dialog and are logged as "Qt Critical"). Not
+# "Global video stats": Moonlight also prints it when it rebuilds the decoder
+# in the middle of a healthy stream.
+ERROR = "Qt Critical"
 MIN_TOKEN = 16
 
 
@@ -48,8 +49,8 @@ class Supervisor:
         self.short_stream = float(env.get("SHORT_STREAM", "30"))
         self.retry_min = float(env.get("RETRY_MIN", "5"))
         self.retry_max = float(env.get("RETRY_MAX", "60"))
-        self.wake = threading.Event()  # a restart request or a stop
-        self.stopping = False
+        self.stopped = threading.Event()
+        self.restart = threading.Event()  # a pending restart request
         self.state = "starting"
         self.streams = 0
         self.since = time.time()
@@ -57,19 +58,27 @@ class Supervisor:
     def set_state(self, state: str) -> None:
         self.state, self.since = state, time.time()
 
+    @property
+    def stopping(self) -> bool:
+        return self.stopped.is_set()
+
     def stop(self, *_):
-        self.stopping = True
-        self.wake.set()
+        self.stopped.set()
 
     def request_restart(self) -> None:
         log("restart requested")
-        self.wake.set()
+        self.restart.set()
 
-    def pause(self, seconds: float) -> None:
-        # A restart request or a stop cuts the pause short.
-        if seconds > 0 and self.wake.wait(seconds):
-            if not self.stopping:
-                self.wake.clear()
+    def pause(self, seconds: float, restartable: bool = False) -> None:
+        # A stop always cuts the pause short; a restart request only where it
+        # is safe (never the wait that lets Wolf tear a session down). A
+        # request that arrives in an uncut pause stays pending.
+        end = time.monotonic() + seconds
+        while not self.stopping and not (restartable and self.restart.is_set()):
+            left = end - time.monotonic()
+            if left <= 0:
+                return
+            self.stopped.wait(min(left, 0.2))
 
     def wait_for_wolf(self) -> None:
         # Compose starts us right after Wolf's container, before Wolf listens.
@@ -83,10 +92,10 @@ class Supervisor:
                 if self.stopping:
                     return
 
-    def quit_session(self) -> None:
+    def quit_session(self, timeout: float = 15) -> None:
         self.set_state("quitting old session")
         try:
-            r = subprocess.run([self.moonlight, "quit", self.host], timeout=40)
+            r = subprocess.run([self.moonlight, "quit", self.host], timeout=timeout)
             ok = r.returncode == 0
         except subprocess.TimeoutExpired:
             ok = False
@@ -96,6 +105,7 @@ class Supervisor:
         """Run one stream; True if it was ended by a restart request or a stop."""
         cmd = [self.moonlight, "stream", self.host, self.app,
                "--resolution", self.resolution, "--fps", self.fps, "--performance-overlay"]
+        self.restart.clear()  # this new stream answers any pending request
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, errors="replace")
         self.streams += 1
@@ -107,25 +117,24 @@ class Supervisor:
             for line in proc.stdout:
                 sys.stdout.write(line)
                 sys.stdout.flush()
-                if not ended_at and any(m in line for m in ENDED):
+                if not ended_at and ERROR in line:
                     ended_at.append(time.monotonic())
 
         reader = threading.Thread(target=read, daemon=True)
         reader.start()
         requested = False
         while proc.poll() is None:
-            if self.wake.wait(0.2):
-                if not self.stopping:
-                    self.wake.clear()
+            if self.stopping or self.restart.is_set():
                 requested = True
                 break
+            self.stopped.wait(0.2)
             if ended_at and time.monotonic() - ended_at[0] > self.end_grace:
                 log("stream ended but Moonlight is still open (error dialog); closing it")
                 break
         if proc.poll() is None:
-            proc.terminate()
+            proc.terminate()  # Moonlight ends its session cleanly on SIGTERM
             try:
-                proc.wait(timeout=10)
+                proc.wait(timeout=8)
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
@@ -146,6 +155,9 @@ class Supervisor:
             started = time.monotonic()
             requested = self.stream()
             if self.stopping:
+                # Leave Wolf clean. Moonlight's wait plus this quit stay
+                # inside compose's 15 s stop grace period.
+                self.quit_session(timeout=3)
                 break
             if requested or time.monotonic() - started >= self.short_stream:
                 backoff = 0.0
@@ -153,7 +165,7 @@ class Supervisor:
             backoff = min(max(backoff * 2, self.retry_min), self.retry_max)
             self.set_state("backing off")
             log(f"stream ended quickly; retry in {backoff:g}s")
-            self.pause(backoff)
+            self.pause(backoff, restartable=True)
         self.set_state("stopped")
         log("stopped")
 
