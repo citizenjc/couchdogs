@@ -29,3 +29,9 @@ def test_tv_never_killed_fast():
     tv = COMPOSE["services"]["tv"]
     assert tv["stop_grace_period"] == "15s"
     assert tv["restart"] == "no"
+
+
+def test_wolf_container_name_kept():
+    # Wolf finds its own container to translate /etc/wolf to the host path;
+    # the prototype ran it as "wolf", keep that.
+    assert COMPOSE["services"]["wolf"]["container_name"] == "wolf"

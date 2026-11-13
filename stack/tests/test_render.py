@@ -152,3 +152,14 @@ def test_real_config_if_present():
     assert len(after["paired_clients"]) == len(before["paired_clients"])
     assert titles(out) == titles(text)
     assert ES_DE_BLOCK.sub("", out) == ES_DE_BLOCK.sub("", text)
+
+
+def test_main_says_how_to_load_changes(tmp_path: Path, monkeypatch, capsys):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(FIXTURE)
+    setup_main_env(monkeypatch, tmp_path, cfg)
+    assert main([]) == 0
+    assert "docker compose stop wolf && docker compose up -d" in capsys.readouterr().out
+    cfg.unlink()
+    assert main([]) == 0
+    assert "docker compose stop wolf && docker compose up -d" in capsys.readouterr().out

@@ -161,3 +161,30 @@ def test_usage(repo):
     r = subprocess.run([str(repo / "couchdogs")], capture_output=True, text=True)
     assert r.returncode == 2
     assert "setup" in r.stderr
+
+
+def test_rewrite_keeps_data_folders_and_backups(repo, tmp_path):
+    sysroot = make_sys(tmp_path / "sys")
+    (repo / "stack/.env").write_text(
+        "COUCHDOGS_DATA=/srv/wolf\nTV_DATA=/srv/tv\nTV_RESOLUTION=1920x1080\nDRI_CARD=/dev/dri/card9\n"
+    )
+    original = (repo / "stack/.env").read_text()
+    assert run(repo, sysroot, stdin="rewrite\ny\n").returncode == 0
+    env = read_env(repo)
+    assert env["COUCHDOGS_DATA"] == "/srv/wolf"
+    assert env["TV_DATA"] == "/srv/tv"
+    assert env["TV_RESOLUTION"] == "1920x1080"
+    assert env["DRI_CARD"] == "/dev/dri/card1"
+    assert run(repo, sysroot, stdin="rewrite\ny\n").returncode == 0
+    backups = sorted((repo / "stack").glob(".env.before-setup-*"))
+    assert len(backups) == 2
+    assert original in [b.read_text() for b in backups]
+
+
+def test_sound_on_other_device_warns(repo, tmp_path):
+    # Intel iGPU: HDMI audio is on the chipset's audio controller, not the GPU's slot.
+    sysroot = make_sys(tmp_path / "sys", sound=((0, "0000:00:1f.3"),))
+    r = run(repo, sysroot, ASSUME_YES="1")
+    assert r.returncode == 0, r.stderr
+    assert read_env(repo)["SOUND_CARD"] == "0"
+    assert "/proc/asound/cards" in r.stderr

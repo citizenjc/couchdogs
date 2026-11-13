@@ -12,3 +12,6 @@ secrets/
 
 # stack runtime data (Wolf config and saves, TV pairing)
 stack/data/
+
+# Python bytecode
+__pycache__/

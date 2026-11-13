@@ -128,7 +128,7 @@ def main(argv: list[str]) -> int:
         print(f"wolf-config: error: missing in .env: {' '.join(missing)}", file=sys.stderr)
         return 1
     if not cfg.exists():
-        print("wolf-config: config.toml not found; Wolf will create it, run up again")
+        print("wolf-config: config.toml not found; Wolf will create it, run up again: docker compose stop wolf && docker compose up -d")
         return 0
 
     aliases = parse_aliases(Path(env.get("ALIASES", "/couchdogs/rom-aliases")).read_text())
@@ -155,6 +155,9 @@ def main(argv: list[str]) -> int:
     shutil.copymode(cfg, tmp)
     os.replace(tmp, cfg)
     print(f"wolf-config: updated EmulationStation in profile '{PROFILE_ID}' (backup {backup.name})")
+    # Wolf reads config.toml only at start, and compose does not restart a
+    # running Wolf when this one-shot runs again.
+    print("wolf-config: if Wolf was already running, load it with: docker compose stop wolf && docker compose up -d")
     return 0
 
 
