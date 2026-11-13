@@ -6,6 +6,8 @@ Rough order. Each milestone ends with something the owner can use on the TV.
 
 Turn the hand-made prototype (inventory in `AGENTS.local.md`) into a compose stack in this repo (ADR 0004): Wolf with a memory cap, the TV client image, app overlays, a `.env.example`. Recommended host setup (OOM killer, VM startup) is documented, not applied. Done when the owner's TV runs from `docker compose up` with the existing pairing and saves.
 
+Status: stack built and tested off the box (`stack/`, `./couchdogs setup`); moving the owner's box over is next.
+
 ## M1: Console compositor
 
 Switch console apps (ES-DE first) from sway to Gamescope (ADR 0003). Done when emulators always open full screen with no window rules and no Dolphin special case.

@@ -8,7 +8,7 @@ The name says both halves: the **couch** (it is a TV box first) and the **dogs**
 
 Couchdogs is built on [Wolf](https://github.com/games-on-whales/wolf) and the wider [Games on Whales](https://games-on-whales.github.io/) ecosystem. Wolf does the hard part (streaming, encoding, virtual inputs, app containers); Couchdogs finishes it for one specific use: the box under your TV. Full credit to the Games on Whales project.
 
-> Status: private, early. The design is written down; a working prototype exists as hand-made changes on one home server.
+> Status: private, early. M0 (the prototype as a Compose stack) is built and being moved onto the first home server.
 
 ## Who it is for
 
@@ -38,12 +38,24 @@ First user: the owner, on a home server with an AMD GPU wired to the TV, shared 
 - Needing SSH to recover from a normal TV action (quitting an app, a controller disconnecting).
 - Freezing the host's other services because a game misbehaved.
 
+## Try it
+
+Needs a Linux host with Docker Compose and a GPU wired to the TV over HDMI or DisplayPort.
+
+1. `git clone` this repo on the host.
+2. `./couchdogs setup` (finds the GPU, its HDMI sound and the TV's resolution; asks for your ROM and BIOS folders; writes `stack/.env`).
+3. `cd stack && docker compose up -d`.
+4. Pair a Moonlight client: open Wolf's pairing page (see the Wolf docs).
+
+Recommended host settings are in [docs/host-setup.md](docs/host-setup.md).
+
 ## Docs
 
 | Path | What |
 |---|---|
 | [docs/architecture.md](docs/architecture.md) | Layers, data flow, what is ours vs upstream |
 | [docs/upstream.md](docs/upstream.md) | The Games on Whales ecosystem, known gaps with evidence, what we send upstream |
+| [docs/host-setup.md](docs/host-setup.md) | Host settings we recommend but never apply |
 | [docs/roadmap.md](docs/roadmap.md) | Milestones and open questions |
 | [docs/decisions/](docs/decisions/) | Decisions (ADRs) |
 | [AGENTS.md](AGENTS.md) | How to work in this repo (people and AI agents) |
