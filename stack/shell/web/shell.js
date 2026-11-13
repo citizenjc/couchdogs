@@ -1,0 +1,148 @@
+"use strict";
+// Couchdogs home screen. Moves with the D-pad, left stick or arrow keys.
+// A / Enter starts or rejoins the focused app, X / Delete stops it.
+
+const COLS = 6;
+const POLL_MS = 3000;
+const AXIS = 0.6;
+const REPEAT_MS = [400, 120]; // first repeat, then every
+
+let apps = [];
+let focus = 0;
+let busy = false;
+let shown = ""; // what is on screen, so polling only redraws on a change
+
+const $ = (id) => document.getElementById(id);
+document.documentElement.style.setProperty("--cols", COLS);
+
+// Messages stay long enough to read from the couch, then clear.
+let sayTimer;
+function say(text, keep = false) {
+  $("status").textContent = text;
+  clearTimeout(sayTimer);
+  if (!keep) sayTimer = setTimeout(() => { $("status").textContent = ""; }, 8000);
+}
+
+async function api(path, body) {
+  const opts = body === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  };
+  const r = await fetch(path, opts);
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error || r.status);
+  return data;
+}
+
+function render() {
+  const key = JSON.stringify([apps, focus]);
+  if (key === shown) return;
+  shown = key;
+  const main = $("apps");
+  main.replaceChildren(...apps.map((app, i) => {
+    const tile = document.createElement("div");
+    tile.className = "tile" + (i === focus ? " focus" : "");
+    if (app.icon) {
+      const img = document.createElement("img");
+      img.src = app.icon;
+      img.alt = "";
+      img.onerror = () => img.remove();
+      tile.append(img);
+    }
+    if (app.running) {
+      const badge = document.createElement("span");
+      badge.className = "badge";
+      badge.textContent = "Running";
+      tile.append(badge);
+    }
+    const name = document.createElement("span");
+    name.className = "name";
+    name.textContent = app.title;
+    tile.append(name);
+    tile.onclick = () => { focus = i; render(); launch(); };
+    return tile;
+  }));
+}
+
+async function refresh() {
+  try {
+    const home = await api("/api/home");
+    // Keep focus on the same app when the list changes.
+    const current = apps[focus] && apps[focus].id;
+    apps = home.apps;
+    const again = apps.findIndex((a) => a.id === current);
+    focus = again >= 0 ? again : Math.min(focus, Math.max(apps.length - 1, 0));
+    render();
+    if (!apps.length) say("No apps in this profile yet.", true);
+  } catch (e) {
+    say("Cannot reach Wolf: " + e.message);
+  }
+}
+
+async function act(kind) {
+  const app = apps[focus];
+  if (!app || busy) return;
+  busy = true;
+  say((kind === "launch" ? (app.running ? "Joining " : "Starting ") : "Stopping ") + app.title + "...", true);
+  try {
+    await api("/api/" + kind, { app_id: app.id });
+    say(app.title + (kind === "stop" ? " stopped." : " is starting."));
+  } catch (e) {
+    say(e.message);
+  } finally {
+    busy = false;
+    refresh();
+  }
+}
+const launch = () => act("launch");
+const stop = () => act("stop");
+
+function move(dx, dy) {
+  if (!apps.length) return;
+  const next = focus + dx + dy * COLS;
+  if (next < 0 || next >= apps.length) return;
+  if (dx && Math.floor(next / COLS) !== Math.floor(focus / COLS)) return;
+  focus = next;
+  render();
+}
+
+document.addEventListener("keydown", (e) => {
+  const keys = {
+    ArrowLeft: () => move(-1, 0), ArrowRight: () => move(1, 0),
+    ArrowUp: () => move(0, -1), ArrowDown: () => move(0, 1),
+    Enter: launch, " ": launch, Delete: stop, x: stop,
+  };
+  if (keys[e.key]) { e.preventDefault(); keys[e.key](); }
+});
+
+// Gamepad: standard mapping (0 A, 2 X, 12-15 D-pad). Inside Wolf the client's
+// pad shows up as a virtual Xbox pad.
+const held = {};
+function pressed(name, down, now, onPress, repeat) {
+  const h = held[name];
+  if (!down) { delete held[name]; return; }
+  if (!h) { held[name] = { next: now + REPEAT_MS[0] }; onPress(); return; }
+  if (repeat && now >= h.next) { h.next = now + REPEAT_MS[1]; onPress(); }
+}
+function poll(now) {
+  for (const pad of navigator.getGamepads ? navigator.getGamepads() : []) {
+    if (!pad) continue;
+    const b = (i) => pad.buttons[i] && pad.buttons[i].pressed;
+    const ax = pad.axes[0] || 0, ay = pad.axes[1] || 0;
+    pressed(pad.index + "l", b(14) || ax < -AXIS, now, () => move(-1, 0), true);
+    pressed(pad.index + "r", b(15) || ax > AXIS, now, () => move(1, 0), true);
+    pressed(pad.index + "u", b(12) || ay < -AXIS, now, () => move(0, -1), true);
+    pressed(pad.index + "d", b(13) || ay > AXIS, now, () => move(0, 1), true);
+    pressed(pad.index + "a", b(0), now, launch, false);
+    pressed(pad.index + "x", b(2), now, stop, false);
+  }
+  requestAnimationFrame(poll);
+}
+requestAnimationFrame(poll);
+
+function tick() {
+  $("clock").textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+tick();
+setInterval(tick, 10000);
+refresh();
+setInterval(refresh, POLL_MS);

@@ -101,6 +101,11 @@ def test_home_lists_profile_apps(wolf):
                                "running": False}
 
 
+def test_home_drops_local_icon_paths(wolf):
+    wolf["profiles"][1]["apps"][1]["icon_png_path"] = "/etc/wolf/cfg/kodi.png"
+    assert shell(wolf).home()["apps"][1]["icon"] == ""
+
+
 def test_home_marks_running_app(wolf):
     wolf["lobbies"].append({"id": "L7", "name": "Kodi", "profile_id": "user", "connected_sessions": []})
     home = shell(wolf).home()

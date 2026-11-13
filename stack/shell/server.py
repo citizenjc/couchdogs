@@ -30,6 +30,13 @@ class ShellError(Exception):
     pass
 
 
+def _web_icon(path) -> str:
+    # Wolf also allows a file path inside its own container, which the
+    # browser cannot load; those tiles show the title only.
+    path = path or ""
+    return path if path.startswith(("https://", "http://")) else ""
+
+
 class _UnixConnection(http.client.HTTPConnection):
     def __init__(self, path: str, timeout: float):
         super().__init__("localhost", timeout=timeout)
@@ -88,7 +95,7 @@ class Shell:
     def home(self) -> dict:
         running = self._lobbies()
         return {"apps": [{"id": str(a["id"]), "title": a["title"],
-                          "icon": a.get("icon_png_path") or "",
+                          "icon": _web_icon(a.get("icon_png_path")),
                           "running": a["title"] in running}
                          for a in self._apps()]}
 
