@@ -196,7 +196,10 @@ def test_direct_cycle_with_tv_client(tmp_path, wolf):
     start_body = next(b for p, b in wolf.calls if p == "sessions/start")
     assert f"socket-path=/run/user/wolf/couchdogs-tv-{sid}-video.sock" in start_body["video_session"]["gst_pipeline"]
     assert "format=BGRx" in start_body["video_session"]["gst_pipeline"]
-    assert "unixfdsink" in start_body["audio_session"]["gst_pipeline"]
+    # unixfdsink rejects buffers it did not allocate: the last converter must
+    # always convert, whatever format Wolf's pulse source picked.
+    assert "audio/x-raw,format=F64LE ! audioconvert ! audio/x-raw,format=S32LE ! unixfdsink" \
+        in start_body["audio_session"]["gst_pipeline"]
     # Our session is stopped on exit, sockets and state removed.
     assert sid in stops
     assert not list(wolf.run_dir.iterdir())

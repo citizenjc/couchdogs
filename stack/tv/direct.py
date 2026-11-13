@@ -109,14 +109,18 @@ class Direct:
 
     def pipelines(self, sid: str) -> tuple[str, str]:
         v, a = (f"{self.run_in_wolf}/{n}" for n in self.socket_names(sid))
-        # unixfdsink only sends fd-backed memory, so each branch copies once
-        # into it: a format change forces that (BGRx costs next to nothing;
-        # Wolf's frames are RGBx).
+        # unixfdsink only sends memory it allocated, so the last element
+        # before it must really convert (a passthrough hands on Wolf's own
+        # buffers and the pipeline fails). Video: Wolf's frames are RGBx, so
+        # BGRx always converts and costs next to nothing. Audio: pulse's
+        # format varies between runs, so go through F64LE, which it never
+        # gives, and back.
         video = ("interpipesrc name=interpipesrc_{session_id}_video listen-to={session_id}_video "
                  "is-live=true stream-sync=restart-ts max-bytes=0 max-buffers=1 leaky-type=downstream "
                  f"! videoconvert ! video/x-raw,format=BGRx ! unixfdsink socket-path={v}")
         audio = ("interpipesrc name=interpipesrc_{session_id}_audio listen-to={session_id}_audio "
                  "is-live=true stream-sync=restart-ts max-bytes=0 max-buffers=3 block=false "
+                 "! audioconvert ! audio/x-raw,format=F64LE "
                  f"! audioconvert ! audio/x-raw,format=S32LE ! unixfdsink socket-path={a}")
         return video, audio
 
