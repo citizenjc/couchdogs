@@ -37,3 +37,4 @@ Open an upstream discussion in gst-wayland-display first. Prototype a KMS/DRM ou
 3. How does Plex HTPC look through the current encode/decode path vs a Shield (HDR, audio passthrough)?
 4. Shell tech: what runs well under Gamescope, works with a controller only, and can call Wolf's API?
 5. License for Couchdogs itself (upstream is MIT; MIT keeps it simple).
+6. Emulator settings with a controller only. ES-DE starts emulators without their settings window (Dolphin with `-b`), so settings such as Dolphin's dual core cannot be changed from the couch; today they need SSH and a config edit while the emulator is closed. Options: ship good defaults per emulator in the overlays, a controller hotkey that opens the emulator's own settings, or a settings page in the shell (M3).
