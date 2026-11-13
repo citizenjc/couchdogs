@@ -188,3 +188,24 @@ def test_sound_on_other_device_warns(repo, tmp_path):
     assert r.returncode == 0, r.stderr
     assert read_env(repo)["SOUND_CARD"] == "0"
     assert "/proc/asound/cards" in r.stderr
+
+
+def test_rewrite_keeps_control_token_without_printing_it(repo, tmp_path):
+    sysroot = make_sys(tmp_path / "sys")
+    token = "a1b2c3d4" * 6
+    (repo / "stack/.env").write_text(f"TV_CONTROL_TOKEN={token}\nTV_CONTROL_PORT=9000\n")
+    r = run(repo, sysroot, stdin="rewrite\ny\n")
+    assert r.returncode == 0, r.stderr
+    env = read_env(repo)
+    assert env["TV_CONTROL_TOKEN"] == token
+    assert env["TV_CONTROL_PORT"] == "9000"
+    assert token not in r.stdout + r.stderr
+    assert "TV_CONTROL_TOKEN=(set, not shown)" in r.stdout
+
+
+def test_control_off_by_default(repo, tmp_path):
+    r = run(repo, make_sys(tmp_path / "sys"), ASSUME_YES="1")
+    assert r.returncode == 0, r.stderr
+    env = read_env(repo)
+    assert env["TV_CONTROL_TOKEN"] == ""
+    assert env["TV_CONTROL_PORT"] == "8960"

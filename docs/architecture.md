@@ -45,7 +45,7 @@ The direct-output branch is the only piece that touches Wolf internals. It is pr
 | `wolf-config/` | One-shot run before Wolf: writes the ES-DE entry (memory cap, ROM, BIOS and overlay mounts) into Wolf's `config.toml`, profile `user` only; everything else stays as Wolf wrote it. Needed because Wolf's config has no includes and app mounts need host paths |
 | `rom-aliases` | Maps ROM folder names from other schemes (RomM, Batocera, full names) to ES-DE system names; each folder is mounted read-only under its ES-DE name, never renamed |
 | `overlays/` | `cont-init/50-couchdogs.sh` runs as root inside the app container before the app starts (upstream images source `/etc/cont-init.d/*.sh`) and sets only our keys in Dolphin's config, plus per-game files in `GameSettings/`. `es-de/startup-app.sh` replaces the image's launch script (ADR 0005) |
-| `tv/` | Moonlight embedded build on KMS. Its entry quits the old Wolf session, then starts a fresh stream; only Bluetooth input devices get nodes inside |
+| `tv/` | Moonlight embedded build on KMS. `supervisor.py` keeps a stream on the TV: quit the old Wolf session, stream, start again when the stream ends or Moonlight sits on an error dialog; optional HTTP control for Home Assistant (ADR 0006). Only Bluetooth input devices get nodes inside |
 | `../couchdogs setup` | Detects the TV's GPU, render node, HDMI sound card and resolution from `/sys`; writes `stack/.env`. A rewrite keeps the data folders and TV choices from the old `.env` |
 
 Things that are easy to get wrong:
@@ -59,7 +59,7 @@ Things that are easy to get wrong:
 
 1. **Shell app**: controller-driven home screen + store + pairing UI. Runs as a Wolf app container. Talks to Wolf's API to list, install (add to config) and launch apps.
 2. **Store catalogue**: a list of available app definitions (mostly Wildlife images) with our config overlays (memory limits, compositor choice, controller mappings).
-3. **Session supervisor**: host-side service that keeps the TV session alive, quits sessions cleanly before restarting the TV client (never kill a live client: that orphans Wolf pipelines), and restarts the TV client if it dies.
+3. **Session supervisor**: inside the TV container (ADR 0006); keeps the TV session alive, quits sessions cleanly before each new stream (never resume), and restarts the stream when it ends.
 4. **App config overlays**: per-app defaults (Dolphin, pad mappings). Applied before the app starts, because these apps rewrite their config on exit. Built for ES-DE in M0 (`stack/overlays/`).
 5. **Host profile**: memory limits (in the stack), OOM policy and VM startup (documented in `docs/host-setup.md`, not applied).
 

@@ -60,7 +60,9 @@ services:
     # Never kill a live client: that orphans Wolf pipelines. Stopping only
     # disconnects; the next start quits the old session first.
     stop_grace_period: 15s
-    restart: "no"  # until M2's supervisor
+    # The supervisor inside restarts the stream; this restarts the container
+    # itself after a crash or a host reboot (ADR 0006).
+    restart: unless-stopped
     mem_limit: 1g
     memswap_limit: 1g
     depends_on:
@@ -82,5 +84,8 @@ services:
       TV_RESOLUTION: ${TV_RESOLUTION:-1920x1080}
       TV_FPS: ${TV_FPS:-60}
       SOUND_CARD: ${SOUND_CARD:-0}
+      # Home Assistant control (POST /restart); off while the token is empty.
+      TV_CONTROL_TOKEN: ${TV_CONTROL_TOKEN:-}
+      TV_CONTROL_PORT: ${TV_CONTROL_PORT:-8960}
     volumes:
       - ${TV_DATA:-./data/tv}:/data

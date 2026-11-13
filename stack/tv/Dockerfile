@@ -11,7 +11,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       qml6-module-qtqml-workerscript qml6-module-qtquick-window qml6-module-qtquick \
       libegl1-mesa-dev libgl1-mesa-dev libopus-dev libsdl2-dev libsdl2-ttf-dev libssl-dev \
       libavcodec-dev libavformat-dev libswscale-dev libva-dev libvdpau-dev libxkbcommon-dev \
-      wayland-protocols libdrm-dev mesa-va-drivers libgl1-mesa-dri vainfo alsa-utils \
+      wayland-protocols libdrm-dev mesa-va-drivers libgl1-mesa-dri vainfo alsa-utils python3 \
  && rm -rf /var/lib/apt/lists/*
 RUN git clone --depth 1 --branch "$MOONLIGHT_TAG" --recurse-submodules --shallow-submodules \
       https://github.com/moonlight-stream/moonlight-qt.git /src \
@@ -21,4 +21,5 @@ RUN git clone --depth 1 --branch "$MOONLIGHT_TAG" --recurse-submodules --shallow
 ENV HOME=/data QT_QPA_PLATFORM=eglfs QT_QPA_EGLFS_INTEGRATION=eglfs_kms \
     QT_QPA_EGLFS_KMS_CONFIG=/data/kms.json SDL_VIDEODRIVER=kmsdrm
 COPY entry.sh /entry.sh
+COPY --chmod=755 supervisor.py /supervisor.py
 ENTRYPOINT ["/bin/bash", "/entry.sh"]

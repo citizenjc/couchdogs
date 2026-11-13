@@ -18,6 +18,8 @@ Status: done 2026-11-13. Checked on the TV: GameCube games full screen, smooth, 
 
 Session supervisor: autostart the TV client, recover from any app quitting, clean session quit before restart. Home Assistant button to restart the TV session. Done when no TV action needs SSH.
 
+Status: built 2026-11-13 (ADR 0006), waiting for the TV check: quit Wolf UI on the TV, restart Wolf, reboot the host, and the Home Assistant button; each should end with a stream back on the TV.
+
 ## M3: Shell v1
 
 Controller-driven home screen with installed apps only, store backed by the Wildlife catalogue, pairing screen for Bluetooth pads. Replaces Wolf UI for the TV and every Moonlight client.
