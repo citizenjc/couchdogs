@@ -2,9 +2,9 @@
 
 Rough order. Each milestone ends with something the owner can use on the TV.
 
-## M0: Reproducible prototype
+## M0: The prototype as a stack
 
-Turn the hand-made prototype (inventory in `AGENTS.local.md`) into files in this repo: TV client image + `tv-start.sh`, app config overlays, host profile (memory caps, OOM policy), with an install script that dry-runs by default.
+Turn the hand-made prototype (inventory in `AGENTS.local.md`) into a compose stack in this repo (ADR 0004): Wolf with a memory cap, the TV client image, app overlays, a `.env.example`. Recommended host setup (OOM killer, VM startup) is documented, not applied. Done when the owner's TV runs from `docker compose up` with the existing pairing and saves.
 
 ## M1: Console compositor
 

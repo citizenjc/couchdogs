@@ -1,6 +1,6 @@
 # Architecture
 
-Couchdogs is a distribution of Wolf: upstream parts, assembled and configured for a TV box, plus a small set of our own components. Closest comparison: LibreELEC (Kodi plus a minimal system, built to be a TV box).
+Couchdogs is a distribution of Wolf: upstream parts, assembled and configured for a TV box, plus a small set of our own components. Closest comparison: LibreELEC (Kodi plus a minimal system, built to be a TV box). It ships as a Docker Compose stack the user runs; fixes are applied inside our containers, never by editing the host (ADR 0004).
 
 ## Layers
 
