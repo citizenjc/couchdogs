@@ -4,7 +4,7 @@ from pathlib import Path
 import tomlkit
 
 from conftest import STACK
-from render import MOONLIGHT_PROFILE_ID, PROFILE_ID, apply_entry, build_shell_entry, main
+from render import MOONLIGHT_PROFILE_ID, PROFILE_ID, apply_entry, build_shell_entry, cap_memory, main
 from test_render import ENV, FIXTURE, setup_main_env
 
 
@@ -93,3 +93,35 @@ def test_launch_clears_stale_firefox_lock():
     # a lock left by a crash would show a dialog a controller cannot close.
     launch = (STACK / "overlays/shell/startup-app.sh").read_text()
     assert ".parentlock" in launch and "/lock" in launch
+
+
+def wolf_ui_host(text):
+    doc = tomlkit.parse(text)
+    profile = next(p for p in doc["profiles"] if p["id"] == MOONLIGHT_PROFILE_ID)
+    app = next(a for a in profile["apps"] if a["title"] == "Wolf UI")
+    return json.loads(app["runner"]["base_create_json"])["HostConfig"]
+
+
+def test_wolf_ui_gets_memory_cap():
+    # Wolf's own entry: only the cap is added, the rest stays as Wolf wrote it.
+    out = cap_memory(FIXTURE, MOONLIGHT_PROFILE_ID, "Wolf UI", 1024 ** 3)
+    host = wolf_ui_host(out)
+    assert host["Memory"] == host["MemorySwap"] == 1024 ** 3
+    assert host["IpcMode"] == "host" and host["Privileged"] is False
+    assert cap_memory(out, MOONLIGHT_PROFILE_ID, "Wolf UI", 1024 ** 3) == out
+    assert profile_titles(out, PROFILE_ID) == profile_titles(FIXTURE, PROFILE_ID)
+
+
+def test_wolf_ui_cap_skipped_when_missing():
+    # No Wolf UI (removed by hand) or no base_create_json: nothing to cap.
+    text = FIXTURE.replace("title = 'Wolf UI'", "title = 'Something else'")
+    assert cap_memory(text, MOONLIGHT_PROFILE_ID, "Wolf UI", 1024 ** 3) == text
+
+
+def test_main_caps_wolf_ui(tmp_path: Path, monkeypatch):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(FIXTURE)
+    setup_main_env(monkeypatch, tmp_path, cfg)
+    monkeypatch.setenv("WOLF_UI_MEM_LIMIT", "512m")
+    assert main([]) == 0
+    assert wolf_ui_host(cfg.read_text())["Memory"] == 512 * 1024 ** 2

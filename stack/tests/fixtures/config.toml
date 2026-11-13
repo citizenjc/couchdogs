@@ -36,7 +36,14 @@ id = 'moonlight-profile-id'
     title = 'Wolf UI'
 
         [profiles.apps.runner]
+        base_create_json = '''{
+      "HostConfig": {
+        "IpcMode": "host",
+        "Privileged": false
+      }
+    }'''
         image = 'ghcr.io/games-on-whales/wolf-ui:main'
+        name = 'Wolf-UI'
         type = 'docker'
 
 [[profiles]]

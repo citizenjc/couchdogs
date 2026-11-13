@@ -3,9 +3,10 @@
 Runs as a one-shot service before Wolf starts. Wolf's config has no includes
 or env substitution, and app mounts need absolute host paths (Wolf starts app
 containers through the Docker socket), so values from .env are written in.
-Only two apps are touched: 'EmulationStation' in the profile with id 'user'
+Two apps are written: 'EmulationStation' in the profile with id 'user'
 and the Couchdogs shell ('Couchdogs') in Wolf's Moonlight profile, next to
-Wolf UI. tomlkit keeps the rest of the file as Wolf wrote it.
+Wolf UI. Wolf UI itself only gets a memory cap. tomlkit keeps the rest of the
+file as Wolf wrote it.
 """
 import copy
 import json
@@ -142,6 +143,28 @@ def apply_entry(config_text: str, entry: Table, profile_id: str = PROFILE_ID) ->
     return tomlkit.dumps(doc)
 
 
+def cap_memory(config_text: str, profile_id: str, title: str, mem: int) -> str:
+    """Add a memory cap to an app Couchdogs does not own (Wolf UI).
+
+    Only Memory and MemorySwap change; the rest of the entry stays as Wolf
+    wrote it. An app that is missing or has no base_create_json is left alone.
+    """
+    doc = tomlkit.parse(config_text)
+    apps = [a for p in doc.get("profiles", []) if p.get("id") == profile_id
+            for a in p.get("apps", []) if a.get("title") == title]
+    runner = apps[0].get("runner", {}) if len(apps) == 1 else {}
+    if "base_create_json" not in runner:
+        return config_text
+    create = json.loads(runner["base_create_json"])
+    host = create.setdefault("HostConfig", {})
+    if host.get("Memory") == mem and host.get("MemorySwap") == mem:
+        return config_text
+    host["Memory"] = mem
+    host["MemorySwap"] = mem
+    runner["base_create_json"] = tomlkit.string(json.dumps(create, indent=2) + "\n", literal=True, multiline=True)
+    return tomlkit.dumps(doc)
+
+
 def main(argv: list[str]) -> int:
     env = os.environ
     cfg = Path(env.get("CONFIG", "/etc/wolf/cfg/config.toml"))
@@ -163,6 +186,8 @@ def main(argv: list[str]) -> int:
     try:
         new = apply_entry(text, build_entry(env, rom_mounts))
         new = apply_entry(new, build_shell_entry(env), MOONLIGHT_PROFILE_ID)
+        # Wolf starts Wolf UI without a cap; every container on the shared host needs one.
+        new = cap_memory(new, MOONLIGHT_PROFILE_ID, "Wolf UI", parse_size(env.get("WOLF_UI_MEM_LIMIT") or "1g"))
     except ConfigError as e:
         print(f"wolf-config: error: {e}", file=sys.stderr)
         return 1

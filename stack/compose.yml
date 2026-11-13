@@ -17,6 +17,7 @@ services:
       COUCHDOGS_DIR: ${COUCHDOGS_DIR:?run ./couchdogs setup}
       APP_MEM_LIMIT: ${APP_MEM_LIMIT:-6g}
       SHELL_MEM_LIMIT: ${SHELL_MEM_LIMIT:-2g}
+      WOLF_UI_MEM_LIMIT: ${WOLF_UI_MEM_LIMIT:-1g}
       ESDE_APPIMAGE: ${ESDE_APPIMAGE:-}
     volumes:
       - ${COUCHDOGS_DATA:-./data/wolf}:/etc/wolf:rw

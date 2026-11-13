@@ -43,3 +43,4 @@ def test_renderer_gets_app_memory_limits():
     env = COMPOSE["services"]["wolf-config"]["environment"]
     assert env["APP_MEM_LIMIT"] == "${APP_MEM_LIMIT:-6g}"
     assert env["SHELL_MEM_LIMIT"] == "${SHELL_MEM_LIMIT:-2g}"
+    assert env["WOLF_UI_MEM_LIMIT"] == "${WOLF_UI_MEM_LIMIT:-1g}"
