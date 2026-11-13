@@ -8,7 +8,7 @@ The name says both halves: the **couch** (it is a TV box first) and the **dogs**
 
 Couchdogs is built on [Wolf](https://github.com/games-on-whales/wolf) and the wider [Games on Whales](https://games-on-whales.github.io/) ecosystem. Wolf does the hard part (streaming, encoding, virtual inputs, app containers); Couchdogs finishes it for one specific use: the box under your TV. Full credit to the Games on Whales project.
 
-> Status: private, early. M0 done: the first home server's TV runs from the Compose stack in `stack/`. Next: M1 (Gamescope).
+> Status: private, early. M0 done: the first home server's TV runs from the Compose stack in `stack/`. M1 done: ES-DE under Gamescope, GameCube at full speed. Next: M2 (unbreakable TV session).
 
 ## Who it is for
 
@@ -44,7 +44,7 @@ Needs a Linux host with Docker Compose and a GPU wired to the TV over HDMI or Di
 
 1. `git clone` this repo on the host.
 2. `./couchdogs setup` (finds the GPU, its HDMI sound and the TV's resolution; asks for your ROM and BIOS folders; writes `stack/.env`).
-3. `cd stack && docker compose up -d`. Wolf creates its config on the first start, so run `docker compose stop wolf && docker compose up -d` once more to add the ES-DE entry. Do the same after adding ROM folders or changing `.env`.
+3. `cd stack && docker compose up -d`. Wolf creates its config on the first start, so run `docker compose stop wolf && docker compose up -d` once more to add the ES-DE entry. Do the same after adding ROM folders or changing `.env`. After updating Couchdogs itself, add `--build` (`docker compose up -d --build`): `wolf-config` and `tv` are built locally.
 4. Pair a Moonlight client: open Wolf's pairing page (see the Wolf docs).
 
 Recommended host settings are in [docs/host-setup.md](docs/host-setup.md).

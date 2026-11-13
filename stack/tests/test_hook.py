@@ -9,9 +9,9 @@ from conftest import STACK
 HOOK = STACK / "overlays/cont-init/50-couchdogs.sh"
 
 
-def run_hook(home: Path, overlay: Path = STACK / "overlays") -> str:
+def run_hook(home: Path, overlay: Path = STACK / "overlays", path: str | None = None) -> str:
     env = {
-        "PATH": os.environ["PATH"],
+        "PATH": path or os.environ["PATH"],
         "COUCHDOGS_OVERLAY": str(overlay),
         "COUCHDOGS_HOME": str(home),
         "PUID": str(os.getuid()),
@@ -42,7 +42,7 @@ def test_sets_keys_keeps_others(home: Path):
     assert "ConfirmStop = False" in text
     assert "ConfirmStop = True" not in text
     assert "ID = x" in text and "Theme = Clean" in text
-    assert "couchdogs: Dolphin.ini: set 5 keys" in log
+    assert "couchdogs: Dolphin.ini: set 6 keys" in log
 
 
 def test_creates_missing_file(home: Path):
@@ -89,8 +89,60 @@ def test_sourcing_does_not_exit_caller(home: Path, tmp_path: Path):
     assert "couchdogs:" in log
 
 
-def test_sway_custom_cfg_written(home: Path):
+def test_no_sway_cfg(home: Path):
+    # Gamescope needs no window rules (M1).
     run_hook(home)
-    cfg = (home / ".config/sway/custom-cfg").read_text()
-    assert "for_window [all] fullscreen enable" in cfg
-    assert "removed in M1" in cfg
+    assert not (home / ".config/sway").exists()
+
+
+def test_dolphin_defaults(home: Path):
+    run_hook(home)
+    core = dolphin(home, "Dolphin.ini").read_text()
+    assert "CPUThread = True" in core and "GFXBackend = Vulkan" in core
+    assert "Fullscreen" not in core
+    gfx = dolphin(home, "GFX.ini").read_text()
+    assert "InternalResolution = 2" in gfx and "ShaderCompilationMode = 2" in gfx
+
+
+def test_hotkeys_clear_fullscreen(home: Path):
+    f = dolphin(home, "Hotkeys.ini")
+    f.parent.mkdir(parents=True)
+    f.write_text("[Hotkeys]\nGeneral/Toggle Fullscreen = `Back` & `Shoulder L`\n")
+    run_hook(home)
+    lines = f.read_text().splitlines()
+    assert "General/Toggle Fullscreen = " in lines
+    assert "Save State/Save State Slot 1 = `Back` & `Trigger R`" in lines
+    assert "Load State/Load State Slot 1 = `Back` & `Trigger L`" in lines
+
+
+def test_game_settings_merged(home: Path):
+    gs = home / ".local/share/dolphin-emu/GameSettings"
+    gs.mkdir(parents=True)
+    (gs / "GALE01.ini").write_text("[Core]\nCPUThread = True\n")
+    log = run_hook(home)
+    fifa = (gs / "GFYE69.ini").read_text()
+    assert "CPUThread = False" in fifa and "EFBAccessEnable = False" in fifa
+    assert (gs / "GALE01.ini").read_text() == "[Core]\nCPUThread = True\n"
+    assert (gs / "GFYE69.ini").stat().st_uid == os.getuid()
+    assert "couchdogs: GameSettings/GFYE69.ini: set 2 keys" in log
+
+
+def test_game_settings_dirs_created(home: Path):
+    run_hook(home)
+    assert (home / ".local/share/dolphin-emu/GameSettings/GFYE69.ini").is_file()
+    assert (home / ".local/share/dolphin-emu").stat().st_uid == os.getuid()
+
+
+def test_created_dirs_chowned(home: Path, tmp_path: Path):
+    # Tests run as the PUID user, so a real chown proves nothing: log the calls.
+    bin_dir, log = tmp_path / "bin", tmp_path / "chown.log"
+    bin_dir.mkdir()
+    (bin_dir / "chown").write_text(f'#!/bin/bash\necho "$@" >> {log}\n')
+    (bin_dir / "chown").chmod(0o755)
+    run_hook(home, path=f"{bin_dir}:{os.environ['PATH']}")
+    chowned = {Path(a) for line in log.read_text().splitlines() for a in line.split()[1:] if a.startswith("/")}
+    for d in [".config", ".config/dolphin-emu", ".local", ".local/share",
+              ".local/share/dolphin-emu", ".local/share/dolphin-emu/GameSettings",
+              ".local/share/dolphin-emu/GameSettings/GFYE69.ini"]:
+        assert home / d in chowned, d
+    assert home not in chowned
