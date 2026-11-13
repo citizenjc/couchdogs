@@ -25,7 +25,7 @@ def test_quit_then_stream(tmp_path: Path):
     env = {
         "PATH": os.environ["PATH"],
         "MOONLIGHT": str(fake),
-        "SLEEP": "0",
+        "SLEEP": "0", "WOLF_WAIT": "0",
         "SYS_INPUT": str(tmp_path / "input"),
         "DEV_INPUT": str(tmp_path / "dev-input"),
     }
@@ -43,7 +43,7 @@ def test_quit_failure_tolerated(tmp_path: Path):
     fake.chmod(0o755)
     (tmp_path / "input").mkdir()
     env = {
-        "PATH": os.environ["PATH"], "MOONLIGHT": str(fake), "SLEEP": "0",
+        "PATH": os.environ["PATH"], "MOONLIGHT": str(fake), "SLEEP": "0", "WOLF_WAIT": "0",
         "SYS_INPUT": str(tmp_path / "input"), "DEV_INPUT": str(tmp_path / "dev-input"),
         "TV_APP": "EmulationStation", "TV_RESOLUTION": "3840x2160", "TV_FPS": "30",
     }

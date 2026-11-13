@@ -12,8 +12,9 @@ WOLF_HOST=${WOLF_HOST:-127.0.0.1}
 TV_APP=${TV_APP:-Wolf UI}
 TV_RESOLUTION=${TV_RESOLUTION:-1920x1080}
 TV_FPS=${TV_FPS:-60}
-SOUND_CARD=${SOUND_CARD:-1}
+SOUND_CARD=${SOUND_CARD:-0}
 SLEEP=${SLEEP:-5}
+WOLF_WAIT=${WOLF_WAIT:-60}
 SYS_INPUT=${SYS_INPUT:-/sys/class/input}
 DEV_INPUT=${DEV_INPUT:-/dev/input}
 
@@ -49,6 +50,12 @@ mkdir -p "$DEV_INPUT"
 sync_nodes
 # $$ stays this script's PID after exec, so the loop ends with Moonlight.
 ( while kill -0 $$ 2>/dev/null; do sleep 1; sync_nodes; done ) &
+
+# Compose starts us right after Wolf's container, before Wolf listens.
+for ((i = 0; i < WOLF_WAIT; i++)); do
+    (exec 3<>"/dev/tcp/$WOLF_HOST/47989") 2>/dev/null && break
+    sleep 1
+done
 
 if timeout 40 "$MOONLIGHT" quit "$WOLF_HOST"; then
     echo "quit: old session ended"

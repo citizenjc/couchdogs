@@ -3,8 +3,12 @@
 *.log
 .env
 .env.*
+!.env.example
 secrets/
 
 # private setup: AGENTS.local.md is the entry point for anything gitignored
 *.local.md
 /local/
+
+# stack runtime data (Wolf config and saves, TV pairing)
+stack/data/

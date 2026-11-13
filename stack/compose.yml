@@ -1,0 +1,83 @@
+# Couchdogs stack: Wolf plus the TV client, with Couchdogs' fixes applied
+# inside containers (ADR 0004). Values come from .env (`./couchdogs setup`
+# writes it; .env.example lists every variable).
+name: couchdogs
+
+services:
+  # One-shot: writes the ES-DE app entry into Wolf's config.toml before Wolf
+  # starts (Wolf's config has no includes or env substitution).
+  wolf-config:
+    build: ./wolf-config
+    restart: "no"
+    mem_limit: 128m
+    memswap_limit: 128m
+    environment:
+      ROMS_DIR: ${ROMS_DIR:?run ./couchdogs setup}
+      BIOS_DIR: ${BIOS_DIR:?run ./couchdogs setup}
+      COUCHDOGS_DIR: ${COUCHDOGS_DIR:?run ./couchdogs setup}
+      APP_MEM_LIMIT: ${APP_MEM_LIMIT:-6g}
+      ESDE_APPIMAGE: ${ESDE_APPIMAGE:-}
+    volumes:
+      - ${COUCHDOGS_DATA:-./data/wolf}:/etc/wolf:rw
+      - ./rom-aliases:/couchdogs/rom-aliases:ro
+      - ${ROMS_DIR}:/roms:ro
+
+  wolf:
+    # Pinned by digest: updating Wolf is a deliberate one-line change.
+    image: ghcr.io/games-on-whales/wolf@sha256:47ce7a0b67ee6645d2c6fefd8fdda7fee49a00e327c39597a04e84a0cd052910
+    network_mode: host
+    restart: unless-stopped
+    # Safety cap: a runaway Wolf pipeline restarts Wolf instead of freezing
+    # the host. Normal use is 100 to 220 MB.
+    mem_limit: 4g
+    memswap_limit: 4g
+    depends_on:
+      wolf-config:
+        condition: service_completed_successfully
+    environment:
+      WOLF_RENDER_NODE: ${RENDER_NODE:?run ./couchdogs setup}
+    volumes:
+      # Wolf reads its own mounts to find the host path of /etc/wolf, which it
+      # needs when it mounts app data into app containers.
+      - ${COUCHDOGS_DATA:-./data/wolf}:/etc/wolf:rw
+      - /var/run/docker.sock:/var/run/docker.sock:rw
+      - /dev/:/dev/:rw
+      - /run/udev:/run/udev:rw
+    devices:
+      - /dev/dri
+      - /dev/uinput
+      - /dev/uhid
+    device_cgroup_rules:
+      - "c 13:* rmw"
+
+  # The TV: Moonlight drawing full screen on the GPU's HDMI output.
+  tv:
+    build: ./tv
+    network_mode: host
+    # Never kill a live client: that orphans Wolf pipelines. Stopping only
+    # disconnects; the next start quits the old session first.
+    stop_grace_period: 15s
+    restart: "no"  # until M2's supervisor
+    mem_limit: 1g
+    memswap_limit: 1g
+    depends_on:
+      - wolf
+    devices:
+      - ${DRI_CARD:?run ./couchdogs setup}
+      - ${RENDER_NODE}
+      - /dev/snd
+    # Input nodes are created inside (entry.sh), Bluetooth pads only.
+    device_cgroup_rules:
+      - "c 13:* rmw"
+    environment:
+      # udev is not available inside; entry.sh makes the device nodes.
+      SDL_JOYSTICK_DISABLE_UDEV: "1"
+      # HIDAPI sees hidraw in sysfs but cannot open /dev/hidraw, which made
+      # pads drop 2 s after connecting mid-stream.
+      SDL_JOYSTICK_HIDAPI: "0"
+      TV_APP: ${TV_APP:-Wolf UI}
+      TV_RESOLUTION: ${TV_RESOLUTION:-1920x1080}
+      TV_FPS: ${TV_FPS:-60}
+      SOUND_CARD: ${SOUND_CARD:-0}
+    volumes:
+      - ${TV_DATA:-./data/tv}:/data

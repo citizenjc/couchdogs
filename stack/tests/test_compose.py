@@ -1,0 +1,31 @@
+import re
+
+import yaml
+
+from conftest import STACK
+
+COMPOSE_TEXT = (STACK / "compose.yml").read_text()
+COMPOSE = yaml.safe_load(COMPOSE_TEXT)
+ENV_EXAMPLE = (STACK / ".env.example").read_text()
+
+
+def test_every_service_has_memory_limit():
+    for name, svc in COMPOSE["services"].items():
+        assert "mem_limit" in svc, name
+        assert svc["memswap_limit"] == svc["mem_limit"], name
+
+
+def test_wolf_pinned_by_digest():
+    assert re.fullmatch(r"ghcr\.io/games-on-whales/wolf@sha256:[0-9a-f]{64}", COMPOSE["services"]["wolf"]["image"])
+
+
+def test_env_example_lists_all_vars():
+    used = set(re.findall(r"\$\{([A-Z_]+)", COMPOSE_TEXT))
+    listed = set(re.findall(r"^([A-Z_]+)=", ENV_EXAMPLE, re.M))
+    assert used <= listed, used - listed
+
+
+def test_tv_never_killed_fast():
+    tv = COMPOSE["services"]["tv"]
+    assert tv["stop_grace_period"] == "15s"
+    assert tv["restart"] == "no"
