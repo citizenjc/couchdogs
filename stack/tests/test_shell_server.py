@@ -73,7 +73,9 @@ def wolf(tmp_path: Path):
             path = self.path.removeprefix("/api/v1/")
             state["posts"].append((path, body))
             if path == "lobbies/create":
-                lobby = dict(body, id="L1", connected_sessions=[])
+                # Wolf's lobby list names the profile started_by_profile_id.
+                lobby = {"id": "L1", "name": body["name"], "started_by_profile_id": body["profile_id"],
+                         "multi_user": body["multi_user"], "connected_sessions": []}
                 state["lobbies"].append(lobby)
                 self.reply({"success": True, "lobby_id": "L1"})
             else:
@@ -107,13 +109,13 @@ def test_home_drops_local_icon_paths(wolf):
 
 
 def test_home_marks_running_app(wolf):
-    wolf["lobbies"].append({"id": "L7", "name": "Kodi", "profile_id": "user", "connected_sessions": []})
+    wolf["lobbies"].append({"id": "L7", "name": "Kodi", "started_by_profile_id": "user", "connected_sessions": []})
     home = shell(wolf).home()
     assert [a["running"] for a in home["apps"]] == [False, True]
 
 
 def test_home_ignores_lobby_of_other_profile(wolf):
-    wolf["lobbies"].append({"id": "L7", "name": "Kodi", "profile_id": "someone", "connected_sessions": []})
+    wolf["lobbies"].append({"id": "L7", "name": "Kodi", "started_by_profile_id": "someone", "connected_sessions": []})
     assert not any(a["running"] for a in shell(wolf).home()["apps"])
 
 
@@ -143,13 +145,22 @@ def test_launch_creates_lobby_then_joins(wolf):
     assert create["audio_settings"] == {"channel_count": 2}
     assert create["client_settings"]["run_uid"] == 1000
     assert p2 == "lobbies/join"
-    assert join == {"lobby_id": "L1", "moonlight_session_id": int(SESSION)}
+    assert join == {"lobby_id": "L1", "moonlight_session_id": SESSION}
 
 
 def test_launch_running_app_joins_it(wolf):
-    wolf["lobbies"].append({"id": "L7", "name": "Kodi", "profile_id": "user", "connected_sessions": []})
+    wolf["lobbies"].append({"id": "L7", "name": "Kodi", "started_by_profile_id": "user", "connected_sessions": []})
     shell(wolf).launch("2")
-    assert wolf["posts"] == [("lobbies/join", {"lobby_id": "L7", "moonlight_session_id": int(SESSION)})]
+    assert wolf["posts"] == [("lobbies/join", {"lobby_id": "L7", "moonlight_session_id": SESSION})]
+
+
+def test_launched_app_shows_running(wolf):
+    s = shell(wolf)
+    s.launch("1")
+    assert s.home()["apps"][0]["running"] is True
+    # A second press joins the same lobby instead of starting another copy.
+    s.launch("1")
+    assert [p for p, _ in wolf["posts"]] == ["lobbies/create", "lobbies/join", "lobbies/join"]
 
 
 def test_launch_unknown_app(wolf):
@@ -166,7 +177,7 @@ def test_launch_without_session(wolf):
 
 
 def test_stop(wolf):
-    wolf["lobbies"].append({"id": "L7", "name": "Kodi", "profile_id": "user", "connected_sessions": []})
+    wolf["lobbies"].append({"id": "L7", "name": "Kodi", "started_by_profile_id": "user", "connected_sessions": []})
     shell(wolf).stop("2")
     assert wolf["posts"] == [("lobbies/stop", {"lobby_id": "L7"})]
 
@@ -240,3 +251,16 @@ def test_api_over_http(http, wolf):
     assert status == 400 and "no app" in body["error"]
     status, body = post(http + "/api/launch", "not an object")
     assert status == 400
+
+
+def test_unexpected_error_is_reported(http, wolf):
+    # An odd reply from Wolf must reach the page as an error, not a dropped
+    # connection that looks like "Wolf is down".
+    del wolf["sessions"][0]["video_width"]
+    status, body = post(http + "/api/launch", {"app_id": "1"})
+    assert status == 500 and "internal error" in body["error"]
+
+
+def test_bad_path_is_not_found(http):
+    status, _, _ = get(http + "/%00")
+    assert status == 404

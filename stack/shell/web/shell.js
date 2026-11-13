@@ -1,11 +1,12 @@
 "use strict";
 // Couchdogs home screen. Moves with the D-pad, left stick or arrow keys.
-// A / Enter starts or rejoins the focused app, X / Delete stops it.
+// A / Enter starts or rejoins the focused app, X / Delete twice stops it.
 
 const COLS = 6;
 const POLL_MS = 3000;
 const AXIS = 0.6;
 const REPEAT_MS = [400, 120]; // first repeat, then every
+const CONFIRM_MS = 4000; // window for the second X that confirms a stop
 
 let apps = [];
 let focus = 0;
@@ -94,7 +95,22 @@ async function act(kind) {
   }
 }
 const launch = () => act("launch");
-const stop = () => act("stop");
+
+// Stopping ends the game for everyone in it, unsaved progress included, so
+// it takes a second press on the same app.
+let armed = null; // {id, until}
+function stop() {
+  const app = apps[focus];
+  if (!app || busy) return;
+  const now = Date.now();
+  if (armed && armed.id === app.id && now < armed.until) {
+    armed = null;
+    act("stop");
+    return;
+  }
+  armed = { id: app.id, until: now + CONFIRM_MS };
+  say("Press X again to stop " + app.title + ".");
+}
 
 function move(dx, dy) {
   if (!apps.length) return;

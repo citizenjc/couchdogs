@@ -86,3 +86,10 @@ def test_backend_started_before_firefox():
     launch = (STACK / "overlays/shell/startup-app.sh").read_text()
     assert "server.py" not in launch
     assert "/dev/tcp/127.0.0.1/8970" in launch  # waits for the backend
+
+
+def test_launch_clears_stale_firefox_lock():
+    # HOME is Wolf's kept state folder and each container has a new hostname:
+    # a lock left by a crash would show a dialog a controller cannot close.
+    launch = (STACK / "overlays/shell/startup-app.sh").read_text()
+    assert ".parentlock" in launch and "/lock" in launch

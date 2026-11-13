@@ -19,6 +19,7 @@ import mimetypes
 import os
 import socket
 import sys
+import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -88,9 +89,10 @@ class Shell:
 
     def _lobbies(self) -> dict[str, str]:
         # Like Wolf UI: an app is running if this profile has a lobby named
-        # after it. Title -> lobby id.
+        # after it. Title -> lobby id. (The create request says profile_id;
+        # the lobby list says started_by_profile_id.)
         return {lb["name"]: lb["id"] for lb in self._wolf("GET", "lobbies")["lobbies"]
-                if lb.get("profile_id") == self.profile}
+                if lb.get("started_by_profile_id") == self.profile}
 
     def home(self) -> dict:
         running = self._lobbies()
@@ -100,11 +102,10 @@ class Shell:
                          for a in self._apps()]}
 
     def _join(self, lobby_id: str) -> None:
-        try:
-            session = int(self.session)
-        except ValueError:
-            raise ShellError("no Moonlight session (WOLF_SESSION_ID unset)") from None
-        self._wolf("POST", "lobbies/join", {"lobby_id": lobby_id, "moonlight_session_id": session})
+        if not self.session.isdigit():
+            raise ShellError("no Moonlight session (WOLF_SESSION_ID unset)")
+        # A string, as Wolf UI sends it: Wolf parses this 64-bit id from text.
+        self._wolf("POST", "lobbies/join", {"lobby_id": lobby_id, "moonlight_session_id": self.session})
 
     def launch(self, app_id: str) -> dict:
         app = self._app(app_id)
@@ -173,15 +174,22 @@ def make_server(shell: Shell, web: Path, host: str, port: int) -> ThreadingHTTPS
                 self.reply(200, call())
             except ShellError as e:
                 self.reply(400, {"error": str(e)})
+            except Exception as e:  # an unexpected Wolf reply; the page must still hear about it
+                traceback.print_exc()
+                self.reply(500, {"error": f"internal error ({e.__class__.__name__}), see the shell log"})
 
         def do_GET(self):
             path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
             if path == "/api/home":
                 return self.api(shell.home)
-            file = (root / path.lstrip("/")).resolve()
-            if file.is_dir():
-                file = file / "index.html"
-            if not file.is_relative_to(root) or not file.is_file():
+            try:
+                file = (root / path.lstrip("/")).resolve()
+                if file.is_dir():
+                    file = file / "index.html"
+                found = file.is_relative_to(root) and file.is_file()
+            except (OSError, ValueError):  # e.g. a NUL in the path
+                found = False
+            if not found:
                 return self.send(404, b"not found", "text/plain")
             ctype = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
             self.send(200, file.read_bytes(), ctype)
