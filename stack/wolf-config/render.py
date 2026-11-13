@@ -66,6 +66,8 @@ def build_entry(env: Mapping[str, str], rom_mounts: dict[str, str]) -> Table:
     mounts += [
         f"{stack}/overlays/cont-init/50-couchdogs.sh:/etc/cont-init.d/50-couchdogs.sh:ro",
         f"{stack}/overlays:/couchdogs/overlay:ro",
+        # Our launch script: upstream's quotes the command, which Gamescope cannot run (ADR 0005).
+        f"{stack}/overlays/es-de/startup-app.sh:/opt/gow/startup-app.sh:ro",
     ]
     if env.get("ESDE_APPIMAGE"):
         mounts.append(f"{env['ESDE_APPIMAGE']}:/Applications/esde.AppImage:ro")

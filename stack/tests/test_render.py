@@ -163,3 +163,14 @@ def test_main_says_how_to_load_changes(tmp_path: Path, monkeypatch, capsys):
     cfg.unlink()
     assert main([]) == 0
     assert "docker compose stop wolf && docker compose up -d" in capsys.readouterr().out
+
+
+def test_mounts_own_startup_script():
+    mounts = list(es_de(apply_entry(FIXTURE, entry()))["runner"]["mounts"])
+    assert "/opt/couchdogs/stack/overlays/es-de/startup-app.sh:/opt/gow/startup-app.sh:ro" in mounts
+
+
+def test_runs_gamescope():
+    env = list(es_de(apply_entry(FIXTURE, entry()))["runner"]["env"])
+    assert "RUN_GAMESCOPE=1" in env
+    assert not any(e.startswith("RUN_SWAY") for e in env)

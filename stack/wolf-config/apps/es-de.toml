@@ -15,8 +15,8 @@ base_create_json = '''{
 }
 '''
 devices = []
-# RUN_SWAY=1 until M1 moves console apps to Gamescope (ADR 0003).
-env = [ 'RUN_SWAY=1', 'MOZ_ENABLE_WAYLAND=1', 'GOW_REQUIRED_DEVICES=/dev/input/* /dev/dri/* /dev/nvidia*' ]
+# Gamescope: one app full screen, the console behaviour (ADR 0003).
+env = [ 'RUN_GAMESCOPE=1', 'MOZ_ENABLE_WAYLAND=1', 'GOW_REQUIRED_DEVICES=/dev/input/* /dev/dri/* /dev/nvidia*' ]
 image = 'ghcr.io/games-on-whales/es-de:fedora'
 mounts = []
 name = 'WolfES-DE'
