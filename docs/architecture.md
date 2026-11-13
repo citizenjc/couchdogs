@@ -12,7 +12,7 @@ Couchdogs is a distribution of Wolf: upstream parts, assembled and configured fo
 | TV output | Today: a Moonlight client container on the same host driving HDMI. Target: direct HDMI output from the compositor | **Couchdogs** (direct output proposed upstream) |
 | Host integration | Session supervisor (keeps the TV session alive), Bluetooth pairing backend, Home Assistant hooks, memory limits | **Couchdogs** |
 
-## How a frame reaches the TV today (prototype)
+## How a frame reaches the TV today
 
 ```
 App (e.g. Dolphin, X11)
@@ -46,7 +46,14 @@ The direct-output branch is the only piece that touches Wolf internals. It is pr
 | `rom-aliases` | Maps ROM folder names from other schemes (RomM, Batocera, full names) to ES-DE system names; each folder is mounted read-only under its ES-DE name, never renamed |
 | `overlays/` | `cont-init/50-couchdogs.sh` runs as root inside the app container before the app starts (upstream images source `/etc/cont-init.d/*.sh`) and sets only our keys in Dolphin's config. Until M1 it also writes the sway fullscreen rules |
 | `tv/` | Moonlight embedded build on KMS. Its entry quits the old Wolf session, then starts a fresh stream; only Bluetooth input devices get nodes inside |
-| `../couchdogs setup` | Detects the TV's GPU, render node, HDMI sound card and resolution from `/sys`; writes `stack/.env` |
+| `../couchdogs setup` | Detects the TV's GPU, render node, HDMI sound card and resolution from `/sys`; writes `stack/.env`. A rewrite keeps the data folders and TV choices from the old `.env` |
+
+Things that are easy to get wrong:
+
+- **Config reload.** Wolf reads `config.toml` only at start, and a second `up` does not restart a running Wolf. After `wolf-config` changes the file (new ROM folder, new `.env`), run `docker compose stop wolf && docker compose up -d`. On a fresh install Wolf writes its default config on first start, so the ES-DE entry appears after the second `up`.
+- **Why a start hook for app fixes.** Mounting our config files read-only would stop the app saving its own settings (Dolphin writes its config on exit), and derived images would need rebuilding on every upstream release. The hook runs before the app starts, so it never races the app's own writes, and it sets only our keys.
+- **Stopping the TV client is a disconnect.** Moonlight exits and the Wolf session keeps running; the next start quits that session before streaming (resuming triggered Wolf's memory runaway). Side effect: starting the TV ends a game the handheld is playing. The M2 supervisor owns that.
+- **Moving an existing Wolf install.** Point `COUCHDOGS_DATA` and `TV_DATA` at the existing folders so pairing and saves stay. `wolf-config` backs up `config.toml` as `config.toml.before-couchdogs-<date>` before its first change.
 
 ## Components we own (planned)
 
