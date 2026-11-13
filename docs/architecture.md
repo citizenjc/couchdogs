@@ -42,9 +42,10 @@ The direct-output branch is the only piece that touches Wolf internals. It is pr
 | Piece | What |
 |---|---|
 | `compose.yml` | Three services: `wolf-config`, `wolf` (upstream, pinned by digest, 4 GB cap), `tv` |
-| `wolf-config/` | One-shot run before Wolf: writes the ES-DE entry (memory cap, ROM, BIOS and overlay mounts) into Wolf's `config.toml`, profile `user` only; everything else stays as Wolf wrote it. Needed because Wolf's config has no includes and app mounts need host paths |
+| `wolf-config/` | One-shot run before Wolf: writes two entries into Wolf's `config.toml`, ES-DE in profile `user` (memory cap, ROM, BIOS and overlay mounts) and the shell in the Moonlight profile next to Wolf UI; everything else stays as Wolf wrote it. Needed because Wolf's config has no includes and app mounts need host paths |
 | `rom-aliases` | Maps ROM folder names from other schemes (RomM, Batocera, full names) to ES-DE system names; each folder is mounted read-only under its ES-DE name, never renamed |
-| `overlays/` | `cont-init/50-couchdogs.sh` runs as root inside the app container before the app starts (upstream images source `/etc/cont-init.d/*.sh`) and sets only our keys in Dolphin's config, plus per-game files in `GameSettings/`. `es-de/startup-app.sh` replaces the image's launch script (ADR 0005) |
+| `overlays/` | `cont-init/50-couchdogs.sh` runs as root inside the app container before the app starts (upstream images source `/etc/cont-init.d/*.sh`) and sets only our keys in Dolphin's config, plus per-game files in `GameSettings/`. `es-de/startup-app.sh` replaces the image's launch script (ADR 0005). `shell/` holds the shell's launch script, its root start hook and Firefox policies |
+| `shell/` | The home screen (ADR 0007): `server.py` (Python standard library) serves `web/` on 127.0.0.1 inside the shell's app container and is the only part that talks to Wolf's API socket. It starts apps the way Wolf UI does: a lobby per app, shared and kept when everyone leaves, joined by this Moonlight session |
 | `tv/` | Moonlight embedded build on KMS. `supervisor.py` keeps a stream on the TV: quit the old Wolf session, stream, start again when the stream ends or Moonlight sits on an error dialog; optional HTTP control for Home Assistant (ADR 0006). Only Bluetooth input devices get nodes inside |
 | `../couchdogs setup` | Detects the TV's GPU, render node, HDMI sound card and resolution from `/sys`; writes `stack/.env`. A rewrite keeps the data folders and TV choices from the old `.env` |
 
@@ -53,11 +54,12 @@ Things that are easy to get wrong:
 - **Config reload.** Wolf reads `config.toml` only at start, and a second `up` does not restart a running Wolf. After `wolf-config` changes the file (new ROM folder, new `.env`), run `docker compose stop wolf && docker compose up -d`. On a fresh install Wolf writes its default config on first start, so the ES-DE entry appears after the second `up`.
 - **Why a start hook for app fixes.** Mounting our config files read-only would stop the app saving its own settings (Dolphin writes its config on exit), and derived images would need rebuilding on every upstream release. The hook runs before the app starts, so it never races the app's own writes, and it sets only our keys.
 - **Stopping the TV client is a disconnect.** Moonlight exits and the Wolf session keeps running; the next start quits that session before streaming (resuming triggered Wolf's memory runaway). Side effect: starting the TV ends a game the handheld is playing. The M2 supervisor owns that.
+- **Shell and Wolf's socket.** The socket is root-only and has no authentication, so the backend runs as root (started from the image's root start hook) and passes on only titles, icons and running state; Wolf's session list holds the stream keys.
 - **Moving an existing Wolf install.** Point `COUCHDOGS_DATA` and `TV_DATA` at the existing folders so pairing and saves stay. `wolf-config` backs up `config.toml` as `config.toml.before-couchdogs-<date>` before its first change.
 
 ## Components we own (planned)
 
-1. **Shell app**: controller-driven home screen + store + pairing UI. Runs as a Wolf app container. Talks to Wolf's API to list, install (add to config) and launch apps.
+1. **Shell app**: controller-driven home screen + store + pairing UI (ADR 0007). Home screen built in M3 (`stack/shell/`); store and pairing to come.
 2. **Store catalogue**: a list of available app definitions (mostly Wildlife images) with our config overlays (memory limits, compositor choice, controller mappings).
 3. **Session supervisor**: inside the TV container (ADR 0006); keeps the TV session alive, quits sessions cleanly before each new stream (never resume), and restarts the stream when it ends.
 4. **App config overlays**: per-app defaults (Dolphin, pad mappings). Applied before the app starts, because these apps rewrite their config on exit. Built for ES-DE in M0 (`stack/overlays/`).

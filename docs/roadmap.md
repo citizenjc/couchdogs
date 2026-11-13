@@ -22,7 +22,13 @@ Status: built 2026-11-13 (ADR 0006), waiting for the TV check: quit Wolf UI on t
 
 ## M3: Shell v1
 
-Controller-driven home screen with installed apps only, store backed by the Wildlife catalogue, pairing screen for Bluetooth pads. Replaces Wolf UI for the TV and every Moonlight client.
+Controller-driven home screen with installed apps only, store backed by the Wildlife catalogue, pairing screen for Bluetooth pads. Replaces Wolf UI for the TV and every Moonlight client. A web page in a Wolf app (ADR 0007), in three steps:
+
+1. Home screen: the apps of profile `user`, start or rejoin one, stop it.
+2. Store: add apps from the Wildlife catalogue through `wolf-config` (Wolf's own add-app API loses video until a restart).
+3. Pairing: Bluetooth pads through the host's BlueZ.
+
+Status: step 1 built 2026-11-13, installed next to Wolf UI as app "Couchdogs". The TV still opens Wolf UI until the shell is checked on a screen (`TV_APP=Couchdogs` switches it).
 
 ## M4: Direct HDMI output
 
