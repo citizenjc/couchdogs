@@ -12,6 +12,8 @@ Status: done 2026-11-13. The owner's TV runs from the stack with its old pairing
 
 Switch console apps (ES-DE first) from sway to Gamescope (ADR 0003). Done when emulators always open full screen with no window rules and no Dolphin special case. Also look at GameCube games running below full speed (seen on the owner's box since the prototype; game speed, not stream stutter).
 
+Status: built 2026-11-13, waiting for the TV check. ES-DE runs under Gamescope with our own launch script (ADR 0005). GameCube speed came from Dolphin settings: the overlay now sets dual core, Vulkan, background shader compile and 2x resolution, plus per-game files for games that need single core (FIFA Street 2). Save and load state are on the pad (Back+RT, Back+LT).
+
 ## M2: Unbreakable TV session
 
 Session supervisor: autostart the TV client, recover from any app quitting, clean session quit before restart. Home Assistant button to restart the TV session. Done when no TV action needs SSH.
@@ -33,7 +35,7 @@ Open an upstream discussion in gst-wayland-display first. Prototype a KMS/DRM ou
 ## Open questions
 
 1. Does wolf-den already do part of the store (adding apps to Wolf's config)? Reuse before building.
-2. Gamescope with ES-DE launching emulators as child processes: does it keep the emulator on top and return to ES-DE on exit?
+2. ~~Gamescope with ES-DE launching emulators as child processes~~: yes, verified in M1.
 3. How does Plex HTPC look through the current encode/decode path vs a Shield (HDR, audio passthrough)?
 4. Shell tech: what runs well under Gamescope, works with a controller only, and can call Wolf's API?
 5. License for Couchdogs itself (upstream is MIT; MIT keeps it simple).

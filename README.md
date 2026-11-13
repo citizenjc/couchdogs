@@ -8,7 +8,7 @@ The name says both halves: the **couch** (it is a TV box first) and the **dogs**
 
 Couchdogs is built on [Wolf](https://github.com/games-on-whales/wolf) and the wider [Games on Whales](https://games-on-whales.github.io/) ecosystem. Wolf does the hard part (streaming, encoding, virtual inputs, app containers); Couchdogs finishes it for one specific use: the box under your TV. Full credit to the Games on Whales project.
 
-> Status: private, early. M0 done: the first home server's TV runs from the Compose stack in `stack/`. Next: M1 (Gamescope).
+> Status: private, early. M0 done: the first home server's TV runs from the Compose stack in `stack/`. M1 (Gamescope, GameCube at full speed) built, waiting for the TV check.
 
 ## Who it is for
 

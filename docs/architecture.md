@@ -16,7 +16,7 @@ Couchdogs is a distribution of Wolf: upstream parts, assembled and configured fo
 
 ```
 App (e.g. Dolphin, X11)
-  -> sway + XWayland inside the app container
+  -> Gamescope + XWayland inside the app container (ADR 0003)
   -> gst-wayland-display (Wolf's per-session Wayland compositor)
   -> Wolf GStreamer pipeline: encode H.264/HEVC on the GPU
   -> network (loopback)
@@ -44,7 +44,7 @@ The direct-output branch is the only piece that touches Wolf internals. It is pr
 | `compose.yml` | Three services: `wolf-config`, `wolf` (upstream, pinned by digest, 4 GB cap), `tv` |
 | `wolf-config/` | One-shot run before Wolf: writes the ES-DE entry (memory cap, ROM, BIOS and overlay mounts) into Wolf's `config.toml`, profile `user` only; everything else stays as Wolf wrote it. Needed because Wolf's config has no includes and app mounts need host paths |
 | `rom-aliases` | Maps ROM folder names from other schemes (RomM, Batocera, full names) to ES-DE system names; each folder is mounted read-only under its ES-DE name, never renamed |
-| `overlays/` | `cont-init/50-couchdogs.sh` runs as root inside the app container before the app starts (upstream images source `/etc/cont-init.d/*.sh`) and sets only our keys in Dolphin's config. Until M1 it also writes the sway fullscreen rules |
+| `overlays/` | `cont-init/50-couchdogs.sh` runs as root inside the app container before the app starts (upstream images source `/etc/cont-init.d/*.sh`) and sets only our keys in Dolphin's config, plus per-game files in `GameSettings/`. `es-de/startup-app.sh` replaces the image's launch script (ADR 0005) |
 | `tv/` | Moonlight embedded build on KMS. Its entry quits the old Wolf session, then starts a fresh stream; only Bluetooth input devices get nodes inside |
 | `../couchdogs setup` | Detects the TV's GPU, render node, HDMI sound card and resolution from `/sys`; writes `stack/.env`. A rewrite keeps the data folders and TV choices from the old `.env` |
 
