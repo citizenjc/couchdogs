@@ -1,6 +1,6 @@
 # M0 design: the prototype as a stack
 
-- Status: Draft (builder check done)
+- Status: Approved 2026-11-13
 - Date: 2026-11-13
 - Roadmap: M0. Decision: ADR 0004.
 
@@ -54,6 +54,7 @@ stack/
     render.py
     apps/es-de.toml       # app entry template
   rom-aliases             # ES-DE system name -> names other schemes use
+couchdogs                 # first-run helper: `./couchdogs setup` writes stack/.env
   overlays/
     cont-init/50-couchdogs.sh
     sway/custom-cfg       # until M1
@@ -100,6 +101,20 @@ Not carried over: analytics ID and Wii MAC (per-install values).
 
 `COUCHDOGS_DATA` (Wolf's `/etc/wolf` folder), `TV_DATA` (Moonlight pairing), `RENDER_NODE`, `DRI_CARD`, `SOUND_CARD`, `TV_APP` (default `Wolf UI`), `TV_RESOLUTION`, `TV_FPS`, `ROMS_DIR`, `BIOS_DIR`, `APP_MEM_LIMIT`, `ESDE_APPIMAGE` (optional).
 
+Defaults: `COUCHDOGS_DATA` and `TV_DATA` under `stack/data/` (gitignored), `TV_APP=Wolf UI`, `APP_MEM_LIMIT=6g`, no AppImage override.
+
+### First-run helper: `./couchdogs setup`
+
+A bash script at the repo root, so a new user answers two questions instead of writing `.env` by hand:
+
+1. Detects the TV GPU: the DRM card with a connected HDMI or DisplayPort connector (`/sys/class/drm/card*-*/status` = `connected`), and its render node (same PCI device). Skips cards without a connected output, so a virtual display (Proxmox) listed first is not picked. Several connected GPUs: lists them and asks.
+2. Detects the HDMI sound card belonging to that GPU (ALSA card on the same PCI device).
+3. Reads the TV's preferred mode from the connector's `modes` (first line) for resolution; frame rate defaults to 60.
+4. Asks for the ROM folder and the BIOS folder (required; checks they exist and are readable).
+5. Shows every value it chose, writes `stack/.env` only after the user confirms, and never overwrites an existing `.env` (backs it up as `.env.before-setup-<date>` if the user asks to rewrite).
+
+It only reads `/sys` and writes inside the repo (ADR 0004). Detection needs testing on the owner's box (virtual display at `card0`, discrete GPU with HDMI). Every value stays editable in `.env` afterwards.
+
 ## Moving the owner's box over
 
 Point `COUCHDOGS_DATA` and `TV_DATA` at the existing folders, so pairing and saves stay. Then: back up `config.toml`; stop the hand-made `moonlight-tv` gracefully and the old Wolf compose project; `docker compose up` the stack; check TV, handheld join, a Dolphin game. Each step needs the owner's OK at the time. Rollback: `docker compose down`, restore `config.toml`, start the old compose project and `tv-start.sh` again (left in place until M0 is verified).
@@ -108,6 +123,7 @@ Point `COUCHDOGS_DATA` and `TV_DATA` at the existing folders, so pairing and sav
 
 - Renderer: tests against a copy of the real `config.toml` (in `local/`, never committed): our entry added or replaced, everything else unchanged, idempotent on a second run.
 - Overlay hook: tests on sample Dolphin files: our keys set, other keys untouched, idempotent.
+- Setup helper: tests against fake `/sys` trees (virtual display plus a connected GPU, two connected GPUs, none connected); then a read-only run on the owner's box, comparing its choices with the prototype's (`renderD129`, `card1`, sound card 1, 1920x1080).
 - `docker compose config` on the host validates the stack with the owner's `.env`.
 - On the real TV: picture and sound, controller connected mid-stream stays connected, Dolphin pad works, Back+Start quits to ES-DE, handheld joins the same session.
 
