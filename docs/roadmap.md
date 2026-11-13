@@ -12,7 +12,7 @@ Status: done 2026-11-13. The owner's TV runs from the stack with its old pairing
 
 Switch console apps (ES-DE first) from sway to Gamescope (ADR 0003). Done when emulators always open full screen with no window rules and no Dolphin special case. Also look at GameCube games running below full speed (seen on the owner's box since the prototype; game speed, not stream stutter).
 
-Status: built 2026-11-13, waiting for the TV check. ES-DE runs under Gamescope with our own launch script (ADR 0005). GameCube speed came from Dolphin settings: the overlay now sets dual core, Vulkan, background shader compile and 2x resolution, plus per-game files for games that need single core (FIFA Street 2). Save and load state are on the pad (Back+RT, Back+LT).
+Status: done 2026-11-13. Checked on the TV: GameCube games full screen, smooth, save state from the pad. Open: short breaks now and then (cause not yet known: emulation or stream), and the load-state hotkey is not yet checked. ES-DE runs under Gamescope with our own launch script (ADR 0005). GameCube speed came from Dolphin settings: the overlay now sets dual core, Vulkan, background shader compile and 2x resolution, plus per-game files for games that need single core (FIFA Street 2). Save and load state are on the pad (Back+RT, Back+LT).
 
 ## M2: Unbreakable TV session
 
