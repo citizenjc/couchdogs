@@ -1,0 +1,159 @@
+#!/bin/bash
+# Couchdogs helper. `./couchdogs setup` detects the GPU wired to the TV, its
+# HDMI sound card and the TV's resolution, asks for the game folders, and
+# writes stack/.env. It only reads /sys and writes inside this repo (ADR 0004).
+set -euo pipefail
+
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+STACK=$REPO/stack
+ENV_FILE=$STACK/.env
+SYSFS_ROOT=${SYSFS_ROOT:-/sys}
+ASSUME_YES=${ASSUME_YES:-0}
+# Print what would be written and stop. Off by default: setup only writes
+# stack/.env, and only after the user confirms.
+DRY=${DRY:-0}
+
+die() { echo "couchdogs: $*" >&2; exit 1; }
+
+usage() {
+    echo "usage: ./couchdogs setup    detect the TV's GPU and write stack/.env" >&2
+    exit 2
+}
+
+ask() {  # ask PROMPT -> answer on stdout
+    local answer
+    read -r -p "$1" answer || answer=
+    printf '%s\n' "$answer"
+}
+
+# PCI slot (domain:bus:device, no function) of a sysfs device link.
+pci_slot() {
+    local path
+    path=$(readlink -f "$1") || return 1
+    path=${path##*/}
+    printf '%s\n' "${path%.*}"
+}
+
+# Cards with a connected HDMI, DisplayPort or DVI connector, as
+# "card connector" lines. A virtual display (Proxmox `Virtual-1`) also says
+# connected, so other connector types are skipped.
+connected_cards() {
+    local status c name card conn
+    for status in "$SYSFS_ROOT"/class/drm/card*-*/status; do
+        [[ -e "$status" ]] || continue
+        [[ "$(<"$status")" == connected ]] || continue
+        c=${status%/status}
+        name=${c##*/}
+        card=${name%%-*}
+        conn=${name#*-}
+        case $conn in HDMI*|DP*|DVI*) ;; *) continue ;; esac
+        echo "$card $conn"
+    done | sort -u -k1,1
+}
+
+render_node_for() {
+    local slot r
+    slot=$(pci_slot "$SYSFS_ROOT/class/drm/$1/device")
+    for r in "$SYSFS_ROOT"/class/drm/renderD*; do
+        [[ -e "$r/device" ]] || continue
+        if [[ "$(pci_slot "$r/device")" == "$slot" ]]; then echo "${r##*/}"; return; fi
+    done
+    return 1
+}
+
+# ALSA card on the same PCI slot as the GPU (HDMI audio is another function
+# of the same device, usually .1).
+sound_card_for() {
+    local slot s
+    slot=$(pci_slot "$SYSFS_ROOT/class/drm/$1/device")
+    for s in "$SYSFS_ROOT"/class/sound/card*; do
+        [[ -e "$s/device" ]] || continue
+        if [[ "$(pci_slot "$s/device")" == "$slot" ]]; then echo "${s##*card}"; return; fi
+    done
+    return 1
+}
+
+check_dir() {  # check_dir NAME PATH -> absolute path
+    [[ -n "$2" ]] || die "$1 is required"
+    [[ -d "$2" && -r "$2" ]] || die "$1: $2 is not a readable folder"
+    (cd "$2" && pwd)
+}
+
+setup() {
+    local cards card conn render sound mode choice n
+    mapfile -t cards < <(connected_cards)
+    n=${#cards[@]}
+    ((n > 0)) || die "no GPU with a connected HDMI or DisplayPort output (is the TV on?)"
+    choice=1
+    if ((n > 1)); then
+        ((ASSUME_YES == 0)) || die "several GPUs have a connected output; run without ASSUME_YES to pick one"
+        echo "Several GPUs have a connected output:"
+        for ((i = 0; i < n; i++)); do echo "  $((i + 1))) ${cards[i]}"; done
+        choice=$(ask "Which one is the TV? [1-$n] ")
+        if [[ ! "$choice" =~ ^[0-9]+$ ]] || ((choice < 1 || choice > n)); then
+            die "no such choice: $choice"
+        fi
+    fi
+    read -r card conn <<<"${cards[choice - 1]}"
+    render=$(render_node_for "$card") || die "no render node found for $card"
+    sound=$(sound_card_for "$card") || die "no sound card found on the same device as $card"
+    mode=$(head -n 1 "$SYSFS_ROOT/class/drm/$card-$conn/modes" 2>/dev/null || true)
+    [[ -n "$mode" ]] || mode=1920x1080
+
+    local roms=${ROMS_DIR:-} bios=${BIOS_DIR:-}
+    [[ -n "$roms" ]] || roms=$(ask "ROM folder: ")
+    roms=$(check_dir ROMS_DIR "$roms")
+    [[ -n "$bios" ]] || bios=$(ask "BIOS folder: ")
+    bios=$(check_dir BIOS_DIR "$bios")
+
+    local values
+    values=$(cat <<VALUES
+COUCHDOGS_DIR=$STACK
+COUCHDOGS_DATA=$STACK/data/wolf
+TV_DATA=$STACK/data/tv
+DRI_CARD=/dev/dri/$card
+RENDER_NODE=/dev/dri/$render
+SOUND_CARD=$sound
+TV_APP=Wolf UI
+TV_RESOLUTION=$mode
+TV_FPS=60
+ROMS_DIR=$roms
+BIOS_DIR=$bios
+APP_MEM_LIMIT=6g
+ESDE_APPIMAGE=
+VALUES
+)
+    echo "TV output: $card $conn"
+    echo "$values"
+
+    if ((DRY == 1)); then
+        echo "DRY=1: not writing stack/.env"
+        return 0
+    fi
+
+    local backup=""
+    if [[ -e "$ENV_FILE" ]]; then
+        ((ASSUME_YES == 0)) || die "stack/.env exists; not overwriting it (edit it, or run setup without ASSUME_YES)"
+        [[ "$(ask "stack/.env exists. Type 'rewrite' to back it up and write a new one: ")" == rewrite ]] \
+            || die "kept the existing stack/.env"
+        backup="$ENV_FILE.before-setup-$(date +%Y%m%d)"
+    fi
+    if ((ASSUME_YES == 0)); then
+        [[ "$(ask "Write stack/.env? [y/N] ")" == [yY]* ]] || die "nothing written"
+    fi
+    if [[ -n "$backup" ]]; then
+        cp -p "$ENV_FILE" "$backup"
+        echo "backed up the old file as ${backup#"$REPO"/}"
+    fi
+    {
+        echo "# Written by ./couchdogs setup on $(date +%F); see .env.example. Edit freely."
+        echo "$values"
+    } > "$ENV_FILE"
+    echo "wrote stack/.env"
+    echo "next: cd stack && docker compose up -d"
+}
+
+case ${1:-} in
+    setup) setup ;;
+    *) usage ;;
+esac

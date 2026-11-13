@@ -1,0 +1,163 @@
+import os
+import shutil
+import subprocess
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from conftest import REPO
+
+GPU = "0000:01:00"
+
+
+def make_sys(root: Path, gpus=(("card1", "renderD129", GPU, "HDMI-A-2", "connected"),), virtual=True, sound=((1, GPU + ".1"),)):
+    devices = root / "devices"
+    drm = root / "class/drm"
+    drm.mkdir(parents=True)
+    if virtual:
+        add_card(root, "card0", "renderD128", "virtio0", "Virtual-1", "connected", "1024x768\n")
+    for card, render, pci, conn, status in gpus:
+        add_card(root, card, render, pci + ".0", conn, status, "1920x1080\n1280x720\n")
+        add_card_connector(root, card, "DP-1", "disconnected", "")
+    snd = root / "class/sound"
+    snd.mkdir(parents=True)
+    for idx, pci in sound:
+        dev = devices / pci
+        dev.mkdir(parents=True, exist_ok=True)
+        (snd / f"card{idx}").mkdir()
+        (snd / f"card{idx}/device").symlink_to(dev)
+    return root
+
+
+def add_card(root, card, render, pci, conn, status, modes):
+    dev = root / "devices" / pci
+    dev.mkdir(parents=True, exist_ok=True)
+    for name in (card, render):
+        (root / "class/drm" / name).mkdir()
+        (root / "class/drm" / name / "device").symlink_to(dev)
+    add_card_connector(root, card, conn, status, modes)
+
+
+def add_card_connector(root, card, conn, status, modes):
+    c = root / "class/drm" / f"{card}-{conn}"
+    c.mkdir()
+    (c / "status").write_text(status + "\n")
+    (c / "modes").write_text(modes)
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    r = tmp_path / "repo"
+    (r / "stack").mkdir(parents=True)
+    shutil.copy(REPO / "couchdogs", r / "couchdogs")
+    for d in ("roms", "bios"):
+        (tmp_path / d).mkdir()
+    return r
+
+
+def run(repo: Path, sysroot: Path, stdin: str = "", **env) -> subprocess.CompletedProcess:
+    base = {
+        "PATH": os.environ["PATH"],
+        "SYSFS_ROOT": str(sysroot),
+        "ROMS_DIR": str(repo.parent / "roms"),
+        "BIOS_DIR": str(repo.parent / "bios"),
+    }
+    return subprocess.run(
+        [str(repo / "couchdogs"), "setup"], input=stdin, text=True, capture_output=True,
+        env={**base, **env}, timeout=20,
+    )
+
+
+def read_env(repo: Path) -> dict[str, str]:
+    lines = (repo / "stack/.env").read_text().splitlines()
+    return dict(l.split("=", 1) for l in lines if l and not l.startswith("#"))
+
+
+def test_skips_virtual_connector(repo, tmp_path):
+    r = run(repo, make_sys(tmp_path / "sys"), ASSUME_YES="1")
+    assert r.returncode == 0, r.stderr
+    env = read_env(repo)
+    assert env["DRI_CARD"] == "/dev/dri/card1"
+    assert env["RENDER_NODE"] == "/dev/dri/renderD129"
+    assert env["SOUND_CARD"] == "1"
+    assert env["TV_RESOLUTION"] == "1920x1080"
+    assert env["TV_FPS"] == "60"
+    assert env["COUCHDOGS_DIR"] == str(repo / "stack")
+    assert env["COUCHDOGS_DATA"] == str(repo / "stack/data/wolf")
+    assert env["ROMS_DIR"] == str(tmp_path / "roms")
+
+
+def two_gpus(tmp_path):
+    return make_sys(
+        tmp_path / "sys",
+        gpus=(("card1", "renderD129", GPU, "HDMI-A-1", "connected"),
+              ("card2", "renderD130", "0000:02:00", "DP-2", "connected")),
+        sound=((1, GPU + ".1"), (2, "0000:02:00.1")),
+    )
+
+
+def test_two_connected_gpus_asks(repo, tmp_path):
+    sysroot = two_gpus(tmp_path)
+    r = run(repo, sysroot, stdin="2\ny\n")
+    assert r.returncode == 0, r.stderr
+    env = read_env(repo)
+    assert env["DRI_CARD"] == "/dev/dri/card2"
+    assert env["RENDER_NODE"] == "/dev/dri/renderD130"
+    assert env["SOUND_CARD"] == "2"
+    (repo / "stack/.env").unlink()
+    r = run(repo, sysroot, ASSUME_YES="1")
+    assert r.returncode != 0
+    assert "several GPUs" in r.stdout + r.stderr
+
+
+def test_no_connected_gpu_fails(repo, tmp_path):
+    sysroot = make_sys(tmp_path / "sys", gpus=(("card1", "renderD129", GPU, "HDMI-A-2", "disconnected"),))
+    r = run(repo, sysroot, ASSUME_YES="1")
+    assert r.returncode == 1
+    assert "no GPU with a connected HDMI or DisplayPort output" in r.stderr
+    assert not (repo / "stack/.env").exists()
+
+
+def test_missing_roms_dir_fails(repo, tmp_path):
+    r = run(repo, make_sys(tmp_path / "sys"), ASSUME_YES="1", ROMS_DIR=str(tmp_path / "nope"))
+    assert r.returncode == 1
+    assert "nope" in r.stderr
+    assert not (repo / "stack/.env").exists()
+
+
+def test_existing_env_not_overwritten(repo, tmp_path):
+    sysroot = make_sys(tmp_path / "sys")
+    (repo / "stack/.env").write_text("MINE=1\n")
+    r = run(repo, sysroot, stdin="no\n")
+    assert r.returncode != 0
+    assert (repo / "stack/.env").read_text() == "MINE=1\n"
+    r = run(repo, sysroot, ASSUME_YES="1")
+    assert (repo / "stack/.env").read_text() == "MINE=1\n"
+    r = run(repo, sysroot, stdin="rewrite\ny\n")
+    assert r.returncode == 0, r.stderr
+    backup = repo / f"stack/.env.before-setup-{date.today():%Y%m%d}"
+    assert backup.read_text() == "MINE=1\n"
+    assert read_env(repo)["DRI_CARD"] == "/dev/dri/card1"
+
+
+def test_shows_values_before_writing(repo, tmp_path):
+    r = run(repo, make_sys(tmp_path / "sys"), ASSUME_YES="1")
+    out = r.stdout
+    written = out.index("wrote stack/.env")
+    for key in read_env(repo):
+        assert -1 < out.find(key + "=") < written, key
+
+
+def test_dry_run_writes_nothing(repo, tmp_path):
+    r = run(repo, make_sys(tmp_path / "sys"), DRY="1")
+    assert r.returncode == 0, r.stderr
+    assert "RENDER_NODE=/dev/dri/renderD129" in r.stdout
+    assert "DRY=1: not writing stack/.env" in r.stdout
+    assert not (repo / "stack/.env").exists()
+
+
+def test_usage(repo):
+    r = subprocess.run([str(repo / "couchdogs")], capture_output=True, text=True)
+    assert r.returncode == 2
+    assert "setup" in r.stderr
