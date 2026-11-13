@@ -1,0 +1,10 @@
+# local scratch, logs, secrets
+.tmp/
+*.log
+.env
+.env.*
+secrets/
+
+# private setup: AGENTS.local.md is the entry point for anything gitignored
+*.local.md
+/local/

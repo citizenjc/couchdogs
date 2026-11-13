@@ -1,0 +1,37 @@
+# Roadmap
+
+Rough order. Each milestone ends with something the owner can use on the TV.
+
+## M0: Reproducible prototype
+
+Turn the hand-made prototype (inventory in `AGENTS.local.md`) into files in this repo: TV client image + `tv-start.sh`, app config overlays, host profile (memory caps, OOM policy), with an install script that dry-runs by default.
+
+## M1: Console compositor
+
+Switch console apps (ES-DE first) from sway to Gamescope (ADR 0003). Done when emulators always open full screen with no window rules and no Dolphin special case.
+
+## M2: Unbreakable TV session
+
+Session supervisor: autostart the TV client, recover from any app quitting, clean session quit before restart. Home Assistant button to restart the TV session. Done when no TV action needs SSH.
+
+## M3: Shell v1
+
+Controller-driven home screen with installed apps only, store backed by the Wildlife catalogue, pairing screen for Bluetooth pads. Replaces Wolf UI for the TV and every Moonlight client.
+
+## M4: Direct HDMI output
+
+Open an upstream discussion in gst-wayland-display first. Prototype a KMS/DRM output branch; measure picture quality, latency and GPU load against the current encode/decode path. Then HDR and audio passthrough.
+
+## Before going public
+
+- Register couchdogs.com (and possibly .dev/.app); check the name in USPTO and EUIPO (ADR 0002).
+- Pick a license (open question 5).
+- Grep tracked files and history for host details (see AGENTS.md rule 5).
+
+## Open questions
+
+1. Does wolf-den already do part of the store (adding apps to Wolf's config)? Reuse before building.
+2. Gamescope with ES-DE launching emulators as child processes: does it keep the emulator on top and return to ES-DE on exit?
+3. How does Plex HTPC look through the current encode/decode path vs a Shield (HDR, audio passthrough)?
+4. Shell tech: what runs well under Gamescope, works with a controller only, and can call Wolf's API?
+5. License for Couchdogs itself (upstream is MIT; MIT keeps it simple).
