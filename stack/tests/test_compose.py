@@ -37,3 +37,9 @@ def test_wolf_container_name_kept():
     # Wolf finds its own container to translate /etc/wolf to the host path;
     # the prototype ran it as "wolf", keep that.
     assert COMPOSE["services"]["wolf"]["container_name"] == "wolf"
+
+
+def test_renderer_gets_app_memory_limits():
+    env = COMPOSE["services"]["wolf-config"]["environment"]
+    assert env["APP_MEM_LIMIT"] == "${APP_MEM_LIMIT:-6g}"
+    assert env["SHELL_MEM_LIMIT"] == "${SHELL_MEM_LIMIT:-2g}"

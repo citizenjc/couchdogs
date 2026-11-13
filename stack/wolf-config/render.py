@@ -3,8 +3,9 @@
 Runs as a one-shot service before Wolf starts. Wolf's config has no includes
 or env substitution, and app mounts need absolute host paths (Wolf starts app
 containers through the Docker socket), so values from .env are written in.
-Only the 'EmulationStation' app in the profile with id 'user' is touched;
-tomlkit keeps the rest of the file as Wolf wrote it.
+Only two apps are touched: 'EmulationStation' in the profile with id 'user'
+and the Couchdogs shell ('Couchdogs') in Wolf's Moonlight profile, next to
+Wolf UI. tomlkit keeps the rest of the file as Wolf wrote it.
 """
 import copy
 import json
@@ -23,8 +24,10 @@ from roms import list_folders, match_folders, parse_aliases
 
 HERE = Path(__file__).resolve().parent
 TEMPLATE = HERE / "apps/es-de.toml"
+SHELL_TEMPLATE = HERE / "apps/shell.toml"
 CONFIG_VERSION = 7  # the Wolf config format this was written against
 PROFILE_ID = "user"
+MOONLIGHT_PROFILE_ID = "moonlight-profile-id"  # what Moonlight clients see first
 
 
 class ConfigError(Exception):
@@ -51,16 +54,9 @@ def str_array(values: list[str], multiline: bool = False):
 
 
 def build_entry(env: Mapping[str, str], rom_mounts: dict[str, str]) -> Table:
-    tpl = tomlkit.parse(TEMPLATE.read_text()).unwrap()
+    """The ES-DE app for profile 'user'."""
     stack = env["COUCHDOGS_DIR"].rstrip("/")
     roms = env["ROMS_DIR"].rstrip("/")
-
-    create = json.loads(tpl["runner"]["base_create_json"])
-    # Equal Memory and MemorySwap: the app gets no swap on top of its cap.
-    mem = parse_size(env.get("APP_MEM_LIMIT") or "6g")
-    create["HostConfig"]["Memory"] = mem
-    create["HostConfig"]["MemorySwap"] = mem
-
     mounts = [f"{env['BIOS_DIR'].rstrip('/')}:/bios:ro"]
     mounts += [f"{roms}/{folder}:/ROMs/{name}:ro" for name, folder in sorted(rom_mounts.items())]
     mounts += [
@@ -71,6 +67,28 @@ def build_entry(env: Mapping[str, str], rom_mounts: dict[str, str]) -> Table:
     ]
     if env.get("ESDE_APPIMAGE"):
         mounts.append(f"{env['ESDE_APPIMAGE']}:/Applications/esde.AppImage:ro")
+    return _render(TEMPLATE, parse_size(env.get("APP_MEM_LIMIT") or "6g"), mounts)
+
+
+def build_shell_entry(env: Mapping[str, str]) -> Table:
+    """The Couchdogs shell app for the Moonlight profile (ADR 0007)."""
+    stack = env["COUCHDOGS_DIR"].rstrip("/")
+    mounts = [
+        # Wolf replaces any mount ending in wolf.sock with its API socket.
+        "/var/run/wolf/wolf.sock:/var/run/wolf/wolf.sock",
+        f"{stack}/shell:/couchdogs/shell:ro",
+        f"{stack}/overlays/shell/startup-app.sh:/opt/gow/startup-app.sh:ro",
+        f"{stack}/overlays/shell/policies.json:/etc/firefox/policies/policies.json:ro",
+    ]
+    return _render(SHELL_TEMPLATE, parse_size(env.get("SHELL_MEM_LIMIT") or "2g"), mounts)
+
+
+def _render(template: Path, mem: int, mounts: list[str]) -> Table:
+    tpl = tomlkit.parse(template.read_text()).unwrap()
+    create = json.loads(tpl["runner"]["base_create_json"])
+    # Equal Memory and MemorySwap: the app gets no swap on top of its cap.
+    create["HostConfig"]["Memory"] = mem
+    create["HostConfig"]["MemorySwap"] = mem
 
     runner = tomlkit.table()
     for key, value in tpl["runner"].items():
@@ -96,16 +114,16 @@ def build_entry(env: Mapping[str, str], rom_mounts: dict[str, str]) -> Table:
     return entry
 
 
-def apply_entry(config_text: str, entry: Table) -> str:
+def apply_entry(config_text: str, entry: Table, profile_id: str = PROFILE_ID) -> str:
     doc = tomlkit.parse(config_text)
     version = doc.get("config_version")
     if version != CONFIG_VERSION:
         raise ConfigError(
             f"config_version is {version}, Couchdogs knows {CONFIG_VERSION}; not touching the file"
         )
-    profiles = [p for p in doc.get("profiles", []) if p.get("id") == PROFILE_ID]
+    profiles = [p for p in doc.get("profiles", []) if p.get("id") == profile_id]
     if len(profiles) != 1:
-        raise ConfigError(f"expected one profile with id '{PROFILE_ID}', found {len(profiles)}")
+        raise ConfigError(f"expected one profile with id '{profile_id}', found {len(profiles)}")
     profile = profiles[0]
     if "apps" not in profile:
         profile.append("apps", tomlkit.aot())
@@ -113,7 +131,7 @@ def apply_entry(config_text: str, entry: Table) -> str:
     title = entry["title"]
     found = [i for i, app in enumerate(apps) if app.get("title") == title]
     if len(found) > 1:
-        raise ConfigError(f"'{title}' appears {len(found)} times in profile '{PROFILE_ID}'; fix by hand")
+        raise ConfigError(f"'{title}' appears {len(found)} times in profile '{profile_id}'; fix by hand")
     new = copy.deepcopy(entry)
     if found:
         apps[found[0]] = new
@@ -142,6 +160,7 @@ def main(argv: list[str]) -> int:
     text = cfg.read_text()
     try:
         new = apply_entry(text, build_entry(env, rom_mounts))
+        new = apply_entry(new, build_shell_entry(env), MOONLIGHT_PROFILE_ID)
     except ConfigError as e:
         print(f"wolf-config: error: {e}", file=sys.stderr)
         return 1
@@ -156,7 +175,7 @@ def main(argv: list[str]) -> int:
     tmp.write_text(new)
     shutil.copymode(cfg, tmp)
     os.replace(tmp, cfg)
-    print(f"wolf-config: updated EmulationStation in profile '{PROFILE_ID}' (backup {backup.name})")
+    print(f"wolf-config: updated EmulationStation and the Couchdogs shell (backup {backup.name})")
     # Wolf reads config.toml only at start, and compose does not restart a
     # running Wolf when this one-shot runs again.
     print("wolf-config: if Wolf was already running, load it with: docker compose stop wolf && docker compose up -d")

@@ -210,3 +210,11 @@ def test_control_off_by_default(repo, tmp_path):
     env = read_env(repo)
     assert env["TV_CONTROL_TOKEN"] == ""
     assert env["TV_CONTROL_PORT"] == "8960"
+
+
+def test_writes_every_setting_in_env_example(repo, tmp_path):
+    import re
+    r = run(repo, make_sys(tmp_path / "sys"), ASSUME_YES="1")
+    assert r.returncode == 0, r.stderr
+    example = (REPO / "stack/.env.example").read_text()
+    assert set(re.findall(r"^([A-Z_]+)=", example, re.M)) <= set(read_env(repo)), "setup misses a setting"

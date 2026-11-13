@@ -16,6 +16,7 @@ services:
       BIOS_DIR: ${BIOS_DIR:?run ./couchdogs setup}
       COUCHDOGS_DIR: ${COUCHDOGS_DIR:?run ./couchdogs setup}
       APP_MEM_LIMIT: ${APP_MEM_LIMIT:-6g}
+      SHELL_MEM_LIMIT: ${SHELL_MEM_LIMIT:-2g}
       ESDE_APPIMAGE: ${ESDE_APPIMAGE:-}
     volumes:
       - ${COUCHDOGS_DATA:-./data/wolf}:/etc/wolf:rw
