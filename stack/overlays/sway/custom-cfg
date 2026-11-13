@@ -1,0 +1,6 @@
+# Couchdogs: removed in M1 (Gamescope)
+# console behaviour: every new window (emulators) opens fullscreen
+for_window [all] fullscreen enable
+# Dolphin (and others) can drop out of fullscreen while starting a game; re-apply once the
+# title gains the game info ("Dolphin ... | ... | Game"), which happens after Dolphin is done resizing.
+for_window [class="dolphin-emu" title="\|"] fullscreen enable
