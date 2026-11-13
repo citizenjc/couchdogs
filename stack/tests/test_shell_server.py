@@ -94,8 +94,12 @@ def wolf(tmp_path: Path):
     srv.server_close()
 
 
+CAPS = "video/x-raw(memory:DMABuf)"
+
+
 def shell(wolf, **env) -> server.Shell:
-    return server.Shell({"WOLF_SOCKET_PATH": wolf["sock"], "WOLF_SESSION_ID": SESSION, **env})
+    return server.Shell({"WOLF_SOCKET_PATH": wolf["sock"], "WOLF_SESSION_ID": SESSION,
+                         "WOLF_VIDEO_BUFFER_CAPS": CAPS, **env})
 
 
 def test_home_lists_profile_apps(wolf):
@@ -142,7 +146,7 @@ def test_launch_creates_lobby_then_joins(wolf):
     assert create["video_settings"] == {
         "width": 1920, "height": 1080, "refresh_rate": 60,
         "wayland_render_node": "/dev/dri/renderD129", "runner_render_node": "/dev/dri/renderD129",
-        "video_producer_buffer_caps": "",
+        "video_producer_buffer_caps": CAPS,
     }
     assert create["audio_settings"] == {"channel_count": 2}
     assert create["client_settings"]["run_uid"] == 1000
@@ -166,13 +170,21 @@ def test_launched_app_shows_running(wolf):
 
 
 def test_slow_create_still_joins(wolf, monkeypatch):
-    # Seen on the host: Wolf took over 10 s to create the ES-DE lobby. Create
-    # gets its own, longer timeout than the other calls.
+    # Wolf may wait up to 20 s for the lobby's display before answering, so
+    # create gets its own, longer timeout than the other calls.
     monkeypatch.setattr(server, "WOLF_TIMEOUT", 0.2)
     monkeypatch.setattr(server, "CREATE_TIMEOUT", 2)
     wolf["create_delay"] = 0.5
     assert shell(wolf).launch("1") == {"ok": True}
     assert [p for p, _ in wolf["posts"]] == ["lobbies/create", "lobbies/join"]
+
+
+def test_launch_without_buffer_caps(wolf):
+    # Seen on the host: with empty caps Wolf's video pipeline fails to parse
+    # and the lobby is left without a display. Wolf sets this in every app.
+    with pytest.raises(server.ShellError, match="WOLF_VIDEO_BUFFER_CAPS"):
+        shell(wolf, WOLF_VIDEO_BUFFER_CAPS="").launch("1")
+    assert wolf["posts"] == []
 
 
 def test_launch_unknown_app(wolf):

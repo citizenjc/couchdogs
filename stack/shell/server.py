@@ -25,8 +25,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 WOLF_TIMEOUT = 10  # a lobby join waits up to 2 s inside Wolf
-# Wolf answers lobbies/create only once the app's container is set up, which
-# took over 10 s for ES-DE on the host; Wolf itself gives up after 20 s.
+# Wolf answers lobbies/create once the lobby's display is up and gives up
+# after 20 s; wait longer so Wolf's own error reaches the page.
 CREATE_TIMEOUT = 30
 
 
@@ -57,6 +57,8 @@ class Shell:
         self.socket = env.get("WOLF_SOCKET_PATH", "/var/run/wolf/wolf.sock")
         self.session = env.get("WOLF_SESSION_ID", "")
         self.profile = env.get("SHELL_PROFILE", "user")
+        # Set by Wolf in every app container; Wolf UI passes it on the same way.
+        self.buffer_caps = env.get("WOLF_VIDEO_BUFFER_CAPS", "")
 
     def _wolf(self, method: str, path: str, body: dict | None = None, timeout: float | None = None) -> dict:
         conn = _UnixConnection(self.socket, timeout or WOLF_TIMEOUT)
@@ -119,6 +121,10 @@ class Shell:
         return {"ok": True}
 
     def _create(self, app: dict) -> str:
+        if not self.buffer_caps:
+            # Wolf would accept the lobby, fail to parse its video pipeline and
+            # leave a lobby with no display.
+            raise ShellError("WOLF_VIDEO_BUFFER_CAPS unset, cannot start an app")
         session = next((s for s in self._wolf("GET", "sessions")["sessions"]
                         if str(s.get("client_id")) == self.session), None)
         if session is None:
@@ -141,7 +147,7 @@ class Shell:
                 "refresh_rate": session["video_refresh_rate"],
                 "wayland_render_node": render,
                 "runner_render_node": render,
-                "video_producer_buffer_caps": os.environ.get("WOLF_VIDEO_BUFFER_CAPS", ""),
+                "video_producer_buffer_caps": self.buffer_caps,
             },
             "audio_settings": {"channel_count": session["audio_channel_count"]},
             "client_settings": session["client_settings"],
