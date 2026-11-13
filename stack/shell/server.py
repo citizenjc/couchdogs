@@ -25,6 +25,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 WOLF_TIMEOUT = 10  # a lobby join waits up to 2 s inside Wolf
+# Wolf answers lobbies/create only once the app's container is set up, which
+# took over 10 s for ES-DE on the host; Wolf itself gives up after 20 s.
+CREATE_TIMEOUT = 30
 
 
 class ShellError(Exception):
@@ -55,8 +58,8 @@ class Shell:
         self.session = env.get("WOLF_SESSION_ID", "")
         self.profile = env.get("SHELL_PROFILE", "user")
 
-    def _wolf(self, method: str, path: str, body: dict | None = None) -> dict:
-        conn = _UnixConnection(self.socket, WOLF_TIMEOUT)
+    def _wolf(self, method: str, path: str, body: dict | None = None, timeout: float | None = None) -> dict:
+        conn = _UnixConnection(self.socket, timeout or WOLF_TIMEOUT)
         try:
             data = json.dumps(body).encode() if body is not None else None
             headers = {"Content-Type": "application/json"} if data else {}
@@ -143,7 +146,7 @@ class Shell:
             "audio_settings": {"channel_count": session["audio_channel_count"]},
             "client_settings": session["client_settings"],
         }
-        return self._wolf("POST", "lobbies/create", req)["lobby_id"]
+        return self._wolf("POST", "lobbies/create", req, timeout=CREATE_TIMEOUT)["lobby_id"]
 
     def stop(self, app_id: str) -> dict:
         app = self._app(app_id)

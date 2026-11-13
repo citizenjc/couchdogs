@@ -2,6 +2,7 @@ import json
 import socketserver
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler
@@ -73,6 +74,7 @@ def wolf(tmp_path: Path):
             path = self.path.removeprefix("/api/v1/")
             state["posts"].append((path, body))
             if path == "lobbies/create":
+                time.sleep(state.get("create_delay", 0))
                 # Wolf's lobby list names the profile started_by_profile_id.
                 lobby = {"id": "L1", "name": body["name"], "started_by_profile_id": body["profile_id"],
                          "multi_user": body["multi_user"], "connected_sessions": []}
@@ -161,6 +163,16 @@ def test_launched_app_shows_running(wolf):
     # A second press joins the same lobby instead of starting another copy.
     s.launch("1")
     assert [p for p, _ in wolf["posts"]] == ["lobbies/create", "lobbies/join", "lobbies/join"]
+
+
+def test_slow_create_still_joins(wolf, monkeypatch):
+    # Seen on the host: Wolf took over 10 s to create the ES-DE lobby. Create
+    # gets its own, longer timeout than the other calls.
+    monkeypatch.setattr(server, "WOLF_TIMEOUT", 0.2)
+    monkeypatch.setattr(server, "CREATE_TIMEOUT", 2)
+    wolf["create_delay"] = 0.5
+    assert shell(wolf).launch("1") == {"ok": True}
+    assert [p for p, _ in wolf["posts"]] == ["lobbies/create", "lobbies/join"]
 
 
 def test_launch_unknown_app(wolf):
