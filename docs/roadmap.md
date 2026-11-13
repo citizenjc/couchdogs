@@ -34,7 +34,7 @@ Status: step 1 built 2026-11-13, installed next to Wolf UI as app "Couchdogs". T
 
 Show the TV's game straight on HDMI instead of encoding and decoding it on the same machine. Measure picture quality, latency and GPU load against the current path. Then HDR.
 
-Status: approach chosen 2026-11-13 (ADR 0008, Proposed): the TV container takes frames from Wolf over a socket and draws them itself; no Wolf code change. Upstream draft for gst-wayland-display ready, not posted. Next: a test session that ends in a fake sink (TV untouched), then an input bridge, then the TV itself, which needs the owner. Audio passthrough is out of reach (apps output PCM).
+Status: approach chosen 2026-11-13 (ADR 0008, Proposed): the TV container takes frames from Wolf over a socket and draws them itself; no Wolf code change. Upstream draft for gst-wayland-display ready, not posted. A test session on the host carried 1080p60 frames to another process with no drops (TV untouched). Next: the input bridge, then the TV itself, which needs the owner. Audio passthrough is out of reach (apps output PCM).
 
 ## Before going public
 

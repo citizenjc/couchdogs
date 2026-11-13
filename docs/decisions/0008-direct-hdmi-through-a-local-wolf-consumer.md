@@ -15,6 +15,7 @@ The TV shows Wolf's stream through Moonlight on the same machine: Wolf encodes e
 
 - DRM master, ALSA, the input bridge and restart logic stay in the container we own (ADR 0006); Wolf only gains one consumer pipeline. A Wolf crash does not take the display with it.
 - The Moonlight client in the TV container goes away once the new path works; Moonlight stays the fallback (one `.env` line).
-- gst-wayland-display renders every frame into one buffer, so showing it directly would likely tear; until upstream rotates buffers, `vapostproc` copies each frame (one GPU blit). Upstream draft: `docs/upstream-drafts/gst-wayland-display-buffer-ring.md`.
+- `unixfdsink` only sends fd-backed memory, and interpipe passes Wolf's own buffers, so the consumer makes one copy. Measured on the host (1080p60, no zero copy there, frames in RGBx): `videoconvert` to BGRx kept 60 fps with no measurable extra CPU; to NV12 it cost about half a core. With zero copy (DMA-BUF frames), gst-wayland-display renders every frame into one buffer, which a display sink would likely tear on; upstream draft: `docs/upstream-drafts/gst-wayland-display-buffer-ring.md`.
+- Proven on the host with a test session (TV untouched): `sessions/add`, `sessions/start` with our pipelines, two UDP pings, frames received in another process, `sessions/stop` removes it.
 - Rumble is lost unless the bridge handles it. Audio is PCM only: apps write to PulseAudio, so no bitstream passthrough.
 - HDR needs Wolf's open HDR work (P010 producer caps) and is later.
