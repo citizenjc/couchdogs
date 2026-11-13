@@ -20,3 +20,18 @@ Acts when free RAM is under 8 % and free swap under 15 %, kills game and browser
 ## Container monitors
 
 Wolf starts one container per app session (`Wolf<App>_<id>`) and removes it when the session ends. A monitor that alerts on stopped containers should ignore those and auto-removed containers, or it raises "container down" on every session.
+
+## A Home Assistant button for the TV
+
+The TV container can restart its stream on request (ADR 0006). Set `TV_CONTROL_TOKEN` in `stack/.env` to a long random value (`openssl rand -hex 24`), then `docker compose up -d tv`. In Home Assistant's `configuration.yaml`, with the token in `secrets.yaml`:
+
+```yaml
+rest_command:
+  couchdogs_tv_restart:
+    url: http://<docker host>:8960/restart
+    method: POST
+    headers:
+      Authorization: !secret couchdogs_tv_auth   # "Bearer <token>"
+```
+
+Call `rest_command.couchdogs_tv_restart` from a button or script. `GET /status` with the same header returns the supervisor's state. The port is open to the LAN, guarded only by the token.

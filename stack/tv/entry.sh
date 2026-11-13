@@ -1,20 +1,14 @@
 #!/bin/bash
-# Couchdogs TV client entry: end any old Wolf session, then start a fresh
-# stream to the TV.
+# Couchdogs TV client entry: HDMI sound and input devices, then the
+# supervisor (supervisor.py, ADR 0006), which owns the Wolf session and the
+# stream from here on.
 #
-# Never resume an old session: resuming triggered Wolf's memory runaway.
 # Stopping this container only disconnects; the session stays in Wolf until
-# the next start quits it (M2's supervisor will own sessions).
+# the next start quits it.
 set -euo pipefail
 
-MOONLIGHT=${MOONLIGHT:-moonlight}
-WOLF_HOST=${WOLF_HOST:-127.0.0.1}
-TV_APP=${TV_APP:-Wolf UI}
-TV_RESOLUTION=${TV_RESOLUTION:-1920x1080}
-TV_FPS=${TV_FPS:-60}
+SUPERVISOR=${SUPERVISOR:-/supervisor.py}
 SOUND_CARD=${SOUND_CARD:-0}
-SLEEP=${SLEEP:-5}
-WOLF_WAIT=${WOLF_WAIT:-60}
 SYS_INPUT=${SYS_INPUT:-/sys/class/input}
 DEV_INPUT=${DEV_INPUT:-/dev/input}
 
@@ -48,21 +42,7 @@ done
 
 mkdir -p "$DEV_INPUT"
 sync_nodes
-# $$ stays this script's PID after exec, so the loop ends with Moonlight.
+# $$ stays this script's PID after exec, so the loop ends with the supervisor.
 ( while kill -0 $$ 2>/dev/null; do sleep 1; sync_nodes; done ) &
 
-# Compose starts us right after Wolf's container, before Wolf listens.
-for ((i = 0; i < WOLF_WAIT; i++)); do
-    (exec 3<>"/dev/tcp/$WOLF_HOST/47989") 2>/dev/null && break
-    sleep 1
-done
-
-if timeout 40 "$MOONLIGHT" quit "$WOLF_HOST"; then
-    echo "quit: old session ended"
-else
-    echo "quit: no session"
-fi
-sleep "$SLEEP"  # let Wolf tear the old session down before the new one
-
-exec "$MOONLIGHT" stream "$WOLF_HOST" "$TV_APP" \
-    --resolution "$TV_RESOLUTION" --fps "$TV_FPS" --performance-overlay
+exec "$SUPERVISOR"
