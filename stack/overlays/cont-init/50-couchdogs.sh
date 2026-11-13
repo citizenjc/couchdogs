@@ -81,33 +81,43 @@ install_if_changed() {
     rm -f "$tmp"
 }
 
+# mkdir -p, with every directory from $home down to $1 owned by the app user
+# (the hook runs as root, so a created .local or .config would be root's).
 ensure_dir() {
-    mkdir -p "$1"
-    chown "$owner" "$home/.config" "$1"
+    local d=$1 dirs=()
+    mkdir -p "$d"
+    while [[ "$d" == "$home"/* ]]; do
+        dirs+=("$d")
+        d=${d%/*}
+    done
+    if ((${#dirs[@]})); then chown "$owner" "${dirs[@]}"; fi
 }
 
-if [[ -d "$overlay/dolphin-emu" ]]; then
-    dest_dir="$home/.config/dolphin-emu"
+# Merge every $1/*.ini into the directory $2. $3 prefixes the log name.
+merge_dir() {
+    local src_dir=$1 dest_dir=$2 label=${3:-} src name dest existing n
     ensure_dir "$dest_dir"
-    for src in "$overlay"/dolphin-emu/*.ini; do
+    for src in "$src_dir"/*.ini; do
+        [[ -f "$src" ]] || continue
         name=${src##*/}
         dest="$dest_dir/$name"
         n=$(grep -cE '^[^#;[].*=' "$src" || true)
         existing=$dest
         [[ -f "$dest" ]] || existing=/dev/null
         if merge_ini "$src" "$existing" | install_if_changed "$dest"; then
-            echo "couchdogs: $name: set $n keys"
+            echo "couchdogs: $label$name: set $n keys"
         else
-            echo "couchdogs: $name: already set ($n keys)"
+            echo "couchdogs: $label$name: already set ($n keys)"
         fi
     done
+}
+
+if [[ -d "$overlay/dolphin-emu" ]]; then
+    merge_dir "$overlay/dolphin-emu" "$home/.config/dolphin-emu"
 fi
 
-# Until M1 (Gamescope): sway rules that keep emulators fullscreen. The image's
-# generated sway config includes ~/.config/sway/custom-cfg.
-if [[ -f "$overlay/sway/custom-cfg" ]]; then
-    ensure_dir "$home/.config/sway"
-    if install_if_changed "$home/.config/sway/custom-cfg" < "$overlay/sway/custom-cfg"; then
-        echo "couchdogs: sway/custom-cfg: written"
-    fi
+# Per-game settings (GameSettings/<game id>.ini), for games that need to
+# differ from the defaults above. Other games' files are left alone.
+if [[ -d "$overlay/dolphin-emu/GameSettings" ]]; then
+    merge_dir "$overlay/dolphin-emu/GameSettings" "$home/.local/share/dolphin-emu/GameSettings" GameSettings/
 fi
