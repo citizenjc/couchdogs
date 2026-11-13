@@ -53,6 +53,7 @@ stack/
     Dockerfile
     render.py
     apps/es-de.toml       # app entry template
+  rom-aliases             # ES-DE system name -> names other schemes use
   overlays/
     cont-init/50-couchdogs.sh
     sway/custom-cfg       # until M1
@@ -80,7 +81,9 @@ Rendered from `apps/es-de.toml` with values from `.env`:
 - Image `ghcr.io/games-on-whales/es-de:fedora`, `RUN_SWAY=1` (Gamescope comes in M1).
 - Memory limit in `base_create_json` (`HostConfig.Memory` and `MemorySwap`), from `APP_MEM_LIMIT` (default 6g).
 - Mounts: BIOS folder read-only; ROMs read-only; the overlay folder and the cont-init script read-only; optional ES-DE AppImage override (`ESDE_APPIMAGE`, the prototype uses 3.5.0).
-- ROMs: by default the whole `ROMS_DIR` mounts at `/ROMs` and folders must use ES-DE's system names. If the user's folders are named differently, a gitignored `roms.map` (`host-folder es-de-name` per line) makes the renderer emit one mount per folder instead. The owner's 27 mappings go there; `roms.map.example` documents the format.
+- ROMs: the renderer lists the top-level folders of `ROMS_DIR` and mounts each one read-only at `/ROMs/<es-de-name>`, using `stack/rom-aliases` (committed). Each line is an ES-DE system name followed by the names other schemes use for it (RomM, Batocera, full names; quoted when they contain spaces). Matching is case-insensitive. A folder already named as the ES-DE system wins; otherwise the first alias match. Two folders for one system: the ES-DE-named one is used, the other is logged as skipped. Unmatched folders are logged, not mounted. The table is seeded from the documented ES-DE, RomM and Batocera lists; a comment at the top says which schemes were tested on a real library (RomM, through the owner's). Users can add lines to it.
+  - Why mount per folder instead of the whole `ROMS_DIR`: folder names come from whatever manages the library (RomM, Batocera, by hand), and Couchdogs never renames user files.
+  - The renderer runs on every `up`, so a new folder in the library appears after the next `up`.
 
 ## The overlay hook
 
