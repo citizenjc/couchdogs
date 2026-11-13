@@ -41,6 +41,9 @@ def test_shell_runner():
     assert "/opt/couchdogs/stack/shell:/couchdogs/shell:ro" in mounts
     assert "/opt/couchdogs/stack/overlays/shell/startup-app.sh:/opt/gow/startup-app.sh:ro" in mounts
     assert "/opt/couchdogs/stack/overlays/shell/policies.json:/etc/firefox/policies/policies.json:ro" in mounts
+    # Wolf's socket is root-only: the backend starts as root from cont-init,
+    # before the image drops to its normal user for the launch script.
+    assert "/opt/couchdogs/stack/overlays/shell/cont-init.sh:/etc/cont-init.d/60-couchdogs-shell.sh:ro" in mounts
 
 
 def test_shell_memory_limit():
@@ -63,7 +66,7 @@ def test_main_writes_both_entries(tmp_path: Path, monkeypatch):
 
 
 def test_overlay_files_exist():
-    for path in ("overlays/shell/startup-app.sh", "overlays/shell/policies.json",
+    for path in ("overlays/shell/startup-app.sh", "overlays/shell/policies.json", "overlays/shell/cont-init.sh",
                  "shell/server.py", "shell/web/index.html"):
         assert (STACK / path).is_file(), path
     json.loads((STACK / "overlays/shell/policies.json").read_text())
@@ -75,3 +78,11 @@ def test_shell_launch_script_forces_x11_under_gamescope():
     text = (STACK / "overlays/shell/startup-app.sh").read_text()
     assert "env -u WAYLAND_DISPLAY MOZ_ENABLE_WAYLAND=0" in text
     assert "--kiosk" in text
+
+
+def test_backend_started_before_firefox():
+    init = (STACK / "overlays/shell/cont-init.sh").read_text()
+    assert "python3 /couchdogs/shell/server.py" in init
+    launch = (STACK / "overlays/shell/startup-app.sh").read_text()
+    assert "server.py" not in launch
+    assert "/dev/tcp/127.0.0.1/8970" in launch  # waits for the backend

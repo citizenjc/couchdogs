@@ -79,6 +79,8 @@ def build_shell_entry(env: Mapping[str, str]) -> Table:
         f"{stack}/shell:/couchdogs/shell:ro",
         f"{stack}/overlays/shell/startup-app.sh:/opt/gow/startup-app.sh:ro",
         f"{stack}/overlays/shell/policies.json:/etc/firefox/policies/policies.json:ro",
+        # Wolf's socket is root-only, so the backend starts from cont-init (as root).
+        f"{stack}/overlays/shell/cont-init.sh:/etc/cont-init.d/60-couchdogs-shell.sh:ro",
     ]
     return _render(SHELL_TEMPLATE, parse_size(env.get("SHELL_MEM_LIMIT") or "2g"), mounts)
 
