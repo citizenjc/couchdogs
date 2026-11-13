@@ -134,7 +134,7 @@ class Supervisor:
         if proc.poll() is None:
             proc.terminate()  # Moonlight ends its session cleanly on SIGTERM
             try:
-                proc.wait(timeout=8)
+                proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
@@ -155,9 +155,10 @@ class Supervisor:
             started = time.monotonic()
             requested = self.stream()
             if self.stopping:
-                # Leave Wolf clean. Moonlight's wait plus this quit stay
-                # inside compose's 15 s stop grace period.
-                self.quit_session(timeout=3)
+                # Leave Wolf clean. A quit takes about 3.5 s on the real
+                # host; Moonlight's 5 s plus this stay inside compose's 15 s
+                # stop grace period.
+                self.quit_session(timeout=8)
                 break
             if requested or time.monotonic() - started >= self.short_stream:
                 backoff = 0.0

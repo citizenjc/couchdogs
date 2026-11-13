@@ -261,3 +261,25 @@ def test_control_refuses_short_token(runs, tmp_path: Path):
     assert "too short" in r.log()
     with pytest.raises(OSError):
         socket.create_connection(("127.0.0.1", port), timeout=0.2)
+
+
+def test_stop_waits_for_a_slow_quit(runs, tmp_path: Path):
+    # `moonlight quit` takes over 3 s on the real host; the quit on stop must
+    # finish, and all of it inside compose's 15 s stop grace.
+    calls = tmp_path / "calls"
+    fake = tmp_path / "moonlight"
+    fake.write_text(
+        "#!/bin/bash\n"
+        f'echo "$*" >> {calls}\n'
+        '[ "$1" = quit ] && { sleep 3.5; echo "quit done" >> ' f"{calls}" '; exit 0; }\n'
+        "trap 'exit 0' TERM\n"
+        "while :; do sleep 0.1; done\n"
+    )
+    fake.chmod(0o755)
+    r = start(runs, tmp_path)
+    r.wait_for(lambda l: streams(l) == 1)
+    s = time.monotonic()
+    assert r.stop() == 0
+    assert time.monotonic() - s < 15
+    assert r.lines()[-1] == "quit done"
+    assert r.log().splitlines()[-2:] == ["quit: old session ended", "supervisor: stopped"]
