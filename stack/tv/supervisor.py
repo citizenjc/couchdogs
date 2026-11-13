@@ -10,6 +10,9 @@ dialog and waits for someone to dismiss it, so the TV would sit on that
 dialog. A stream therefore also counts as ended when Moonlight logs an error
 and is still running END_GRACE seconds later.
 
+With TV_MODE=direct the same loop runs direct.py instead of Moonlight: Wolf
+hands the frames over unencoded and this container draws them (ADR 0008).
+
 With TV_CONTROL_TOKEN set, a small HTTP API lets Home Assistant restart the
 stream: POST /restart, GET /status, both with "Authorization: Bearer <token>".
 """
@@ -23,6 +26,8 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from direct import Direct
 
 # Moonlight log line that means the stream is over (checked in moonlight-qt
 # 6.2: errors go through a dialog and are logged as "Qt Critical"). Not
@@ -49,6 +54,12 @@ class Supervisor:
         self.short_stream = float(env.get("SHORT_STREAM", "30"))
         self.retry_min = float(env.get("RETRY_MIN", "5"))
         self.retry_max = float(env.get("RETRY_MAX", "60"))
+        mode = env.get("TV_MODE", "moonlight")
+        if mode not in ("moonlight", "direct"):
+            log(f"TV_MODE={mode!r} unknown, using moonlight")
+            mode = "moonlight"
+        self.mode = mode
+        self.direct = Direct(env) if mode == "direct" else None
         self.stopped = threading.Event()
         self.restart = threading.Event()  # a pending restart request
         self.state = "starting"
@@ -84,6 +95,13 @@ class Supervisor:
         # Compose starts us right after Wolf's container, before Wolf listens.
         self.set_state("waiting for wolf")
         for _ in range(self.wolf_wait):
+            if self.direct:
+                if self.direct.ready():
+                    return
+                self.pause(1)
+                if self.stopping:
+                    return
+                continue
             try:
                 socket.create_connection((self.host, 47989), timeout=1).close()
                 return
@@ -94,6 +112,9 @@ class Supervisor:
 
     def quit_session(self, timeout: float = 15) -> None:
         self.set_state("quitting old session")
+        if self.direct:
+            self.direct.cleanup()
+            return
         try:
             r = subprocess.run([self.moonlight, "quit", self.host], timeout=timeout)
             ok = r.returncode == 0
@@ -103,6 +124,13 @@ class Supervisor:
 
     def stream(self) -> bool:
         """Run one stream; True if it was ended by a restart request or a stop."""
+        if self.direct:
+            self.restart.clear()
+            self.streams += 1
+            self.set_state("streaming")
+            requested = self.direct.stream(self.stopped, self.restart)
+            log("direct cycle ended")
+            return requested
         cmd = [self.moonlight, "stream", self.host, self.app,
                "--resolution", self.resolution, "--fps", self.fps, "--performance-overlay"]
         self.restart.clear()  # this new stream answers any pending request
@@ -227,6 +255,7 @@ def serve_control(sup: Supervisor, env: dict) -> None:
 def main() -> None:
     env = dict(os.environ)
     sup = Supervisor(env)
+    log(f"mode: {sup.mode}")
     signal.signal(signal.SIGTERM, sup.stop)
     signal.signal(signal.SIGINT, sup.stop)
     serve_control(sup, env)

@@ -44,3 +44,12 @@ def test_renderer_gets_app_memory_limits():
     assert env["APP_MEM_LIMIT"] == "${APP_MEM_LIMIT:-6g}"
     assert env["SHELL_MEM_LIMIT"] == "${SHELL_MEM_LIMIT:-2g}"
     assert env["WOLF_UI_MEM_LIMIT"] == "${WOLF_UI_MEM_LIMIT:-1g}"
+
+
+def test_wolf_runtime_dir_shared_with_tv():
+    # Direct mode (ADR 0008): the TV reaches Wolf's API socket and the frame
+    # sockets through the same named volume.
+    assert "wolf-run:/run/user/wolf:rw" in COMPOSE["services"]["wolf"]["volumes"]
+    assert "wolf-run:/run/wolf:rw" in COMPOSE["services"]["tv"]["volumes"]
+    assert "wolf-run" in COMPOSE["volumes"]
+    assert COMPOSE["services"]["tv"]["environment"]["TV_MODE"] == "${TV_MODE:-moonlight}"

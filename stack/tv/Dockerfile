@@ -1,5 +1,7 @@
 # Couchdogs TV client: Moonlight PC "embedded" build (no desktop needed), drawing
 # full screen on the KMS output wired to the TV. Started by stack/compose.yml.
+# TV_MODE=direct (ADR 0008) skips Moonlight: GStreamer draws Wolf's raw
+# frames and the pad bridge feeds Wolf's input API.
 FROM debian:trixie
 ARG MOONLIGHT_TAG=v6.2.0
 ARG JOBS=4
@@ -12,6 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libegl1-mesa-dev libgl1-mesa-dev libopus-dev libsdl2-dev libsdl2-ttf-dev libssl-dev \
       libavcodec-dev libavformat-dev libswscale-dev libva-dev libvdpau-dev libxkbcommon-dev \
       wayland-protocols libdrm-dev mesa-va-drivers libgl1-mesa-dri vainfo alsa-utils python3 \
+      gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-bad gstreamer1.0-alsa \
  && rm -rf /var/lib/apt/lists/*
 RUN git clone --depth 1 --branch "$MOONLIGHT_TAG" --recurse-submodules --shallow-submodules \
       https://github.com/moonlight-stream/moonlight-qt.git /src \
@@ -21,5 +24,6 @@ RUN git clone --depth 1 --branch "$MOONLIGHT_TAG" --recurse-submodules --shallow
 ENV HOME=/data QT_QPA_PLATFORM=eglfs QT_QPA_EGLFS_INTEGRATION=eglfs_kms \
     QT_QPA_EGLFS_KMS_CONFIG=/data/kms.json SDL_VIDEODRIVER=kmsdrm
 COPY entry.sh /entry.sh
-COPY --chmod=755 supervisor.py /supervisor.py
+COPY --chmod=755 supervisor.py padbridge.py /
+COPY direct.py wolfapi.py /
 ENTRYPOINT ["/bin/bash", "/entry.sh"]

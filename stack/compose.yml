@@ -48,6 +48,10 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:rw
       - /dev/:/dev/:rw
       - /run/udev:/run/udev:rw
+      # Wolf's runtime dir (API socket, direct-mode frame sockets), named so
+      # the TV can share it (ADR 0008). Wolf mounts it into app containers
+      # from its own mount list, as it did with the image's anonymous volume.
+      - wolf-run:/run/user/wolf:rw
     devices:
       - /dev/dri
       - /dev/uinput
@@ -91,5 +95,16 @@ services:
       # Home Assistant control (POST /restart); off while the token is empty.
       TV_CONTROL_TOKEN: ${TV_CONTROL_TOKEN:-}
       TV_CONTROL_PORT: ${TV_CONTROL_PORT:-8960}
+      # moonlight (stream) or direct (raw frames from Wolf, ADR 0008).
+      TV_MODE: ${TV_MODE:-moonlight}
+      # Direct mode: the TV's paired client id, so Wolf UI keeps its data.
+      TV_CLIENT_ID: ${TV_CLIENT_ID:-}
+      TV_KMS_CONNECTOR: ${TV_KMS_CONNECTOR:-}
+      TV_VIDEO_SINK: ${TV_VIDEO_SINK:-}
+      TV_AUDIO_SINK: ${TV_AUDIO_SINK:-}
     volumes:
       - ${TV_DATA:-./data/tv}:/data
+      - wolf-run:/run/wolf:rw
+
+volumes:
+  wolf-run:
