@@ -10,4 +10,4 @@ With RGBA DMA-BUF output, the compositor renders each frame into the same dmabuf
 
 The Vulkan encode path already keeps a ring of images (`107d02e`). Would a small ring for the DMA-BUF output be welcome: N buffers, the next free one used for each frame, a buffer reused only once GStreamer has released it (for example through a buffer pool)?
 
-Our use: showing a Wolf lobby on a TV connected to the same machine, through `interpipesrc ! unixfdsink` into a separate process that runs `kmssink`, without encoding and decoding. Today we put `vapostproc` in front to copy each frame. We can test a patch on AMD (radeonsi, VA-API).
+Our use: showing a Wolf lobby on a TV connected to the same machine, through `interpipesrc ! unixfdsink` into a separate process that runs `kmssink`, without encoding and decoding. On our GPU zero copy is off (no DMA-BUF caps for `vapostproc`), so we copy into the socket anyway; on GPUs with zero copy the single buffer is the problem. We can test a patch on AMD (radeonsi, VA-API).
