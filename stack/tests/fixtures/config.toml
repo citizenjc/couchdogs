@@ -1,0 +1,68 @@
+config_version = 7
+hostname = 'Wolf'
+uuid = '00000000-0000-0000-0000-000000000000'
+
+[gstreamer.video]
+default_sink = '''queue ! rtpmoonlightpay_video name=moonlight_pay !
+appsink sync=false name=wolf_udp_sink
+'''
+
+[[paired_clients]]
+app_state_folder = '1111'
+client_cert = '''-----BEGIN CERTIFICATE-----
+RkFLRSBDRVJUIE9ORQ==
+-----END CERTIFICATE-----
+'''
+
+    [paired_clients.settings]
+    run_gid = 1000
+    run_uid = 1000
+
+[[paired_clients]]
+app_state_folder = '2222'
+client_cert = '''-----BEGIN CERTIFICATE-----
+RkFLRSBDRVJUIFRXTw==
+-----END CERTIFICATE-----
+'''
+
+    [paired_clients.settings]
+    run_gid = 1000
+    run_uid = 1000
+
+[[profiles]]
+id = 'moonlight-profile-id'
+
+    [[profiles.apps]]
+    title = 'Wolf UI'
+
+        [profiles.apps.runner]
+        image = 'ghcr.io/games-on-whales/wolf-ui:main'
+        type = 'docker'
+
+[[profiles]]
+id = 'user'
+name = 'User'
+
+    # A user comment that must survive.
+    [[profiles.apps]]
+    title = 'Firefox'
+
+        [profiles.apps.runner]
+        image = 'ghcr.io/games-on-whales/firefox:fedora'
+        type = 'docker'
+
+    [[profiles.apps]]
+    title = 'EmulationStation'
+
+        [profiles.apps.runner]
+        image = 'ghcr.io/games-on-whales/es-de:fedora'
+        mounts = [ '/old/roms/snes:/ROMs/snes:ro' ]
+        name = 'WolfES-DE'
+        type = 'docker'
+
+    [[profiles.apps]]
+    title = 'Kodi'
+
+        [profiles.apps.runner]
+        image = 'ghcr.io/games-on-whales/kodi:fedora'
+        type = 'docker'
