@@ -61,7 +61,7 @@ Things that are easy to get wrong:
 
 1. **Shell app**: controller-driven home screen + store + pairing UI (ADR 0007). Home screen built in M3 (`stack/shell/`); store and pairing to come.
 2. **Store catalogue**: a list of available app definitions (mostly Wildlife images) with our config overlays (memory limits, compositor choice, controller mappings).
-3. **Session supervisor**: inside the TV container (ADR 0006); keeps the TV session alive, quits sessions cleanly before each new stream (never resume), and restarts the stream when it ends.
+3. **Session supervisor**: inside the TV container (ADR 0006); keeps the TV session alive, quits sessions cleanly before each new stream (never resume), and restarts the stream when it ends. Later shows the game straight on HDMI from a Wolf session of its own instead of through Moonlight (ADR 0008, M4).
 4. **App config overlays**: per-app defaults (Dolphin, pad mappings). Applied before the app starts, because these apps rewrite their config on exit. Built for ES-DE in M0 (`stack/overlays/`).
 5. **Host profile**: memory limits (in the stack), OOM policy and VM startup (documented in `docs/host-setup.md`, not applied).
 

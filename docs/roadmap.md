@@ -32,7 +32,9 @@ Status: step 1 built 2026-11-13, installed next to Wolf UI as app "Couchdogs". T
 
 ## M4: Direct HDMI output
 
-Open an upstream discussion in gst-wayland-display first. Prototype a KMS/DRM output branch; measure picture quality, latency and GPU load against the current encode/decode path. Then HDR and audio passthrough.
+Show the TV's game straight on HDMI instead of encoding and decoding it on the same machine. Measure picture quality, latency and GPU load against the current path. Then HDR.
+
+Status: approach chosen 2026-11-13 (ADR 0008, Proposed): the TV container takes frames from Wolf over a socket and draws them itself; no Wolf code change. Upstream draft for gst-wayland-display ready, not posted. Next: a test session that ends in a fake sink (TV untouched), then an input bridge, then the TV itself, which needs the owner. Audio passthrough is out of reach (apps output PCM).
 
 ## Before going public
 

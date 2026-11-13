@@ -1,0 +1,20 @@
+# 0008: Direct HDMI output through a local Wolf consumer
+
+- Status: Proposed (decided while the owner was away; review before relying on it)
+- Date: 2026-11-13
+
+## Context
+
+The TV shows Wolf's stream through Moonlight on the same machine: Wolf encodes every frame, the TV client decodes it and draws it to HDMI. That costs two GPU passes, adds latency, and rules out HDR on GPUs that cannot encode 10-bit (the host's GPU encodes HEVC Main only, checked with `vainfo`). Options: (a) a `kmssink` consumer inside Wolf, started through Wolf's API; (b) a DRM output inside gst-wayland-display (Rust/Smithay, no such code upstream); (c) tune encode/decode; (d) a Wolf consumer that hands DMA-BUFs over a socket (`unixfdsink`) to our TV container, which draws them with `kmssink` and plays audio with `alsasink`.
+
+## Decision
+
+(d). The TV container asks Wolf's API for a session of its own (`sessions/add`, then `sessions/start` with our pipelines, which Wolf accepts), joins the lobby the shell starts, and reads frames and audio from two sockets. Pad input goes to Wolf through `sessions/input`, the same packets Moonlight sends, so apps see the same virtual pad. Checked on the host's pinned Wolf: `kmssink`, `unixfdsink`, `unixfdsrc`, `vapostproc` exist and the API has `sessions/add`, `sessions/start` (with `gst_pipeline`) and `sessions/input`. No Wolf or gst-wayland-display code change is needed. (c) stays for remote clients.
+
+## Consequences
+
+- DRM master, ALSA, the input bridge and restart logic stay in the container we own (ADR 0006); Wolf only gains one consumer pipeline. A Wolf crash does not take the display with it.
+- The Moonlight client in the TV container goes away once the new path works; Moonlight stays the fallback (one `.env` line).
+- gst-wayland-display renders every frame into one buffer, so showing it directly would likely tear; until upstream rotates buffers, `vapostproc` copies each frame (one GPU blit). Upstream draft: `docs/upstream-drafts/gst-wayland-display-buffer-ring.md`.
+- Rumble is lost unless the bridge handles it. Audio is PCM only: apps write to PulseAudio, so no bitstream passthrough.
+- HDR needs Wolf's open HDR work (P010 producer caps) and is later.
