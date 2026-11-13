@@ -28,12 +28,31 @@ class FakeWolf(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
     def __init__(self, path: Path, run_dir: Path):
         self.calls: list[tuple[str, dict | None]] = []
-        self.sessions: list[dict] = [{"session_id": "500", "client_id": TV_CLIENT, "aes_key": "SECRET"},
-                                     {"session_id": "600", "client_id": "other"}]
+        # Like Wolf: a session has no "session_id" field, its id is client_id.
+        self.sessions: list[dict] = [{"client_id": TV_CLIENT, "aes_key": "SECRET"}, {"client_id": "600"}]
         self.run_dir = run_dir
         self.open_sockets = True
         self.next_id = 1000
+        self.started: str | None = None
+        # Wolf matches pings only once the session is registered: drop the
+        # first one on each port, like a ping that arrives too early.
+        self.pings = {"video": socket.socket(socket.AF_INET, socket.SOCK_DGRAM),
+                      "audio": socket.socket(socket.AF_INET, socket.SOCK_DGRAM)}
+        self.got: dict[str, int] = {"video": 0, "audio": 0}
+        for kind, s in self.pings.items():
+            s.bind(("127.0.0.1", 0))
+            threading.Thread(target=self.ping_loop, args=(kind, s), daemon=True).start()
         super().__init__(str(path), Handler)
+
+    def ping_loop(self, kind: str, s: socket.socket) -> None:
+        while True:
+            try:
+                s.recvfrom(64)
+            except OSError:
+                return
+            self.got[kind] += 1
+            if self.got[kind] >= 2 and self.started and self.open_sockets:
+                (self.run_dir / f"couchdogs-tv-{self.started}-{kind}.sock").touch()
 
     def paths(self) -> list[str]:
         return [c[0] for c in self.calls]
@@ -69,18 +88,22 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.removeprefix("/api/v1/")
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         w.calls.append((path, body))
+        if path in ("sessions/stop", "sessions/start", "sessions/input") and not body["session_id"].isdigit():
+            # Wolf's API dies on stoul here (the whole Wolf process restarts).
+            w.crashed = True
+            self.connection.close()
+            return
         if path == "sessions/add":
             w.next_id += 1
-            sid = str(w.next_id)
-            w.sessions.append({"session_id": sid, "client_id": body.get("client_id")})
+            # A paired client's session id is its client id; otherwise random.
+            sid = body.get("client_id") or str(w.next_id)
+            w.sessions.append({"client_id": sid})
             self.reply({"success": True, "session_id": sid})
         elif path == "sessions/start":
-            if w.open_sockets:
-                for kind in ("video", "audio"):
-                    (w.run_dir / f"couchdogs-tv-{body['session_id']}-{kind}.sock").touch()
+            w.started = body["session_id"]
             self.reply({"success": True})
         elif path == "sessions/stop":
-            w.sessions = [s for s in w.sessions if s["session_id"] != body["session_id"]]
+            w.sessions = [s for s in w.sessions if s["client_id"] != body["session_id"]]
             self.reply({"success": True})
         else:
             self.reply({"success": True})
@@ -97,8 +120,12 @@ def wolf(tmp_path):
         if len(str(tmp_path)) > 80 else tmp_path / "wolf.sock"  # AF_UNIX path limit
     sock.parent.mkdir(parents=True, exist_ok=True)
     server = FakeWolf(sock, run_dir)
+    server.crashed = False
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield server
+    assert not server.crashed, "an invalid session id reached Wolf"
+    for s in server.pings.values():
+        s.close()
     server.shutdown()
     server.server_close()
     sock.unlink(missing_ok=True)
@@ -125,6 +152,8 @@ def start(tmp_path: Path, wolf: FakeWolf, **env: str) -> subprocess.Popen:
         "TV_DIRECT_STATE": str(tmp_path / "direct-session"),
         "GST_LAUNCH": str(tmp_path / "gst"), "PADBRIDGE": str(tmp_path / "bridge"),
         "TV_VIDEO_PORT": str(free_udp_port()), "TV_AUDIO_PORT": str(free_udp_port()),
+        "WOLF_VIDEO_PING_PORT": str(wolf.pings["video"].getsockname()[1]),
+        "WOLF_AUDIO_PING_PORT": str(wolf.pings["audio"].getsockname()[1]),
         "SLEEP": "0", "WOLF_WAIT": "5", "SHORT_STREAM": "0", "RETRY_MIN": "0.1", "RETRY_MAX": "0.2",
         "SOCKET_WAIT": "1", **env,
     }
@@ -157,12 +186,12 @@ def test_direct_cycle_with_tv_client(tmp_path, wolf):
     paths = wolf.paths()
     # The TV client's old session is ended first, the handheld's is left alone.
     stops = [b["session_id"] for p, b in wolf.calls if p == "sessions/stop"]
-    assert stops[0] == "500" and "600" not in stops
+    assert stops[0] == TV_CLIENT and "600" not in stops and "500" not in stops
     add = next(b for p, b in wolf.calls if p == "sessions/add")
     assert add["app_id"] == "134" and add["client_id"] == TV_CLIENT
     assert add["client_settings"] == {"run_uid": 1000}
     assert (add["video_width"], add["video_height"], add["video_refresh_rate"]) == (1920, 1080, 60)
-    sid = str(wolf.next_id)
+    sid = TV_CLIENT
     assert paths.index("sessions/add") < paths.index("sessions/start")
     start_body = next(b for p, b in wolf.calls if p == "sessions/start")
     assert f"socket-path=/run/user/wolf/couchdogs-tv-{sid}-video.sock" in start_body["video_session"]["gst_pipeline"]
@@ -192,7 +221,7 @@ def test_receiver_exit_starts_new_cycle(tmp_path, wolf):
         stop(proc)
     adds = [p for p in wolf.paths() if p == "sessions/add"]
     stops = [b["session_id"] for p, b in wolf.calls if p == "sessions/stop"]
-    assert "1001" in stops
+    assert "1001" in stops and "" not in stops
     # Without TV_CLIENT_ID no client session is touched and a dummy client is used.
     assert "500" not in stops and "600" not in stops
     assert all("client_id" not in b for p, b in wolf.calls if p == "sessions/add")

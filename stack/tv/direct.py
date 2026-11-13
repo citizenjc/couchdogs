@@ -65,13 +65,19 @@ class Direct:
         except wolfapi.WolfError as e:
             log(f"cleanup skipped: {e}")
             return
+        # Wolf lists sessions without a session_id field: a session's id is
+        # its client_id (the paired client's id, or a random one for ours).
         for s in sessions:
-            sid = str(s.get("session_id", ""))
-            if sid == old or (self.client_id and str(s.get("client_id")) == self.client_id):
+            sid = str(s.get("client_id", ""))
+            if sid and sid in (old, self.client_id):
                 self.stop_session(sid)
         self.state_file.unlink(missing_ok=True)
 
     def stop_session(self, sid: str) -> None:
+        if not sid.isdigit():
+            # Wolf's API crashes the whole Wolf process on a non-numeric id.
+            log(f"not stopping invalid session id {sid!r}")
+            return
         try:
             self.api("sessions/stop", {"session_id": sid})
             log(f"session {sid} stopped")
@@ -134,8 +140,14 @@ class Direct:
                 "audio_mode": {"channels": 2, "streams": 1, "coupled_streams": 1,
                                "speakers": ["FRONT_LEFT", "FRONT_RIGHT"], "bitrate": 96000, "sample_rate": 48000}},
         })
+
+    def ping(self) -> None:
+        # Wolf starts the session's pipelines (and the app's display) on a
+        # ping it can match; one sent right after sessions/start can arrive
+        # before Wolf listens for it, so wait_for_sockets repeats it.
         for src, dst in zip(self.ping_ports, self.wolf_ping_ports):
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 s.bind((LOCAL, src))
                 s.sendto(b"PING", (LOCAL, dst))
 
@@ -153,7 +165,8 @@ class Direct:
         while time.monotonic() < end and not stopped.is_set():
             if all(p.exists() for p in paths):
                 return True
-            stopped.wait(0.1)
+            self.ping()
+            stopped.wait(0.5)
         return False
 
     def remove_sockets(self, sid: str) -> None:
