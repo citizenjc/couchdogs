@@ -251,10 +251,18 @@ files = {
  "couchdogs-icon.svg": f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><rect width="240" height="240" rx="52" fill="{BG}"/><g transform="translate(20,40)">{mark()}</g></svg>',
  "couchdogs-logo.svg": f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 140"><rect width="640" height="140" fill="{BG}"/><g transform="translate(0,4)">{mark()}</g>{wordmark()}</svg>',
 }
-# For dark screens (the TV's home screen): navy and warm white swap, so the
-# dogs turn light and their eyes dark; the couch, muzzles and ears keep theirs.
-files["couchdogs-mark-dark.svg"] = (files["couchdogs-mark.svg"]
-    .replace(DARK, "@").replace(BG, DARK).replace("@", BG))
+# For dark screens (the TV's home screen): navy dogs vanish on navy and light
+# ones lost their faces, so the dogs stay as they are, lit from behind by a
+# soft blue like a TV in a dark room. The wider viewBox keeps the glow whole.
+GLOW = "#8FD3FF"
+files["couchdogs-mark-dark.svg"] = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-30 -28 260 196"><defs>'
+    '<radialGradient id="glow" cx="50%" cy="50%" r="50%">'
+    f'<stop offset="0" stop-color="{GLOW}" stop-opacity=".9"/>'
+    f'<stop offset=".5" stop-color="{GLOW}" stop-opacity=".45"/>'
+    f'<stop offset=".8" stop-color="{GLOW}" stop-opacity=".08"/>'
+    f'<stop offset="1" stop-color="{GLOW}" stop-opacity="0"/></radialGradient></defs>'
+    f'<ellipse cx="100" cy="60" rx="118" ry="86" fill="url(#glow)"/>{mark()}</svg>')
 for n, svg in files.items():
     with open(os.path.join(out, n), "w") as fh:
         fh.write(svg + "\n")
