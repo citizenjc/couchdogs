@@ -15,6 +15,7 @@ let apps = [];
 let focus = 0;
 let busy = false;
 let shown = ""; // what is on screen, so polling only redraws on a change
+let wasBehind = false; // an app was in front at the last refresh
 
 const $ = (id) => document.getElementById(id);
 document.documentElement.style.setProperty("--cols", COLS);
@@ -76,6 +77,12 @@ async function refresh() {
     const again = apps.findIndex((a) => a.id === current);
     focus = again >= 0 ? again : Math.min(focus, Math.max(apps.length - 1, 0));
     render();
+    // "X is starting." is old news once X is in front, and so is anything
+    // said before the page went behind it: clear it while an app is in front
+    // and again when the page comes back (timers may not run while behind).
+    const behind = apps.some((a) => a.front);
+    if ((behind || wasBehind) && !asking) say("", true);
+    wasBehind = behind;
     // Broken recipes and similar: shown until fixed, other apps still work.
     $("errors").textContent = (home.errors || []).join("; ");
     if (!apps.length && !asking) say("No apps here yet.", true);
