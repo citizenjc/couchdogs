@@ -28,6 +28,9 @@ services:
   # Builds the shell image Wolf starts (ADR 0010); the container itself exits
   # at once. Wolf pulls an app image only when it cannot find it locally, so
   # the local tag is used as is. Update with `docker compose build shell-image`.
+  # The first build compiles Servo (up to 7 GB RAM); later builds reuse its
+  # BuildKit cache, so keep the builder that holds it. A capped builder:
+  # `docker buildx create --driver docker-container --driver-opt memory=7g ...`.
   shell-image:
     build: ./shell/kiosk
     image: couchdogs-shell:local

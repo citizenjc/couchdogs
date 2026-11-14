@@ -10,6 +10,7 @@
 
 use std::cell::RefCell;
 use std::error::Error;
+use std::net::{SocketAddr, TcpStream};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -42,11 +43,22 @@ fn main() -> Result<(), Box<dyn Error>> {
         .expect("Failed to install crypto provider");
     let url = std::env::args().nth(1).unwrap_or_else(|| DEFAULT_URL.into());
     let url = Url::parse(&url)?;
+    let backend = url.socket_addrs(|| None)?.into_iter().next().ok_or("URL has no address")?;
+    // Load only once the backend answers: a first load against a closed port leaves
+    // Servo's error page, which has no gamepad navigation.
+    let mut waited = 0;
+    while !backend_up(backend) {
+        if waited % 50 == 0 {
+            eprintln!("couchdogs-kiosk: waiting for {backend}");
+        }
+        waited += 1;
+        std::thread::sleep(Duration::from_millis(200));
+    }
 
     let event_loop = EventLoop::<AppEvent>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
     spawn_gamepad_thread(proxy.clone());
-    let mut app = App { url, proxy, state: None };
+    let mut app = App { url, backend, proxy, state: None };
     Ok(event_loop.run_app(&mut app)?)
 }
 
@@ -55,6 +67,7 @@ struct AppState {
     servo: Servo,
     rendering_context: Rc<WindowRenderingContext>,
     webview: RefCell<Option<WebView>>,
+    backend: SocketAddr,
     proxy: EventLoopProxy<AppEvent>,
 }
 
@@ -67,10 +80,12 @@ impl servo::WebViewDelegate for AppState {
         eprintln!("couchdogs-kiosk: page crashed: {reason}");
         std::process::exit(2);
     }
-    fn notify_load_status_changed(&self, webview: WebView, status: LoadStatus) {
-        // The backend may start after us (or restart): a failed first load shows Servo's
-        // error page, which has no gamepad navigation. Retry until the home page answers.
-        if matches!(status, LoadStatus::Complete) && webview.url().is_some_and(|u| u.scheme() != "http") {
+    fn notify_load_status_changed(&self, _: WebView, status: LoadStatus) {
+        // The backend can go away later (its container restarting): a load that finished
+        // while it was down is Servo's error page (same URL, so the URL cannot tell).
+        // Retry until the backend answers again.
+        if matches!(status, LoadStatus::Complete) && !backend_up(self.backend) {
+            eprintln!("couchdogs-kiosk: backend down after load, retrying");
             let proxy = self.proxy.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_secs(2));
@@ -82,6 +97,7 @@ impl servo::WebViewDelegate for AppState {
 
 struct App {
     url: Url,
+    backend: SocketAddr,
     proxy: EventLoopProxy<AppEvent>,
     state: Option<Rc<AppState>>,
 }
@@ -120,6 +136,7 @@ impl ApplicationHandler<AppEvent> for App {
             servo,
             rendering_context,
             webview: RefCell::new(None),
+            backend: self.backend,
             proxy: self.proxy.clone(),
         });
         let webview = WebViewBuilder::new(&state.servo, state.rendering_context.clone())
@@ -284,4 +301,8 @@ fn map_button(button: gilrs::Button) -> Option<usize> {
         Mode => 16,
         _ => return None,
     })
+}
+
+fn backend_up(addr: SocketAddr) -> bool {
+    TcpStream::connect_timeout(&addr, Duration::from_millis(500)).is_ok()
 }
