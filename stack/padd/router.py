@@ -14,14 +14,21 @@ Guide (HOME bit) belongs to Couchdogs, per the front app's gesture:
   hold reaching 1 s, goes Home.
 - "long" (apps that use Guide themselves): a hold reaching 1 s goes Home; a
   shorter press is held back and passed through as a tap on release, so the
-  app never sees the start of a press that turns out to be Home.
+  app never sees the start of a press that turns out to be Home. The tap
+  stays down for TAP_HOLD: apps that poll buttons once per frame miss a
+  press and release sent back to back.
 A hold is noticed on the next event of that pad or on tick(), whichever
-comes first; padd calls tick() a few times a second so a still pad works.
+comes first, and the tap is let go by tick(); padd calls tick() every
+~20 ms so a still pad works.
+
+Guide is the escape hatch, so it must work exactly when the app in front is
+broken: the Home decision is taken before the app's pad is made, and a pad
+that cannot be injected does not swallow it.
 """
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 # PadState.buttons bits: inputtino's Joypad::CONTROLLER_BTN (input.hpp, and the
@@ -45,6 +52,7 @@ Y = 0x8000
 
 SHORT_PRESS = 0.5  # s: gesture "short", a Guide release before this goes Home
 LONG_HOLD = 1.0    # s: a Guide hold this long goes Home with either gesture
+TAP_HOLD = 0.05    # s: gesture "long", how long a passed-through tap stays down
 
 
 @dataclass(frozen=True)
@@ -67,6 +75,8 @@ class _Real:
     player: int
     guide_since: float | None = None  # Guide went down at; None when up
     guide_used: bool = False          # this press already went Home
+    tap_until: float | None = None    # a passed-through Guide tap is down until
+    sent: PadState = PadState()       # last state sent to the front app
 
 
 class Router:
@@ -92,6 +102,8 @@ class Router:
         with self._lock:
             if container != self._front:
                 self._release(self._front)
+                for real in self._reals.values():
+                    real.tap_until = None  # a Guide tap belongs to the app left behind
             self._screen, self._front, self._gesture = screen, container, gesture
 
     def forget(self, container: str):
@@ -103,11 +115,20 @@ class Router:
                 del self._pads[key]
             if self._front == container:
                 self._front = None
+        # Every pad is closed even if one remove fails: they are already
+        # out of _pads, so a skipped one would leak its device.
+        first_error = None
         for _, pad in gone:
             try:
                 self.remove(container, pad)
-            finally:
+            except Exception as e:  # noqa: BLE001
+                first_error = first_error or e
+            try:
                 pad.close()
+            except Exception as e:  # noqa: BLE001
+                first_error = first_error or e
+        if first_error is not None:
+            raise first_error
 
     # -- device side --
 
@@ -133,17 +154,28 @@ class Router:
             real = self._reals.get(path)
             if real is None:  # late event from an unplugged pad
                 return
-            home = self._route(real, state)
+            home, error = self._route(real, state)
         if home is not None:
             self.go_home(home)
+        if error is not None:
+            raise error
 
     def tick(self):
-        """Notices Guide held still for LONG_HOLD (no events while still)."""
+        """Notices Guide held still for LONG_HOLD (no events while still) and
+        lets go of a passed-through Guide tap once TAP_HOLD is over."""
         homes = []
         with self._lock:
             for real in self._reals.values():
                 if self._held_long(real):
                     homes.append(self._screen)
+                if real.tap_until is not None and self.clock() >= real.tap_until:
+                    real.tap_until = None
+                    real.sent = _without_home(real.sent)
+                    # Only an existing pad: after a switch the old app was
+                    # already released, and the new one never saw the tap.
+                    pad = self._pads.get((real.player, self._front))
+                    if pad is not None:
+                        pad.set(real.sent)
         for screen in homes:
             self.go_home(screen)
 
@@ -157,12 +189,12 @@ class Router:
             return True
         return False
 
-    def _route(self, real: _Real, state: PadState) -> str | None:
-        """Sends state to the front app's pad; returns the screen to send
-        Home, if this event completed a Home gesture."""
-        app_state = PadState(state.buttons & ~HOME, state.lt, state.rt, state.ls, state.rs)
+    def _route(self, real: _Real, state: PadState) -> tuple[str | None, Exception | None]:
+        """Sends state to the front app's pad. Returns the screen to send
+        Home (if this event completed a Home gesture) and the error from
+        making the pad, which the caller raises after going Home."""
+        app_state = _without_home(state)
         home = None
-        tap = False
         if state.buttons & HOME:
             if real.guide_since is None:
                 real.guide_since, real.guide_used = self.clock(), False
@@ -174,15 +206,18 @@ class Router:
                 if held >= LONG_HOLD or (self._gesture == "short" and held < SHORT_PRESS):
                     home = self._screen
                 elif self._gesture == "long":
-                    tap = True
+                    real.tap_until = self.clock() + TAP_HOLD
             real.guide_since, real.guide_used = None, False
-        pad = self._pad(real.player)
+        if real.tap_until is not None:
+            app_state = replace(app_state, buttons=app_state.buttons | HOME)
+        try:
+            pad = self._pad(real.player)
+        except Exception as e:  # noqa: BLE001
+            return home, e
         if pad is not None:
-            if tap:
-                pad.set(PadState(app_state.buttons | HOME, app_state.lt, app_state.rt,
-                                 app_state.ls, app_state.rs))
+            real.sent = app_state
             pad.set(app_state)
-        return home
+        return home, None
 
     def _pad(self, player: int) -> VirtualPad | None:
         """The front app's pad for this player, made and injected on first use."""
@@ -206,3 +241,7 @@ class Router:
         for (_, owner), pad in self._pads.items():
             if owner == container:
                 pad.set(PadState())
+
+
+def _without_home(state: PadState) -> PadState:
+    return replace(state, buttons=state.buttons & ~HOME)

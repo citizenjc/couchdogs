@@ -165,6 +165,8 @@ def test_long_gesture_passes_short_guide(rig):
     plex = rig.pad("couchdogs-app-plex")
     assert rig.home == []
     assert any(s.buttons & HOME for s in plex.states)
+    rig.clock.now += 0.1
+    r.tick()
     assert plex.last == PadState()
 
     plex.states.clear()
@@ -254,3 +256,60 @@ def test_no_front_drops_input():
     rig.router.real_added(PAD1)
     rig.router.update(PAD1, PadState(buttons=A))
     assert rig.made == []
+
+
+def test_guide_goes_home_when_inject_fails(rig):
+    r = rig.router
+
+    def broken_inject(container, pad):
+        raise OSError("container gone")
+
+    rig.router.inject = broken_inject
+    r.real_added(PAD1)
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+    with pytest.raises(OSError):
+        r.update(PAD1, PadState(buttons=HOME))
+    rig.clock.now += 0.2
+    with pytest.raises(OSError):
+        r.update(PAD1, PadState())
+    assert rig.home == ["tv"]
+
+
+def test_forget_closes_every_pad_when_remove_fails(rig):
+    r = rig.router
+    r.real_added(PAD1)
+    r.real_added(PAD2)
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+    r.update(PAD1, PadState(buttons=A))
+    r.update(PAD2, PadState(buttons=A))
+    r.set_front("tv", "couchdogs-tv-shell", "short")
+
+    def broken_remove(container, pad):
+        raise OSError("container gone")
+
+    r.remove = broken_remove
+    with pytest.raises(OSError):
+        r.forget("couchdogs-app-es-de")
+    esde = [p for p in rig.made if p.container == "couchdogs-app-es-de"]
+    assert len(esde) == 2 and all(p.closed for p in esde)
+
+
+def test_long_gesture_tap_lasts_a_few_frames(rig):
+    r = rig.router
+    r.real_added(PAD1)
+    r.set_front("tv", "couchdogs-app-plex", "long")
+    r.update(PAD1, PadState(buttons=HOME))
+    rig.clock.now += 0.2
+    r.update(PAD1, PadState())
+    plex = rig.pad("couchdogs-app-plex")
+    assert plex.last.buttons & HOME
+    rig.clock.now += 0.01
+    r.update(PAD1, PadState(buttons=A))  # other input keeps the tap down
+    assert plex.last == PadState(buttons=A | HOME)
+    r.tick()
+    assert plex.last.buttons & HOME
+    rig.clock.now += 0.05
+    r.tick()
+    assert plex.last == PadState(buttons=A)
+    r.tick()
+    assert plex.last == PadState(buttons=A)
