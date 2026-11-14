@@ -138,16 +138,24 @@ class Docker:
         # Never `v=1`: anonymous volumes may hold user data.
         self._request("DELETE", f"/containers/{quote(name)}", ok=(204,))
 
-    def exec(self, name: str, cmd: list[str], user: str = "root") -> tuple[int, str]:
-        """Run `cmd` in the container; its exit code and output."""
+    def exec(self, name: str, cmd: list[str], user: str = "root",
+             timeout: float = TIMEOUT) -> tuple[int, str]:
+        """Run `cmd` in the container; its exit code and output.
+
+        `timeout` bounds each API call (padd plugs pads in under its router
+        lock, so it waits seconds, not the default 30). An exec without an
+        exit code (still running, or lost by the daemon) counts as failed: -1.
+        """
         created = self._json("POST", f"/containers/{quote(name)}/exec", {
             "Cmd": cmd, "User": user, "AttachStdout": True, "AttachStderr": True, "Tty": False,
-        })
+        }, timeout=timeout)
         exec_id = created["Id"]
         # Not detached: the reply is the output stream, closed when the command ends.
-        _, raw = self._request("POST", f"/exec/{exec_id}/start", {"Detach": False, "Tty": False})
-        info = self._json("GET", f"/exec/{exec_id}/json")
-        return info.get("ExitCode") or 0, _demux(raw)
+        _, raw = self._request("POST", f"/exec/{exec_id}/start", {"Detach": False, "Tty": False},
+                               timeout=timeout)
+        info = self._json("GET", f"/exec/{exec_id}/json", timeout=timeout)
+        code = info.get("ExitCode")
+        return (code if isinstance(code, int) else -1), _demux(raw)
 
     def pull(self, image: str):
         repo, tag = _split_image(image)

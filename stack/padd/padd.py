@@ -1,0 +1,541 @@
+#!/usr/bin/env python3
+"""padd: the pad daemon (ADR 0013).
+
+Grabs every real pad on the host (EVIOCGRAB, so no app reads it directly)
+and feeds one inputtino virtual Xbox pad per player into the app container
+in front; router.py decides where each state goes. A virtual pad is
+hot-plugged into its container the way Wolf does it (hotplug.py), so apps
+see it appear like a pad plugged in.
+
+Threads: one reader per real pad, a 1 s scan for new pads, a ~20 ms tick for
+the router (Guide holds and taps), and the HTTP API the runner calls:
+
+  POST /front  {"screen", "container", "gesture"}   that container gets the pads
+  POST /forget {"container"}                         the container stopped
+
+No error may end a thread: the pads are how the person on the couch gets
+Home. Readers and handlers log and carry on.
+
+The virtual pad keeps Wolf's identity (name "Wolf X-Box One (virtual) pad",
+045E:02EA version 0408, inputtino's default), so emulator mappings made for
+Wolf keep working.
+"""
+import functools
+import glob
+import json
+import os
+import shutil
+import sys
+import threading
+import time
+import traceback
+import urllib.request
+from collections.abc import Callable
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from dockerapi import Docker, DockerError
+from hotplug import hwdb_remove_cmd, hwdb_write_cmd, plug_cmd, udev_events, unplug_cmd
+from router import (A, B, BACK, DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT, DPAD_UP, HOME, LEFT_BUTTON,
+                    LEFT_STICK, RIGHT_BUTTON, RIGHT_STICK, START, X, Y, PadState, Router)
+
+# Linux input event codes (linux/input-event-codes.h). Kept here so the tests
+# need neither the evdev module nor a kernel.
+EV_SYN, EV_KEY, EV_ABS, EV_FF = 0x00, 0x01, 0x03, 0x15
+SYN_REPORT = 0
+BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST = 0x130, 0x131, 0x133, 0x134
+BTN_TL, BTN_TR, BTN_TL2, BTN_TR2 = 0x136, 0x137, 0x138, 0x139
+BTN_SELECT, BTN_START, BTN_MODE, BTN_THUMBL, BTN_THUMBR = 0x13A, 0x13B, 0x13C, 0x13D, 0x13E
+BTN_DPAD_UP, BTN_DPAD_DOWN, BTN_DPAD_LEFT, BTN_DPAD_RIGHT = 0x220, 0x221, 0x222, 0x223
+ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ = 0x00, 0x01, 0x02, 0x03, 0x04, 0x05
+ABS_GAS, ABS_BRAKE = 0x09, 0x0A
+ABS_HAT0X, ABS_HAT0Y = 0x10, 0x11
+FF_RUMBLE = 0x50
+
+# Inverse of inputtino's XboxOneJoypad::set_pressed_buttons: inputtino writes
+# X as BTN_NORTH and Y as BTN_WEST (xpad's BTN_X/BTN_Y), so a pad that follows
+# xpad reads back unchanged.
+BUTTONS = {
+    BTN_SOUTH: A, BTN_EAST: B, BTN_NORTH: X, BTN_WEST: Y,
+    BTN_TL: LEFT_BUTTON, BTN_TR: RIGHT_BUTTON,
+    BTN_SELECT: BACK, BTN_START: START, BTN_MODE: HOME,
+    BTN_THUMBL: LEFT_STICK, BTN_THUMBR: RIGHT_STICK,
+    BTN_DPAD_UP: DPAD_UP, BTN_DPAD_DOWN: DPAD_DOWN, BTN_DPAD_LEFT: DPAD_LEFT, BTN_DPAD_RIGHT: DPAD_RIGHT,
+}
+STICK_MIN, STICK_MAX = -32768, 32767  # inputtino's stick range
+TRIGGER_MAX = 255                     # inputtino's trigger range (0..255)
+
+SCAN_EVERY = 1.0   # s
+TICK_EVERY = 0.02  # s, router.tick(): Guide holds and taps
+EXEC_TIMEOUT = 5   # s per Docker API call: inject runs under the router lock
+RETRY_AFTER = 2.0  # s before a container whose pad plug failed is tried again
+LOG_REPEAT = 5.0   # s: the same error is logged at most this often
+GO_HOME_TIMEOUT = 2
+MAX_BODY = 64 * 1024
+GESTURES = ("short", "long")
+
+
+def log(message: str):
+    print(f"padd: {message}", file=sys.stderr, flush=True)
+
+
+class PaddError(Exception):
+    pass
+
+
+# -- reading a real pad --
+
+def _scaled(info, lo: int, hi: int) -> int:
+    """The axis value mapped linearly from its absinfo range onto lo..hi."""
+    if info.max <= info.min:
+        return 0 if lo < 0 else lo
+    value = min(max(info.value, info.min), info.max)
+    return lo + round((value - info.min) * (hi - lo) / (info.max - info.min))
+
+
+def _clamp_stick(v: int) -> int:
+    return min(max(v, STICK_MIN), STICK_MAX)
+
+
+def read_state(device, axes: set[int] | None = None) -> PadState:
+    """The pad's current state, in inputtino's terms.
+
+    Reads the kernel's state (pressed keys, absinfo values) rather than
+    adding up events, so a SYN_DROPPED or a missed event heals on the next
+    report. `axes` is the device's EV_ABS codes (looked up when not given).
+
+    Two axis layouts are common: xpad and most drivers put the right stick on
+    RX/RY and the triggers on Z/RZ; Xbox pads over Bluetooth through
+    hid-microsoft put the triggers on BRAKE/GAS and the right stick on Z/RZ.
+    """
+    if axes is None:
+        axes = set(device.capabilities(absinfo=False).get(EV_ABS, []))
+    pressed = set(device.active_keys())
+    buttons = 0
+    for code, bit in BUTTONS.items():
+        if code in pressed:
+            buttons |= bit
+
+    def value(code: int, lo: int, hi: int) -> int:
+        return _scaled(device.absinfo(code), lo, hi) if code in axes else 0
+
+    hat_x, hat_y = value(ABS_HAT0X, -1, 1), value(ABS_HAT0Y, -1, 1)
+    if hat_x < 0:
+        buttons |= DPAD_LEFT
+    elif hat_x > 0:
+        buttons |= DPAD_RIGHT
+    if hat_y < 0:
+        buttons |= DPAD_UP
+    elif hat_y > 0:
+        buttons |= DPAD_DOWN
+
+    if ABS_BRAKE in axes or ABS_GAS in axes:
+        lt_axis, rt_axis = ABS_BRAKE, ABS_GAS
+        rs_axes = (ABS_RX, ABS_RY) if ABS_RX in axes else (ABS_Z, ABS_RZ)
+    else:
+        lt_axis, rt_axis = ABS_Z, ABS_RZ
+        rs_axes = (ABS_RX, ABS_RY)
+
+    def trigger(axis: int, button: int) -> int:
+        if axis in axes:
+            return value(axis, 0, TRIGGER_MAX)
+        return TRIGGER_MAX if button in pressed else 0  # pads with digital triggers only
+
+    def stick(ax: int, ay: int) -> tuple[int, int]:
+        # PadState's y is up-positive: inputtino writes ABS_Y = -y.
+        return (_clamp_stick(value(ax, STICK_MIN, STICK_MAX)),
+                _clamp_stick(-value(ay, STICK_MIN, STICK_MAX)))
+
+    return PadState(buttons=buttons, lt=trigger(lt_axis, BTN_TL2), rt=trigger(rt_axis, BTN_TR2),
+                    ls=stick(ABS_X, ABS_Y), rs=stick(*rs_axes))
+
+
+def is_physical(path: str, sysfs: str = "/sys") -> bool:
+    """True when /dev/input/eventN belongs to real hardware. uinput devices
+    (our virtual pads, Wolf's) live under /devices/virtual/ and are skipped,
+    or padd would grab its own output."""
+    link = os.path.join(sysfs, "class", "input", os.path.basename(path), "device")
+    if not os.path.exists(link):
+        return False
+    real = os.path.realpath(link)
+    return not real.startswith(os.path.join(os.path.realpath(sysfs), "devices", "virtual") + "/")
+
+
+def _open_device(path: str):
+    import evdev  # only in the image: the tests use fakes
+    return evdev.InputDevice(path)
+
+
+def _rumble_effect(effect_id: int, strong: int, weak: int):
+    from evdev import ecodes, ff
+    # Long enough to outlast any update; inputtino reports (0, 0) when it ends.
+    return ff.Effect(ecodes.FF_RUMBLE, effect_id, 0, ff.Trigger(0, 0), ff.Replay(0xFFFF, 0),
+                     ff.EffectType(ff_rumble_effect=ff.Rumble(strong_magnitude=strong, weak_magnitude=weak)))
+
+
+class _RealPad:
+    def __init__(self, device, player: int, axes: set[int], ff: bool):
+        self.device = device
+        self.player = player
+        self.axes = axes
+        self.ff = ff
+        self.effect: int | None = None
+        self.lock = threading.Lock()
+
+
+class Pads:
+    """Finds, grabs and reads the real pads."""
+
+    def __init__(self, router, open_device=_open_device, sysfs: str = "/sys",
+                 list_nodes: Callable[[], list[str]] = lambda: sorted(glob.glob("/dev/input/event*")),
+                 start_reader: Callable[[str], None] | None = None, clock=time.monotonic):
+        self.router = router
+        self.open_device = open_device
+        self.sysfs = sysfs
+        self.list_nodes = list_nodes
+        self.start_reader = start_reader or self._thread
+        self.clock = clock
+        self._lock = threading.Lock()
+        self._pads: dict[str, _RealPad] = {}
+        self._skip: set[str] = set()  # not a pad: left alone until the node goes away
+        self._logged: dict[str, float] = {}
+
+    def _thread(self, path: str):
+        threading.Thread(target=self.read, args=(path,), name=f"pad {path}", daemon=True).start()
+
+    def _error(self, message: str):
+        """Logs, but the same message at most every LOG_REPEAT s: a broken app
+        would otherwise log on every pad event."""
+        now = self.clock()
+        with self._lock:
+            if now - self._logged.get(message, -LOG_REPEAT) < LOG_REPEAT:
+                return
+            self._logged[message] = now
+        log(message)
+
+    def scan(self):
+        nodes = set(self.list_nodes())
+        with self._lock:
+            self._skip &= nodes
+            new = sorted(n for n in nodes if n not in self._skip and n not in self._pads)
+        for path in new:
+            self._take(path)
+
+    def _take(self, path: str):
+        if not is_physical(path, self.sysfs):
+            self._skip.add(path)
+            return
+        try:
+            device = self.open_device(path)
+        except OSError as e:
+            log(f"cannot open {path}: {e}")
+            self._skip.add(path)
+            return
+        try:
+            caps = device.capabilities(absinfo=False)
+            if BTN_SOUTH not in caps.get(EV_KEY, []):
+                device.close()
+                self._skip.add(path)
+                return
+            device.grab()  # apps must not read it too: only the app in front gets input
+        except OSError as e:
+            log(f"cannot grab {path}: {e}")
+            device.close()
+            self._skip.add(path)
+            return
+        player = self.router.real_added(path)
+        pad = _RealPad(device, player, set(caps.get(EV_ABS, [])), FF_RUMBLE in caps.get(EV_FF, []))
+        with self._lock:
+            self._pads[path] = pad
+        log(f"pad {path} ({getattr(device, 'name', '?')}) is player {player}")
+        self.start_reader(path)
+
+    def read(self, path: str):
+        """Until the pad goes away: a state per SYN_REPORT to the router."""
+        pad = self._pads[path]
+        try:
+            for event in pad.device.read_loop():
+                if event.type != EV_SYN or event.code != SYN_REPORT:
+                    continue
+                state = read_state(pad.device, pad.axes)
+                try:
+                    self.router.update(path, state)
+                except Exception as e:  # noqa: BLE001  an app's failure must not stop the pad
+                    self._error(f"pad {path}: {e}")
+        except OSError:
+            pass  # unplugged (ENODEV)
+        except Exception:  # noqa: BLE001
+            log(f"pad {path} reader failed:\n" + traceback.format_exc().rstrip())
+        finally:
+            with self._lock:
+                self._pads.pop(path, None)
+            try:
+                self.router.real_removed(path)
+            except Exception as e:  # noqa: BLE001
+                log(f"pad {path}: release failed: {e}")
+            try:
+                pad.device.close()
+            except OSError:
+                pass
+            log(f"pad {path} (player {pad.player}) gone")
+
+    def rumble(self, player: int, low: int, high: int):
+        """inputtino's rumble callback for a virtual pad, forwarded to the
+        player's real pad when it has force feedback."""
+        with self._lock:
+            pad = next((p for p in self._pads.values() if p.player == player), None)
+        if pad is None or not pad.ff:
+            return
+        strong, weak = (min(max(int(v), 0), 0xFFFF) for v in (low, high))
+        with pad.lock:
+            try:
+                if strong == 0 and weak == 0:
+                    if pad.effect is not None:
+                        pad.device.write(EV_FF, pad.effect, 0)
+                    return
+                effect_id = -1 if pad.effect is None else pad.effect
+                pad.effect = pad.device.upload_effect(_rumble_effect(effect_id, strong, weak))
+                pad.device.write(EV_FF, pad.effect, 1)
+            except OSError as e:
+                self._error(f"rumble on player {player}: {e}")
+
+
+# -- the virtual pad --
+
+class InputtinoPad:
+    """router.VirtualPad over inputtino's XBoxOneJoypad. Sends only what
+    changed: each inputtino call is its own SYN_REPORT."""
+
+    def __init__(self, joypad, rumble: Callable[[int, int], None], sticks):
+        self._joy = joypad
+        self._ls, self._rs = sticks
+        self._last = PadState()  # a new uinput pad starts at rest
+        self._nodes = list(joypad.nodes)
+        joypad.set_on_rumble(rumble)
+
+    def set(self, state: PadState):
+        joy, last = self._joy, self._last
+        if joy is None:
+            return
+        if state.buttons != last.buttons:
+            joy.set_pressed_buttons(state.buttons)
+        if (state.lt, state.rt) != (last.lt, last.rt):
+            joy.set_triggers(state.lt, state.rt)
+        if state.ls != last.ls:
+            joy.set_stick(self._ls, *state.ls)
+        if state.rs != last.rs:
+            joy.set_stick(self._rs, *state.rs)
+        self._last = state
+
+    def nodes(self) -> list[str]:
+        return list(self._nodes) if self._joy is not None else []
+
+    def close(self):
+        if self._joy is not None:
+            self._joy.set_on_rumble(lambda low, high: None)
+            self._joy = None  # inputtino destroys the uinput device with the object
+
+
+def make_inputtino_pad(rumble: Callable[[int, int], None]) -> InputtinoPad:
+    from inputtino import StickPosition, XBoxOneJoypad  # only in the image
+    return InputtinoPad(XBoxOneJoypad(), rumble, (StickPosition.LS, StickPosition.RS))
+
+
+# -- into the app container --
+
+class Injector:
+    """Plugs a virtual pad's nodes into a container and unplugs them (hotplug.py)."""
+
+    def __init__(self, docker: Docker, stat=os.stat, sysfs: str = "/sys", timeout: float = EXEC_TIMEOUT):
+        self.docker = docker
+        self.stat = stat
+        self.sysfs = sysfs
+        self.timeout = timeout
+
+    def _nodes(self, pad) -> list[tuple[str, int, int, str]]:
+        """(node, major, minor, syspath without /sys) for each of the pad's nodes."""
+        root = os.path.realpath(self.sysfs)
+        out = []
+        for node in pad.nodes():
+            rdev = self.stat(node).st_rdev
+            syspath = os.path.realpath(os.path.join(self.sysfs, "class", "input", os.path.basename(node)))
+            if not syspath.startswith(root + "/"):
+                raise PaddError(f"no sysfs entry for {node}")
+            out.append((node, os.major(rdev), os.minor(rdev), syspath[len(root):]))
+        return out
+
+    def _run(self, container: str, cmd: str):
+        code, output = self.docker.exec(container, ["/bin/sh", "-c", cmd], timeout=self.timeout)
+        if code != 0:
+            raise PaddError(f"{container}: `{cmd.split(' -m ')[0]}` failed (exit {code}): {output.strip()}")
+
+    def inject(self, container: str, pad):
+        nodes = self._nodes(pad)
+        # As Wolf: the hwdb files first, so libudev has the properties when
+        # the "add" event arrives. Wolf writes one, for the event node.
+        for node, major, minor, _ in nodes:
+            if os.path.basename(node).startswith("event"):
+                self._run(container, hwdb_write_cmd(major, minor))
+        for node, major, minor, syspath in nodes:
+            for event in udev_events(node, major, minor, syspath, "add"):
+                self._run(container, plug_cmd(event))
+
+    def remove(self, container: str, pad):
+        try:
+            for node, major, minor, syspath in self._nodes(pad):
+                for event in udev_events(node, major, minor, syspath, "remove"):
+                    self._run(container, unplug_cmd(event))
+                if os.path.basename(node).startswith("event"):
+                    self._run(container, hwdb_remove_cmd(major, minor))
+        except DockerError as e:
+            if e.status in (404, 409):  # gone or stopped: nothing left to unplug
+                return
+            raise
+
+
+class Backoff:
+    """After a failed plug into a container, its pads are not made again for
+    RETRY_AFTER s. The router retries on every pad event (hundreds a second),
+    and each try would make a uinput device and run docker exec."""
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self._until: dict[str, float] = {}
+        self._lock = threading.Lock()
+
+    def failed(self, container: str):
+        with self._lock:
+            self._until[container] = self.clock() + RETRY_AFTER
+
+    def check(self, container: str):
+        with self._lock:
+            until = self._until.get(container)
+            if until is None:
+                return
+            if self.clock() < until:
+                raise PaddError(f"{container}: plugging a pad failed, retrying shortly")
+            del self._until[container]
+
+
+# -- the runner side --
+
+def go_home(screen: str, url: str = "http://runner:8980"):
+    """Guide: ask the runner to bring the shell in front. Never raises: a
+    runner that is down must not take a pad reader with it."""
+    req = urllib.request.Request(url.rstrip("/") + "/home", data=b"", method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=GO_HOME_TIMEOUT) as resp:
+            resp.read()
+    except Exception as e:  # noqa: BLE001
+        log(f"home on {screen} failed: {e!r}")
+
+
+def make_api(router, host: str, port: int) -> ThreadingHTTPServer:
+    class Handler(BaseHTTPRequestHandler):
+        def reply(self, code: int, body: dict):
+            data = json.dumps(body).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def body(self, usage: str) -> dict | None:
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                if not 0 <= length <= MAX_BODY:  # -1 would read until the client closes
+                    raise ValueError("bad Content-Length")
+                body = json.loads(self.rfile.read(length) or b"{}")
+                if not isinstance(body, dict):
+                    raise ValueError("not an object")
+                return body
+            except ValueError:
+                self.reply(400, {"error": f"expected {usage}"})
+                return None
+
+        def do_POST(self):
+            if self.path == "/front":
+                usage = '{"screen", "container", "gesture": "short" | "long"}'
+                body = self.body(usage)
+                if body is None:
+                    return
+                screen, container, gesture = (body.get(k) for k in ("screen", "container", "gesture"))
+                if not all(isinstance(v, str) and v for v in (screen, container)) or gesture not in GESTURES:
+                    return self.reply(400, {"error": f"expected {usage}"})
+                router.set_front(screen, container, gesture)
+                return self.reply(200, {"front": container})
+            if self.path == "/forget":
+                body = self.body('{"container"}')
+                if body is None:
+                    return
+                container = body.get("container")
+                if not isinstance(container, str) or not container:
+                    return self.reply(400, {"error": 'expected {"container"}'})
+                try:
+                    router.forget(container)
+                except Exception as e:  # noqa: BLE001  the pads are gone from padd either way
+                    log(f"forget {container}: {e}")
+                return self.reply(200, {"forgot": container})
+            self.reply(404, {"error": "not found"})
+
+        def log_message(self, fmt, *args):
+            log(f"api: {self.command} {self.path.split('?')[0]}")
+
+    return ThreadingHTTPServer((host, port), Handler)
+
+
+def install_fake_udev(src: str, tools_dir: str):
+    """Puts Wolf's fake-udev into the couchdogs-tools volume that every app
+    container mounts read-only. Copy then rename, so an app never runs a
+    half-written file."""
+    tmp = os.path.join(tools_dir, ".fake-udev.tmp")
+    shutil.copyfile(src, tmp)
+    os.chmod(tmp, 0o755)
+    os.replace(tmp, os.path.join(tools_dir, "fake-udev"))
+
+
+def _every(seconds: float, what: str, fn):
+    def loop():
+        while True:
+            time.sleep(seconds)
+            try:
+                fn()
+            except Exception:  # noqa: BLE001  these loops keep the pads alive
+                log(f"{what} failed:\n" + traceback.format_exc().rstrip())
+    threading.Thread(target=loop, name=what, daemon=True).start()
+
+
+def main():
+    env = os.environ
+    try:
+        install_fake_udev(env.get("FAKE_UDEV_SRC", "/usr/local/bin/fake-udev"),
+                          env.get("TOOLS_DIR", "/opt/couchdogs-tools"))
+    except OSError as e:
+        log(f"cannot install fake-udev ({e}): apps will not see pads appear")
+    injector = Injector(Docker())
+    backoff = Backoff()
+    pads: Pads | None = None
+
+    def make_pad(container: str, player: int):
+        backoff.check(container)
+        return make_inputtino_pad(lambda low, high: pads.rumble(player, low, high))
+
+    def inject(container: str, pad):
+        try:
+            injector.inject(container, pad)
+        except Exception:
+            backoff.failed(container)
+            raise
+
+    router = Router(make_pad, inject, injector.remove,
+                    functools.partial(go_home, url=env.get("RUNNER_URL") or "http://runner:8980"))
+    pads = Pads(router)
+    pads.scan()
+    _every(SCAN_EVERY, "scan", pads.scan)
+    _every(TICK_EVERY, "tick", router.tick)
+    port = int(env.get("PADD_PORT", "8990"))
+    log(f"api: listening on 0.0.0.0:{port}")
+    make_api(router, "0.0.0.0", port).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

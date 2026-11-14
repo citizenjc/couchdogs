@@ -116,6 +116,24 @@ def test_exec_creates_starts_and_returns_exit_code(daemon):
     assert (m3, p3) == ("GET", "/v1.43/exec/e1/json")
 
 
+@pytest.mark.parametrize("info", [{"ExitCode": None, "Running": True}, {"Running": False}])
+def test_exec_without_exit_code_is_a_failure(daemon, info):
+    # No exit code means the command did not finish (or the daemon lost it):
+    # padd must not take a pad as plugged in.
+    daemon["routes"][("POST", "/v1.43/containers/a/exec")] = (201, {"Id": "e1"})
+    daemon["routes"][("POST", "/v1.43/exec/e1/start")] = (200, b"")
+    daemon["routes"][("GET", "/v1.43/exec/e1/json")] = (200, info)
+    code, _ = daemon["docker"].exec("a", ["true"])
+    assert code != 0
+
+
+def test_exec_zero_exit_code(daemon):
+    daemon["routes"][("POST", "/v1.43/containers/a/exec")] = (201, {"Id": "e1"})
+    daemon["routes"][("POST", "/v1.43/exec/e1/start")] = (200, b"")
+    daemon["routes"][("GET", "/v1.43/exec/e1/json")] = (200, {"ExitCode": 0, "Running": False})
+    assert daemon["docker"].exec("a", ["true"], timeout=5)[0] == 0
+
+
 def test_pull_by_digest(daemon):
     daemon["routes"][("POST", "/v1.43/images/create")] = (200, b'{"status":"Pulling"}\n{"status":"Done"}\n')
     daemon["docker"].pull("ghcr.io/x/app@sha256:" + "a" * 64)
