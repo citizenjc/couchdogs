@@ -152,6 +152,9 @@ def test_shell_on_the_screen():
     assert svc["devices"] == ["${RENDER_NODE:?run ./couchdogs setup}"]
     assert svc["device_cgroup_rules"] == ["c 13:* rmw"]
     assert svc["tmpfs"] == ["/run/udev"]
+    # padd's fake-udev needs NET_ADMIN in the shell's own network namespace.
+    assert svc["cap_add"] == ["NET_ADMIN"]
+    assert "network_mode" not in svc
     assert svc["environment"]["RUNNER_URL"] == "http://runner:8980"
     vols = volume_targets("shell")
     assert volume_name(vols["/opt/couchdogs-tools"]) == "couchdogs-tools"

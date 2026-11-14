@@ -133,10 +133,21 @@ def test_spec_command_and_env(env):
 def test_spec_security_passed_through(recipes, env):
     _, body = spec.container_spec(recipes["plex"], "tv", 1000, env)
     hc = body["HostConfig"]
-    assert hc["CapAdd"] == ["SYS_ADMIN"]
+    assert hc["CapAdd"] == ["NET_ADMIN", "SYS_ADMIN"]
     assert hc["SecurityOpt"] == ["seccomp=unconfined", "apparmor=unconfined"]
     _, body = spec.container_spec(recipes["es-de"], "tv", 1000, env)
-    assert "CapAdd" not in body["HostConfig"] and "SecurityOpt" not in body["HostConfig"]
+    assert body["HostConfig"]["CapAdd"] == ["NET_ADMIN"]
+    assert "SecurityOpt" not in body["HostConfig"]
+
+
+def test_spec_every_app_can_receive_pads(recipes, env):
+    # padd's fake-udev sends the "add" uevent on the app's netlink socket,
+    # which needs NET_ADMIN in the app's own (bridge) network namespace.
+    for r in recipes.values():
+        _, body = spec.container_spec(r, "tv", 1000, env)
+        hc = body["HostConfig"]
+        assert "NET_ADMIN" in hc["CapAdd"]
+        assert hc["NetworkMode"] == "bridge"
 
 
 def test_spec_recipe_env_cannot_override_system_env(env):

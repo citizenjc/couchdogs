@@ -141,10 +141,12 @@ def container_spec(recipe: Recipe, screen: str, appid: int,
             "IpcMode": "host",
             "Tmpfs": {"/run/udev": "mode=755"},
             "NetworkMode": "bridge",
+            # padd's fake-udev sends the pad's "add" uevent on the app's
+            # netlink socket: EPERM without NET_ADMIN (Wolf adds it to every
+            # app too). It is scoped to the app's own bridge network namespace.
+            "CapAdd": ["NET_ADMIN"] + [c for c in recipe.cap_add if c != "NET_ADMIN"],
         },
     }
-    if recipe.cap_add:
-        body["HostConfig"]["CapAdd"] = list(recipe.cap_add)
     if recipe.security_opt:
         body["HostConfig"]["SecurityOpt"] = list(recipe.security_opt)
     if recipe.command:

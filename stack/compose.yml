@@ -213,6 +213,9 @@ services:
     devices: ["${RENDER_NODE:?run ./couchdogs setup}"]
     # Pad nodes padd creates inside (mknod).
     device_cgroup_rules: ["c 13:* rmw"]
+    # padd's fake-udev sends the pad's "add" uevent on the shell's netlink
+    # socket, which needs NET_ADMIN (own network namespace, not the host's).
+    cap_add: [NET_ADMIN]
     tmpfs: ["/run/udev"]
     entrypoint: ["bash", "/couchdogs/shell/screen-entry.sh"]
     environment:
