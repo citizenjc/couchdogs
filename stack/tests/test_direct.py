@@ -190,6 +190,13 @@ def test_direct_cycle_with_tv_client(tmp_path, wolf):
     add = next(b for p, b in wolf.calls if p == "sessions/add")
     assert add["app_id"] == "134" and add["client_id"] == TV_CLIENT
     assert add["client_settings"] == {"run_uid": 1000}
+    # Wolf hands an RTSP SETUP to the first session whose rtsp_fake_ip equals
+    # the request's (empty) address: an empty one stole the handheld's stream.
+    ip = add["rtsp_fake_ip"].split(".")
+    assert len(ip) == 4 and all(0 <= int(p) <= 255 for p in ip)
+    start_v = next(b for p, b in wolf.calls if p == "sessions/start")["video_session"]
+    pl = start_v["rtp_secret_payload"]
+    assert pl != [1] * 16 and len(pl) == 16 and all(33 <= c <= 126 for c in pl)
     assert (add["video_width"], add["video_height"], add["video_refresh_rate"]) == (1920, 1080, 60)
     sid = TV_CLIENT
     assert paths.index("sessions/add") < paths.index("sessions/start")

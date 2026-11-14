@@ -106,7 +106,12 @@ class Direct:
         if len(apps) != 1:
             raise wolfapi.WolfError(f"expected one app titled {self.app!r} in Wolf's Moonlight profile, found {len(apps)}")
         key = secrets.token_hex(16)  # unused: nothing is encrypted on this path
-        body = {"client_ip": LOCAL, "aes_key": key, "aes_iv": key, "rtsp_fake_ip": "",
+        # Wolf gives an RTSP SETUP to the first session whose rtsp_fake_ip
+        # equals the request's address, which is empty in SETUP: an empty
+        # one here took over the next real client's stream. Random, as Wolf
+        # makes its own.
+        fake_ip = ".".join(str(secrets.randbelow(256)) for _ in range(4))
+        body = {"client_ip": LOCAL, "aes_key": key, "aes_iv": key, "rtsp_fake_ip": fake_ip,
                 "video_width": self.width, "video_height": self.height,
                 "video_refresh_rate": self.fps, "audio_channel_count": 2, "app_id": str(apps[0]["id"])}
         if self.client_id:
@@ -143,7 +148,9 @@ class Direct:
 
     def start_session(self, sid: str) -> None:
         video, audio = self.pipelines(sid)
-        payload = [1] * 16  # only checked for 16-byte pings, we send 4-byte ones
+        # Only checked for 16-byte pings (we send 4-byte ones), but random so
+        # no other client's ping can ever match it.
+        payload = [33 + secrets.randbelow(94) for _ in range(16)]  # printable, like Wolf's
         key = secrets.token_hex(16)
         self.api("sessions/start", {
             "session_id": sid,
