@@ -122,9 +122,10 @@ def test_game_settings_merged(home: Path):
     log = run_hook(home)
     fifa = (gs / "GFYE69.ini").read_text()
     assert "CPUThread = False" in fifa and "EFBAccessEnable = False" in fifa
+    assert "[Video_Settings]" in fifa and "AspectRatio = 1" in fifa
     assert (gs / "GALE01.ini").read_text() == "[Core]\nCPUThread = True\n"
     assert (gs / "GFYE69.ini").stat().st_uid == os.getuid()
-    assert "couchdogs: GameSettings/GFYE69.ini: set 2 keys" in log
+    assert "couchdogs: GameSettings/GFYE69.ini: set 3 keys" in log
 
 
 def test_game_settings_dirs_created(home: Path):
