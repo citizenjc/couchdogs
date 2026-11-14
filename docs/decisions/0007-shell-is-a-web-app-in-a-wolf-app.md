@@ -1,6 +1,6 @@
 # 0007: The shell is a web app shown by Firefox inside a Wolf app
 
-- Status: Proposed (decided while the owner was away; review before relying on it)
+- Status: Superseded by ADR 0010 (the browser only; backend, page and lobby model still hold)
 - Date: 2026-11-13
 
 ## Context

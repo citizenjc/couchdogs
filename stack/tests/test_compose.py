@@ -53,3 +53,13 @@ def test_wolf_runtime_dir_shared_with_tv():
     assert "wolf-run:/run/wolf:rw" in COMPOSE["services"]["tv"]["volumes"]
     assert "wolf-run" in COMPOSE["volumes"]
     assert COMPOSE["services"]["tv"]["environment"]["TV_MODE"] == "${TV_MODE:-moonlight}"
+
+
+def test_shell_image_built_by_compose():
+    # Wolf starts the shell from this local tag; it pulls only images it cannot find.
+    svc = COMPOSE["services"]["shell-image"]
+    assert svc["build"] == "./shell/kiosk"
+    assert svc["image"] == "couchdogs-shell:local"
+    assert svc["restart"] == "no"
+    env = COMPOSE["services"]["wolf-config"]["environment"]
+    assert env["SHELL_ENGINE"] == "${SHELL_ENGINE:-servo}"

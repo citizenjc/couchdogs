@@ -22,13 +22,13 @@ Status: built 2026-11-13 (ADR 0006), waiting for the TV check: quit Wolf UI on t
 
 ## M3: Shell v1
 
-Controller-driven home screen with installed apps only, store backed by the Wildlife catalogue, pairing screen for Bluetooth pads. Replaces Wolf UI for the TV and every Moonlight client. A web page in a Wolf app (ADR 0007), in three steps:
+Controller-driven home screen with installed apps only, store backed by the Wildlife catalogue, pairing screen for Bluetooth pads. Replaces Wolf UI for the TV and every Moonlight client. A web page in a Wolf app (ADR 0007), shown by our own Servo kiosk (ADR 0010), in three steps:
 
 1. Home screen: the apps of profile `user`, start or rejoin one, stop it.
 2. Store: add apps from the Wildlife catalogue through `wolf-config` (Wolf's own add-app API loses video until a restart).
 3. Pairing: Bluetooth pads through the host's BlueZ.
 
-Status: step 1 built 2026-11-13, installed next to Wolf UI as app "Couchdogs". The TV still opens Wolf UI until the shell is checked on a screen (`TV_APP=Couchdogs` switches it).
+Status: step 1 built 2026-11-13, installed next to Wolf UI as app "Couchdogs". The TV still opens Wolf UI until the shell is checked on a screen (`TV_APP=Couchdogs` switches it). Since 2026-11-14 the TV opens the shell; the Servo kiosk replaces Firefox once checked on the TV (`SHELL_ENGINE`).
 
 ## M4: Direct HDMI output
 
@@ -38,7 +38,7 @@ Status: approach chosen 2026-11-13 (ADR 0008, Proposed): the TV container takes 
 
 ## M5: One compositor on the TV
 
-Gamescope drives HDMI itself and hosts the shell and apps; remote clients get its PipeWire stream (ADR 0009, Proposed). Part of the own-base work.
+Gamescope drives HDMI itself and hosts the shell and apps; remote clients get its PipeWire stream (ADR 0009). Part of the own-base work.
 
 Status: spike 2026-11-14: Gamescope's DRM backend in a container showed a test app and ES-DE on the TV at 1080p60, about 12% of one core. Open: a CPU spin in Gamescope's first 15 to 20 s, pads, the PipeWire path for remote clients, the design.
 
@@ -53,6 +53,6 @@ Status: spike 2026-11-14: Gamescope's DRM backend in a container showed a test a
 1. Does wolf-den already do part of the store (adding apps to Wolf's config)? Reuse before building.
 2. ~~Gamescope with ES-DE launching emulators as child processes~~: yes, verified in M1.
 3. How does Plex HTPC look through the current encode/decode path vs a Shield (HDR, audio passthrough)?
-4. Shell tech: what runs well under Gamescope, works with a controller only, and can call Wolf's API?
+4. ~~Shell tech~~: our Servo kiosk (ADR 0010).
 5. License for Couchdogs itself (upstream is MIT; MIT keeps it simple).
 6. Emulator settings with a controller only. ES-DE starts emulators without their settings window (Dolphin with `-b`), so settings such as Dolphin's dual core cannot be changed from the couch; today they need SSH and a config edit while the emulator is closed. Options: ship good defaults per emulator in the overlays, a controller hotkey that opens the emulator's own settings, or a settings page in the shell (M3).

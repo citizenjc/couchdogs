@@ -17,12 +17,24 @@ services:
       COUCHDOGS_DIR: ${COUCHDOGS_DIR:?run ./couchdogs setup}
       APP_MEM_LIMIT: ${APP_MEM_LIMIT:-6g}
       SHELL_MEM_LIMIT: ${SHELL_MEM_LIMIT:-2g}
+      SHELL_ENGINE: ${SHELL_ENGINE:-servo}
       WOLF_UI_MEM_LIMIT: ${WOLF_UI_MEM_LIMIT:-1g}
       ESDE_APPIMAGE: ${ESDE_APPIMAGE:-}
     volumes:
       - ${COUCHDOGS_DATA:-./data/wolf}:/etc/wolf:rw
       - ./rom-aliases:/couchdogs/rom-aliases:ro
       - ${ROMS_DIR}:/roms:ro
+
+  # Builds the shell image Wolf starts (ADR 0010); the container itself exits
+  # at once. Wolf pulls an app image only when it cannot find it locally, so
+  # the local tag is used as is. Update with `docker compose build shell-image`.
+  shell-image:
+    build: ./shell/kiosk
+    image: couchdogs-shell:local
+    restart: "no"
+    entrypoint: ["true"]
+    mem_limit: 64m
+    memswap_limit: 64m
 
   wolf:
     # Pinned by digest: updating Wolf is a deliberate one-line change.

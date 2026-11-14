@@ -71,23 +71,40 @@ def build_entry(env: Mapping[str, str], rom_mounts: dict[str, str]) -> Table:
     return _render(TEMPLATE, parse_size(env.get("APP_MEM_LIMIT") or "6g"), mounts)
 
 
+SHELL_IMAGES = {
+    # Our Servo embedder (ADR 0010), built by compose's shell-image service on the Firefox base.
+    "servo": "couchdogs-shell:local",
+    "firefox": None,  # the pinned image in apps/shell.toml
+}
+
+
 def build_shell_entry(env: Mapping[str, str]) -> Table:
-    """The Couchdogs shell app for the Moonlight profile (ADR 0007)."""
+    """The Couchdogs shell app for the Moonlight profile (ADR 0010)."""
+    engine = env.get("SHELL_ENGINE") or "servo"
+    if engine not in SHELL_IMAGES:
+        raise ConfigError(f"SHELL_ENGINE: {engine!r} is not one of {', '.join(SHELL_IMAGES)}")
     stack = env["COUCHDOGS_DIR"].rstrip("/")
     mounts = [
         # Wolf replaces any mount ending in wolf.sock with its API socket.
         "/var/run/wolf/wolf.sock:/var/run/wolf/wolf.sock",
         f"{stack}/shell:/couchdogs/shell:ro",
         f"{stack}/overlays/shell/startup-app.sh:/opt/gow/startup-app.sh:ro",
-        f"{stack}/overlays/shell/policies.json:/etc/firefox/policies/policies.json:ro",
         # Wolf's socket is root-only, so the backend starts from cont-init (as root).
         f"{stack}/overlays/shell/cont-init.sh:/etc/cont-init.d/60-couchdogs-shell.sh:ro",
     ]
-    return _render(SHELL_TEMPLATE, parse_size(env.get("SHELL_MEM_LIMIT") or "2g"), mounts)
+    if engine == "firefox":
+        mounts.insert(3, f"{stack}/overlays/shell/policies.json:/etc/firefox/policies/policies.json:ro")
+    return _render(SHELL_TEMPLATE, parse_size(env.get("SHELL_MEM_LIMIT") or "2g"), mounts,
+                   image=SHELL_IMAGES[engine], extra_env=[f"COUCHDOGS_SHELL_ENGINE={engine}"])
 
 
-def _render(template: Path, mem: int, mounts: list[str]) -> Table:
+def _render(template: Path, mem: int, mounts: list[str],
+            image: str | None = None, extra_env: list[str] | None = None) -> Table:
     tpl = tomlkit.parse(template.read_text()).unwrap()
+    if image:
+        tpl["runner"]["image"] = image
+    if extra_env:
+        tpl["runner"]["env"] = tpl["runner"]["env"] + extra_env
     create = json.loads(tpl["runner"]["base_create_json"])
     # Equal Memory and MemorySwap: the app gets no swap on top of its cap.
     create["HostConfig"]["Memory"] = mem

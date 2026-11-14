@@ -30,8 +30,40 @@ def test_shell_goes_next_to_wolf_ui():
     assert apply_entry(out, shell_entry(), MOONLIGHT_PROFILE_ID) == out
 
 
+def runner_for(**env):
+    return shell_app(apply_entry(FIXTURE, shell_entry(**env), MOONLIGHT_PROFILE_ID))["runner"]
+
+
+def test_servo_kiosk_is_the_default_engine():
+    # ADR 0010: our own Servo embedder, from the local image compose builds.
+    runner = runner_for()
+    assert runner["image"] == "couchdogs-shell:local"
+    assert "COUCHDOGS_SHELL_ENGINE=servo" in runner["env"]
+    assert not any("policies.json" in m for m in runner["mounts"])
+
+
+def test_firefox_engine_is_the_fallback():
+    runner = runner_for(SHELL_ENGINE="firefox")
+    assert runner["image"].startswith("ghcr.io/games-on-whales/firefox@sha256:")
+    assert "COUCHDOGS_SHELL_ENGINE=firefox" in runner["env"]
+    assert "/opt/couchdogs/stack/overlays/shell/policies.json:/etc/firefox/policies/policies.json:ro" in runner["mounts"]
+
+
+def test_unknown_engine_is_refused():
+    import pytest
+    from render import ConfigError
+    with pytest.raises(ConfigError, match="SHELL_ENGINE"):
+        shell_entry(SHELL_ENGINE="chrome")
+
+
+def test_kiosk_image_built_on_the_firefox_base():
+    # Same base as the fallback: shared layers, and the kiosk links against the libs it runs with.
+    pinned = tomlkit.parse((STACK / "wolf-config/apps/shell.toml").read_text())["runner"]["image"]
+    assert f"ARG BASE={pinned}" in (STACK / "shell/kiosk/Dockerfile").read_text()
+
+
 def test_shell_runner():
-    runner = shell_app(apply_entry(FIXTURE, shell_entry(), MOONLIGHT_PROFILE_ID))["runner"]
+    runner = runner_for(SHELL_ENGINE="firefox")
     assert runner["image"].startswith("ghcr.io/games-on-whales/firefox@sha256:")
     assert "RUN_GAMESCOPE=1" in runner["env"]
     assert "WOLF_SOCKET_PATH=/var/run/wolf/wolf.sock" in runner["env"]
@@ -40,7 +72,6 @@ def test_shell_runner():
     assert "/var/run/wolf/wolf.sock:/var/run/wolf/wolf.sock" in mounts
     assert "/opt/couchdogs/stack/shell:/couchdogs/shell:ro" in mounts
     assert "/opt/couchdogs/stack/overlays/shell/startup-app.sh:/opt/gow/startup-app.sh:ro" in mounts
-    assert "/opt/couchdogs/stack/overlays/shell/policies.json:/etc/firefox/policies/policies.json:ro" in mounts
     # Wolf's socket is root-only: the backend starts as root from cont-init,
     # before the image drops to its normal user for the launch script.
     assert "/opt/couchdogs/stack/overlays/shell/cont-init.sh:/etc/cont-init.d/60-couchdogs-shell.sh:ro" in mounts
@@ -73,11 +104,19 @@ def test_overlay_files_exist():
 
 
 def test_shell_launch_script_forces_x11_under_gamescope():
-    # Wolf hands the app its own Wayland socket; a Wayland Firefox would draw
-    # there directly instead of inside Gamescope.
+    # Wolf hands the app its own Wayland socket; a Wayland Firefox (or winit)
+    # would draw there directly instead of inside Gamescope.
     text = (STACK / "overlays/shell/startup-app.sh").read_text()
     assert "env -u WAYLAND_DISPLAY MOZ_ENABLE_WAYLAND=0" in text
     assert "--kiosk" in text
+    assert text.count("env -u WAYLAND_DISPLAY") == 2
+
+
+def test_kiosk_restarted_after_a_crash():
+    # The kiosk exits non-zero when the page crashes; exit 0 (window closed) ends the app.
+    text = (STACK / "overlays/shell/startup-app.sh").read_text()
+    assert 'COUCHDOGS_SHELL_ENGINE:-servo' in text
+    assert "until couchdogs-kiosk http://127.0.0.1:8970/; do sleep 1; done" in text
 
 
 def test_backend_started_before_firefox():

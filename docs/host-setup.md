@@ -7,7 +7,7 @@ Couchdogs never changes the host (ADR 0004). These are settings we recommend you
 Emulators and browsers can eat all memory faster than the kernel's OOM killer reacts, and on a shared host that freezes everything else too. Every Couchdogs container has a memory cap, but a userspace OOM killer is a second line. With `earlyoom` (Debian: `apt install earlyoom`), in `/etc/default/earlyoom`:
 
 ```
-EARLYOOM_ARGS="-m 8 -s 15 -r 3600 --prefer ^(firefox|dolphin-emu|chdman|es-de|ES-DE)$ --avoid ^(dockerd|containerd|containerd-shim|sshd|qemu-ga|systemd|systemd-journal|init)$"
+EARLYOOM_ARGS="-m 8 -s 15 -r 3600 --prefer ^(firefox|couchdogs-kiosk|dolphin-emu|chdman|es-de|ES-DE)$ --avoid ^(dockerd|containerd|containerd-shim|sshd|qemu-ga|systemd|systemd-journal|init)$"
 ```
 
 Acts when free RAM is under 8 % and free swap under 15 %, kills game and browser processes first, and never the container runtime, SSH or init.
