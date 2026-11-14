@@ -98,7 +98,7 @@ def _mount(item) -> Mount:
         raise RecipeError(f"mounts: expected {{folder, target}}, got {item!r}")
     unknown = set(item) - MOUNT_KEYS
     if unknown:
-        raise RecipeError(f"mounts: unknown key(s) {', '.join(sorted(unknown))}")
+        raise RecipeError(f"mounts: unknown key(s) {', '.join(sorted(map(str, unknown)))}")
     folder = item.get("folder")
     if not isinstance(folder, str) or not FOLDER_RE.match(folder):
         raise RecipeError(
@@ -193,8 +193,10 @@ def load_recipes(directory: Path) -> tuple[dict[str, Recipe], list[str]]:
     for path in sorted(Path(directory).glob("*.yaml")):
         try:
             recipe = parse_recipe(path.read_text(), path.name)
-        except (RecipeError, OSError, UnicodeDecodeError) as e:
-            errors.append(str(e) if isinstance(e, RecipeError) else f"{path.name}: {e}")
+        # Any failure in one file only skips that file: the shell must still
+        # list the other apps.
+        except Exception as e:  # noqa: BLE001
+            errors.append(str(e) if isinstance(e, RecipeError) else f"{path.name}: {e!r}")
             continue
         if recipe.id in recipes:
             errors.append(f"{path.name}: id {recipe.id!r} is already used by another recipe")

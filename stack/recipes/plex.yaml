@@ -5,8 +5,8 @@ image: couchdogs-plex:local
 mem_limit: 2g
 devices: [gpu, sound]
 home: CouchdogsPlex
-# A second screen may open its own Plex (watch state lives on the Plex server).
-copies: many
+# One copy until two Plex HTPC copies on one profile folder are tested.
+copies: one
 mounts:
   # Local media is optional: Plex streams from the server; skipped when
   # MEDIA_DIR is not set in .env.

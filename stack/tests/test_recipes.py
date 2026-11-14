@@ -31,7 +31,7 @@ def test_es_de_recipe_loads():
 def test_plex_recipe_loads():
     recipes, _ = recipes_mod.load_recipes(STACK / "recipes")
     plex = recipes["plex"]
-    assert plex.image == "couchdogs-plex:local" and plex.copies == "many"
+    assert plex.image == "couchdogs-plex:local" and plex.copies == "one"
     assert plex.home == "CouchdogsPlex" and plex.mem_limit == 2 * 1024**3
     assert plex.mounts == [recipes_mod.Mount("media", "/media", optional=True)]
 
@@ -65,6 +65,7 @@ def test_folder_path_from_env():
     ("mounts: [{folder: /mnt/roms, target: /ROMs}]", "folder name"),
     ("mounts: [{folder: roms, target: ROMs}]", "target"),
     ("mounts: [{folder: roms}]", "target"),
+    ("mounts: [{folder: roms, target: /x, 1: a, b: c}]", "unknown key"),
     ("copies: two", "copies"),
     ("home_gesture: double", "home_gesture"),
     ("mem_limit: lots", "mem_limit"),
@@ -107,3 +108,19 @@ def test_duplicate_id_is_skipped(tmp_path):
     recipes, errors = recipes_mod.load_recipes(tmp_path)
     assert recipes["demo"].title == "Demo"
     assert len(errors) == 1 and "b.yaml" in errors[0] and "demo" in errors[0]
+
+
+def test_unexpected_failure_skips_only_that_file(tmp_path, monkeypatch):
+    (tmp_path / "a.yaml").write_text(BASE)
+    (tmp_path / "b.yaml").write_text(BASE.replace("demo", "boom"))
+    real = recipes_mod.parse_recipe
+
+    def flaky(text, source):
+        if source == "b.yaml":
+            raise TypeError("unexpected")
+        return real(text, source)
+
+    monkeypatch.setattr(recipes_mod, "parse_recipe", flaky)
+    recipes, errors = recipes_mod.load_recipes(tmp_path)
+    assert list(recipes) == ["demo"]
+    assert len(errors) == 1 and "b.yaml" in errors[0] and "unexpected" in errors[0]
