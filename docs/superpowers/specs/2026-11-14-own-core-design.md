@@ -26,7 +26,7 @@ What the first year of building on Wolf showed:
 
 ## Non-goals
 
-- Writing the apps (Plex, emulators) or our own video encoder; we use the Wildlife images, upstream apps and GStreamer.
+- Writing the apps (Plex, emulators) or our own video encoder; we package upstream apps on our own base image and use GStreamer.
 - Multi-host or Kubernetes.
 - A general desktop.
 
@@ -50,7 +50,7 @@ What the first year of building on Wolf showed:
 ```
 TV:      [screen tv]  Gamescope --backend drm -e on HDMI + PipeWire
             ├─ shell   (our Servo kiosk, baselayer, appid 769)
-            └─ app     (one Wildlife container per app, e.g. ES-DE, Plex)
+            └─ app     (one container per app on our own base image, e.g. ES-DE, Plex)
 Remote:  [server]     own Moonlight server (Wolf's protocol lib + payloaders)
             ├─ "own screen": [screen <device>] Gamescope --backend headless + shell + apps
             └─ "join a screen": encode that screen's PipeWire stream
@@ -66,7 +66,7 @@ Apps:    [runner]     starts/stops containers with memory caps from recipes
 - A **screen** is one Gamescope plus one PipeWire daemon (with its PulseAudio server), in one container we own. The TV screen uses `--backend drm` on the TV's connector; a remote device's own screen uses `--backend headless` at that device's resolution.
 - `-e` (embedded mode) on every screen: it is the only mode where an outside program picks the window in front (`GAMESCOPECTRL_BASELAYER_APPID`), the way Steam does on a Steam Deck. The shell window is appid 769 (baselayer), each app gets its own appid.
 - Apps reach the screen through a shared runtime dir volume (Wayland socket, `/tmp/.X11-unix`, PipeWire and Pulse sockets), all running as the same UID as the screen.
-- **(my call)** Gamescope comes from the pinned Wildlife base image (3.16.x, which has the no-modifier fix this GPU needs), `R600_DEBUG=nodcc` kept, `/dev/input` not given to Gamescope (pads go through padd, keyboards are not used).
+- **(my call)** Gamescope comes from the Fedora packages of our own base image (the same Fedora release as the pinned Firefox image the TV tests used: 3.16.x, which has the no-modifier fix this GPU needs), `R600_DEBUG=nodcc` kept, `/dev/input` not given to Gamescope (pads go through padd, keyboards are not used).
 - TV audio: PipeWire's ALSA sink on the TV's HDMI device. Passthrough needs the app to open the HDMI device directly, which is an open test.
 - Proven: Gamescope DRM on the TV at 1080p60 (ADR 0009 spike), Servo kiosk under Gamescope (ADR 0010), focus switching across containers (Open 1). Not proven: the startup spin.
 
@@ -79,8 +79,8 @@ Apps:    [runner]     starts/stops containers with memory caps from recipes
 
 ### 3. Apps: recipes and the runner
 
-- A **recipe** is a small file: image (pinned digest), how to launch (command, env, no `RUN_SWAY`/`RUN_GAMESCOPE`, so Wildlife images `exec` the app straight into our screen), memory limit, devices, mounts (named household folders such as `roms` or `media`, mapped to host paths in `.env`; recipes never hold host paths), pad rules, and the config overlay hook we already use (`cont-init`, ADR 0005).
-- First catalogue: ES-DE, Steam Big Picture (`-gamepadui`), Plex HTPC, Jellyfin Desktop, YouTube through VacuumTube. Wildlife images where they exist; a slim own image on the Wildlife base for VacuumTube and Jellyfin Desktop.
+- A **recipe** is a small file: image (pinned digest), how to launch (command, env, the app runs straight into our screen as an X11 client), memory limit, devices, mounts (named household folders such as `roms` or `media`, mapped to host paths in `.env`; recipes never hold host paths), pad rules, and the config overlay hook we already use (`cont-init`, ADR 0005).
+- First catalogue: ES-DE, Steam Big Picture (`-gamepadui`), Plex HTPC, Jellyfin Desktop, YouTube through VacuumTube. Every app image is built on **our own base image** (owner, 2026-11-14: "it was supposed to be our own base"): pinned Fedora, user `retro` 1000, a `cont-init` entrypoint that drops privileges, Mesa, PipeWire/Pulse and X11 client libraries. The Wildlife Dockerfiles are the reference for how each app is installed (Plex HTPC through Flathub, ES-DE AppImage) and are credited; their images are not used at runtime.
 - The **runner** is ours (Wolf's runner is compiled into Wolf and tied to its event bus): a small service on the Docker API that creates, starts, waits, stops and removes app containers with `Memory`/`MemorySwap`, binds and device rules from the recipe, joins them to a screen, and reports state. It never removes volumes or user data.
 - **(my call)** Python, like `wolf-config` and the shell backend, with tests in `stack/tests/`. One app per screen in front; an app keeps running in the background when the user goes Home, until stopped from the shell or its memory is needed.
 - **Join or own copy (owner, 2026-11-14: one copy is fine for now; give a choice where possible).** An app runs on the screen of the device that started it, TV or not. Opening an app that already runs on another screen asks: "Join <that screen>" or "Start my own". Each recipe says whether a second copy is safe (`copies: many`, for example a browser or Jellyfin) or not (`copies: one`, the default). Apps like Dolphin and ES-DE rewrite their config on exit, so two copies on one profile would overwrite each other's settings and saves; they offer only "Join" until a recipe gives the second copy its own profile (shared ROMs, separate config and saves).

@@ -2,11 +2,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** The TV runs one Gamescope of ours with the Servo shell as its home, apps (ES-DE and one media app) started from recipes by our runner, and every pad routed by our pad daemon, with Guide always going Home; switchable back to the Wolf stack with one `.env` line.
+**Goal:** The TV runs one Gamescope of ours with the Servo shell as its home, apps (ES-DE and Plex HTPC, on our own base image) started from recipes by our runner, and every pad routed by our pad daemon, with Guide always going Home; switchable back to the Wolf stack with one `.env` line.
 
 **Architecture:** Four compose services in a `screen` profile: `screen-tv` (Gamescope `-e` DRM + PipeWire), `shell` (backend + kiosk as an X11 client of the screen), `runner` (Python on the Docker API: recipes, containers, memory budget, focus via X11 root properties, Home Assistant control) and `padd` (grabs real pads, one inputtino Xbox pad per player per app container, hot-plugged into the front app the way Wolf does). The existing `tv` service moves to a `tv` profile; `COMPOSE_PROFILES` in `.env` picks one. Wolf and `wolf-config` stay and keep serving remote devices.
 
-**Tech Stack:** Python 3 stdlib (runner, shell backend), python-evdev + inputtino Python bindings (padd), bash entry scripts, Docker Engine API over the unix socket, Gamescope 3.16 + PipeWire from the pinned Wildlife Firefox base, pytest.
+**Tech Stack:** Python 3 stdlib (runner, shell backend), python-evdev + inputtino Python bindings (padd), bash entry scripts, Docker Engine API over the unix socket, our own base image (pinned Fedora; Gamescope 3.16, PipeWire and Mesa from its packages), pytest.
 
 **Spec:** `docs/superpowers/specs/2026-11-14-own-core-design.md` (sections 1 to 4 and 6, milestone M5, Open 1). ADR 0013 (Accepted) is binding.
 
@@ -15,7 +15,8 @@
 - Owner's goals, for every judgement call: "the go-to tool for a living-room server on HDMI plus devices around the home", "set once and use everywhere", built from good parts, credit what we copy.
 - Every container Couchdogs starts has a memory limit (`mem_limit` + `memswap_limit` in compose; `Memory` = `MemorySwap` from the recipe in the runner).
 - Recipes never hold host paths: mounts name a household folder (`roms`, `bios`, `media`, ...) resolved from `.env` as `<NAME>_DIR` (`roms` -> `ROMS_DIR`, existing keys stay valid).
-- Images pinned by digest (`@sha256:`); the runner refuses a recipe without one.
+- Own base image (owner, 2026-11-14: "it was supposed to be our own base"): every app image and the screen image are built `FROM couchdogs-base:local` (`stack/images/base/`, Task 8). Wildlife Dockerfiles are credited reference for how to install an app, never a runtime image. No Kodi, anywhere.
+- A recipe's image is either pinned by digest (`@sha256:`) or one of our own builds (`couchdogs-<name>:local`, built from `stack/images/<name>/`); the runner refuses anything else. Our Dockerfiles pin their `FROM` by digest and download apps by version with a sha256 check.
 - The runner never removes volumes or user data; it stops apps with a 15 s grace (apps write config on exit) and removes only the container.
 - Shell scripts: bash, `set -euo pipefail` (sourced hooks excepted, see `stack/overlays/cont-init/50-couchdogs.sh`), shellcheck-clean: `uv run --no-project -q --with shellcheck-py shellcheck <file>`.
 - Code copied from Wolf/inputtino keeps its MIT header plus origin and commit (Wolf `dfbcda0`, inputtino `d28ec79`); add both to README credits.
@@ -38,7 +39,7 @@
 ### Task 1: Recipes
 
 **Files:**
-- Create: `stack/runner/recipes.py`, `stack/recipes/es-de.yaml`, `stack/recipes/kodi.yaml`
+- Create: `stack/runner/recipes.py`, `stack/recipes/es-de.yaml`, `stack/recipes/plex.yaml`
 - Test: `stack/tests/test_recipes.py`
 
 **Interfaces:**
@@ -52,7 +53,7 @@ def test_es_de_recipe_loads():
     recipes, errors = recipes_mod.load_recipes(STACK / "recipes")
     assert errors == []
     es = recipes["es-de"]
-    assert "@sha256:" in es.image and es.copies == "one" and es.home == "WolfES-DE"
+    assert es.image == "couchdogs-es-de:local" and es.copies == "one" and es.home == "WolfES-DE"
     assert es.mem_limit == 6 * 1024**3 and "gpu" in es.devices
     assert any(m.folder == "roms" and m.systems for m in es.mounts)
 
@@ -63,6 +64,7 @@ def test_folder_path_from_env():
 
 @pytest.mark.parametrize("bad, msg", [
     ("image: ghcr.io/x/y:edge", "digest"),
+    ("image: ghcr.io/games-on-whales/kodi:edge", "digest"),
     ("mounts: [{folder: /mnt/roms, target: /ROMs}]", "folder name"),
     ("copies: two", "copies"),
     ("mem_limit: lots", "mem_limit"),
@@ -76,7 +78,7 @@ def test_bad_recipe_is_skipped(tmp_path):
 
 - [ ] **Step 2: Run `pytest -q stack/tests/test_recipes.py`.** Expected: FAIL, `ModuleNotFoundError: recipes`.
 - [ ] **Step 3: Implement `stack/runner/recipes.py`** with PyYAML (`yaml.safe_load`); import `parse_size` from `stack/wolf-config/render.py` (already on `sys.path` in tests; the runner image copies `wolf-config/render.py` and `roms.py` beside it). Folder names match `^[a-z][a-z0-9_]*$`.
-- [ ] **Step 4: Write the two recipes.** `es-de.yaml`: the digest from `stack/wolf-config/apps/es-de.toml`, `home: WolfES-DE`, `mem_limit: 6g`, devices `[gpu, sound]`, mounts `bios -> /bios`, `roms -> /ROMs (systems: true)`, `overlay: true`, `env: {GOW_REQUIRED_DEVICES: "/dev/input/* /dev/dri/*"}`, no `RUN_*`. `kodi.yaml` (my call for the one media app: the Wildlife Kodi image needs no own image and is pad-native): pin the digest with `docker buildx imagetools inspect ghcr.io/games-on-whales/kodi:edge`, `home: WolfKodi`, `mem_limit: 2g`, devices `[gpu, sound]`, mount `media -> /media` only if `MEDIA_DIR` is set (mount entry `optional: true`; add `optional: bool = False` to `Mount`, skipped when the folder is unset).
+- [ ] **Step 4: Write the two recipes.** `es-de.yaml`: `image: couchdogs-es-de:local`, `home: WolfES-DE`, `mem_limit: 6g`, devices `[gpu, sound]`, mounts `bios -> /bios`, `roms -> /ROMs (systems: true)`, `overlay: true`. `plex.yaml` (Plex HTPC, the media app; Kodi is out): `image: couchdogs-plex:local`, `home: CouchdogsPlex`, `mem_limit: 2g`, devices `[gpu, sound]`, `copies: many`, mount `media -> /media` with `optional: true` (add `optional: bool = False` to `Mount`; skipped when `MEDIA_DIR` is unset).
 - [ ] **Step 5: Run the suite.** Expected: PASS.
 - [ ] **Step 6: Commit** `feat(runner): recipes with household folders` (recipes, module, tests).
 
@@ -175,8 +177,8 @@ def test_launch_running_only_fronts(r):      # second launch: no create; baselay
 def test_go_home_sets_shell_baselayer(r):    # baselayer 769; padd.front("tv", "couchdogs-tv-shell", "short")
 def test_state_has_no_side_effects(r):       # app in front, state() twice -> baselayer still 1000
 def test_front_app_exit_returns_home(r):     # container state -> "exited"; reconcile(); baselayer 769; container removed
-def test_needs_stop_when_over_budget(r):     # budget 8g, ES-DE 6g running, Kodi 4g -> {"needs_stop": ["es-de"]}, nothing stopped
-def test_confirmed_stop_then_start(r):       # confirm_stop=True -> stop("couchdogs-tv-es-de", 15), then create kodi
+def test_needs_stop_when_over_budget(r):     # budget 8g, ES-DE 6g running, Plex 4g -> {"needs_stop": ["es-de"]}, nothing stopped
+def test_confirmed_stop_then_start(r):       # confirm_stop=True -> stop("couchdogs-tv-es-de", 15), then create plex
 def test_app_over_budget_alone(r):           # recipe 10g, budget 8g -> RunnerError("needs 10 GB, budget is 8 GB")
 def test_refuses_home_in_use_by_wolf(r):     # a running non-couchdogs container binds .../profile-data/user/WolfES-DE
                                              # -> RunnerError mentioning "already running on another device"
@@ -251,19 +253,40 @@ def test_forget_closes_pads()
 - [ ] **Step 2: Run them.** Expected: FAIL.
 - [ ] **Step 3: Implement** `hotplug.py`, `padd.py` (`XBoxOneJoypad()` from the inputtino bindings with its default definition; rumble callback forwards to the real pad with `EV_FF` when the device supports it, otherwise ignored), and `40-couchdogs-udev.sh` (sourced cont-init hook: `mkdir -p /run/udev/data && touch /run/udev/control && chmod -R 777 /run/udev`, so libudev in the app sees fake-udev's events, as Wolf's `udev` folder does).
 - [ ] **Step 4: Write `stack/padd/Dockerfile`:** stage 1 copies `/usr/bin/fake-udev` (check the path with `docker run --rm --entrypoint sh <wolf digest> -c 'command -v fake-udev'`) from the pinned Wolf image; stage 2 pinned `python:3.13-slim` digest, builds inputtino's Python bindings from git `d28ec79` (`pip wheel ./bindings/python`, needs `cmake g++ libevdev-dev`), installs `evdev`; on start `padd.py` copies fake-udev into the `couchdogs-tools` volume.
-- [ ] **Step 5: Run the suite.** Expected: PASS. Then on the dev machine (no `/dev/uinput` in the Paseo container: skip, say so in the ledger) or the host in Task 9: `XBoxOneJoypad().nodes()` lists one `/dev/input/eventN`.
+- [ ] **Step 5: Run the suite.** Expected: PASS. Then on the dev machine (no `/dev/uinput` in the Paseo container: skip, say so in the ledger) or the host in Task 10: `XBoxOneJoypad().nodes()` lists one `/dev/input/eventN`.
 - [ ] **Step 6: Commit** `feat(padd): grab real pads, inputtino virtual pads, Wolf-style hot-plug`.
 
-### Task 8: Screen, shell service, compose profiles, setup, docs
+### Task 8: Own base image, screen image, app images
+
+**Files:**
+- Create: `stack/images/base/Dockerfile`, `stack/images/base/entrypoint.sh`, `stack/images/screen/Dockerfile`, `stack/images/es-de/Dockerfile`, `stack/images/es-de/start.sh`, `stack/images/plex/Dockerfile`, `stack/images/plex/start.sh`, `stack/images/README.md` (build order, what each holds, credits)
+- Modify: `stack/compose.yml` (image-only build services like `shell-image`: `base-image`, `screen-image`, `es-de-image`, `plex-image`, each `mem_limit: 64m`), `README.md` credits
+- Test: `stack/tests/test_images.py`
+
+**Interfaces:**
+- Consumes: recipe image names from Task 1 (`couchdogs-es-de:local`, `couchdogs-plex:local`); `stack/overlays/cont-init/*.sh` hooks (ADR 0005) and the udev hook from Task 7, run by the base entrypoint.
+- Produces: `couchdogs-base:local`: Fedora pinned by digest (the release of the pinned Firefox image, whose Gamescope 3.16 passed on the TV; read it with `cat /etc/fedora-release` in that image), user `retro` uid/gid 1000 home `/home/retro`, Mesa (GL, EGL, Vulkan, VA; NVIDIA userspace comes from the NVIDIA container toolkit at run time, not the image), `pipewire-libs` + `pulseaudio-libs` + `alsa-plugins-pulseaudio`, X11 client libs, `/usr/local/bin/couchdogs-entry` as `ENTRYPOINT`: as root, source every `/etc/cont-init.d/*.sh` in order, then drop to `retro` (`setpriv --reuid=1000 --regid=1000 --init-groups`) and exec `CMD`. The entrypoint model is Wildlife's base (MIT, credit in the file header and `stack/images/README.md`), rewritten for Fedora, no gosu.
+- `couchdogs-screen:local`: base + `gamescope pipewire wireplumber pipewire-pulseaudio pipewire-alsa xprop xwininfo`; runs as root (DRM master), no drop.
+- `couchdogs-es-de:local`: base + ES-DE AppImage (version pinned, sha256 checked, extracted with `--appimage-extract` because AppImages fail under Gamescope, see `AGENTS.local.md` lesson) + the emulators the owner's profile uses: take the list from the Wildlife ES-DE Dockerfile at a pinned commit and keep those with a config folder in the profile (`Dolphin`, `PCSX2`, `Cemu`, RetroArch cores); each pinned by version. `start.sh` execs ES-DE with `--no-splash` as an X11 client of `DISPLAY`.
+- The shell keeps `couchdogs-shell:local` (Firefox image base) in M5: the `tv` profile, our rollback, runs it through Wolf. It moves onto the own base when the `tv` profile goes (M6).
+- `couchdogs-plex:local`: base + `flatpak` + `flatpak install --system flathub tv.plex.PlexHTPC` at a pinned commit (`flatpak update --commit=`), `chmod u+s /usr/bin/bwrap` (Wildlife's method, credited); `start.sh` runs `flatpak run tv.plex.PlexHTPC` full screen (`--tv`).
+
+- [ ] **Step 1: Write failing tests** in `test_images.py` (static checks, no Docker): every `FROM` in `stack/images/*/Dockerfile` is `couchdogs-base:local` except the base, whose `FROM` has `@sha256:`; no `games-on-whales` or `kodi` string in `stack/images/` or `stack/recipes/` except in comments that credit; each recipe image `couchdogs-<x>:local` has a `stack/images/<x>/Dockerfile`; every download (`curl`/`wget` line) is followed by a `sha256sum -c`; `entrypoint.sh` with `DRY=1` and a fake `cont-init.d` in `tmp_path` prints the hooks in order and then `setpriv --reuid=1000`.
+- [ ] **Step 2: Run them.** Expected: FAIL.
+- [ ] **Step 3: Implement** the Dockerfiles and scripts; shellcheck the scripts. Build locally only what the Paseo container can (it has no Docker daemon: say so in the ledger); real builds happen on the host in Task 10 with the capped builder.
+- [ ] **Step 4: Run the suite.** Expected: PASS.
+- [ ] **Step 5: Commit** `feat(images): own base image, screen, ES-DE and Plex HTPC images`.
+
+### Task 9: Screen, shell service, compose profiles, setup, docs
 
 **Files:**
 - Create: `stack/screen/entry.sh`, `stack/shell/screen-entry.sh`, `stack/runner/Dockerfile`
-- Modify: `stack/shell/kiosk/Dockerfile` (final stage: `pipewire wireplumber pipewire-pulseaudio pipewire-alsa xprop xwininfo xdotool`), `stack/compose.yml`, `stack/.env.example`, `couchdogs` (setup writes `COMPOSE_PROFILES=tv`, `COUCHDOGS_MEM_BUDGET`), `docs/architecture.md`, `docs/roadmap.md`, `README.md` (credits: inputtino, Wolf's hot-plug code)
+- Modify: `stack/shell/kiosk/Dockerfile` (final stage: `xprop xwininfo xdotool` only; PipeWire lives in the screen image), `stack/compose.yml`, `stack/.env.example`, `couchdogs` (setup writes `COMPOSE_PROFILES=tv`, `COUCHDOGS_MEM_BUDGET`), `docs/architecture.md`, `docs/roadmap.md`, `README.md` (credits: inputtino, Wolf's hot-plug code)
 - Test: `stack/tests/test_compose.py`, `stack/tests/test_screen_entry.py`, `stack/tests/test_setup.py`
 
 **Interfaces:**
 - Consumes: everything above. Volumes: `couchdogs-tv-x11`, `couchdogs-tv-run`, `couchdogs-tools` (fixed names via `name:` so the runner's Docker mounts find them).
-- `screen-tv` (`couchdogs-shell:local`, profile `screen`, `mem_limit: 1g`, `ipc: host`, `cap_add: [SYS_NICE]`, devices `DRI_CARD`, `RENDER_NODE`, `/dev/snd`, `/run/udev:ro`, `restart: unless-stopped`, `init: true`): `entry.sh` starts `pipewire`, `wireplumber`, `pipewire-pulse` with `XDG_RUNTIME_DIR=/run/couchdogs` (socket dir mode 0777: apps run as uid 1000 in other containers), sets the default sink to the HDMI sink of `SOUND_CARD` (or `SCREEN_AUDIO_SINK` if set), then `exec gamescope --backend drm -O "$connector" -e -W/-H/-w/-h from TV_RESOLUTION -r "$TV_FPS" -- sleep infinity`; connector name from `/sys/class/drm/<card>-*/status == connected` (card from `DRI_CARD`), `TV_KMS_CONNECTOR_NAME` overrides. `DRY=1` prints the commands instead (test hook).
+- `screen-tv` (`couchdogs-screen:local` from Task 8, profile `screen`, `mem_limit: 1g`, `ipc: host`, `cap_add: [SYS_NICE]`, devices `DRI_CARD`, `RENDER_NODE`, `/dev/snd`, `/run/udev:ro`, `restart: unless-stopped`, `init: true`): `entry.sh` starts `pipewire`, `wireplumber`, `pipewire-pulse` with `XDG_RUNTIME_DIR=/run/couchdogs` (socket dir mode 0777: apps run as uid 1000 in other containers), sets the default sink to the HDMI sink of `SOUND_CARD` (or `SCREEN_AUDIO_SINK` if set), then `exec gamescope --backend drm -O "$connector" -e -W/-H/-w/-h from TV_RESOLUTION -r "$TV_FPS" -- sleep infinity`; connector name from `/sys/class/drm/<card>-*/status == connected` (card from `DRI_CARD`), `TV_KMS_CONNECTOR_NAME` overrides. `DRY=1` prints the commands instead (test hook).
 - `shell` (`couchdogs-shell:local`, profile `screen`, `mem_limit: ${SHELL_MEM_LIMIT:-2g}`, hostname `couchdogs-tv-shell`, `ipc: host`, render node only, `device_cgroup_rules: ["c 13:* rmw"]` and `couchdogs-tools` so padd can hot-plug the shell's own virtual pad, `tmpfs: /run/udev`): `screen-entry.sh` runs the udev hook, `server.py` with `SHELL_BACKEND=runner`, waits for `/tmp/.X11-unix/X0`, then the kiosk loop from `stack/overlays/shell/startup-app.sh` with `DISPLAY=:0` and no `WAYLAND_DISPLAY`.
 - `runner` (`stack/runner/Dockerfile`: pinned `python:3.13-slim` + `x11-utils xdotool` + PyYAML, copies `runner/`, `wolf-config/render.py`, `wolf-config/roms.py`; profile `screen`, `mem_limit: 256m`, docker socket, `couchdogs-tv-x11`, `${COUCHDOGS_DIR}/recipes` read-only, `ROMS_DIR` read-only at `/roms` for listing, ports `${TV_CONTROL_PORT:-8960}:8960`). `padd` (profile `screen`, `mem_limit: 256m`, `/dev/input` bind, `/dev/uinput`, `device_cgroup_rules: ["c 13:* rmw"]`, docker socket, `couchdogs-tools`). `tv` gets `profiles: [tv]`; `wolf`, `wolf-config`, `shell-image` get none (always on).
 
@@ -274,14 +297,14 @@ def test_forget_closes_pads()
 - [ ] **Step 5: Run the suite and the host-detail grep.** Expected: PASS, grep prints nothing.
 - [ ] **Step 6: Commit** `feat: screen-tv, shell, runner and padd as a compose profile` and push.
 
-### Task 9: Roll out and verify on the TV
+### Task 10: Roll out and verify on the TV
 
 **Files:**
 - Create (outside the repo): `~/.tmp/couchdogs/m5-rollout.sh` (DRY=1 default), `~/.tmp/couchdogs/m5-check.sh`
 - Modify: `AGENTS.local.md`, `local/tv-checks.md`, `docs/roadmap.md`
 
-- [ ] **Step 1: Host prep (no TV change):** back up `stack/.env` (`.env.before-m5`); add `COMPOSE_PROFILES=tv` (without it the new archive would start no TV service at all); roll out the archive (`couchdogs.before-m5` backup, `.couchdogs-commit`); build `couchdogs-shell:local` with the capped builder; `docker compose --profile screen build runner padd`. Expected: `docker compose ps` unchanged, TV still on the Servo shell over Wolf.
+- [ ] **Step 1: Host prep (no TV change):** back up `stack/.env` (`.env.before-m5`); add `COMPOSE_PROFILES=tv` (without it the new archive would start no TV service at all); roll out the archive (`couchdogs.before-m5` backup, `.couchdogs-commit`); build `couchdogs-base`, `couchdogs-screen`, `couchdogs-es-de`, `couchdogs-plex` and `couchdogs-shell` with the capped builder (`couchdogs-builder`, in that order); `docker compose --profile screen build runner padd`. Expected: `docker compose ps` unchanged, TV still on the Servo shell over Wolf.
 - [ ] **Step 2: Switch:** `COMPOSE_PROFILES=screen`, stop `tv`, `up -d`. Expected within 60 s: shell on the TV, `GAMESCOPE_FOCUSED_APP` 769, `docker stats` caps visible.
-- [ ] **Step 3: Checks on the TV (owner watches):** pad moves the shell; A on EmulationStation starts ES-DE in front; a GameCube game with the pad (Dolphin mapping unchanged); Guide goes Home with ES-DE still running; A on EmulationStation brings it back where it was; Kodi starts, plays sound on the TV; ES-DE "Quit" returns to the shell; pad unplug/replug mid-game. Record memory (screen, shell, runner, padd, each app) and Gamescope startup CPU (`top -H` for spec Open 4).
+- [ ] **Step 3: Checks on the TV (owner watches):** pad moves the shell; A on EmulationStation starts ES-DE in front; a GameCube game with the pad (Dolphin mapping unchanged); Guide goes Home with ES-DE still running; A on EmulationStation brings it back where it was; Plex HTPC starts, plays a video with sound on the TV; ES-DE "Quit" returns to the shell; pad unplug/replug mid-game. Record memory (screen, shell, runner, padd, each app) and Gamescope startup CPU (`top -H` for spec Open 4).
 - [ ] **Step 4: Also check from the host:** handheld connects to Wolf and gets its own Wolf UI while the TV runs the screen (Wolf unaffected); with the handheld running ES-DE, the TV's EmulationStation shows the refusal message.
 - [ ] **Step 5: Record** results in `AGENTS.local.md` (what passed, what did not, rollback line: `COMPOSE_PROFILES=tv`, stop the screen services, `up -d`), add untested items to `local/tv-checks.md`, update `docs/roadmap.md` (no host details), commit and push after the grep.

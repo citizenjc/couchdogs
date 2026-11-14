@@ -13,6 +13,6 @@ A recipe per app (pinned image, launch command, memory limit, devices, mounts, p
 
 ## Consequences
 
-- Wildlife images keep working (no `RUN_*`, they exec the app into our screen); own slim images only where none exists (VacuumTube, Jellyfin Desktop).
+- Every app image is built on our own base image (owner, 2026-11-14); Wildlife Dockerfiles are credited reference for how to install each app, not runtime images.
 - Emulator mappings made for Wolf's virtual pad keep working if the virtual pad keeps the same name and layout.
 - The runner also carries the Home Assistant control that the TV supervisor has today (ADR 0006).
