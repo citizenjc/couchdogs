@@ -94,7 +94,7 @@ Apps:    [runner]     starts/stops containers with memory caps from recipes
 - The shell itself gets a virtual pad too, so its Gamepad API works without real pads in its container.
 - **(my call) Home gesture per recipe.** Default: a short Guide press goes Home. Apps that use Guide themselves (Steam Big Picture) set a long Guide press in their recipe. Existing combos inside apps (Back+Start in Dolphin) keep working because padd passes everything else through.
 - **Shared screens (owner, 2026-11-14: give options).** A screen with joined devices has one picture, so one thing is in front for everyone. Always true: Guide on a joined device takes only that device back to its own home (it leaves the shared screen, the game goes on). What the others may do on the shared screen is a household setting in the shell:
-  1. **Everyone controls** (**(my call)** default): any player can open Home on the shared screen and quit its app. Nobody gets stuck, which matters when the handheld started the game and the TV joined.
+  1. **Everyone controls** (default, owner 2026-11-14): any player can open Home on the shared screen and quit its app. Nobody gets stuck, which matters when the handheld started the game and the TV joined.
   2. **The starter controls:** only the device that started the screen can go Home or quit; joined devices are players. If the starter disconnects, control passes to the device that joined first.
   3. **Ask the starter:** a joined device's Home or quit shows a prompt on the starter's screen.
   The screen shows who joined. No approval prompt to join at first.
