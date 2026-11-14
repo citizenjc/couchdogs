@@ -154,6 +154,14 @@ def test_spec_every_app_can_receive_pads(recipes, env):
         assert hc["NetworkMode"] == "bridge"
 
 
+def test_spec_every_app_has_an_init(recipes, env):
+    # As PID 1 an app that installs no SIGTERM handler (Plex's bwrap) ignores
+    # the stop signal, and every stop waited the full grace period.
+    for r in recipes.values():
+        _, body = spec.container_spec(r, "tv", 1000, env)
+        assert body["HostConfig"]["Init"] is True
+
+
 def test_spec_recipe_env_cannot_override_system_env(env):
     # Final review: the app must find the screen's X server, runtime dir and
     # sound; a recipe setting these would cut it off. System values win.

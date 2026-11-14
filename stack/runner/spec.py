@@ -145,6 +145,10 @@ def container_spec(recipe: Recipe, screen: str, appid: int,
             # netlink socket: EPERM without NET_ADMIN (Wolf adds it to every
             # app too). It is scoped to the app's own bridge network namespace.
             "CapAdd": ["NET_ADMIN"] + [c for c in recipe.cap_add if c != "NET_ADMIN"],
+            # Docker's tini as PID 1 passes the stop signal on. As PID 1
+            # itself an app without a SIGTERM handler (Plex's bwrap) ignores
+            # it, and every stop waited the whole grace period.
+            "Init": True,
         },
     }
     opts = [o for o in recipe.security_opt if o != "systempaths=unconfined"]
