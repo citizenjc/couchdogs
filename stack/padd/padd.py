@@ -33,6 +33,7 @@ import urllib.request
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import sdlmap
 from dockerapi import Docker, DockerError
 from hotplug import clear_cmd, hwdb_remove_cmd, hwdb_write_cmd, plug_cmd, udev_events, unplug_cmd
 from router import (A, B, BACK, DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT, DPAD_UP, HOME, LEFT_BUTTON,
@@ -98,7 +99,9 @@ def _clamp_stick(v: int) -> int:
 
 
 def read_state(device, axes: set[int] | None = None) -> PadState:
-    """The pad's current state, in inputtino's terms.
+    """The pad's current state, in inputtino's terms, for a pad that is not
+    in SDL_GameControllerDB (known pads are read by sdlmap, ADR 0014): the
+    buttons are taken to follow xpad's layout.
 
     Reads the kernel's state (pressed keys, absinfo values) rather than
     adding up events, so a SYN_DROPPED or a missed event heals on the next
@@ -150,6 +153,30 @@ def read_state(device, axes: set[int] | None = None) -> PadState:
                     ls=stick(ABS_X, ABS_Y), rs=stick(*rs_axes))
 
 
+def load_sdl_db(path: str) -> dict[str, str]:
+    """SDL_GameControllerDB's Linux entries, or {} (every pad read as xpad)
+    when the file cannot be read: a bad DB must never stop padd."""
+    try:
+        db = sdlmap.load(path)
+    except (OSError, ValueError) as e:  # UnicodeDecodeError is a ValueError
+        log(f"cannot read the controller database {path} ({e}): every pad uses the xpad layout")
+        return {}
+    log(f"controller database {path}: {len(db)} Linux pads")
+    return db
+
+
+def _mapping_for(device, caps, db: dict[str, str]):
+    """The pad's SDL mapping, or None when it is not in the DB."""
+    info = getattr(device, "info", None)
+    if info is None or not db:
+        return None
+    try:
+        return sdlmap.for_device(db, info, caps.get(EV_KEY, []), caps.get(EV_ABS, []))
+    except Exception as e:  # noqa: BLE001  a bad DB line must not cost the pad
+        log(f"SDL mapping failed, xpad layout: {e!r}")
+        return None
+
+
 def is_physical(path: str, sysfs: str = "/sys") -> bool:
     """True when /dev/input/eventN may be a real pad. uinput devices (our
     virtual pads, Wolf's) live under /devices/virtual/input/ and are skipped,
@@ -181,7 +208,8 @@ def _rumble_effect(effect_id: int, strong: int, weak: int):
 
 
 class _RealPad:
-    def __init__(self, device, player: int, axes: set[int], ff: bool):
+    def __init__(self, device, player: int, axes: set[int], ff: bool, mapping=None):
+        self.mapping = mapping  # sdlmap.Mapping, or None: read as xpad (read_state)
         self.device = device
         self.player = player
         self.axes = axes
@@ -195,13 +223,15 @@ class Pads:
 
     def __init__(self, router, open_device=_open_device, sysfs: str = "/sys",
                  list_nodes: Callable[[], list[str]] = lambda: sorted(glob.glob("/dev/input/event*")),
-                 start_reader: Callable[[str], None] | None = None, clock=time.monotonic):
+                 start_reader: Callable[[str], None] | None = None, clock=time.monotonic,
+                 sdl_db: dict[str, str] | None = None):
         self.router = router
         self.open_device = open_device
         self.sysfs = sysfs
         self.list_nodes = list_nodes
         self.start_reader = start_reader or self._thread
         self.clock = clock
+        self.sdl_db = sdl_db or {}
         self._lock = threading.Lock()
         self._pads: dict[str, _RealPad] = {}
         self._skip: set[str] = set()  # not a pad: left alone until the node goes away
@@ -250,11 +280,16 @@ class Pads:
             device.close()
             self._skip.add(path)
             return
+        mapping = _mapping_for(device, caps, self.sdl_db)
         player = self.router.real_added(path)
-        pad = _RealPad(device, player, set(caps.get(EV_ABS, [])), FF_RUMBLE in caps.get(EV_FF, []))
+        pad = _RealPad(device, player, set(caps.get(EV_ABS, [])), FF_RUMBLE in caps.get(EV_FF, []), mapping)
         with self._lock:
             self._pads[path] = pad
-        log(f"pad {path} ({getattr(device, 'name', '?')}) is player {player}")
+        name = getattr(device, "name", "?")
+        if mapping is not None:
+            log(f'pad {path} ({name}) is player {player}, uses SDL mapping "{mapping.name}"')
+        else:
+            log(f"pad {path} ({name}) is player {player}, not in the controller database, xpad layout")
         self.start_reader(path)
 
     def read(self, path: str):
@@ -264,7 +299,7 @@ class Pads:
             for event in pad.device.read_loop():
                 if event.type != EV_SYN or event.code != SYN_REPORT:
                     continue
-                state = read_state(pad.device, pad.axes)
+                state = pad.mapping.read(pad.device) if pad.mapping else read_state(pad.device, pad.axes)
                 try:
                     self.router.update(path, state)
                 except Exception as e:  # noqa: BLE001  an app's failure must not stop the pad
@@ -622,7 +657,7 @@ def main():
 
     router = Router(make_pad, inject, injector.remove,
                     functools.partial(go_home, url=env.get("RUNNER_URL") or "http://runner:8980"))
-    pads = Pads(router)
+    pads = Pads(router, sdl_db=load_sdl_db(env.get("PADD_SDL_DB") or "/app/gamecontrollerdb.txt"))
     pads.scan()
     _every(SCAN_EVERY, "scan", pads.scan)
     _every(TICK_EVERY, "tick", router.tick)

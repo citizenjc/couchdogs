@@ -11,6 +11,8 @@
 # - inputtino's Python bindings (Games on Whales, MIT) at a fixed commit,
 #   for the virtual Xbox pads.
 # - python-evdev (BSD) for reading the real pads.
+# - SDL_GameControllerDB (zlib) at a fixed commit, checksummed: which button
+#   is which on each known pad (sdlmap.py, ADR 0014).
 ARG WOLF=ghcr.io/games-on-whales/wolf@sha256:47ce7a0b67ee6645d2c6fefd8fdda7fee49a00e327c39597a04e84a0cd052910
 ARG PYTHON=python:3.13-slim@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90
 
@@ -38,6 +40,7 @@ RUN apt-get update \
 RUN --mount=type=bind,from=build,source=/wheels,target=/wheels \
     pip install --no-cache-dir --no-index /wheels/*.whl
 COPY --from=wolf /wolf/fake-udev /usr/local/bin/fake-udev
-COPY runner/dockerapi.py padd/router.py padd/hotplug.py padd/padd.py /app/
+ADD --checksum=sha256:e0e58f7dc4f2416823519160b2d419eaace68bcfc8f670132a65d4684c14854b https://raw.githubusercontent.com/mdqinc/SDL_GameControllerDB/9d63598d49a62b19580fc63aed6cdf906be8e1d6/gamecontrollerdb.txt /app/gamecontrollerdb.txt
+COPY runner/dockerapi.py padd/router.py padd/hotplug.py padd/sdlmap.py padd/padd.py /app/
 ENV PYTHONUNBUFFERED=1
 ENTRYPOINT ["python", "/app/padd.py"]
