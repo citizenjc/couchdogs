@@ -36,6 +36,12 @@ Show the TV's game straight on HDMI instead of encoding and decoding it on the s
 
 Status: approach chosen 2026-11-13 (ADR 0008, Proposed): the TV container takes frames from Wolf over a socket and draws them itself; no Wolf code change. Upstream draft for gst-wayland-display ready, not posted. A test session on the host carried 1080p60 frames to another process with no drops (TV untouched). Built 2026-11-13: `TV_MODE=direct` in the TV container (session, receiver, pad bridge), off by default. On the host without the TV: Wolf's API created a virtual pad from bridge packets, and a direct-mode container with test sinks received Wolf UI at 60 fps. Next: the TV itself, which needs the owner. Audio passthrough is out of reach (apps output PCM).
 
+## M5: One compositor on the TV
+
+Gamescope drives HDMI itself and hosts the shell and apps; remote clients get its PipeWire stream (ADR 0009, Proposed). Part of the own-base work.
+
+Status: spike 2026-11-14: Gamescope's DRM backend in a container showed a test app and ES-DE on the TV at 1080p60, about 12% of one core. Open: a CPU spin in Gamescope's first 15 to 20 s, pads, the PipeWire path for remote clients, the design.
+
 ## Before going public
 
 - Register couchdogs.com (and possibly .dev/.app); check the name in USPTO and EUIPO (ADR 0002).
