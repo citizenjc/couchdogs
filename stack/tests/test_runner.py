@@ -430,22 +430,27 @@ def test_unknown_app_and_docker_errors_are_runner_errors(r):
 
 
 def test_two_presses_start_one_copy(r):
-    gate = threading.Event()
+    entered, gate = threading.Event(), threading.Event()
     real_create = r.docker.create
 
     def slow_create(name, body):
-        gate.wait(2)
+        entered.set()
+        gate.wait(5)
         return real_create(name, body)
     r.docker.create = slow_create
     results = []
-    threads = [threading.Thread(target=lambda: results.append(r.launch("es-de"))) for _ in range(2)]
-    for t in threads:
-        t.start()
+    first = threading.Thread(target=lambda: results.append(r.launch("es-de")))
+    first.start()
+    assert entered.wait(5)  # the first launch holds the lock inside create
+    second = threading.Thread(target=lambda: results.append(r.launch("es-de")))
+    second.start()
+    second.join(0.3)
+    assert second.is_alive()  # waiting on the lock, not creating a copy
     gate.set()
-    for t in threads:
-        t.join(5)
+    first.join(5)
+    second.join(5)
     assert len(r.docker.named("create")) == 1
-    assert {"started": "es-de"} in results
+    assert sorted(results, key=str) == [{"front": "es-de"}, {"started": "es-de"}]
 
 
 @pytest.fixture
@@ -485,15 +490,71 @@ def test_padd_down_is_logged_not_raised(capsys):
     assert "padd" in capsys.readouterr().err
 
 
-def test_reconcile_during_launch_leaves_containers_alone(r):
-    # A launch holds the lock (a long pull): no cleanup or Home from a stale
-    # view, but the baselayer is still kept.
+def test_reconcile_during_launch_still_goes_home(r):
+    # Review Focus 1: a launch blocked in a long pull holds the lock; the
+    # front app crashing meanwhile must still bring the shell back.
     r.launch("es-de")
     r.docker.containers["couchdogs-tv-es-de"]["state"] = "exited"
-    r.screen.base = None
     with r._launch_lock:
         r.reconcile()
-    assert "couchdogs-tv-es-de" in r.docker.containers
-    assert r.front() == "es-de" and r.screen.base == 1000
+        assert r.front() is None and r.screen.base == SHELL_APPID
+        assert "couchdogs-tv-es-de" in r.docker.containers  # removal waits for the lock
     r.reconcile()
-    assert r.front() is None and r.screen.base == SHELL_APPID
+    assert "couchdogs-tv-es-de" not in r.docker.containers
+
+
+def test_launch_blocked_in_pull_front_exit_goes_home(r):
+    r.launch("es-de")
+    r.docker.images.discard("couchdogs-plex:local")
+    r.budget = 20 * GB
+    in_pull, gate = threading.Event(), threading.Event()
+    real_pull = r.docker.pull
+
+    def slow_pull(image):
+        in_pull.set()
+        gate.wait(5)
+        real_pull(image)
+    r.docker.pull = slow_pull
+    t = threading.Thread(target=r.launch, args=("plex",))
+    t.start()
+    assert in_pull.wait(5)
+    r.docker.containers["couchdogs-tv-es-de"]["state"] = "exited"
+    r.reconcile()
+    assert r.screen.base == SHELL_APPID and r.front() is None
+    gate.set()
+    t.join(5)
+    assert r.front() == "plex"
+
+
+def test_reconcile_does_not_send_a_fresh_launch_home(r):
+    # The container list was read just before a launch made es-de the front.
+    r.launch("es-de")
+    r._home_if_front_gone({})
+    assert r.front() == "es-de" and r.screen.base == 1000
+
+
+def test_garbled_padd_reply_does_not_stop_reconcile(r, capsys):
+    import socket
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(4)
+
+    def garbage():
+        for _ in range(4):
+            try:
+                conn, _ = srv.accept()
+            except OSError:
+                return
+            conn.recv(65536)
+            conn.sendall(b"not http at all\r\n\r\n")
+            conn.close()
+    threading.Thread(target=garbage, daemon=True).start()
+    try:
+        r.padd = runner_mod.PaddClient(f"http://127.0.0.1:{srv.getsockname()[1]}")
+        r.launch("es-de")
+        r.docker.containers["couchdogs-tv-es-de"]["state"] = "exited"
+        r.reconcile()
+        assert r.front() is None and r.screen.base == SHELL_APPID
+        assert "padd" in capsys.readouterr().err
+    finally:
+        srv.close()

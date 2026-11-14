@@ -22,7 +22,6 @@ import json
 import sys
 import threading
 import time
-import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Mapping
@@ -64,8 +63,11 @@ class PaddClient:
         try:
             with urllib.request.urlopen(req, timeout=PADD_TIMEOUT) as resp:
                 resp.read()
-        except (OSError, urllib.error.URLError, ValueError) as e:
-            log(f"padd {path} failed: {e}")
+        # Anything, not only OSError: a garbled reply (http.client's
+        # BadStatusLine) would otherwise escape reconcile and stop the loop
+        # that brings the TV Home.
+        except Exception as e:  # noqa: BLE001
+            log(f"padd {path} failed: {e!r}")
 
     def front(self, screen: str, container: str, gesture: str):
         self._post("/front", {"screen": screen, "container": container, "gesture": gesture})
@@ -329,15 +331,14 @@ class Runner:
         """One pass: drop exited apps, Home if the front app is gone, tag
         windows, keep the baselayer on the app in front."""
         # A launch or stop in progress owns the containers (and may hold the
-        # lock through a pull): cleanup waits for the next pass, the rest
-        # does not.
+        # lock through a pull): removal waits for the next pass, Home and the
+        # screen do not.
         owner = self._launch_lock.acquire(blocking=False)
         try:
-            # Read after taking the lock: a list from before a launch would
-            # miss the new app and send the TV Home.
             apps = [c for c in self._apps() if c["Labels"]["couchdogs.screen"] == SCREEN]
             if owner:
                 self._clean_up(apps)
+            self._home_if_front_gone(self._running(apps))
         except DockerError as e:
             log(f"reconcile: {e}")
             return
@@ -354,10 +355,22 @@ class Runner:
                     self._remove(_name(c), stop=False)
                 except DockerError as e:  # one stuck container must not keep the TV off Home
                     log(f"reconcile: {e}")
+
+    def _home_if_front_gone(self, running: dict[str, dict]):
         front = self.front()
-        if front is not None and front not in self._running(apps):
-            log(f"{front} in front is gone, back to the shell")
-            self.go_home()
+        if front is None or front in running:
+            return
+        # The list may predate a launch that just made this app the front:
+        # ask Docker about this one container now (a launch sets the front
+        # only after start, so a fresh look sees it running).
+        info = self.docker.inspect(self._container(front)) or {}
+        if (info.get("State") or {}).get("Running"):
+            return
+        with self._lock:
+            if self._front != front:  # Home or another app since
+                return
+        log(f"{front} in front is gone, back to the shell")
+        self.go_home()
 
     def _sync_screen(self, running: dict[str, dict]):
         up = self.screen.ready()
