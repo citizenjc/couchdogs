@@ -26,4 +26,5 @@ main { display: grid; grid-template-columns: repeat(var(--cols, 5), 1fr); gap: 3
 .tile .badge { position: absolute; top: 1.2vh; right: 1.2vh; padding: .3vh 1vh; border-radius: 1vh;
                background: var(--focus); color: var(--bg); font-size: 1.8vh; font-weight: 700; }
 #status { min-height: 3vh; margin: 0; padding: 0 6vw; color: var(--focus); }
+#errors { margin: 0; padding: 0 6vw; color: var(--dim); font-size: 1.8vh; }
 footer { padding: 2vh 6vw 4vh; color: var(--dim); }

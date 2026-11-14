@@ -129,6 +129,11 @@ class Docker:
         self._request("POST", f"/containers/{quote(name)}/stop?t={timeout}",
                       timeout=timeout + TIMEOUT, ok=(204, 304))
 
+    def restart(self, name: str, timeout: int = STOP_GRACE):
+        # Stop (with the grace) and start again; the HTTP wait covers both.
+        self._request("POST", f"/containers/{quote(name)}/restart?t={timeout}",
+                      timeout=timeout + TIMEOUT, ok=(204,))
+
     def remove(self, name: str):
         # Never `v=1`: anonymous volumes may hold user data.
         self._request("DELETE", f"/containers/{quote(name)}", ok=(204,))

@@ -1,12 +1,15 @@
 "use strict";
 // Couchdogs home screen. Moves with the D-pad, left stick or arrow keys.
 // A / Enter starts or rejoins the focused app, X / Delete twice stops it.
+// When the runner needs to close other apps to make room (memory budget), it
+// asks first: A / Enter says yes, B / Escape or no answer cancels.
 
 const COLS = 6;
 const POLL_MS = 3000;
 const AXIS = 0.6;
 const REPEAT_MS = [400, 120]; // first repeat, then every
 const CONFIRM_MS = 4000; // window for the second X that confirms a stop
+const ASK_MS = 10000; // no answer to "close ... to make room?" cancels
 
 let apps = [];
 let focus = 0;
@@ -75,20 +78,42 @@ async function refresh() {
     const again = apps.findIndex((a) => a.id === current);
     focus = again >= 0 ? again : Math.min(focus, Math.max(apps.length - 1, 0));
     render();
-    if (!apps.length) say("No apps in this profile yet.", true);
+    // Broken recipes and similar: shown until fixed, other apps still work.
+    $("errors").textContent = (home.errors || []).join("; ");
+    if (!apps.length && !asking) say("No apps here yet.", true);
   } catch (e) {
-    say("Cannot reach Wolf: " + e.message);
+    say("Cannot load the apps: " + e.message);
   }
 }
 
-async function act(kind) {
-  const app = apps[focus];
+// "Close X and Y to make room?" from the runner, waiting for A or B.
+let asking = null; // {app, timer}
+function titles(ids) {
+  const names = ids.map((id) => (apps.find((a) => a.id === id) || { title: id }).title);
+  return names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names[names.length - 1] : names[0];
+}
+function ask(app, ids) {
+  asking = { app, timer: setTimeout(() => cancel(), ASK_MS) };
+  say("Close " + titles(ids) + " to make room? A yes, B no", true);
+}
+function cancel() {
+  if (!asking) return false;
+  clearTimeout(asking.timer);
+  asking = null;
+  say("");
+  return true;
+}
+
+async function act(kind, app = apps[focus], confirm = false) {
   if (!app || busy) return;
   busy = true;
   say((kind === "launch" ? (app.running ? "Joining " : "Starting ") : "Stopping ") + app.title + "...", true);
   try {
-    await api("/api/" + kind, { app_id: app.id });
-    say(app.title + (kind === "stop" ? " stopped." : " is starting."));
+    const body = { app_id: app.id };
+    if (confirm) body.confirm_stop = true;
+    const r = await api("/api/" + kind, body);
+    if (r.needs_stop && r.needs_stop.length) ask(app, r.needs_stop);
+    else say(app.title + (kind === "stop" ? " stopped." : " is starting."));
   } catch (e) {
     say(e.message);
   } finally {
@@ -96,12 +121,22 @@ async function act(kind) {
     refresh();
   }
 }
-const launch = () => act("launch");
+function launch() {
+  if (asking) {
+    const app = asking.app;
+    cancel();
+    act("launch", app, true);
+    return;
+  }
+  act("launch");
+}
+function back() { cancel(); }
 
 // Stopping ends the game for everyone in it, unsaved progress included, so
 // it takes a second press on the same app.
 let armed = null; // {id, until}
 function stop() {
+  if (cancel()) return;
   const app = apps[focus];
   if (!app || busy) return;
   const now = Date.now();
@@ -115,6 +150,7 @@ function stop() {
 }
 
 function move(dx, dy) {
+  cancel(); // moving on is a no
   if (!apps.length) return;
   const next = focus + dx + dy * COLS;
   if (next < 0 || next >= apps.length) return;
@@ -127,12 +163,12 @@ document.addEventListener("keydown", (e) => {
   const keys = {
     ArrowLeft: () => move(-1, 0), ArrowRight: () => move(1, 0),
     ArrowUp: () => move(0, -1), ArrowDown: () => move(0, 1),
-    Enter: launch, " ": launch, Delete: stop, x: stop,
+    Enter: launch, " ": launch, Delete: stop, x: stop, Escape: back, Backspace: back,
   };
   if (keys[e.key]) { e.preventDefault(); keys[e.key](); }
 });
 
-// Gamepad: standard mapping (0 A, 2 X, 12-15 D-pad). Inside Wolf the client's
+// Gamepad: standard mapping (0 A, 1 B, 2 X, 12-15 D-pad). Inside Wolf the client's
 // pad shows up as a virtual Xbox pad.
 const held = {};
 function pressed(name, down, now, onPress, repeat) {
@@ -151,6 +187,7 @@ function poll(now) {
     pressed(pad.index + "u", b(12) || ay < -AXIS, now, () => move(0, -1), true);
     pressed(pad.index + "d", b(13) || ay > AXIS, now, () => move(0, 1), true);
     pressed(pad.index + "a", b(0), now, launch, false);
+    pressed(pad.index + "b", b(1), now, back, false);
     pressed(pad.index + "x", b(2), now, stop, false);
   }
   requestAnimationFrame(poll);

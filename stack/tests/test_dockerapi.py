@@ -143,3 +143,10 @@ def test_image_inspect_present_and_missing(daemon):
     daemon["routes"][("GET", "/v1.43/images/ghcr.io/x/app@sha256:" + "a" * 64 + "/json")] = (
         404, {"message": "No such image"})
     assert daemon["docker"].image_inspect(image) is None
+
+
+def test_restart_waits_for_the_grace(daemon):
+    daemon["routes"][("POST", "/v1.43/containers/couchdogs-screen-tv-1/restart")] = (204, b"")
+    daemon["docker"].restart("couchdogs-screen-tv-1")
+    (method, path, _), = daemon["requests"]
+    assert (method, path) == ("POST", "/v1.43/containers/couchdogs-screen-tv-1/restart?t=15")

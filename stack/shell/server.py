@@ -2,16 +2,21 @@
 """Couchdogs shell backend (ADR 0007).
 
 Serves the home screen page and a small JSON API to the kiosk browser on
-127.0.0.1. It is the only part of the shell that talks to Wolf's API socket,
-and it passes on only what the page needs: Wolf's session list holds the
-stream's encryption keys.
+127.0.0.1. Two backends:
 
-Launching works like Wolf UI: create a lobby for the app (or find the one
-already running) and move this Moonlight session into it.
+- Wolf (default, the `tv` profile): the only part of the shell that talks to
+  Wolf's API socket, and it passes on only what the page needs: Wolf's
+  session list holds the stream's encryption keys. Launching works like Wolf
+  UI: create a lobby for the app (or find the one already running) and move
+  this Moonlight session into it.
+- Runner (SHELL_BACKEND=runner, the `screen` profile, ADR 0013): passes the
+  page's calls to the runner's internal API at RUNNER_URL.
 
-  GET  /api/home              {"apps": [{id, title, icon, running}]}
-  POST /api/launch {app_id}   {"ok": true}
-  POST /api/stop   {app_id}   {"ok": true}
+  GET  /api/home                            {"apps": [{id, title, icon, running, ...}], "errors"?: [...]}
+  POST /api/launch {app_id, confirm_stop?}  Wolf: {"ok": true}; runner: {"started"} |
+                                            {"front"} | {"needs_stop": [ids]} (ask, then
+                                            send again with confirm_stop: true)
+  POST /api/stop   {app_id}                 {"ok": true} or the runner's apps
 """
 import http.client
 import json
@@ -20,7 +25,9 @@ import os
 import socket
 import sys
 import traceback
+import urllib.error
 import urllib.parse
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -28,6 +35,9 @@ WOLF_TIMEOUT = 10  # a lobby join waits up to 2 s inside Wolf
 # Wolf answers lobbies/create once the lobby's display is up and gives up
 # after 20 s; wait longer so Wolf's own error reaches the page.
 CREATE_TIMEOUT = 30
+RUNNER_TIMEOUT = 10
+# A launch may stop older apps (15 s grace each) and pull an image first.
+RUNNER_ACTION_TIMEOUT = 900
 # Python's table has no font types; the brand font is .ttf.
 mimetypes.add_type("font/ttf", ".ttf")
 
@@ -114,7 +124,8 @@ class Shell:
         # A string, as Wolf UI sends it: Wolf parses this 64-bit id from text.
         self._wolf("POST", "lobbies/join", {"lobby_id": lobby_id, "moonlight_session_id": self.session})
 
-    def launch(self, app_id: str) -> dict:
+    def launch(self, app_id: str, confirm_stop: bool = False) -> dict:
+        # confirm_stop is for the runner: Wolf has no memory budget to ask about.
         app = self._app(app_id)
         lobby = self._lobbies().get(app["title"])
         if lobby is None:
@@ -165,7 +176,51 @@ class Shell:
         return {"ok": True}
 
 
-def make_server(shell: Shell, web: Path, host: str, port: int) -> ThreadingHTTPServer:
+class RunnerShell:
+    """The page's calls, passed to the runner's internal API."""
+
+    def __init__(self, env: dict):
+        self.url = (env.get("RUNNER_URL") or "http://runner:8980").rstrip("/")
+
+    def _runner(self, method: str, path: str, body: dict | None = None,
+                timeout: float = RUNNER_TIMEOUT) -> dict:
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(self.url + path, data=data, method=method,
+                                     headers={"Content-Type": "application/json"} if data else {})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read())
+        except urllib.error.HTTPError as e:
+            # The runner's 400s carry a message for the couch.
+            try:
+                message = json.loads(e.read()).get("error")
+            except (ValueError, AttributeError):
+                message = None
+            raise ShellError(message or f"runner answered {e.code}") from None
+        except OSError as e:
+            raise ShellError(f"runner is not reachable ({e.__class__.__name__})") from None
+
+    def home(self) -> dict:
+        return self._runner("GET", "/home")
+
+    def launch(self, app_id: str, confirm_stop: bool = False) -> dict:
+        return self._runner("POST", "/launch", {"app_id": app_id, "confirm_stop": confirm_stop},
+                            timeout=RUNNER_ACTION_TIMEOUT)
+
+    def stop(self, app_id: str) -> dict:
+        return self._runner("POST", "/stop", {"app_id": app_id}, timeout=RUNNER_ACTION_TIMEOUT)
+
+
+def make_backend(env: dict) -> "Shell | RunnerShell":
+    backend = env.get("SHELL_BACKEND") or "wolf"
+    if backend == "runner":
+        return RunnerShell(env)
+    if backend != "wolf":
+        print(f"shell: SHELL_BACKEND={backend!r} unknown, using wolf", file=sys.stderr, flush=True)
+    return Shell(env)
+
+
+def make_server(shell: "Shell | RunnerShell", web: Path, host: str, port: int) -> ThreadingHTTPServer:
     root = Path(web).resolve()
 
     class Handler(BaseHTTPRequestHandler):
@@ -206,16 +261,17 @@ def make_server(shell: Shell, web: Path, host: str, port: int) -> ThreadingHTTPS
             self.send(200, file.read_bytes(), ctype)
 
         def do_POST(self):
-            actions = {"/api/launch": shell.launch, "/api/stop": shell.stop}
-            action = actions.get(self.path)
-            if action is None:
+            if self.path not in ("/api/launch", "/api/stop"):
                 return self.reply(404, {"error": "not found"})
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
                 app_id = str(body["app_id"])
             except (ValueError, TypeError, KeyError):
                 return self.reply(400, {"error": "expected {\"app_id\": ...}"})
-            self.api(lambda: action(app_id))
+            if self.path == "/api/stop":
+                return self.api(lambda: shell.stop(app_id))
+            confirm = body.get("confirm_stop") is True
+            self.api(lambda: shell.launch(app_id, confirm_stop=confirm))
 
         def log_message(self, fmt, *args):
             print(f"shell: {self.command} {self.path.split('?')[0]}", file=sys.stderr, flush=True)
@@ -227,7 +283,7 @@ def main() -> None:
     env = dict(os.environ)
     web = Path(env.get("SHELL_WEB", Path(__file__).parent / "web"))
     port = int(env.get("SHELL_PORT", "8970"))
-    srv = make_server(Shell(env), web, "127.0.0.1", port)
+    srv = make_server(make_backend(env), web, "127.0.0.1", port)
     print(f"shell: serving {web} on 127.0.0.1:{port}", flush=True)
     srv.serve_forever()
 

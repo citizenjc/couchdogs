@@ -5,7 +5,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from http.server import BaseHTTPRequestHandler
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -297,3 +297,104 @@ def test_unexpected_error_is_reported(http, wolf):
 def test_bad_path_is_not_found(http):
     status, _, _ = get(http + "/%00")
     assert status == 404
+
+
+# --- runner backend (SHELL_BACKEND=runner) -------------------------------------
+
+@pytest.fixture
+def runner_api():
+    """A fake runner internal API: records posts, answers from `replies`."""
+    state = {"posts": [], "replies": {}}
+
+    class Handler(BaseHTTPRequestHandler):
+        def reply(self, status, body):
+            data = json.dumps(body).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            self.reply(*state["replies"].get(("GET", self.path), (200, {
+                "apps": [{"id": "es-de", "title": "EmulationStation", "icon": "", "running": False,
+                          "front": False}],
+                "errors": ["broken.yaml: no image"]})))
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            state["posts"].append((self.path, body))
+            self.reply(*state["replies"].get(("POST", self.path), (200, {"started": body.get("app_id")})))
+
+        def log_message(self, *a):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
+    state["url"] = f"http://127.0.0.1:{srv.server_address[1]}"
+    yield state
+    srv.shutdown()
+    srv.server_close()
+
+
+def runner_shell(runner_api):
+    return server.RunnerShell({"RUNNER_URL": runner_api["url"] + "/"})
+
+
+def test_backend_defaults_to_wolf():
+    assert isinstance(server.make_backend({}), server.Shell)
+    assert isinstance(server.make_backend({"SHELL_BACKEND": "wolf"}), server.Shell)
+    assert isinstance(server.make_backend({"SHELL_BACKEND": "runner"}), server.RunnerShell)
+
+
+def test_runner_backend_default_url():
+    assert server.RunnerShell({}).url == "http://runner:8980"
+
+
+def test_runner_home_passes_apps_and_errors(runner_api):
+    home = runner_shell(runner_api).home()
+    assert home["apps"][0]["id"] == "es-de" and home["errors"] == ["broken.yaml: no image"]
+
+
+def test_runner_launch_returns_needs_stop_unchanged(runner_api):
+    runner_api["replies"][("POST", "/launch")] = (200, {"needs_stop": ["plex", "es-de"]})
+    assert runner_shell(runner_api).launch("2") == {"needs_stop": ["plex", "es-de"]}
+    assert runner_api["posts"] == [("/launch", {"app_id": "2", "confirm_stop": False})]
+
+
+def test_runner_launch_confirmed(runner_api):
+    assert runner_shell(runner_api).launch("2", confirm_stop=True) == {"started": "2"}
+    assert runner_api["posts"] == [("/launch", {"app_id": "2", "confirm_stop": True})]
+
+
+def test_runner_stop(runner_api):
+    runner_shell(runner_api).stop("es-de")
+    assert runner_api["posts"] == [("/stop", {"app_id": "es-de"})]
+
+
+def test_runner_error_reaches_the_page(runner_api):
+    runner_api["replies"][("POST", "/launch")] = (400, {"error": "Big needs 10 GB, budget is 8 GB"})
+    with pytest.raises(server.ShellError, match="needs 10 GB"):
+        runner_shell(runner_api).launch("big")
+
+
+def test_runner_down():
+    s = server.RunnerShell({"RUNNER_URL": "http://127.0.0.1:9"})
+    with pytest.raises(server.ShellError, match="runner is not reachable"):
+        s.home()
+
+
+def test_page_confirm_stop_reaches_the_runner(runner_api, tmp_path):
+    web = tmp_path / "web"
+    web.mkdir()
+    srv = server.make_server(runner_shell(runner_api), web, "127.0.0.1", 0)
+    threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        assert post(url + "/api/launch", {"app_id": "plex", "confirm_stop": True}) == (200, {"started": "plex"})
+        assert post(url + "/api/launch", {"app_id": "plex"})[0] == 200
+        assert runner_api["posts"] == [("/launch", {"app_id": "plex", "confirm_stop": True}),
+                                       ("/launch", {"app_id": "plex", "confirm_stop": False})]
+    finally:
+        srv.shutdown()
+        srv.server_close()

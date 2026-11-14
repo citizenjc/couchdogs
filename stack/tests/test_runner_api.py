@@ -1,0 +1,298 @@
+import json
+import socket
+import threading
+import time
+import urllib.error
+import urllib.request
+
+import pytest
+
+import api
+import runner as runner_mod
+from test_runner import FakeDocker, FakePadd, FakeScreen
+
+TOKEN = "t0ken-for-tests-0123456789"
+
+
+class FakeRunner:
+    """Records calls; answers like runner.Runner."""
+
+    def __init__(self):
+        self.calls = []
+        self.screen = FakeScreen()
+        self._front = None
+        self.launch_reply = {"started": "es-de"}
+        self.fail = None  # RunnerError message for launch/stop
+        self.reconcile_error = None
+
+    def state(self):
+        return {"apps": [{"id": "es-de", "title": "EmulationStation", "icon": "",
+                          "running": self._front == "es-de", "front": self._front == "es-de"},
+                         {"id": "plex", "title": "Plex", "icon": "", "running": True, "front": False}],
+                "errors": ["broken.yaml: no image"]}
+
+    def front(self):
+        return self._front
+
+    def go_home(self):
+        self.calls.append(("go_home",))
+        self._front = None
+        return self.state()
+
+    def launch(self, app_id, confirm_stop=False):
+        self.calls.append(("launch", app_id, confirm_stop))
+        if self.fail:
+            raise runner_mod.RunnerError(self.fail)
+        return self.launch_reply
+
+    def stop(self, app_id):
+        self.calls.append(("stop", app_id))
+        if self.fail:
+            raise runner_mod.RunnerError(self.fail)
+        if self._front == app_id:
+            self._front = None
+        return self.state()
+
+    def reconcile(self):
+        self.calls.append(("reconcile",))
+        if self.reconcile_error:
+            raise self.reconcile_error
+
+
+class RestartDocker:
+    def __init__(self):
+        self.restarts = []
+
+    def restart(self, name, timeout=15):
+        self.restarts.append(name)
+
+
+def request(url, method="GET", body=None, token=None):
+    data = json.dumps(body).encode() if body is not None else None
+    headers = {"Content-Type": "application/json"} if data else {}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+
+def serve(srv):
+    # A short poll so shutdown() in teardown does not wait half a second.
+    threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
+    return f"http://127.0.0.1:{srv.server_address[1]}"
+
+
+def wait_until(check, timeout=5):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if check():
+            return
+        time.sleep(0.02)
+    raise AssertionError("timed out")
+
+
+@pytest.fixture
+def fake():
+    return FakeRunner()
+
+
+@pytest.fixture
+def internal(fake):
+    srv = api.make_api(fake, "127.0.0.1", 0)
+    yield serve(srv)
+    srv.shutdown()
+    srv.server_close()
+
+
+def control_env(**kw):
+    return {"TV_CONTROL_TOKEN": TOKEN, "TV_CONTROL_BIND": "127.0.0.1", "TV_CONTROL_PORT": "0", **kw}
+
+
+@pytest.fixture
+def docker():
+    return RestartDocker()
+
+
+@pytest.fixture
+def control(fake, docker):
+    srv = api.make_control(fake, docker, control_env())
+    yield serve(srv)
+    srv.shutdown()
+    srv.server_close()
+
+
+# --- internal API (the shell) ------------------------------------------------
+
+def test_home_is_state(internal, fake):
+    assert request(internal + "/home") == (200, fake.state())
+    assert fake.calls == []  # polled by the page: no side effects
+
+
+def test_post_home_goes_home(internal, fake):
+    fake._front = "es-de"
+    status, body = request(internal + "/home", "POST", {})
+    assert status == 200 and fake.calls == [("go_home",)]
+    assert body["apps"][0]["front"] is False
+
+
+def test_launch_passes_confirm_stop(internal, fake):
+    assert request(internal + "/launch", "POST", {"app_id": "es-de"}) == (200, {"started": "es-de"})
+    fake.launch_reply = {"needs_stop": ["plex"]}
+    assert request(internal + "/launch", "POST", {"app_id": "es-de"}) == (200, {"needs_stop": ["plex"]})
+    request(internal + "/launch", "POST", {"app_id": "es-de", "confirm_stop": True})
+    assert fake.calls == [("launch", "es-de", False), ("launch", "es-de", False), ("launch", "es-de", True)]
+
+
+def test_launch_runner_error_is_400(internal, fake):
+    fake.fail = "Big needs 10 GB, budget is 8 GB (COUCHDOGS_MEM_BUDGET)"
+    assert request(internal + "/launch", "POST", {"app_id": "big"}) == (400, {"error": fake.fail})
+
+
+def test_stop(internal, fake):
+    fake._front = "es-de"
+    status, body = request(internal + "/stop", "POST", {"app_id": "es-de"})
+    assert status == 200 and fake.calls == [("stop", "es-de")] and "apps" in body
+
+
+def test_bad_body_is_400(internal, fake):
+    for body in ("not an object", {"id": "es-de"}, ["es-de"]):
+        status, reply = request(internal + "/launch", "POST", body)
+        assert status == 400 and "app_id" in reply["error"], body
+    assert fake.calls == []
+
+
+def test_unexpected_error_is_500(internal, fake, capsys):
+    fake.launch = lambda *a, **kw: {}["boom"]
+    status, body = request(internal + "/launch", "POST", {"app_id": "es-de"})
+    assert status == 500 and "internal error" in body["error"]
+
+
+def test_unknown_path_is_404(internal):
+    assert request(internal + "/nope")[0] == 404
+    assert request(internal + "/restart", "POST", {})[0] == 404  # control only, behind the token
+
+
+def test_internal_api_with_the_real_runner(tmp_path):
+    rdir = tmp_path / "recipes"
+    rdir.mkdir()
+    (rdir / "es-de.yaml").write_text("id: es-de\ntitle: EmulationStation\nimage: couchdogs-es-de:local\n"
+                                     "mem_limit: 6g\nhome: WolfES-DE\ncopies: one\n")
+    env = {"RECIPES_DIR": str(rdir), "COUCHDOGS_DATA": "/srv/d", "COUCHDOGS_DIR": "/srv/s",
+           "COUCHDOGS_MEM_BUDGET": "8g"}
+    run = runner_mod.Runner(env, FakeDocker(), FakeScreen(), FakePadd())
+    srv = api.make_api(run, "127.0.0.1", 0)
+    url = serve(srv)
+    try:
+        assert request(url + "/launch", "POST", {"app_id": "es-de"}) == (200, {"started": "es-de"})
+        status, home = request(url + "/home")
+        assert home["apps"][0]["front"] is True
+        status, reply = request(url + "/launch", "POST", {"app_id": "nope"})
+        assert status == 400 and "no app" in reply["error"]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+# --- control API (Home Assistant) --------------------------------------------
+
+def test_control_off_without_token(fake, docker, capsys):
+    assert api.make_control(fake, docker, control_env(TV_CONTROL_TOKEN="")) is None
+    assert "control: off" in capsys.readouterr().err
+
+
+def test_control_off_with_short_token(fake, docker, capsys):
+    assert api.make_control(fake, docker, control_env(TV_CONTROL_TOKEN="short")) is None
+    assert "too short" in capsys.readouterr().err
+
+
+def test_control_not_listening_without_token(fake, docker):
+    # main() only serves what make_control returns: nothing bound on the port.
+    port = socket.socket()
+    port.bind(("127.0.0.1", 0))
+    free = port.getsockname()[1]
+    port.close()
+    assert api.make_control(fake, docker, control_env(TV_CONTROL_TOKEN="", TV_CONTROL_PORT=str(free))) is None
+    with pytest.raises(OSError):
+        socket.create_connection(("127.0.0.1", free), timeout=0.2)
+
+
+def test_control_wrong_token_is_401_and_never_logged(control, fake, docker, capsys):
+    assert request(control + "/status") == (401, {"error": "unauthorized"})
+    assert request(control + "/restart", "POST", {}, token="wrong" * 8) == (401, {"error": "unauthorized"})
+    assert request(control + "/home", "POST", {}, token=TOKEN[:-1])[0] == 401
+    assert request(control + "/status", token=TOKEN)[0] == 200
+    assert fake.calls == [] and docker.restarts == []
+    err = capsys.readouterr().err
+    assert "control: GET /status" in err
+    assert TOKEN not in err and "wrong" not in err
+
+
+def test_control_status(control, fake):
+    fake._front = "es-de"
+    assert request(control + "/status", token=TOKEN) == (
+        200, {"front": "es-de", "apps_running": ["es-de", "plex"], "screen": "up"})
+    fake._front = None
+    fake.screen.up = False
+    assert request(control + "/status", token=TOKEN) == (
+        200, {"front": None, "apps_running": ["plex"], "screen": "down"})
+
+
+def test_control_restart_restarts_the_screen(control, docker):
+    assert request(control + "/restart", "POST", {}, token=TOKEN) == (202, {"restarting": "couchdogs-screen-tv-1"})
+    wait_until(lambda: docker.restarts == ["couchdogs-screen-tv-1"])
+
+
+def test_control_restart_failure_is_logged(fake, capsys):
+    class Broken:
+        def restart(self, name, timeout=15):
+            raise api.DockerError(404, "No such container: couchdogs-screen-tv-1")
+
+    srv = api.make_control(fake, Broken(), control_env())
+    url = serve(srv)
+    try:
+        assert request(url + "/restart", "POST", {}, token=TOKEN)[0] == 202
+        wait_until(lambda: "No such container" in capsys.readouterr().err)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_control_home(control, fake):
+    fake._front = "es-de"
+    status, body = request(control + "/home", "POST", {}, token=TOKEN)
+    assert status == 200 and body["front"] is None
+    assert fake.calls == [("go_home",)]
+
+
+def test_control_stop_front(control, fake):
+    fake._front = "es-de"
+    assert request(control + "/stop-front", "POST", {}, token=TOKEN) == (202, {"stopping": "es-de"})
+    wait_until(lambda: ("stop", "es-de") in fake.calls)
+
+
+def test_control_stop_front_with_shell_in_front(control, fake):
+    assert request(control + "/stop-front", "POST", {}, token=TOKEN) == (200, {"stopping": None})
+    time.sleep(0.05)
+    assert fake.calls == []
+
+
+# --- the 1 s loop --------------------------------------------------------------
+
+def test_reconcile_loop_survives_errors(fake, capsys):
+    # The loop is what brings the TV back to the shell: nothing may end it.
+    fake.reconcile_error = RuntimeError("garbled reply")
+    stop = threading.Event()
+    t = threading.Thread(target=api.reconcile_forever, args=(fake, stop, 0.01), daemon=True)
+    t.start()
+    wait_until(lambda: fake.calls.count(("reconcile",)) >= 3)
+    fake.reconcile_error = None
+    n = fake.calls.count(("reconcile",))
+    wait_until(lambda: fake.calls.count(("reconcile",)) > n)
+    stop.set()
+    t.join(2)
+    assert not t.is_alive()
+    assert "garbled reply" in capsys.readouterr().err
