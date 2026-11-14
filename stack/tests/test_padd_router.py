@@ -1,0 +1,256 @@
+import pytest
+from router import HOME, A, B, PadState, Router
+
+PAD1 = "/dev/input/event20"
+PAD2 = "/dev/input/event21"
+
+
+class FakePad:
+    def __init__(self, container, player):
+        self.container = container
+        self.player = player
+        self.states = []
+        self.closed = False
+
+    def set(self, state):
+        self.states.append(state)
+
+    def nodes(self):
+        return [f"/dev/input/fake-{self.container}-{self.player}"]
+
+    def close(self):
+        self.closed = True
+
+    @property
+    def last(self):
+        return self.states[-1]
+
+
+class Clock:
+    def __init__(self):
+        self.now = 100.0
+
+    def __call__(self):
+        return self.now
+
+
+class Rig:
+    def __init__(self):
+        self.made = []
+        self.injected = []
+        self.removed = []
+        self.home = []
+        self.clock = Clock()
+        self.router = Router(self.make_pad, self.inject, self.remove, self.home.append,
+                             clock=self.clock)
+
+    def make_pad(self, container, player):
+        pad = FakePad(container, player)
+        self.made.append(pad)
+        return pad
+
+    def inject(self, container, pad):
+        self.injected.append((container, pad))
+
+    def remove(self, container, pad):
+        self.removed.append((container, pad))
+
+    def pad(self, container, player=1):
+        found = [p for p in self.made if p.container == container and p.player == player]
+        assert len(found) == 1, found
+        return found[0]
+
+
+@pytest.fixture
+def rig():
+    rig = Rig()
+    rig.router.set_front("tv", "couchdogs-tv-shell", "short")
+    return rig
+
+
+def test_players_numbered_in_order_and_reused(rig):
+    r = rig.router
+    assert r.real_added(PAD1) == 1
+    assert r.real_added(PAD2) == 2
+    r.real_removed(PAD1)
+    assert r.real_added("/dev/input/event22") == 1
+
+
+def test_input_goes_only_to_front(rig):
+    r = rig.router
+    r.real_added(PAD1)
+    r.update(PAD1, PadState(buttons=A))
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+    r.update(PAD1, PadState(buttons=B))
+    shell = rig.pad("couchdogs-tv-shell")
+    esde = rig.pad("couchdogs-app-es-de")
+    assert PadState(buttons=B) not in shell.states
+    assert esde.states == [PadState(buttons=B)]
+
+
+def test_each_player_gets_own_pad(rig):
+    r = rig.router
+    r.real_added(PAD1)
+    r.real_added(PAD2)
+    r.update(PAD1, PadState(buttons=A))
+    r.update(PAD2, PadState(buttons=B))
+    assert rig.pad("couchdogs-tv-shell", 1).states == [PadState(buttons=A)]
+    assert rig.pad("couchdogs-tv-shell", 2).states == [PadState(buttons=B)]
+
+
+def test_switch_releases_previous_pad(rig):
+    r = rig.router
+    r.real_added(PAD1)
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+    r.update(PAD1, PadState(buttons=A, ls=(20000, -3000), rt=255))
+    r.set_front("tv", "couchdogs-tv-shell", "short")
+    assert rig.pad("couchdogs-app-es-de").last == PadState()
+
+
+def test_guide_while_holding_releases_app(rig):
+    r = rig.router
+    r.real_added(PAD1)
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+    r.update(PAD1, PadState(buttons=A, ls=(32767, 0)))
+    r.update(PAD1, PadState(buttons=A | HOME, ls=(32767, 0)))
+    rig.clock.now += 0.2
+    r.update(PAD1, PadState(buttons=A, ls=(32767, 0)))
+    assert rig.home == ["tv"]
+    # The runner answers Home by moving the front to the shell.
+    r.set_front("tv", "couchdogs-tv-shell", "short")
+    assert rig.pad("couchdogs-app-es-de").last == PadState()
+
+
+def test_unplug_releases(rig):
+    r = rig.router
+    r.real_added(PAD1)
+    r.update(PAD1, PadState(buttons=A, rs=(0, 32767)))
+    r.real_removed(PAD1)
+    assert rig.pad("couchdogs-tv-shell").last == PadState()
+    r.update(PAD1, PadState(buttons=B))  # late event from a gone pad: dropped
+    assert rig.pad("couchdogs-tv-shell").last == PadState()
+
+
+def test_short_guide_goes_home_not_to_app(rig):
+    r = rig.router
+    r.real_added(PAD1)
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+    r.update(PAD1, PadState(buttons=HOME))
+    rig.clock.now += 0.3
+    r.update(PAD1, PadState())
+    assert rig.home == ["tv"]
+    assert all(not s.buttons & HOME for s in rig.pad("couchdogs-app-es-de").states)
+
+
+def test_short_gesture_hold_also_goes_home_once(rig):
+    r = rig.router
+    r.real_added(PAD1)
+    r.update(PAD1, PadState(buttons=HOME))
+    rig.clock.now += 1.0
+    r.tick()
+    assert rig.home == ["tv"]
+    rig.clock.now += 0.5
+    r.update(PAD1, PadState())
+    r.tick()
+    assert rig.home == ["tv"]
+
+
+def test_long_gesture_passes_short_guide(rig):
+    r = rig.router
+    r.real_added(PAD1)
+    r.set_front("tv", "couchdogs-app-plex", "long")
+    r.update(PAD1, PadState(buttons=HOME))
+    rig.clock.now += 0.2
+    r.update(PAD1, PadState())
+    plex = rig.pad("couchdogs-app-plex")
+    assert rig.home == []
+    assert any(s.buttons & HOME for s in plex.states)
+    assert plex.last == PadState()
+
+    plex.states.clear()
+    r.update(PAD1, PadState(buttons=HOME))
+    rig.clock.now += 1.0
+    r.tick()  # no new event while the button is held still
+    assert rig.home == ["tv"]
+    rig.clock.now += 0.3
+    r.update(PAD1, PadState())
+    assert rig.home == ["tv"]
+    assert all(not s.buttons & HOME for s in plex.states)
+
+
+def test_long_hold_detected_on_next_event_without_tick(rig):
+    r = rig.router
+    r.real_added(PAD1)
+    r.set_front("tv", "couchdogs-app-plex", "long")
+    r.update(PAD1, PadState(buttons=HOME))
+    rig.clock.now += 1.2
+    r.update(PAD1, PadState(buttons=HOME, ls=(100, 0)))
+    assert rig.home == ["tv"]
+
+
+def test_pad_injected_once_per_container(rig):
+    r = rig.router
+    r.real_added(PAD1)
+    for _ in range(3):
+        r.update(PAD1, PadState(buttons=A))
+        r.update(PAD1, PadState())
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+    r.update(PAD1, PadState(buttons=A))
+    r.set_front("tv", "couchdogs-tv-shell", "short")
+    r.update(PAD1, PadState(buttons=A))
+    containers = [c for c, _ in rig.injected]
+    assert containers == ["couchdogs-tv-shell", "couchdogs-app-es-de"]
+    assert len(rig.made) == 2
+
+
+def test_replugged_player_reuses_its_pad(rig):
+    r = rig.router
+    r.real_added(PAD1)
+    r.update(PAD1, PadState(buttons=A))
+    r.real_removed(PAD1)
+    r.real_added(PAD2)
+    r.update(PAD2, PadState(buttons=B))
+    assert len(rig.made) == 1
+    assert rig.pad("couchdogs-tv-shell").last == PadState(buttons=B)
+
+
+def test_forget_closes_pads(rig):
+    r = rig.router
+    r.real_added(PAD1)
+    r.real_added(PAD2)
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+    r.update(PAD1, PadState(buttons=A))
+    r.update(PAD2, PadState(buttons=A))
+    r.set_front("tv", "couchdogs-tv-shell", "short")
+    r.forget("couchdogs-app-es-de")
+    esde = [p for p in rig.made if p.container == "couchdogs-app-es-de"]
+    assert len(esde) == 2 and all(p.closed for p in esde)
+    assert sorted(p.player for _, p in rig.removed) == [1, 2]
+    # Coming back later makes fresh pads.
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+    r.update(PAD1, PadState(buttons=B))
+    assert len([p for p in rig.made if p.container == "couchdogs-app-es-de"]) == 3
+
+
+def test_go_home_called_outside_lock(rig):
+    r = rig.router
+    seen = []
+
+    def go_home(screen):
+        # Must not deadlock: the runner answers Home with set_front.
+        seen.append(r._lock.acquire(blocking=False))
+        r._lock.release()
+
+    r.go_home = go_home
+    r.real_added(PAD1)
+    r.update(PAD1, PadState(buttons=HOME))
+    rig.clock.now += 0.1
+    r.update(PAD1, PadState())
+    assert seen == [True]
+
+
+def test_no_front_drops_input():
+    rig = Rig()
+    rig.router.real_added(PAD1)
+    rig.router.update(PAD1, PadState(buttons=A))
+    assert rig.made == []
