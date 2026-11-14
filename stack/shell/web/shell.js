@@ -92,11 +92,13 @@ function render() {
 
 // A key chip: pad button and remote key side by side ("menu" draws the
 // three-line glyph both carry).
-const KEYS = { ok: ["A", "OK"], back: ["B", "Back"], menu: ["menu"] };
+// While an app starts the pads already go to it (padd follows the front),
+// so on a pad only Guide reaches Home; B and Back work from a remote.
+const KEYS = { ok: ["A", "OK"], back: ["B", "Back"], menu: ["menu"], cancel: ["Guide", "Back"] };
 function hints() {
   let list = [];
   if (card && card.kind === "menu") list = [["ok", "Select"], ["back", "Close"]];
-  else if (card && card.kind === "start") list = [["back", "Cancel"]];
+  else if (card && card.kind === "start") list = [["cancel", "Cancel"]];
   else if (card && card.kind === "message") list = [["ok", "OK"]];
   else {
     const app = apps[focus];
@@ -279,7 +281,17 @@ function move(dx, dy) {
   render();
 }
 
+// On the TV one A press on a running app reached the runner as two launches
+// about 30 ms apart (shell log), so the page saw it twice. Doubled, Options
+// would open and close at once: the same button within BOUNCE_MS is one press.
+const BOUNCE_MS = 150;
+let lastPress = { action: "", at: 0 };
 function input(action) {
+  const now = performance.now();
+  if (["ok", "back", "menu"].includes(action)) {
+    if (action === lastPress.action && now - lastPress.at < BOUNCE_MS) return;
+    lastPress = { action, at: now };
+  }
   if (card) return cardInput(action);
   const moves = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] };
   if (moves[action]) move(...moves[action]);
