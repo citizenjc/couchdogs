@@ -4,7 +4,7 @@
 Serves the home screen page to the kiosk on 127.0.0.1 and passes the page's
 calls to the runner's internal API at RUNNER_URL:
 
-  GET  /api/home                            {"apps": [{id, title, icon, running, ...}], "errors"?: [...]}
+  GET  /api/home                            {"apps": [{id, title, icon, running, front, shown}], "errors"?: [...]}
   POST /api/launch {app_id, confirm_stop?}  {"started"} | {"front"} | {"needs_stop": [ids]}
                                             (ask, then send again with confirm_stop: true)
   POST /api/stop   {app_id}                 the runner's answer

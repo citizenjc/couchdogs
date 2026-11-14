@@ -120,6 +120,10 @@ class Runner:
         # front just before a switch cannot send the old one after the new.
         self._padd_lock = threading.Lock()
         self._launched: tuple[int, float] | None = None  # (appid, when)
+        # Gamescope's focused appid as of the last reconcile pass. The page
+        # polls state() and must not cost an X call per poll; a second old is
+        # fine for "is the app's window up yet".
+        self._focused: int | None = None
         self._screen_up: bool | None = None
         self._recover()
 
@@ -193,9 +197,15 @@ class Runner:
         except DockerError as e:
             running = {}
             errors.append(str(e))
-        front = self.front()
+        with self._lock:
+            front = self._front
+            # "front" flips at launch, when only the baselayer is set; the
+            # app's window can take many seconds. "shown" waits for Gamescope
+            # to focus it, so the page keeps its start card up until then.
+            on_screen = front is not None and self._focused == self._front_appid
         apps = [{"id": r.id, "title": r.title, "icon": r.icon,
-                 "running": r.id in running, "front": r.id == front}
+                 "running": r.id in running, "front": r.id == front,
+                 "shown": on_screen and r.id == front}
                 for r in recipes.values()]
         return {"apps": apps, "errors": errors}
 
@@ -207,6 +217,10 @@ class Runner:
 
     def _show(self, app_id: str | None, container: str, appid: int, gesture: str):
         with self._lock:
+            if appid != self._front_appid:
+                # The cached focus is about the old front: do not let it say
+                # the new one is shown before the next pass looks.
+                self._focused = None
             self._front, self._front_appid = app_id, appid
             self._front_pads = (container, gesture)
             self._set_baselayer(appid)
@@ -405,6 +419,8 @@ class Runner:
             log("screen up" if up else "screen down")
             self._screen_up = up
         if not up:
+            with self._lock:
+                self._focused = None
             return
 
         hosts = {_name(c): _int(c["Labels"]["couchdogs.appid"]) for c in running.values()}
@@ -428,3 +444,6 @@ class Runner:
             if base != self._front_appid:
                 log(f"baselayer is {base}, setting {self._front_appid}")
                 self._set_baselayer(self._front_appid)
+            # Read after tagging, under the lock: a front switch since would
+            # otherwise get the old app's focus.
+            self._focused = self.screen.focused()

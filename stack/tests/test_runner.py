@@ -110,6 +110,8 @@ class FakeScreen:
         self.base = None
         self.tags = {}
         self.base_sets = []
+        self.focus = None  # GAMESCOPE_FOCUSED_APP: set by a test, as Gamescope would
+        self.focus_reads = 0
 
     def ready(self):
         return self.up
@@ -134,7 +136,8 @@ class FakeScreen:
         return True
 
     def focused(self):
-        return self.base
+        self.focus_reads += 1
+        return self.focus if self.up else None
 
 
 class FakePadd:
@@ -224,7 +227,7 @@ def test_state_has_no_side_effects(r):
     assert all(c[0] == "list" for c in r.docker.calls[len(calls):])
     apps = {a["id"]: a for a in first["apps"]}
     assert apps["es-de"] == {"id": "es-de", "title": "EmulationStation", "icon": "",
-                             "running": True, "front": True}
+                             "running": True, "front": True, "shown": False}
     assert apps["plex"]["running"] is False and apps["plex"]["front"] is False
     assert "broken" not in apps
     assert any("broken.yaml" in e for e in first["errors"])
@@ -595,3 +598,61 @@ def test_reconcile_resends_the_front_when_docker_fails(r):
     r.padd.calls.clear()
     r.reconcile()
     assert r.padd.calls == [("front", "tv", "couchdogs-tv-shell", "short")]
+
+
+def shown(r):
+    return {a["id"]: a["shown"] for a in r.state()["apps"]}
+
+
+def test_shown_only_once_gamescope_focuses_the_app(r):
+    # The baselayer is set at launch, but the app's window can take many
+    # seconds: the page keeps its start card up until Gamescope shows it.
+    r.launch("es-de")
+    assert shown(r)["es-de"] is False
+    r.reconcile()
+    assert shown(r)["es-de"] is False  # nothing focused yet
+    r.screen.focus = 1000
+    assert shown(r)["es-de"] is False  # state() reads the last pass, not X
+    r.reconcile()
+    assert shown(r) == {"es-de": True, "plex": False, "big": False}
+
+
+def test_state_does_not_read_the_screen(r):
+    r.launch("es-de")
+    r.screen.focus = 1000
+    r.reconcile()
+    reads = r.screen.focus_reads
+    r.state()
+    r.state()
+    assert r.screen.focus_reads == reads
+
+
+def test_shown_needs_the_app_in_front(r):
+    r.launch("es-de")
+    r.screen.focus = 1000
+    r.reconcile()
+    r.go_home()
+    # Home just now: Gamescope still focuses es-de until the next pass.
+    assert shown(r)["es-de"] is False
+
+
+def test_switching_front_forgets_the_old_focus(r):
+    # Back to an app within a second of leaving it: the cached focus from
+    # before Home must not count as the app being shown again.
+    r.launch("es-de")
+    r.screen.focus = 1000
+    r.reconcile()
+    r.go_home()
+    r.launch("es-de")
+    assert shown(r)["es-de"] is False
+    r.reconcile()
+    assert shown(r)["es-de"] is True
+
+
+def test_screen_down_is_not_shown(r):
+    r.launch("es-de")
+    r.screen.focus = 1000
+    r.reconcile()
+    r.screen.up = False
+    r.reconcile()
+    assert shown(r)["es-de"] is False

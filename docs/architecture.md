@@ -49,7 +49,7 @@ No encode for the TV, one compositor per screen, one app ("Couchdogs") in every 
 
 ### Runner API
 
-Internal, for the shell and padd on the compose network (port 8980, not published, no token): `GET /home` (apps for the page), `POST /home` (shell in front), `POST /launch {app_id, confirm_stop?}` (answers `started`, `front`, or `needs_stop` with the apps that would have to stop for memory), `POST /stop {app_id}`. Control, for Home Assistant (port 8960 inside, published on `TV_CONTROL_PORT`, only when `TV_CONTROL_TOKEN` has at least 16 characters, `Authorization: Bearer <token>`): `GET /status`, `POST /restart` (restarts `screen-tv`), `POST /home`, `POST /stop-front`. It took over the old TV supervisor's control (ADR 0006); the URL and token stayed the same.
+Internal, for the shell and padd on the compose network (port 8980, not published, no token): `GET /home` (apps for the page: each with `running`, `front` (the runner put it in front) and `shown` (also focused by Gamescope, as of the last 1 s pass: its window is really on screen)), `POST /home` (shell in front), `POST /launch {app_id, confirm_stop?}` (answers `started`, `front`, or `needs_stop` with the apps that would have to stop for memory), `POST /stop {app_id}`. Control, for Home Assistant (port 8960 inside, published on `TV_CONTROL_PORT`, only when `TV_CONTROL_TOKEN` has at least 16 characters, `Authorization: Bearer <token>`): `GET /status`, `POST /restart` (restarts `screen-tv`), `POST /home`, `POST /stop-front`. It took over the old TV supervisor's control (ADR 0006); the URL and token stayed the same.
 
 Things that are easy to get wrong:
 
