@@ -1,6 +1,6 @@
 """Couchdogs brand generator: three dogs peeking over a couch, plus the wordmark.
 
-Writes couchdogs-mark.svg, couchdogs-icon.svg and couchdogs-logo.svg next to this file
+Writes couchdogs-mark.svg (and -mark-dark.svg), couchdogs-icon.svg and couchdogs-logo.svg next to this file
 (or into the directory given as the first argument). The wordmark is Quicksand Bold
 (fonts/, SIL OFL 1.1) converted to paths, so the SVGs need no installed fonts.
 
@@ -251,6 +251,10 @@ files = {
  "couchdogs-icon.svg": f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><rect width="240" height="240" rx="52" fill="{BG}"/><g transform="translate(20,40)">{mark()}</g></svg>',
  "couchdogs-logo.svg": f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 140"><rect width="640" height="140" fill="{BG}"/><g transform="translate(0,4)">{mark()}</g>{wordmark()}</svg>',
 }
+# For dark screens (the TV's home screen): navy and warm white swap, so the
+# dogs turn light and their eyes dark; the couch, muzzles and ears keep theirs.
+files["couchdogs-mark-dark.svg"] = (files["couchdogs-mark.svg"]
+    .replace(DARK, "@").replace(BG, DARK).replace("@", BG))
 for n, svg in files.items():
     with open(os.path.join(out, n), "w") as fh:
         fh.write(svg + "\n")
