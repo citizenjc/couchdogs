@@ -105,6 +105,16 @@ class Docker:
                 return None
             raise
 
+    def image_inspect(self, image: str) -> dict | None:
+        """The local image, or None when it has to be pulled first."""
+        try:
+            # ':' and '@' stay as they are: the daemon reads `name:tag` and `name@sha256:...` in the path.
+            return self._json("GET", f"/images/{quote(image, safe='/:@')}/json")
+        except DockerError as e:
+            if e.status == 404:
+                return None
+            raise
+
     def create(self, name: str, body: dict) -> str:
         reply = self._json("POST", "/containers/create?" + urlencode({"name": name}), body,
                            timeout=LONG_TIMEOUT)

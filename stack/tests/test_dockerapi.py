@@ -133,3 +133,13 @@ def test_pull_error_in_stream_raises(daemon):
 def test_daemon_down_raises(tmp_path):
     with pytest.raises(dockerapi.DockerError, match="not reachable"):
         dockerapi.Docker(str(tmp_path / "missing.sock")).inspect("a")
+
+
+def test_image_inspect_present_and_missing(daemon):
+    image = "ghcr.io/x/app@sha256:" + "a" * 64
+    daemon["routes"][("GET", "/v1.43/images/couchdogs-es-de:local/json")] = (200, {"Id": "sha256:1"})
+    assert daemon["docker"].image_inspect("couchdogs-es-de:local") == {"Id": "sha256:1"}
+    # Any other image: the fake's default would be 200, so route the 404 explicitly.
+    daemon["routes"][("GET", "/v1.43/images/ghcr.io/x/app@sha256:" + "a" * 64 + "/json")] = (
+        404, {"message": "No such image"})
+    assert daemon["docker"].image_inspect(image) is None

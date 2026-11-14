@@ -1,0 +1,390 @@
+"""The runner: starts, fronts and stops app containers on a screen.
+
+State lives in Docker, not here: every app container carries labels
+(couchdogs.screen/app/appid/started, see spec.py), so a restarted runner
+rebuilds what is running from them, and takes what is in front from the
+screen's baselayer. The only things kept in memory are which app is in front
+and which app was launched in the last minute (new windows without a machine
+go to it).
+
+The TV must never stay black: reconcile() runs every second, removes app
+containers that exited (ES-DE "Quit", a crash, an OOM kill at the cap),
+brings the shell back when the app in front is gone, and sets the baselayer
+again whenever the screen lost it (a restarted screen starts with none and
+shows nothing).
+
+Memory: COUCHDOGS_MEM_BUDGET covers every app the runner starts; each
+running app counts its recipe's mem_limit, which is also its container cap.
+Containers are stopped with a 15 s grace (apps write config on exit) and
+removed without their volumes.
+"""
+import json
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Mapping
+
+from dockerapi import Docker, DockerError
+from focus import SHELL_APPID, Screen, assign
+from recipes import Recipe, RecipeError, load_recipes
+from render import ConfigError, parse_size
+from spec import container_spec
+
+SCREEN = "tv"
+FIRST_APPID = 1000
+STARTING_WINDOW = 60  # s: untagged windows go to the app launched this recently
+GONE_STATES = ("exited", "dead")  # "created" is a launch in progress
+DEFAULT_BUDGET = "8g"
+DEFAULT_RECIPES = "/couchdogs/recipes"
+PADD_TIMEOUT = 2
+GB = 1024**3
+
+
+def log(message: str):
+    print(f"runner: {message}", file=sys.stderr, flush=True)
+
+
+class RunnerError(Exception):
+    """A launch or stop the shell should explain to the person on the couch."""
+
+
+class PaddClient:
+    """Tells padd which container gets the pads. Never raises: if padd is
+    down the picture must still switch, the pads follow once it is back."""
+
+    def __init__(self, url: str):
+        self.url = url.rstrip("/")
+
+    def _post(self, path: str, body: dict):
+        req = urllib.request.Request(self.url + path, data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=PADD_TIMEOUT) as resp:
+                resp.read()
+        except (OSError, urllib.error.URLError, ValueError) as e:
+            log(f"padd {path} failed: {e}")
+
+    def front(self, screen: str, container: str, gesture: str):
+        self._post("/front", {"screen": screen, "container": container, "gesture": gesture})
+
+    def forget(self, container: str):
+        self._post("/forget", {"container": container})
+
+
+def _gb(size: int) -> str:
+    return f"{size / GB:g}"
+
+
+def _name(entry: dict) -> str:
+    return (entry.get("Names") or ["/"])[0].lstrip("/")
+
+
+def _int(value, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+class Runner:
+    def __init__(self, env: Mapping[str, str], docker: Docker, screen: Screen,
+                 padd: PaddClient, clock=time.time):
+        self.env = env
+        self.docker = docker
+        self.screen = screen
+        self.padd = padd
+        self.clock = clock
+        self.recipes_dir = Path(env.get("RECIPES_DIR") or DEFAULT_RECIPES)
+        budget = env.get("COUCHDOGS_MEM_BUDGET") or DEFAULT_BUDGET
+        try:
+            self.budget = parse_size(budget)
+        except ConfigError:
+            raise RunnerError(f"COUCHDOGS_MEM_BUDGET: cannot read size {budget!r} (use e.g. 8g)") from None
+        self.shell_container = f"couchdogs-{SCREEN}-shell"
+        # One launch or stop at a time, so two presses cannot start two copies.
+        # Held through a pull (minutes): Home and reconcile do not wait for it.
+        self._launch_lock = threading.Lock()
+        # Guards the front and _launched; held across baselayer writes so a
+        # Home press and reconcile cannot undo each other (X calls are bounded).
+        self._lock = threading.Lock()
+        self._front: str | None = None  # app id in front, None = the shell
+        self._front_appid = SHELL_APPID  # the baselayer the screen should have
+        self._launched: tuple[int, float] | None = None  # (appid, when)
+        self._screen_up: bool | None = None
+        self._recover()
+
+    # --- Reading state ---------------------------------------------------
+
+    def _recipes(self) -> tuple[dict[str, Recipe], list[str]]:
+        # Read on every call: a new or fixed recipe shows without a restart.
+        return load_recipes(self.recipes_dir)
+
+    def _apps(self, containers: list[dict] | None = None) -> list[dict]:
+        """App containers this runner started, on any screen, any state."""
+        if containers is None:
+            containers = self.docker.list({})
+        return [c for c in containers
+                if {"couchdogs.screen", "couchdogs.app", "couchdogs.appid"} <= set(c.get("Labels") or {})]
+
+    @staticmethod
+    def _running(apps: list[dict], screen: str | None = SCREEN) -> dict[str, dict]:
+        """Running app containers by app id (on `screen`, or all screens when None)."""
+        return {c["Labels"]["couchdogs.app"]: c for c in apps
+                if c.get("State") == "running" and (screen is None or c["Labels"]["couchdogs.screen"] == screen)}
+
+    def _container(self, app_id: str) -> str:
+        return f"couchdogs-{SCREEN}-{app_id}"
+
+    def _recover(self):
+        """Front app from the screen's baselayer, if it names a running app."""
+        try:
+            running = self._running(self._apps())
+        except DockerError as e:
+            log(f"cannot read app containers at start: {e}")
+            return
+        base = self.screen.baselayer()
+        recipes, _ = self._recipes()
+        for app_id, c in running.items():
+            if _int(c["Labels"]["couchdogs.appid"], -1) == base:
+                self._front, self._front_appid = app_id, base
+                gesture = recipes[app_id].home_gesture if app_id in recipes else "short"
+                log(f"recovered: {app_id} in front")
+                self.padd.front(SCREEN, _name(c), gesture)
+                return
+        if running:
+            log(f"recovered: {', '.join(sorted(running))} running, shell in front")
+
+    def front(self) -> str | None:
+        with self._lock:
+            return self._front
+
+    def state(self) -> dict:
+        """Apps for the shell's page. Reads only: the page polls it."""
+        recipes, errors = self._recipes()
+        errors = list(errors)
+        try:
+            running = self._running(self._apps())
+        except DockerError as e:
+            running = {}
+            errors.append(str(e))
+        front = self.front()
+        apps = [{"id": r.id, "title": r.title, "icon": r.icon,
+                 "running": r.id in running, "front": r.id == front}
+                for r in recipes.values()]
+        return {"apps": apps, "errors": errors}
+
+    # --- Front and Home --------------------------------------------------
+
+    def _set_baselayer(self, appid: int):
+        if not self.screen.set_baselayer(appid):
+            log(f"could not set the baselayer to {appid} (screen down?); reconcile retries")
+
+    def _show(self, app_id: str | None, container: str, appid: int, gesture: str):
+        with self._lock:
+            self._front, self._front_appid = app_id, appid
+            self._set_baselayer(appid)
+        self.padd.front(SCREEN, container, gesture)
+
+    def go_home(self) -> dict:
+        self._show(None, self.shell_container, SHELL_APPID, "short")
+        return self.state()
+
+    # --- Launch and stop -------------------------------------------------
+
+    @staticmethod
+    def _home_in_use(recipe: Recipe, containers: list[dict]) -> str | None:
+        """Name of a running non-Couchdogs container (Wolf's) on the recipe's profile folder."""
+        suffix = f"/profile-data/user/{recipe.home}"
+        for c in containers:
+            if c.get("State") != "running" or "couchdogs.screen" in (c.get("Labels") or {}):
+                continue
+            for m in c.get("Mounts") or []:
+                if (m.get("Source") or "").rstrip("/").endswith(suffix):
+                    return _name(c)
+        return None
+
+    def _size(self, entry: dict, recipes: dict[str, Recipe]) -> int:
+        app_id = entry["Labels"]["couchdogs.app"]
+        if app_id in recipes:
+            return recipes[app_id].mem_limit
+        # Recipe removed since: its container cap is what it can use.
+        info = self.docker.inspect(_name(entry)) or {}
+        return _int((info.get("HostConfig") or {}).get("Memory"))
+
+    def _to_stop(self, need: int, running: dict[str, dict], recipes: dict[str, Recipe]) -> list[str]:
+        """Oldest running apps to stop so `need` more bytes fit the budget."""
+        sizes = {a: self._size(c, recipes) for a, c in running.items()}
+        free = self.budget - sum(sizes.values())
+        out = []
+        for app_id in sorted(running, key=lambda a: (_int(running[a]["Labels"].get("couchdogs.started")), a)):
+            if free >= need:
+                break
+            out.append(app_id)
+            free += sizes[app_id]
+        return out
+
+    def _remove(self, name: str, stop: bool):
+        if stop:
+            self.docker.stop(name, 15)
+        self.docker.remove(name)
+        self.padd.forget(name)
+
+    def launch(self, app_id: str, confirm_stop: bool = False) -> dict:
+        with self._launch_lock:
+            try:
+                return self._launch(app_id, confirm_stop)
+            except DockerError as e:
+                raise RunnerError(str(e)) from None
+
+    def _launch(self, app_id: str, confirm_stop: bool) -> dict:
+        recipes, _ = self._recipes()
+        recipe = recipes.get(app_id)
+        if recipe is None:
+            raise RunnerError(f"no app {app_id!r} (see the errors line for broken recipes)")
+        name = self._container(app_id)
+        containers = self.docker.list({})
+        apps = self._apps(containers)
+        running = self._running(apps)
+
+        if app_id in running:
+            self._show(app_id, name, _int(running[app_id]["Labels"]["couchdogs.appid"]), recipe.home_gesture)
+            return {"front": app_id}
+
+        if recipe.copies == "one":
+            elsewhere = [c for c in apps if c.get("State") == "running"
+                         and c["Labels"]["couchdogs.app"] == app_id]
+            if elsewhere:
+                screen = elsewhere[0]["Labels"]["couchdogs.screen"]
+                raise RunnerError(f"{recipe.title} is already running on screen {screen!r}")
+        if recipe.home:
+            other = self._home_in_use(recipe, containers)
+            if other:
+                # Two copies on one profile folder overwrite each other's saves,
+                # and Wolf's copy is not ours to stop.
+                raise RunnerError(f"{recipe.title} is already running on another device "
+                                  f"({other}); close it there first")
+
+        if recipe.mem_limit > self.budget:
+            raise RunnerError(f"{recipe.title} needs {_gb(recipe.mem_limit)} GB, "
+                              f"budget is {_gb(self.budget)} GB (COUCHDOGS_MEM_BUDGET)")
+        all_running = self._running(apps, screen=None)
+        stop = self._to_stop(recipe.mem_limit, all_running, recipes)
+        if stop and not confirm_stop:
+            return {"needs_stop": stop}
+
+        # Next free appid among the apps that stay running.
+        used = {_int(c["Labels"]["couchdogs.appid"]) for a, c in all_running.items() if a not in stop}
+        appid = next(i for i in range(FIRST_APPID, FIRST_APPID + len(used) + 1) if i not in used)
+        try:
+            # Before stopping anything: a missing .env value must not cost a running app.
+            name, body = container_spec(recipe, SCREEN, appid, self.env)
+        except RecipeError as e:
+            raise RunnerError(f"{recipe.title}: {e}") from None
+        if self.docker.image_inspect(recipe.image) is None:
+            log(f"pulling {recipe.image}")
+            self.docker.pull(recipe.image)
+
+        for other_id in stop:
+            log(f"stopping {other_id} to make room for {app_id}")
+            self._stop_locked(_name(all_running[other_id]), other_id)
+
+        if self.docker.inspect(name) is not None:  # exited, not cleaned up yet
+            self.docker.remove(name)
+        self.docker.create(name, body)
+        try:
+            self.docker.start(name)
+        except DockerError:
+            self.docker.remove(name)
+            raise
+        log(f"started {app_id} as {name}, appid {appid}")
+        with self._lock:
+            self._launched = (appid, self.clock())
+        self._show(app_id, name, appid, recipe.home_gesture)
+        return {"started": app_id}
+
+    def _stop_locked(self, name: str, app_id: str):
+        self._remove(name, stop=True)
+        if self.front() == app_id:
+            self.go_home()
+
+    def stop(self, app_id: str) -> dict:
+        with self._launch_lock:
+            name = self._container(app_id)
+            try:
+                info = self.docker.inspect(name)
+                if info is not None:
+                    self._stop_locked(name, app_id)
+                elif self.front() == app_id:
+                    self.go_home()
+            except DockerError as e:
+                raise RunnerError(str(e)) from None
+        return self.state()
+
+    # --- The 1 s loop ----------------------------------------------------
+
+    def reconcile(self):
+        """One pass: drop exited apps, Home if the front app is gone, tag
+        windows, keep the baselayer on the app in front."""
+        # A launch or stop in progress owns the containers (and may hold the
+        # lock through a pull): cleanup waits for the next pass, the rest
+        # does not.
+        owner = self._launch_lock.acquire(blocking=False)
+        try:
+            # Read after taking the lock: a list from before a launch would
+            # miss the new app and send the TV Home.
+            apps = [c for c in self._apps() if c["Labels"]["couchdogs.screen"] == SCREEN]
+            if owner:
+                self._clean_up(apps)
+        except DockerError as e:
+            log(f"reconcile: {e}")
+            return
+        finally:
+            if owner:
+                self._launch_lock.release()
+        self._sync_screen(self._running(apps))
+
+    def _clean_up(self, apps: list[dict]):
+        for c in apps:
+            if c.get("State") in GONE_STATES:
+                log(f"{_name(c)} exited, removing it")
+                try:
+                    self._remove(_name(c), stop=False)
+                except DockerError as e:  # one stuck container must not keep the TV off Home
+                    log(f"reconcile: {e}")
+        front = self.front()
+        if front is not None and front not in self._running(apps):
+            log(f"{front} in front is gone, back to the shell")
+            self.go_home()
+
+    def _sync_screen(self, running: dict[str, dict]):
+        up = self.screen.ready()
+        if up != self._screen_up:
+            log("screen up" if up else "screen down")
+            self._screen_up = up
+        if not up:
+            return
+
+        hosts = {_name(c): _int(c["Labels"]["couchdogs.appid"]) for c in running.values()}
+        hosts[self.shell_container] = SHELL_APPID
+        with self._lock:
+            launched = self._launched
+        starting = None
+        if launched:
+            appid, when = launched
+            # Only a fresh launch: later, helper windows could grab its appid.
+            if self.clock() - when < STARTING_WINDOW and appid in hosts.values():
+                starting = appid
+        for window_id, appid in assign(self.screen.windows(), hosts, starting).items():
+            if not self.screen.tag(window_id, appid):
+                log(f"could not tag window {window_id} with {appid}")
+
+        # Under the lock: a Home press between reading and setting would
+        # otherwise be undone.
+        with self._lock:
+            base = self.screen.baselayer()
+            if base != self._front_appid:
+                log(f"baselayer is {base}, setting {self._front_appid}")
+                self._set_baselayer(self._front_appid)
