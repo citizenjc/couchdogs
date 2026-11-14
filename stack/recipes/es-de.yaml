@@ -3,6 +3,8 @@
 # come from .env (roms -> ROMS_DIR, bios -> BIOS_DIR).
 id: es-de
 title: EmulationStation
+# From ES-DE's own AppImage (MIT), shipped with the shell: stack/shell/web/icons/.
+icon: /icons/es-de.svg
 image: couchdogs-es-de:local
 mem_limit: 6g
 devices: [gpu, sound]

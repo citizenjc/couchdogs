@@ -157,3 +157,13 @@ def test_plex_sandbox_needs_namespaces():
     plex = recipes_mod.load_recipes(STACK / "recipes")[0]["plex"]
     assert plex.cap_add == ["SYS_ADMIN"]
     assert plex.security_opt == ["seccomp=unconfined", "apparmor=unconfined"]
+
+
+def test_every_shipped_recipe_has_an_icon_the_shell_serves():
+    # Tiles without an icon show the title only; the icons ship with the
+    # shell (stack/shell/web), so the home screen needs no internet.
+    web = STACK / "shell" / "web"
+    for path in sorted((STACK / "recipes").glob("*.yaml")):
+        r = recipes_mod.parse_recipe(path.read_text(), path.name)
+        assert r.icon.startswith("/icons/"), path.name
+        assert (web / r.icon.lstrip("/")).is_file(), path.name
