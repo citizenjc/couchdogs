@@ -558,3 +558,40 @@ def test_garbled_padd_reply_does_not_stop_reconcile(r, capsys):
         assert "padd" in capsys.readouterr().err
     finally:
         srv.close()
+
+
+def test_start_with_no_apps_fronts_the_shell(env):
+    # Final review C1: padd routes nothing until it is told a front, so pads
+    # were dead on Home after `up` until Guide was pressed.
+    padd = FakePadd()
+    runner_mod.Runner(env, FakeDocker(), FakeScreen(), padd, clock=Clock())
+    assert padd.calls == [("front", "tv", "couchdogs-tv-shell", "short")]
+
+
+def test_start_with_apps_but_shell_in_front_fronts_the_shell(env):
+    docker, padd = FakeDocker(), FakePadd()
+    docker.add("couchdogs-tv-es-de", app_labels("es-de", 1000))
+    runner_mod.Runner(env, docker, FakeScreen(), padd, clock=Clock())
+    assert padd.calls == [("front", "tv", "couchdogs-tv-shell", "short")]
+
+
+def test_reconcile_resends_the_front(r):
+    # padd restarted (it forgets the front) or the shell container was
+    # recreated: every pass tells padd again, padd's identity check re-plugs.
+    r.padd.calls.clear()
+    r.reconcile()
+    assert r.padd.calls == [("front", "tv", "couchdogs-tv-shell", "short")]
+    r.launch("plex")
+    r.padd.calls.clear()
+    r.reconcile()
+    assert r.padd.calls == [("front", "tv", "couchdogs-tv-plex", "long")]
+
+
+def test_reconcile_resends_the_front_when_docker_fails(r):
+    # Pads must keep working while the Docker list fails for a pass.
+    def broken(labels):
+        raise runner_mod.DockerError(0, "daemon not reachable")
+    r.docker.list = broken
+    r.padd.calls.clear()
+    r.reconcile()
+    assert r.padd.calls == [("front", "tv", "couchdogs-tv-shell", "short")]

@@ -9,9 +9,10 @@ go to it).
 
 The TV must never stay black: reconcile() runs every second, removes app
 containers that exited (ES-DE "Quit", a crash, an OOM kill at the cap),
-brings the shell back when the app in front is gone, and sets the baselayer
+brings the shell back when the app in front is gone, sets the baselayer
 again whenever the screen lost it (a restarted screen starts with none and
-shows nothing).
+shows nothing), and tells padd the front again (a restarted padd knows none
+and routes the pads nowhere).
 
 Memory: COUCHDOGS_MEM_BUDGET covers every app the runner starts; each
 running app counts its recipe's mem_limit, which is also its container cap.
@@ -114,6 +115,10 @@ class Runner:
         self._lock = threading.Lock()
         self._front: str | None = None  # app id in front, None = the shell
         self._front_appid = SHELL_APPID  # the baselayer the screen should have
+        self._front_pads = (self.shell_container, "short")  # (container, gesture) padd should route to
+        # Serializes telling padd the front: a reconcile pass that read the
+        # front just before a switch cannot send the old one after the new.
+        self._padd_lock = threading.Lock()
         self._launched: tuple[int, float] | None = None  # (appid, when)
         self._screen_up: bool | None = None
         self._recover()
@@ -141,7 +146,15 @@ class Runner:
         return f"couchdogs-{SCREEN}-{app_id}"
 
     def _recover(self):
-        """Front app from the screen's baselayer, if it names a running app."""
+        """Front app from the screen's baselayer, if it names a running app.
+        padd is told the front either way, the shell included: it routes
+        nothing until it knows one."""
+        try:
+            self._recover_front()
+        finally:
+            self._send_front()
+
+    def _recover_front(self):
         try:
             running = self._running(self._apps())
         except DockerError as e:
@@ -151,13 +164,21 @@ class Runner:
         recipes, _ = self._recipes()
         for app_id, c in running.items():
             if _int(c["Labels"]["couchdogs.appid"], -1) == base:
-                self._front, self._front_appid = app_id, base
                 gesture = recipes[app_id].home_gesture if app_id in recipes else "short"
+                self._front, self._front_appid = app_id, base
+                self._front_pads = (_name(c), gesture)
                 log(f"recovered: {app_id} in front")
-                self.padd.front(SCREEN, _name(c), gesture)
                 return
         if running:
             log(f"recovered: {', '.join(sorted(running))} running, shell in front")
+
+    def _send_front(self):
+        """Tells padd which container gets the pads: the latest front, read
+        under the padd lock so sends never overtake each other."""
+        with self._padd_lock:
+            with self._lock:
+                container, gesture = self._front_pads
+            self.padd.front(SCREEN, container, gesture)
 
     def front(self) -> str | None:
         with self._lock:
@@ -187,8 +208,9 @@ class Runner:
     def _show(self, app_id: str | None, container: str, appid: int, gesture: str):
         with self._lock:
             self._front, self._front_appid = app_id, appid
+            self._front_pads = (container, gesture)
             self._set_baselayer(appid)
-        self.padd.front(SCREEN, container, gesture)
+        self._send_front()
 
     def go_home(self) -> dict:
         self._show(None, self.shell_container, SHELL_APPID, "short")
@@ -345,6 +367,11 @@ class Runner:
         finally:
             if owner:
                 self._launch_lock.release()
+            # Every pass, even a failed one: padd forgets the front when it
+            # restarts, and its /front compares the container's identity, so
+            # a recreated shell or app gets its pads plugged in again. Cost
+            # per pass: one HTTP call to padd, one container inspect in padd.
+            self._send_front()
         self._sync_screen(self._running(apps))
 
     def _clean_up(self, apps: list[dict]):
