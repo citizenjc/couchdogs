@@ -39,6 +39,52 @@ services:
     mem_limit: 64m
     memswap_limit: 64m
 
+  # Our own base image and the app images built on it (stack/images/README.md
+  # has the build order and the plain buildx commands the host uses). Build
+  # only, like shell-image. The app images take the base through a named
+  # context, because a docker-container builder cannot see local images.
+  base-image:
+    build:
+      context: ./images/base
+    image: couchdogs-base:local
+    restart: "no"
+    entrypoint: ["true"]
+    mem_limit: 64m
+    memswap_limit: 64m
+
+  screen-image:
+    build:
+      context: ./images/screen
+      additional_contexts:
+        "couchdogs-base:local": "service:base-image"
+    image: couchdogs-screen:local
+    restart: "no"
+    entrypoint: ["true"]
+    mem_limit: 64m
+    memswap_limit: 64m
+
+  es-de-image:
+    build:
+      context: ./images/es-de
+      additional_contexts:
+        "couchdogs-base:local": "service:base-image"
+    image: couchdogs-es-de:local
+    restart: "no"
+    entrypoint: ["true"]
+    mem_limit: 64m
+    memswap_limit: 64m
+
+  plex-image:
+    build:
+      context: ./images/plex
+      additional_contexts:
+        "couchdogs-base:local": "service:base-image"
+    image: couchdogs-plex:local
+    restart: "no"
+    entrypoint: ["true"]
+    mem_limit: 64m
+    memswap_limit: 64m
+
   wolf:
     # Pinned by digest: updating Wolf is a deliberate one-line change.
     # Wolf finds its own container to map /etc/wolf to the host path; same

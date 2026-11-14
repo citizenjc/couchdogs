@@ -6,7 +6,7 @@ Plug it into the TV over HDMI and it is the box under your TV: a home screen, yo
 
 The name says both halves: the **couch** (it is a TV box first) and the **dogs** (a pack: many apps, many screens, one home).
 
-Couchdogs is built from good parts, each credited: [Gamescope](https://github.com/ValveSoftware/gamescope) drives the TV, [Servo](https://servo.org/) shows the home screen, and the [Games on Whales](https://games-on-whales.github.io/) project gives the Moonlight protocol code from [Wolf](https://github.com/games-on-whales/wolf), the virtual pads ([inputtino](https://github.com/games-on-whales/inputtino)) and the app images. Today the stack still runs Wolf for streaming; the own core replaces it step by step ([design](docs/superpowers/specs/2026-11-14-own-core-design.md), ADR 0011).
+Couchdogs is built from good parts, each credited: [Gamescope](https://github.com/ValveSoftware/gamescope) drives the TV, [Servo](https://servo.org/) shows the home screen, and the [Games on Whales](https://games-on-whales.github.io/) project gives the Moonlight protocol code from [Wolf](https://github.com/games-on-whales/wolf), the virtual pads ([inputtino](https://github.com/games-on-whales/inputtino)) and, through its Wildlife images, the recipes for installing each app on our own base image ([stack/images/](stack/images/README.md)). Today the stack still runs Wolf for streaming; the own core replaces it step by step ([design](docs/superpowers/specs/2026-11-14-own-core-design.md), ADR 0011).
 
 > Status: private, early. The owner's TV runs from the Compose stack in `stack/`: our home screen in our own Servo browser, games on Wolf with the picture sent straight to HDMI. Next: Gamescope drives the TV (M5), then our own Moonlight server (M6). See [docs/roadmap.md](docs/roadmap.md).
 
@@ -26,7 +26,7 @@ First user: the owner, on a home server with an AMD GPU wired to the TV, shared 
 
 ## Non-goals
 
-- Writing our own video encoder or the apps' own code; we use GStreamer, upstream apps and the Wildlife images.
+- Writing our own video encoder or the apps' own code; we use GStreamer and upstream apps, installed the way the Wildlife images do.
 - Multi-host or Kubernetes deployments (Games on Whales' Fenrir covers that).
 - A general desktop. Couchdogs is a console.
 
@@ -59,6 +59,8 @@ Code copied or ported into this repo keeps its licence and says where it came fr
 | `fake-udev` (copied from the pinned Wolf image into `padd`) | [Wolf](https://github.com/games-on-whales/wolf), Games on Whales | MIT |
 | Virtual pads in `padd` (Python bindings built from source) | [inputtino](https://github.com/games-on-whales/inputtino) `d28ec79`, Games on Whales | MIT |
 | Reading real pads in `padd` | [python-evdev](https://github.com/gvalkov/python-evdev) | BSD |
+| Base image entrypoint and device groups (`stack/images/base/`) | Wildlife base image ([gow](https://github.com/games-on-whales/gow) `c6f3f3d`), Games on Whales | MIT |
+| How the ES-DE, emulator and Plex HTPC images install their apps (`stack/images/es-de/`, `stack/images/plex/`) | Wildlife app images ([gow](https://github.com/games-on-whales/gow) `c6f3f3d`), Games on Whales | MIT |
 
 ## Docs
 

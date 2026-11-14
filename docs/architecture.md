@@ -7,7 +7,7 @@ Couchdogs is built from good parts (ADR 0011). Today it runs on Wolf with our ow
 | Layer | What | Owner |
 |---|---|---|
 | Streaming engine | Wolf: Moonlight protocol, sessions, GStreamer encode pipelines, virtual inputs (inputtino), per-session Wayland compositor (gst-wayland-display) | Games on Whales, pulled from upstream releases |
-| Apps | Wildlife images: Plex HTPC, Kodi, YouTube, Firefox, Steam, ES-DE, RetroArch, ... | Games on Whales, pulled from upstream; our config overlays |
+| Apps | Our own images on our own base (`stack/images/`): ES-DE with emulators, Plex HTPC | Ours, install methods credited to Wildlife (Games on Whales); our config overlays |
 | Shell | Couchdogs home screen, store, pairing screen; runs as a Wolf app (like Wolf UI today) so every Moonlight client sees it | **Couchdogs** |
 | TV output | Today: a Moonlight client container on the same host driving HDMI. Target: direct HDMI output from the compositor | **Couchdogs** (direct output proposed upstream) |
 | Host integration | Session supervisor (keeps the TV session alive), Bluetooth pairing backend, Home Assistant hooks, memory limits | **Couchdogs** |
@@ -61,7 +61,7 @@ Things that are easy to get wrong:
 ## Components we own (planned)
 
 1. **Shell app**: controller-driven home screen + store + pairing UI (ADR 0007, shown by our Servo kiosk, ADR 0010). Home screen built in M3 (`stack/shell/`); store and pairing to come.
-2. **Store catalogue**: a list of available app definitions (mostly Wildlife images) with our config overlays (memory limits, compositor choice, controller mappings).
+2. **Store catalogue**: a list of available app definitions (our own images, see `stack/images/`) with our config overlays (memory limits, compositor choice, controller mappings).
 3. **Session supervisor**: inside the TV container (ADR 0006); keeps the TV session alive, quits sessions cleanly before each new stream (never resume), and restarts the stream when it ends. Shows the game straight on HDMI from a Wolf session of its own (ADR 0008, M4). Its Home Assistant control moves to the runner with the own core (ADR 0013).
 4. **App config overlays**: per-app defaults (Dolphin, pad mappings). Applied before the app starts, because these apps rewrite their config on exit. Built for ES-DE in M0 (`stack/overlays/`).
 5. **Host profile**: memory limits (in the stack), OOM policy and VM startup (documented in `docs/host-setup.md`, not applied).
