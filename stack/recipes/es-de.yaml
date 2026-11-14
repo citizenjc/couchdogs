@@ -1,0 +1,18 @@
+# ES-DE (EmulationStation Desktop Edition) with the emulators, on our own base
+# image (stack/images/es-de/). Mounts name household folders; their host paths
+# come from .env (roms -> ROMS_DIR, bios -> BIOS_DIR).
+id: es-de
+title: EmulationStation
+image: couchdogs-es-de:local
+mem_limit: 6g
+devices: [gpu, sound]
+# Wolf's profile folder, so the owner's ES-DE and Dolphin settings and saves
+# stay. ES-DE and Dolphin rewrite their config on exit: one copy only.
+home: WolfES-DE
+copies: one
+mounts:
+  - {folder: bios, target: /bios}
+  # Each ROM subfolder mounted under its ES-DE system name (rom-aliases).
+  - {folder: roms, target: /ROMs, systems: true}
+# Our cont-init hook and config overlay (ADR 0005).
+overlay: true

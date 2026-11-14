@@ -1,0 +1,13 @@
+# Plex HTPC, the media app, on our own base image (stack/images/plex/).
+id: plex
+title: Plex
+image: couchdogs-plex:local
+mem_limit: 2g
+devices: [gpu, sound]
+home: CouchdogsPlex
+# A second screen may open its own Plex (watch state lives on the Plex server).
+copies: many
+mounts:
+  # Local media is optional: Plex streams from the server; skipped when
+  # MEDIA_DIR is not set in .env.
+  - {folder: media, target: /media, optional: true}

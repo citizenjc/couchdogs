@@ -1,0 +1,109 @@
+import pytest
+
+import recipes as recipes_mod
+from conftest import STACK
+
+BASE = """\
+id: demo
+title: Demo
+image: couchdogs-demo:local
+mem_limit: 1g
+"""
+
+
+def with_key(line: str) -> str:
+    """BASE with one top-level key replaced (or added) by `line`."""
+    key = line.split(":", 1)[0]
+    kept = [l for l in BASE.splitlines() if not l.startswith(key + ":")]
+    return "\n".join(kept + [line]) + "\n"
+
+
+def test_es_de_recipe_loads():
+    recipes, errors = recipes_mod.load_recipes(STACK / "recipes")
+    assert errors == []
+    es = recipes["es-de"]
+    assert es.image == "couchdogs-es-de:local" and es.copies == "one" and es.home == "WolfES-DE"
+    assert es.mem_limit == 6 * 1024**3 and "gpu" in es.devices
+    assert any(m.folder == "roms" and m.systems for m in es.mounts)
+    assert es.overlay is True
+
+
+def test_plex_recipe_loads():
+    recipes, _ = recipes_mod.load_recipes(STACK / "recipes")
+    plex = recipes["plex"]
+    assert plex.image == "couchdogs-plex:local" and plex.copies == "many"
+    assert plex.home == "CouchdogsPlex" and plex.mem_limit == 2 * 1024**3
+    assert plex.mounts == [recipes_mod.Mount("media", "/media", optional=True)]
+
+
+def test_defaults():
+    r = recipes_mod.parse_recipe(BASE, "demo.yaml")
+    assert r == recipes_mod.Recipe(
+        id="demo", title="Demo", icon="", image="couchdogs-demo:local", command=[],
+        env={}, mem_limit=1024**3, devices=[], mounts=[], home=None, copies="one",
+        home_gesture="short", overlay=False,
+    )
+
+
+def test_digest_image_accepted():
+    image = "ghcr.io/x/y@sha256:" + "a" * 64
+    assert recipes_mod.parse_recipe(with_key(f"image: {image}"), "x").image == image
+
+
+def test_folder_path_from_env():
+    assert recipes_mod.folder_path("roms", {"ROMS_DIR": "/x/roms/"}) == "/x/roms"
+    with pytest.raises(recipes_mod.RecipeError, match="MEDIA_DIR"):
+        recipes_mod.folder_path("media", {})
+    with pytest.raises(recipes_mod.RecipeError, match="MEDIA_DIR"):
+        recipes_mod.folder_path("media", {"MEDIA_DIR": ""})
+
+
+@pytest.mark.parametrize("bad, msg", [
+    ("image: ghcr.io/x/y:edge", "digest"),
+    ("image: ghcr.io/games-on-whales/kodi:edge", "digest"),
+    ("image: couchdogs-x:latest", "digest"),
+    ("mounts: [{folder: /mnt/roms, target: /ROMs}]", "folder name"),
+    ("mounts: [{folder: roms, target: ROMs}]", "target"),
+    ("mounts: [{folder: roms}]", "target"),
+    ("copies: two", "copies"),
+    ("home_gesture: double", "home_gesture"),
+    ("mem_limit: lots", "mem_limit"),
+    ("devices: [/dev/dri/renderD128]", "devices"),
+    ("home: ../etc", "home"),
+    ("id: Bad Id", "id"),
+    ("command: echo hi", "command"),
+    ("env: {A: 1}", "env"),
+    ("overlay: yes please", "overlay"),
+    ("colour: red", "colour"),
+])
+def test_rejects(bad, msg):
+    with pytest.raises(recipes_mod.RecipeError, match=msg):
+        recipes_mod.parse_recipe(with_key(bad), "demo.yaml")
+
+
+@pytest.mark.parametrize("text", ["", "- a\n- b\n", "id: [unclosed\n"])
+def test_rejects_not_a_mapping(text):
+    with pytest.raises(recipes_mod.RecipeError):
+        recipes_mod.parse_recipe(text, "demo.yaml")
+
+
+def test_missing_title():
+    with pytest.raises(recipes_mod.RecipeError, match="title"):
+        recipes_mod.parse_recipe(BASE.replace("title: Demo\n", ""), "demo.yaml")
+
+
+def test_bad_recipe_is_skipped(tmp_path):
+    (tmp_path / "good.yaml").write_text(BASE)
+    (tmp_path / "bad.yaml").write_text(with_key("image: ghcr.io/x/y:edge").replace("demo", "bad"))
+    (tmp_path / "notes.txt").write_text("not a recipe")
+    recipes, errors = recipes_mod.load_recipes(tmp_path)
+    assert list(recipes) == ["demo"]
+    assert len(errors) == 1 and "bad.yaml" in errors[0] and "digest" in errors[0]
+
+
+def test_duplicate_id_is_skipped(tmp_path):
+    (tmp_path / "a.yaml").write_text(BASE)
+    (tmp_path / "b.yaml").write_text(BASE.replace("Demo", "Other"))
+    recipes, errors = recipes_mod.load_recipes(tmp_path)
+    assert recipes["demo"].title == "Demo"
+    assert len(errors) == 1 and "b.yaml" in errors[0] and "demo" in errors[0]
