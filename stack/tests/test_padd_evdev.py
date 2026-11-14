@@ -383,6 +383,13 @@ def test_inject_fails_on_nonzero_exit(tmp_path):
         injector(tmp_path, FakeDocker(code=1)).inject("couchdogs-tv-es-de", NodePad())
 
 
+def test_inject_fails_when_the_exit_code_is_unknown(tmp_path):
+    # Docker.exec gives -1 for an exec with no ExitCode (still running, or
+    # lost by the daemon): padd must not take the pad as plugged in.
+    with pytest.raises(padd.PaddError, match="exit -1"):
+        injector(tmp_path, FakeDocker(code=-1)).inject("couchdogs-tv-es-de", NodePad())
+
+
 def test_inject_unplugs_what_it_plugged_when_a_later_step_fails(tmp_path):
     docker = FakeDocker(fail_on="mknod /dev/input/js3")
     with pytest.raises(padd.PaddError, match="exit 1"):

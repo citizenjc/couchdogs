@@ -137,3 +137,20 @@ def test_spec_security_passed_through(recipes, env):
     assert hc["SecurityOpt"] == ["seccomp=unconfined", "apparmor=unconfined"]
     _, body = spec.container_spec(recipes["es-de"], "tv", 1000, env)
     assert "CapAdd" not in body["HostConfig"] and "SecurityOpt" not in body["HostConfig"]
+
+
+def test_spec_recipe_env_cannot_override_system_env(env):
+    # Final review: the app must find the screen's X server, runtime dir and
+    # sound; a recipe setting these would cut it off. System values win.
+    r = recipes_mod.parse_recipe(
+        "id: demo\ntitle: Demo\nimage: couchdogs-demo:local\nmem_limit: 1g\n"
+        "env: {DISPLAY: ':9', XDG_RUNTIME_DIR: /tmp/x, PULSE_SERVER: tcp:x, PUID: '0', DEMO: '1'}\n",
+        "demo.yaml")
+    _, body = spec.container_spec(r, "tv", 1002, env)
+    keys = [e.split("=", 1)[0] for e in body["Env"]]
+    assert len(keys) == len(set(keys))
+    assert "DISPLAY=:0" in body["Env"] and "DISPLAY=:9" not in body["Env"]
+    assert f"XDG_RUNTIME_DIR={spec.RUN_DIR}" in body["Env"]
+    assert f"PULSE_SERVER=unix:{spec.RUN_DIR}/pulse/native" in body["Env"]
+    assert "PUID=0" not in body["Env"]
+    assert body["Env"][-1] == "DEMO=1"

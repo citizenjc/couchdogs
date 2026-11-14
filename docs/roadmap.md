@@ -50,6 +50,8 @@ Our server from Wolf's parts (ADR 0012): pairing PIN typed with the pad on the T
 
 Catalogue of tested recipes (ES-DE, Steam Big Picture, Plex HTPC, Jellyfin Desktop, YouTube through VacuumTube), install with progress and memory caps, a wizard on first start that asks what the household uses. Replaces M3 steps 2 and 3.
 
+Gap carried from M5, due here: NVIDIA GPUs are not wired. Apps and the screen get only the render node (no Docker `DeviceRequests`, no `/dev/nvidia*`), so only AMD and Intel GPUs work today.
+
 ## M8: Moonlight fork
 
 No-PIN pairing and "join the TV" before connecting; still reaches plain Sunshine and Wolf hosts.

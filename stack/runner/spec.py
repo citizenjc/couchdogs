@@ -102,19 +102,22 @@ def container_spec(recipe: Recipe, screen: str, appid: int,
     def volume(source: str, target: str, read_only: bool = False) -> dict:
         return {"Type": "volume", "Source": source, "Target": target, "ReadOnly": read_only}
 
+    system_env = {
+        "DISPLAY": ":0",
+        "XDG_RUNTIME_DIR": RUN_DIR,
+        "PULSE_SERVER": f"unix:{RUN_DIR}/pulse/native",
+        "PUID": str(UID),
+        "PGID": str(GID),
+        "UNAME": USER,
+        "COUCHDOGS_APPID": str(appid),
+    }
     body = {
         "Image": recipe.image,
         "Hostname": name,
-        "Env": [
-            "DISPLAY=:0",
-            f"XDG_RUNTIME_DIR={RUN_DIR}",
-            f"PULSE_SERVER=unix:{RUN_DIR}/pulse/native",
-            f"PUID={UID}",
-            f"PGID={GID}",
-            f"UNAME={USER}",
-            f"COUCHDOGS_APPID={appid}",
-            *(f"{k}={v}" for k, v in recipe.env.items()),
-        ],
+        # The system values win: a recipe that set DISPLAY or the runtime dir
+        # would cut its app off from the screen, its sound or its appid.
+        "Env": [f"{k}={v}" for k, v in system_env.items()]
+               + [f"{k}={v}" for k, v in recipe.env.items() if k not in system_env],
         "Labels": {
             "couchdogs.screen": screen,
             "couchdogs.app": recipe.id,

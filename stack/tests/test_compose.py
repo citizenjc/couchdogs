@@ -217,3 +217,9 @@ def test_runner_and_padd_images_build_from_stack():
 
 def test_screen_tv_render_node_guarded():
     assert SERVICES["screen-tv"]["devices"][1] == "${RENDER_NODE:?run ./couchdogs setup}"
+
+
+def test_tv_render_node_is_guarded():
+    # Final review: an unset RENDER_NODE gave the tv service an empty device
+    # line instead of the setup hint the other services give.
+    assert SERVICES["tv"]["devices"][1] == "${RENDER_NODE:?run ./couchdogs setup}"

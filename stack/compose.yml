@@ -203,7 +203,7 @@ services:
       - wolf
     devices:
       - ${DRI_CARD:?run ./couchdogs setup}
-      - ${RENDER_NODE}
+      - ${RENDER_NODE:?run ./couchdogs setup}
       - /dev/snd
     # Input nodes are created inside (entry.sh), Bluetooth pads only.
     device_cgroup_rules:
