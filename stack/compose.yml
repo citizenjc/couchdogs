@@ -249,7 +249,7 @@ services:
     ipc: host
     # Gamescope has file capabilities and fails without SYS_NICE.
     cap_add: [SYS_NICE]
-    devices: ["${DRI_CARD:?run ./couchdogs setup}", "${RENDER_NODE}", "/dev/snd"]
+    devices: ["${DRI_CARD:?run ./couchdogs setup}", "${RENDER_NODE:?run ./couchdogs setup}", "/dev/snd"]
     command: ["bash", "/usr/local/bin/couchdogs-screen"]
     environment:
       DRI_CARD: ${DRI_CARD}

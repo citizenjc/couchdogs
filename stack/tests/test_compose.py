@@ -149,7 +149,7 @@ def test_screen_tv():
     assert svc["mem_limit"] == "1g"
     assert svc["ipc"] == "host" and svc["cap_add"] == ["SYS_NICE"]
     assert svc["restart"] == "unless-stopped" and svc["init"] is True
-    assert svc["devices"] == ["${DRI_CARD:?run ./couchdogs setup}", "${RENDER_NODE}", "/dev/snd"]
+    assert svc["devices"] == ["${DRI_CARD:?run ./couchdogs setup}", "${RENDER_NODE:?run ./couchdogs setup}", "/dev/snd"]
     assert "/run/udev:/run/udev:ro" in svc["volumes"]
     assert not any(v.startswith("/dev/input") for v in svc["volumes"])
     vols = volume_targets("screen-tv")
@@ -213,3 +213,7 @@ def test_runner_and_padd_images_build_from_stack():
     rules = [l for l in (STACK / ".dockerignore").read_text().splitlines() if l and not l.startswith("#")]
     assert rules[0] == "*"
     assert "!rom-aliases" in rules and "!runner/*.py" in rules and "!padd/*.py" in rules
+
+
+def test_screen_tv_render_node_guarded():
+    assert SERVICES["screen-tv"]["devices"][1] == "${RENDER_NODE:?run ./couchdogs setup}"

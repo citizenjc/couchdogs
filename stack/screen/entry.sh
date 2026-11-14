@@ -17,10 +17,26 @@ run() {
 }
 
 # Respawn a sound daemon if it dies; Gamescope (PID 1's child) keeps the
-# container up, so nothing else would start it again.
+# container up, so nothing else would start it again. Runs after `umask 000`
+# (below), so the sockets a respawned daemon binds are open to all.
 keep() {
     if [ "$DRY" = 1 ]; then echo "$* &"; return; fi
     ( while true; do "$@" || true; echo "couchdogs-screen: $1 exited, restarting" >&2; sleep 1; done ) &
+}
+
+# Apps run as uid 1000 in other containers. pipewire-pulse makes pulse/ with
+# mkdir(0700) as root (module-protocol-pulse/utils.c; umask cannot widen
+# that), so open the dir and both sockets, and again after every respawn.
+OPEN_PERMS="chmod 0755 $RUN_DIR/pulse; chmod 0777 $RUN_DIR/pulse/native $RUN_DIR/pipewire-0"
+open_perms() {
+    if [ "$DRY" = 1 ]; then echo "every 2 s: $OPEN_PERMS"; return; fi
+    while true; do
+        [ -d "$RUN_DIR/pulse" ] && chmod 0755 "$RUN_DIR/pulse" 2>/dev/null || true
+        for sock in "$RUN_DIR/pulse/native" "$RUN_DIR/pipewire-0"; do
+            [ -S "$sock" ] && chmod 0777 "$sock" 2>/dev/null || true
+        done
+        sleep 2
+    done &
 }
 
 if [[ ! ${TV_RESOLUTION:-1920x1080} =~ ^([0-9]+)x([0-9]+)$ ]]; then
@@ -63,17 +79,18 @@ else
     match=$sink
 fi
 
-# Root runs the daemons; apps run as uid 1000 in other containers and
-# connect through the shared volume, so the dir and sockets are open to all.
+# Root runs the daemons; apps connect through the shared volume.
 run mkdir -p "$RUN_DIR"
 run chmod 1777 "$RUN_DIR"
 export XDG_RUNTIME_DIR=$RUN_DIR
 if [ "$DRY" != 1 ]; then
     rm -f /tmp/.X*-lock /tmp/.X11-unix/X*
 fi
+run umask 000
 keep pipewire
 keep wireplumber
 keep pipewire-pulse
+open_perms
 
 set_sink() {
     # Up to 15 s for the sockets and the ALSA sinks to appear.
@@ -81,7 +98,6 @@ set_sink() {
         [ -S "$RUN_DIR/pulse/native" ] && [ -S "$RUN_DIR/pipewire-0" ] && break
         sleep 0.2
     done
-    chmod 0777 "$RUN_DIR/pulse/native" "$RUN_DIR/pipewire-0" || true
     for _ in $(seq 75); do
         name=$(pactl list short sinks 2>/dev/null | awk '{print $2}' | while read -r s; do
             # shellcheck disable=SC2053 # $match is a glob on purpose
@@ -97,7 +113,6 @@ set_sink() {
 }
 
 if [ "$DRY" = 1 ]; then
-    echo "chmod 0777 $RUN_DIR/pulse/native $RUN_DIR/pipewire-0"
     echo "default sink: $match"
 else
     set_sink &

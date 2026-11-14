@@ -88,3 +88,26 @@ def test_shell_entry_syntax():
     text = SHELL_ENTRY.read_text()
     assert "SHELL_BACKEND=runner" in text and "/tmp/.X11-unix/X0" in text
     assert "unset WAYLAND_DISPLAY" in text and "DISPLAY=:0" in text
+
+
+def test_pulse_dir_open_to_apps(sysfs):
+    # pipewire-pulse creates $XDG_RUNTIME_DIR/pulse with mkdir(0700) as root
+    # (module-protocol-pulse/utils.c); apps as uid 1000 cannot reach the
+    # socket inside until the dir can be entered.
+    out = run(sysfs).stdout
+    assert "chmod 0755 /run/couchdogs/pulse" in out
+
+
+def test_daemons_start_with_open_umask(sysfs):
+    # A respawned daemon makes fresh sockets; umask 000 keeps them open.
+    out = run(sysfs).stdout.splitlines()
+    assert "umask 000" in out
+    assert out.index("umask 000") < out.index("pipewire &")
+
+
+def test_permissions_reapplied_after_respawns(sysfs):
+    # Fixed once, a daemon restart would lock the apps out until the
+    # container restarts; the watcher keeps dir and sockets open.
+    lines = [l for l in run(sysfs).stdout.splitlines() if l.startswith("every 2 s: ")]
+    assert lines == ["every 2 s: chmod 0755 /run/couchdogs/pulse; "
+                     "chmod 0777 /run/couchdogs/pulse/native /run/couchdogs/pipewire-0"]
