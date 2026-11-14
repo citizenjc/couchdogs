@@ -39,19 +39,18 @@ Compose does the same through `additional_contexts` (`service:base-image`): `doc
 
 ### The stack's own images
 
-The services `docker compose up -d` runs never build (`pull_policy: never`); every build service sits in the compose profile `build`, which `COMPOSE_PROFILES` never names. A missing image stops `up` with an error instead of a build on the host. The other images, with the same builder:
+The services `docker compose up -d` runs never build (`pull_policy: never`); every build service sits in the compose profile `build`, which `up` never starts. A missing image stops `up` with an error instead of a build on the host. The other images, with the same builder:
 
 ```bash
 cd stack
 b="docker buildx build --builder couchdogs-builder --load"
-$b -t couchdogs-runner:local -f runner/Dockerfile .   # screen profile
-$b -t couchdogs-padd:local -f padd/Dockerfile .       # screen profile
-$b -t couchdogs-shell:local shell/kiosk               # both profiles (Wolf starts it in tv)
-$b -t couchdogs-tv tv                                 # tv profile
-$b -t couchdogs-wolf-config wolf-config               # always
+$b -t couchdogs-runner:local -f runner/Dockerfile .
+$b -t couchdogs-padd:local -f padd/Dockerfile .
+$b -t couchdogs-shell:local shell/kiosk
+$b -t couchdogs-wolf-config wolf-config
 ```
 
-The runner and padd copy files from several `stack/` folders, so their context is `stack/` itself; `stack/.dockerignore` sends only what their Dockerfiles copy (never Wolf's data or saves). `couchdogs-tv` and `couchdogs-wolf-config` keep the names compose gave them when it built them on `up`, so an existing install keeps its images. After updating Couchdogs, rebuild the images whose folders changed, then `docker compose up -d`.
+The runner and padd copy files from several `stack/` folders, so their context is `stack/` itself; `stack/.dockerignore` sends only what their Dockerfiles copy (never Wolf's data or saves). `couchdogs-wolf-config` keeps the name compose gave it when it built it on `up`, so an existing install keeps its image. After updating Couchdogs, rebuild the images whose folders changed, then `docker compose up -d`.
 
 ## Credits
 

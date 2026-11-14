@@ -28,8 +28,8 @@ Everything here is MIT licensed. Snapshot as of 2026-11-12. Since ADR 0011 these
 | Upstream (after owner approval) | Couchdogs |
 |---|---|
 | Bug report + repro for the resume/pipeline memory runaway | Shell: home screen, store, pairing |
-| Gamescope as the recommended compositor for console apps (docs or defaults) | Unbreakable TV session (supervisor) |
-| A buffer ring for gst-wayland-display's DMA-BUF output (drafted) | TV client and its direct HDMI path (ADR 0008), Home Assistant hooks |
+| Gamescope as the recommended compositor for console apps (docs or defaults) | The TV: Gamescope on HDMI, runner, pad daemon (ADR 0009, 0013) |
+| A buffer ring for gst-wayland-display's DMA-BUF output (drafted) | Home Assistant hooks |
 | Small fixes found along the way (ES-DE launch script under Gamescope, drafted) | Product name, curation, defaults |
 
 Rule: no issue, PR or comment goes to any games-on-whales repo without the owner's explicit OK.

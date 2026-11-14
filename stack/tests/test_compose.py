@@ -25,14 +25,6 @@ def test_env_example_lists_all_vars():
     assert used <= listed, used - listed
 
 
-def test_tv_never_killed_fast():
-    tv = COMPOSE["services"]["tv"]
-    assert tv["stop_grace_period"] == "15s"
-    assert tv["restart"] == "unless-stopped"
-    # The supervisor is PID 1 otherwise and would not reap orphans.
-    assert tv["init"] is True
-
-
 def test_wolf_container_name_kept():
     # Wolf finds its own container to translate /etc/wolf to the host path;
     # the prototype ran it as "wolf", keep that.
@@ -42,59 +34,46 @@ def test_wolf_container_name_kept():
 def test_renderer_gets_app_memory_limits():
     env = COMPOSE["services"]["wolf-config"]["environment"]
     assert env["APP_MEM_LIMIT"] == "${APP_MEM_LIMIT:-6g}"
-    assert env["SHELL_MEM_LIMIT"] == "${SHELL_MEM_LIMIT:-2g}"
     assert env["WOLF_UI_MEM_LIMIT"] == "${WOLF_UI_MEM_LIMIT:-1g}"
 
 
-def test_wolf_runtime_dir_shared_with_tv():
-    # Direct mode (ADR 0008): the TV reaches Wolf's API socket and the frame
-    # sockets through the same named volume.
-    assert "wolf-run:/run/user/wolf:rw" in COMPOSE["services"]["wolf"]["volumes"]
-    assert "wolf-run:/run/wolf:rw" in COMPOSE["services"]["tv"]["volumes"]
-    assert "wolf-run" in COMPOSE["volumes"]
-    assert COMPOSE["services"]["tv"]["environment"]["TV_MODE"] == "${TV_MODE:-moonlight}"
-
-
 def test_shell_image_built_by_compose():
-    # Wolf starts the shell from this local tag; it pulls only images it cannot find.
     svc = COMPOSE["services"]["shell-image"]
     assert svc["build"] == "./shell/kiosk"
     assert svc["image"] == "couchdogs-shell:local"
     assert svc["restart"] == "no"
     assert svc["profiles"] == ["build"]
-    env = COMPOSE["services"]["wolf-config"]["environment"]
-    assert env["SHELL_ENGINE"] == "${SHELL_ENGINE:-servo}"
 
 
-# --- Profiles: the TV path (tv) or the screen stack (screen), never both ------
+# --- One TV path: plain `up` starts everything but the builds -----------------
 
 SERVICES = COMPOSE["services"]
-SCREEN_SERVICES = {"screen-tv", "shell", "runner", "padd"}
+RUNTIME_SERVICES = {"screen-tv", "shell", "runner", "padd", "wolf", "wolf-config"}
 BUILD_SERVICES = {"shell-image", "base-image", "screen-image", "es-de-image", "plex-image",
-                  "runner-image", "padd-image", "tv-image", "wolf-config-image"}
+                  "runner-image", "padd-image", "wolf-config-image"}
 
 
 def profiles(name: str) -> list[str]:
     return SERVICES[name].get("profiles", [])
 
 
-def test_tv_only_in_tv_profile():
-    assert profiles("tv") == ["tv"]
+def test_services_are_the_runtime_and_the_builds():
+    # Owner, 2026-11-14: the old Wolf-driven TV path (Moonlight or direct
+    # mode) is gone, not a fallback.
+    assert set(SERVICES) == RUNTIME_SERVICES | BUILD_SERVICES
 
 
-def test_screen_services_only_in_screen_profile():
-    for name in SCREEN_SERVICES:
-        assert profiles(name) == ["screen"], name
-
-
-def test_no_service_in_both_profiles():
-    for name in SERVICES:
-        assert not {"tv", "screen"} <= set(profiles(name)), name
-
-
-def test_wolf_always_on():
-    for name in ("wolf", "wolf-config"):
+def test_runtime_services_in_no_profile():
+    # `docker compose up -d` starts them all; there is no profile to pick.
+    for name in RUNTIME_SERVICES:
         assert profiles(name) == [], name
+
+
+def test_nothing_uses_the_old_tv_path():
+    for gone in ("COMPOSE_PROFILES", "TV_MODE", "TV_APP", "TV_CLIENT_ID", "TV_KMS_CONNECTOR=",
+                 "TV_DATA", "TV_VIDEO_SINK", "TV_AUDIO_SINK", "SHELL_ENGINE", "wolf-run"):
+        assert gone not in COMPOSE_TEXT, gone
+        assert gone not in ENV_EXAMPLE, gone
 
 
 def test_image_builds_only_in_build_profile():
@@ -118,9 +97,8 @@ def test_runtime_services_never_build_or_pull_our_images():
 
 
 def test_existing_local_image_names_kept():
-    # The names compose gave the tv and wolf-config builds before, so an
-    # existing install keeps its images.
-    assert SERVICES["tv"]["image"] == SERVICES["tv-image"]["image"] == "couchdogs-tv"
+    # The name compose gave the wolf-config build before, so an existing
+    # install keeps its image.
     assert SERVICES["wolf-config"]["image"] == SERVICES["wolf-config-image"]["image"] == "couchdogs-wolf-config"
 
 
@@ -217,9 +195,3 @@ def test_runner_and_padd_images_build_from_stack():
 
 def test_screen_tv_render_node_guarded():
     assert SERVICES["screen-tv"]["devices"][1] == "${RENDER_NODE:?run ./couchdogs setup}"
-
-
-def test_tv_render_node_is_guarded():
-    # Final review: an unset RENDER_NODE gave the tv service an empty device
-    # line instead of the setup hint the other services give.
-    assert SERVICES["tv"]["devices"][1] == "${RENDER_NODE:?run ./couchdogs setup}"

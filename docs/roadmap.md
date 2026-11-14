@@ -18,7 +18,7 @@ Status: done 2026-11-13. Checked on the TV: GameCube games full screen, smooth, 
 
 Session supervisor: autostart the TV client, recover from any app quitting, clean session quit before restart. Home Assistant button to restart the TV session. Done when no TV action needs SSH.
 
-Status: built 2026-11-13 (ADR 0006), waiting for the TV check: quit Wolf UI on the TV, restart Wolf, reboot the host, and the Home Assistant button; each should end with a stream back on the TV.
+Status: built 2026-11-13 (ADR 0006) and checked on the host (Wolf restart, an outside quit, a TV restart each ended with a new stream). Removed 2026-11-14 with the rest of the Wolf-driven TV path (owner: Wolf is being replaced, not kept as a fallback); in M5 restart policies and the runner keep the TV up, and the runner serves the Home Assistant button.
 
 ## M3: Shell v1
 
@@ -34,13 +34,13 @@ Status: step 1 built 2026-11-13, installed next to Wolf UI as app "Couchdogs". T
 
 Show the TV's game straight on HDMI instead of encoding and decoding it on the same machine. Measure picture quality, latency and GPU load against the current path. Then HDR.
 
-Status: on the owner's TV since 2026-11-14 (`TV_MODE=direct`); owner: same feel as Moonlight, much crisper. ADR 0008 is now Superseded by Gamescope on the TV (ADR 0009, M5). History: approach chosen 2026-11-13: the TV container takes frames from Wolf over a socket and draws them itself; no Wolf code change. Upstream draft for gst-wayland-display ready, not posted. A test session on the host carried 1080p60 frames to another process with no drops (TV untouched). Built 2026-11-13: `TV_MODE=direct` in the TV container (session, receiver, pad bridge), off by default. On the host without the TV: Wolf's API created a virtual pad from bridge packets, and a direct-mode container with test sinks received Wolf UI at 60 fps. Next: the TV itself, which needs the owner. Audio passthrough is out of reach (apps output PCM).
+Status: on the owner's TV since 2026-11-14 (`TV_MODE=direct`); owner: same feel as Moonlight, much crisper. Superseded by Gamescope on the TV (ADR 0009, M5) and removed from the stack 2026-11-14 (owner: no fallback to Wolf); the code is in git history. History: approach chosen 2026-11-13: the TV container takes frames from Wolf over a socket and draws them itself; no Wolf code change. Upstream draft for gst-wayland-display ready, not posted. A test session on the host carried 1080p60 frames to another process with no drops (TV untouched). Built 2026-11-13: `TV_MODE=direct` in the TV container (session, receiver, pad bridge), off by default. On the host without the TV: Wolf's API created a virtual pad from bridge packets, and a direct-mode container with test sinks received Wolf UI at 60 fps. Next: the TV itself, which needs the owner. Audio passthrough is out of reach (apps output PCM).
 
 ## M5: One compositor on the TV
 
 Gamescope drives HDMI and hosts the shell and apps (ADR 0009); our runner starts apps from recipes and one pad daemon owns the pads (ADR 0013). ES-DE and one media app first; the Home button always returns to the shell. Wolf keeps serving remote devices, but no device can join the TV's game until M6 (accepted by the owner). Design: [own-core design](superpowers/specs/2026-11-14-own-core-design.md).
 
-Status: spike 2026-11-14: Gamescope's DRM backend in a container showed a test app and ES-DE on the TV at 1080p60, about 12% of one core. Focus test passed on the TV 2026-11-14: shell and an app in separate containers on one Gamescope, switched from outside (see the design's Open 1). Built 2026-11-14 as the compose profile `screen` (`screen-tv`, `shell`, `runner`, `padd`), next to the unchanged `tv` profile; nothing of it has run yet. Next: build the images on the host and the TV check (picture, sound, pads, launch and Home, Plex's sandbox). Open: a CPU spin in Gamescope's first 15 to 20 s.
+Status: spike 2026-11-14: Gamescope's DRM backend in a container showed a test app and ES-DE on the TV at 1080p60, about 12% of one core. Focus test passed on the TV 2026-11-14: shell and an app in separate containers on one Gamescope, switched from outside (see the design's Open 1). Built 2026-11-14 (`screen-tv`, `shell`, `runner`, `padd`); nothing of it has run yet. The same day the old Wolf-driven TV path (the `tv` service, Moonlight and direct mode, the shell as a Wolf app) left the stack: owner, "we are replacing wolf (by building with parts of it but not its entirety), not leaving it as a fallback". `docker compose up -d` starts this one TV path; going back means restoring the host's backup of the previous stack. Next: build the images on the host and the TV check (picture, sound, pads, launch and Home, Plex's sandbox). Open: a CPU spin in Gamescope's first 15 to 20 s.
 
 ## M6: Own Moonlight server
 

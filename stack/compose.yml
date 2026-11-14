@@ -1,21 +1,20 @@
-# Couchdogs stack: Wolf plus the TV, with Couchdogs' fixes applied inside
-# containers (ADR 0004). Values come from .env (`./couchdogs setup` writes
-# it; .env.example lists every variable).
+# Couchdogs stack: Gamescope drives the TV (screen-tv), the shell and the
+# runner's apps run inside it, padd owns the pads (ADR 0009, 0013), and Wolf
+# streams to remote Moonlight devices until our own server replaces it
+# (ADR 0012). Values come from .env (`./couchdogs setup` writes it;
+# .env.example lists every variable).
 #
-# Profiles (COMPOSE_PROFILES in .env picks one):
-#   tv      the TV is a Moonlight client of Wolf (or direct mode, ADR 0008)
-#   screen  Gamescope drives the TV, our runner starts apps, padd owns the
-#           pads (ADR 0009, 0013, M5)
-#   build   image builds only; never in COMPOSE_PROFILES, so `up` never
-#           builds. Build with the capped buildx builder (couchdogs-builder,
-#           commands in stack/images/README.md).
+# Profile `build` holds the image builds only; `up` never starts them, so
+# `up` never builds. Build with the capped buildx builder (couchdogs-builder,
+# commands in stack/images/README.md).
 # Runtime services name their image and never pull it (pull_policy: never):
 # a missing image fails loudly instead of building on the host.
 name: couchdogs
 
 services:
-  # One-shot: writes the ES-DE app entry into Wolf's config.toml before Wolf
-  # starts (Wolf's config has no includes or env substitution).
+  # One-shot: writes the ES-DE app entry for remote Moonlight devices into
+  # Wolf's config.toml before Wolf starts (Wolf's config has no includes or
+  # env substitution).
   wolf-config:
     image: couchdogs-wolf-config
     pull_policy: never
@@ -27,8 +26,6 @@ services:
       BIOS_DIR: ${BIOS_DIR:?run ./couchdogs setup}
       COUCHDOGS_DIR: ${COUCHDOGS_DIR:?run ./couchdogs setup}
       APP_MEM_LIMIT: ${APP_MEM_LIMIT:-6g}
-      SHELL_MEM_LIMIT: ${SHELL_MEM_LIMIT:-2g}
-      SHELL_ENGINE: ${SHELL_ENGINE:-servo}
       WOLF_UI_MEM_LIMIT: ${WOLF_UI_MEM_LIMIT:-1g}
       ESDE_APPIMAGE: ${ESDE_APPIMAGE:-}
     volumes:
@@ -38,8 +35,8 @@ services:
 
   # --- Image builds (profile build; the containers exit at once) -----------
 
-  # Same image names compose gave these two before they moved here, so an
-  # existing install keeps its images.
+  # Same image name compose gave it before it moved here, so an existing
+  # install keeps its image.
   wolf-config-image:
     build: ./wolf-config
     image: couchdogs-wolf-config
@@ -49,19 +46,9 @@ services:
     mem_limit: 64m
     memswap_limit: 64m
 
-  tv-image:
-    build: ./tv
-    image: couchdogs-tv
-    profiles: [build]
-    restart: "no"
-    entrypoint: ["true"]
-    mem_limit: 64m
-    memswap_limit: 64m
-
-  # The shell image Wolf starts (ADR 0010) and the screen's shell. Wolf pulls
-  # an app image only when it cannot find it locally, so the local tag is
-  # used as is. The first build compiles Servo (up to 7 GB RAM); later builds
-  # reuse its BuildKit cache, so keep the builder that holds it.
+  # The shell's image: our Servo kiosk (ADR 0010). The first build compiles
+  # Servo (up to 7 GB RAM); later builds reuse its BuildKit cache, so keep
+  # the builder that holds it.
   shell-image:
     build: ./shell/kiosk
     image: couchdogs-shell:local
@@ -144,7 +131,7 @@ services:
     mem_limit: 64m
     memswap_limit: 64m
 
-  # --- Always on ------------------------------------------------------------
+  # --- Remote devices (until our own Moonlight server, ADR 0012) -------------
 
   wolf:
     # Pinned by digest: updating Wolf is a deliberate one-line change.
@@ -170,10 +157,6 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:rw
       - /dev/:/dev/:rw
       - /run/udev:/run/udev:rw
-      # Wolf's runtime dir (API socket, direct-mode frame sockets), named so
-      # the TV can share it (ADR 0008). Wolf mounts it into app containers
-      # from its own mount list, as it did with the image's anonymous volume.
-      - wolf-run:/run/user/wolf:rw
     devices:
       - /dev/dri
       - /dev/uinput
@@ -181,58 +164,7 @@ services:
     device_cgroup_rules:
       - "c 13:* rmw"
 
-  # --- Profile tv -------------------------------------------------------------
-
-  # The TV: Moonlight drawing full screen on the GPU's HDMI output.
-  tv:
-    image: couchdogs-tv
-    pull_policy: never
-    profiles: [tv]
-    network_mode: host
-    # Never kill a live client: that orphans Wolf pipelines. On stop the
-    # supervisor ends the stream, then the Wolf session, within this grace.
-    stop_grace_period: 15s
-    # The supervisor inside restarts the stream; this restarts the container
-    # itself after a crash or a host reboot (ADR 0006).
-    restart: unless-stopped
-    # A real init as PID 1 reaps orphaned children; the supervisor does not.
-    init: true
-    mem_limit: 1g
-    memswap_limit: 1g
-    depends_on:
-      - wolf
-    devices:
-      - ${DRI_CARD:?run ./couchdogs setup}
-      - ${RENDER_NODE:?run ./couchdogs setup}
-      - /dev/snd
-    # Input nodes are created inside (entry.sh), Bluetooth pads only.
-    device_cgroup_rules:
-      - "c 13:* rmw"
-    environment:
-      # udev is not available inside; entry.sh makes the device nodes.
-      SDL_JOYSTICK_DISABLE_UDEV: "1"
-      # HIDAPI sees hidraw in sysfs but cannot open /dev/hidraw, which made
-      # pads drop 2 s after connecting mid-stream.
-      SDL_JOYSTICK_HIDAPI: "0"
-      TV_APP: ${TV_APP:-Wolf UI}
-      TV_RESOLUTION: ${TV_RESOLUTION:-1920x1080}
-      TV_FPS: ${TV_FPS:-60}
-      SOUND_CARD: ${SOUND_CARD:-0}
-      # Home Assistant control (POST /restart); off while the token is empty.
-      TV_CONTROL_TOKEN: ${TV_CONTROL_TOKEN:-}
-      TV_CONTROL_PORT: ${TV_CONTROL_PORT:-8960}
-      # moonlight (stream) or direct (raw frames from Wolf, ADR 0008).
-      TV_MODE: ${TV_MODE:-moonlight}
-      # Direct mode: the TV's paired client id, so Wolf UI keeps its data.
-      TV_CLIENT_ID: ${TV_CLIENT_ID:-}
-      TV_KMS_CONNECTOR: ${TV_KMS_CONNECTOR:-}
-      TV_VIDEO_SINK: ${TV_VIDEO_SINK:-}
-      TV_AUDIO_SINK: ${TV_AUDIO_SINK:-}
-    volumes:
-      - ${TV_DATA:-./data/tv}:/data
-      - wolf-run:/run/wolf:rw
-
-  # --- Profile screen (M5) ----------------------------------------------------
+  # --- The TV ------------------------------------------------------------------
 
   # Gamescope as DRM master of the TV output, plus the PipeWire every app on
   # this screen plays through (screen/entry.sh). No container_name: the
@@ -240,7 +172,6 @@ services:
   screen-tv:
     image: couchdogs-screen:local
     pull_policy: never
-    profiles: [screen]
     restart: unless-stopped
     init: true
     mem_limit: 1g
@@ -271,7 +202,6 @@ services:
   shell:
     image: couchdogs-shell:local
     pull_policy: never
-    profiles: [screen]
     hostname: couchdogs-tv-shell
     container_name: couchdogs-tv-shell
     restart: unless-stopped
@@ -301,7 +231,6 @@ services:
   runner:
     image: couchdogs-runner:local
     pull_policy: never
-    profiles: [screen]
     restart: unless-stopped
     init: true
     mem_limit: 256m
@@ -328,7 +257,6 @@ services:
   padd:
     image: couchdogs-padd:local
     pull_policy: never
-    profiles: [screen]
     restart: unless-stopped
     init: true
     mem_limit: 256m
@@ -344,7 +272,6 @@ services:
       - tools:/opt/couchdogs-tools
 
 volumes:
-  wolf-run:
   # Fixed names: the runner mounts them into app containers by name.
   tv-x11:
     name: couchdogs-tv-x11

@@ -1,6 +1,6 @@
 # 0006: TV session supervisor inside the TV container
 
-- Status: Accepted (owner, 2026-11-14)
+- Status: Superseded by 0009/0013 (owner, 2026-11-14): Gamescope drives the TV and the runner serves the Home Assistant control; the Moonlight TV client this supervised left the stack, Wolf is being replaced, not kept as a fallback.
 - Date: 2026-11-13
 
 ## Context
