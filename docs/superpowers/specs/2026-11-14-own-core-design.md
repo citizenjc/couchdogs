@@ -81,7 +81,7 @@ Apps:    [runner]     starts/stops containers with memory caps from recipes
 - First catalogue: ES-DE, Steam Big Picture (`-gamepadui`), Plex HTPC, Jellyfin Desktop, YouTube through VacuumTube. Wildlife images where they exist; a slim own image on the Wildlife base for VacuumTube and Jellyfin Desktop.
 - The **runner** is ours (Wolf's runner is compiled into Wolf and tied to its event bus): a small service on the Docker API that creates, starts, waits, stops and removes app containers with `Memory`/`MemorySwap`, binds and device rules from the recipe, joins them to a screen, and reports state. It never removes volumes or user data.
 - **(my call)** Python, like `wolf-config` and the shell backend, with tests in `stack/tests/`. One app per screen in front; an app keeps running in the background when the user goes Home, until stopped from the shell or its memory is needed.
-- **(my call) One running copy of an app per household.** Opening an app that already runs on another screen offers to join that screen instead of starting a second copy. Apps like Dolphin and ES-DE rewrite their config on exit, so two copies on one profile would overwrite each other's settings and saves; this is also how the shared ES-DE lobby works today.
+- **Join or own copy (owner, 2026-11-14: one copy is fine for now; a choice would be better).** Opening an app that already runs on another screen asks: "Join the TV" or "Start my own". Each recipe says whether a second copy is safe (`copies: many`, for example a browser or Jellyfin) or not (`copies: one`, the default). Apps like Dolphin and ES-DE rewrite their config on exit, so two copies on one profile would overwrite each other's settings and saves; they offer only "Join" until a recipe gives the second copy its own profile (shared ROMs, separate config and saves).
 - **(my call) Memory budget.** `.env` gets one total for everything Couchdogs starts (default: what the host can spare, set by `setup`). Before starting an app the runner checks the budget and stops background apps, oldest first, after asking on screen. A remote device's own screen stays 30 minutes after it disconnects, then stops with its apps.
 
 ### 4. Pads: padd
@@ -102,7 +102,7 @@ Apps:    [runner]     starts/stops containers with memory caps from recipes
 - Pairing: PIN typed with the pad on the TV shell (no keyboard); paired certs stored in our own state. No session resume: a reconnect gets a fresh stream of the same screen, which never went away (that is the "behaves like apps on an OS" goal, without Wolf's resume path that ran away with memory).
 - **(my call) Carry pairings over.** The server imports Wolf's server certificate and paired clients from Wolf's config, so the TV-side switch to our server needs no new PIN on any device.
 - **(my call) Code layout.** Wolf's files are copied into `server/third_party/wolf/` at a pinned commit with its licence; our changes are commits on top, and generic fixes are still offered upstream (with the owner's OK, AGENTS.md rule 6).
-- **(my call) GPUs.** AMD and Intel through VAAPI first (the encoder element picked by `setup` from what the GPU offers); NVIDIA later, behind the same choice. Only the owner's AMD card is tested.
+- **GPUs (owner, 2026-11-14: NVIDIA is the most common GPU, so not "later").** AMD, Intel and NVIDIA from the first encoder: `setup` picks the encoder element from the GPU (`vah264enc`/`vah265enc` for AMD and Intel, `nvh264enc`/`nvh265enc` for NVIDIA, as Wolf does), and the NVIDIA path needs the NVIDIA container toolkit and `nvidia-drm.modeset=1` for Gamescope on the TV. Only the owner's AMD card is tested; NVIDIA stays marked untested until someone runs it.
 - Client: stock Moonlight first. A Moonlight fork (no-PIN pairing, choosing "join the TV" before connecting) comes later and must still reach plain Sunshine and Wolf hosts.
 
 ### 6. The stack and the transition
@@ -115,7 +115,7 @@ Apps:    [runner]     starts/stops containers with memory caps from recipes
 
 Each ends on the owner's TV.
 
-1. **M5 One compositor on the TV:** `screen-tv` + shell + runner + padd, ES-DE and one media app; Home button; Wolf still serves remote devices. Starts with the focus test below.
+1. **M5 One compositor on the TV:** `screen-tv` + shell + runner + padd, ES-DE and one media app; Home button; Wolf still serves remote devices, but cannot show the TV's screen, so a device cannot join the TV's game until M6 (owner accepted the gap, 2026-11-14; no stopgap). Starts with the focus test below.
 2. **M6 Own server:** pairing from the TV shell, own screen per device, Join the TV with a second player. Wolf leaves the stack.
 3. **M7 Store and wizard:** catalogue recipes, install with progress, first-run wizard.
 4. **M8 Moonlight fork.**
