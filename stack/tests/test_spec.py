@@ -133,11 +133,15 @@ def test_spec_command_and_env(env):
 def test_spec_security_passed_through(recipes, env):
     _, body = spec.container_spec(recipes["plex"], "tv", 1000, env)
     hc = body["HostConfig"]
-    assert hc["CapAdd"] == ["NET_ADMIN", "SYS_ADMIN"]
+    assert hc["CapAdd"] == ["NET_ADMIN"]
     assert hc["SecurityOpt"] == ["seccomp=unconfined", "apparmor=unconfined"]
+    # systempaths=unconfined is a docker CLI option; the API takes it as
+    # empty masked and read-only path lists.
+    assert hc["MaskedPaths"] == [] and hc["ReadonlyPaths"] == []
     _, body = spec.container_spec(recipes["es-de"], "tv", 1000, env)
-    assert body["HostConfig"]["CapAdd"] == ["NET_ADMIN"]
-    assert "SecurityOpt" not in body["HostConfig"]
+    hc = body["HostConfig"]
+    assert hc["CapAdd"] == ["NET_ADMIN"]
+    assert "SecurityOpt" not in hc and "MaskedPaths" not in hc and "ReadonlyPaths" not in hc
 
 
 def test_spec_every_app_can_receive_pads(recipes, env):

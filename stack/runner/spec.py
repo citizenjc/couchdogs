@@ -147,8 +147,13 @@ def container_spec(recipe: Recipe, screen: str, appid: int,
             "CapAdd": ["NET_ADMIN"] + [c for c in recipe.cap_add if c != "NET_ADMIN"],
         },
     }
-    if recipe.security_opt:
-        body["HostConfig"]["SecurityOpt"] = list(recipe.security_opt)
+    opts = [o for o in recipe.security_opt if o != "systempaths=unconfined"]
+    if opts:
+        body["HostConfig"]["SecurityOpt"] = opts
+    if "systempaths=unconfined" in recipe.security_opt:
+        # A docker CLI option; the API takes it as empty path lists.
+        body["HostConfig"]["MaskedPaths"] = []
+        body["HostConfig"]["ReadonlyPaths"] = []
     if recipe.command:
         body["Cmd"] = list(recipe.command)
     return name, body

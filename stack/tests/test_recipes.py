@@ -134,6 +134,8 @@ def test_security_field():
     assert r.security_opt == ["seccomp=unconfined", "apparmor=unconfined"]
     r = recipes_mod.parse_recipe(BASE, "demo.yaml")
     assert r.cap_add == [] and r.security_opt == []
+    r = recipes_mod.parse_recipe(with_key("security: {security_opt: [systempaths=unconfined]}"), "demo.yaml")
+    assert r.security_opt == ["systempaths=unconfined"]
 
 
 @pytest.mark.parametrize("bad, msg", [
@@ -153,10 +155,11 @@ def test_security_rejects(bad, msg):
 
 
 def test_plex_sandbox_needs_namespaces():
-    # Flatpak's setuid bwrap: what Wolf's default config gives its sandboxing apps.
+    # Flatpak's unprivileged bwrap (Fedora's refuses setuid): user namespaces
+    # and its own /proc mount; tried on the host, SYS_ADMIN is not needed.
     plex = recipes_mod.load_recipes(STACK / "recipes")[0]["plex"]
-    assert plex.cap_add == ["SYS_ADMIN"]
-    assert plex.security_opt == ["seccomp=unconfined", "apparmor=unconfined"]
+    assert plex.cap_add == []
+    assert plex.security_opt == ["seccomp=unconfined", "apparmor=unconfined", "systempaths=unconfined"]
 
 
 def test_every_shipped_recipe_has_an_icon_the_shell_serves():

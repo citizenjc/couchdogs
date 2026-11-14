@@ -2,14 +2,15 @@
 # Couchdogs Plex image (couchdogs-plex:local): Plex HTPC from Flathub, the
 # only Linux build Plex ships. Method after Wildlife's Plex image (Games on
 # Whales, MIT, github.com/games-on-whales/gow apps/plex at c6f3f3d): system
-# flatpak, setuid bwrap so flatpak can sandbox inside an unprivileged
-# container. Both the app and its runtime are pinned to a Flathub commit.
+# flatpak. Unlike Wildlife, bwrap stays unprivileged: Fedora's bwrap refuses
+# setuid ("setuid use of bubblewrap is not supported"); the recipe gives the
+# container what unprivileged bwrap needs. Both the app and its runtime are
+# pinned to a Flathub commit.
 FROM couchdogs-base:local
 
 # Fedora's version string really is "1.19.0^really1.18.4" (a rollback build).
 RUN dnf -y install "flatpak-1.19.0^really1.18.4-1.fc45" \
-    && dnf clean all \
-    && chmod u+s /usr/bin/bwrap
+    && dnf clean all
 
 # Commits read from https://dl.flathub.org/repo/refs/heads/ on 2026-11-14:
 # app/tv.plex.PlexHTPC/x86_64/stable (1.70.1.303) and

@@ -35,7 +35,10 @@ SECURITY_KEYS = {"cap_add", "security_opt"}
 CAP_RE = re.compile(r"^(?!CAP_)(?!ALL$)[A-Z][A-Z_]*$")
 # Only switching Docker's default profiles off: a custom seccomp or AppArmor
 # profile or an SELinux label would name something on the host.
-SECURITY_OPTS = ("seccomp=unconfined", "apparmor=unconfined", "label=disable", "no-new-privileges")
+# systempaths=unconfined unmasks /proc and /sys paths, so a sandbox's own
+# /proc mount is allowed (unprivileged bwrap needs it).
+SECURITY_OPTS = ("seccomp=unconfined", "apparmor=unconfined", "systempaths=unconfined",
+                 "label=disable", "no-new-privileges")
 
 
 class RecipeError(Exception):
