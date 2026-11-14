@@ -49,9 +49,7 @@ function render() {
       const img = document.createElement("img");
       img.src = app.icon;
       img.alt = "";
-      // The label stays for screen readers and for an icon that fails to load.
-      img.onerror = () => { img.remove(); tile.classList.remove("has-icon"); };
-      tile.classList.add("has-icon");
+      img.onerror = () => img.remove();  // the name still shows
       tile.append(img);
     }
     if (app.running) {

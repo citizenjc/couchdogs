@@ -12,7 +12,7 @@ FROM couchdogs-base:local
 RUN dnf -y install \
         gamescope-3.16.29-1.fc45 \
         pipewire wireplumber pipewire-pulseaudio pipewire-alsa pulseaudio-utils \
-        xprop-1.2.8-6.fc45 xwininfo-1.1.7-2.fc45 \
+        xprop-1.2.8-6.fc45 xwininfo-1.1.7-2.fc45 xhost-1.0.10-3.fc45 \
     && dnf clean all
 
 # Root: Gamescope is DRM master of the TV output. The entrypoint still runs

@@ -122,6 +122,10 @@ fi
 # Gamescope aborts with /run/udev mounted but no input devices without it.
 # LIBSEAT_BACKEND=noop: no seat manager in a container. R600_DEBUG=nodcc
 # (AMD display compression off) is kept from the setup that passed on the TV.
-# `sleep infinity` keeps Gamescope up with no app of its own.
+# Gamescope's child (DISPLAY set to its Xwayland) lets the apps' user in:
+# Xwayland admits only its own user (root, the shell), and an app refused
+# there (uid 1000, runner spec.UID) gets an offscreen SDL window instead of
+# failing. Then `sleep infinity` keeps Gamescope up with no app of its own.
 run exec env WLR_LIBINPUT_NO_DEVICES=1 LIBSEAT_BACKEND=noop R600_DEBUG=nodcc XDG_RUNTIME_DIR="$RUN_DIR" \
-    gamescope --backend drm "${output[@]}" -e -W "$width" -H "$height" -w "$width" -h "$height" -r "$fps" -- sleep infinity
+    gamescope --backend drm "${output[@]}" -e -W "$width" -H "$height" -w "$width" -h "$height" -r "$fps" \
+    -- sh -c 'xhost +si:localuser:#1000; exec sleep infinity'

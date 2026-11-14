@@ -36,12 +36,23 @@ def run(sysfs: Path, **env: str) -> subprocess.CompletedProcess:
 def test_gamescope_on_the_connected_output(sysfs):
     r = run(sysfs)
     assert r.returncode == 0, r.stderr
-    assert "gamescope --backend drm -O HDMI-A-2 -e -W 1920 -H 1080 -w 1920 -h 1080 -r 60 -- sleep infinity" in r.stdout
+    assert "gamescope --backend drm -O HDMI-A-2 -e -W 1920 -H 1080 -w 1920 -h 1080 -r 60 -- " in r.stdout
     last = r.stdout.splitlines()[-1]
     assert last.startswith("exec ")
     for var in ("WLR_LIBINPUT_NO_DEVICES=1", "LIBSEAT_BACKEND=noop", "R600_DEBUG=nodcc",
                 "XDG_RUNTIME_DIR=/run/couchdogs"):
         assert var in last, var
+
+
+def test_apps_user_may_use_the_screen(sysfs):
+    # Gamescope's Xwayland lets in only its own user (root). Apps run as
+    # uid 1000 (runner spec.UID); without this ES-DE was refused and SDL fell
+    # back to an offscreen window: sound and pad, nothing on the TV.
+    import spec
+    last = run(sysfs).stdout.splitlines()[-1]
+    child = last.split(" -- ", 1)[1]
+    assert f"xhost +si:localuser:#{spec.UID}" in child
+    assert child.rstrip("'\"").endswith("exec sleep infinity")
 
 
 def test_sound_daemons_before_gamescope(sysfs):
