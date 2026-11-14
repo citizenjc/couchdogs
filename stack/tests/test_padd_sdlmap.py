@@ -255,3 +255,8 @@ def test_db_file_loads(tmp_path):
     path = tmp_path / "gamecontrollerdb.txt"
     path.write_text(DB_TEXT)
     assert padd.load_sdl_db(str(path)) == sdlmap.parse(DB_TEXT)
+
+
+def test_guide_keys_are_the_codes_mapped_to_guide(db):
+    # padd logs these raw, to see a Guide tap the per-SYN state never showed.
+    assert mapping_for(db, xbox_bt()).guide_keys() == {KEY_MENU}

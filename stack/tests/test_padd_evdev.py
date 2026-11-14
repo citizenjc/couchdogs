@@ -262,6 +262,27 @@ def test_reader_survives_router_errors(tmp_path):
     assert len(router.updates) == 2 and router.removed == ["/dev/input/event1"]
 
 
+def test_reader_logs_raw_guide_keys_and_dropped_events(tmp_path, monkeypatch):
+    # A tap pressed and let go inside one report never shows in the state the
+    # router sees; the raw lines show the pad did send it.
+    said = []
+    monkeypatch.setattr(padd, "log", said.append)
+    dev = GrabDevice("/dev/input/event1", keys=[padd.BTN_SOUTH, padd.BTN_MODE], axes=xpad(),
+                     events=[Event(padd.EV_KEY, padd.BTN_MODE, 1), Event(padd.EV_KEY, padd.BTN_MODE, 2),
+                             Event(padd.EV_KEY, padd.BTN_MODE, 0), Event(padd.EV_SYN, padd.SYN_DROPPED, 0),
+                             Event(padd.EV_SYN, padd.SYN_REPORT, 0)])
+    make_sysfs(tmp_path, "event1", "devices/pci0/usb/input/input1")
+    router = FakeRouter()
+    pads = padd.Pads(router, open_device=lambda p: dev, sysfs=str(tmp_path),
+                     list_nodes=lambda: ["/dev/input/event1"], start_reader=lambda *a: None)
+    pads.scan()
+    pads.read("/dev/input/event1")
+    assert [m for m in said if "guide key" in m or "dropped" in m] == [
+        "pad player 1: guide key down", "pad player 1: guide key up",
+        "pad player 1: the kernel dropped events (SYN_DROPPED)"]
+    assert router.updates == [("/dev/input/event1", PadState())]
+
+
 # -- rumble --
 
 def test_rumble_goes_to_the_players_real_pad(tmp_path, monkeypatch):

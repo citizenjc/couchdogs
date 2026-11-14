@@ -615,3 +615,49 @@ def test_shutdown_unplugs_the_rest_when_one_remove_fails(rig):
         r.shutdown()
     assert sorted(c for c, _ in rig.removed) == ["couchdogs-app-es-de", "couchdogs-tv-shell"]
     assert all(p.closed for p in rig.made)
+
+
+def test_guide_presses_are_logged_with_time_and_outcome(rig):
+    # TV reports "Home inconsistent": the log shows what padd saw of each press.
+    r = rig.router
+    said = []
+    r.on_guide = lambda player, message: said.append((player, message))
+    r.real_added(PAD1)
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+    r.update(PAD1, PadState(buttons=HOME))
+    rig.clock.now += 0.25
+    r.update(PAD1, PadState())
+    assert said == [(1, "guide down"), (1, "guide up after 250 ms: home")]
+
+    said.clear()
+    r.update(PAD1, PadState(buttons=HOME))
+    rig.clock.now += 1.0
+    r.tick()
+    rig.clock.now += 0.2
+    r.update(PAD1, PadState())
+    assert said == [(1, "guide down"), (1, "guide held 1000 ms: home"),
+                    (1, "guide up after 1200 ms: already went home")]
+
+
+def test_guide_tap_passed_to_app_is_logged(rig):
+    r = rig.router
+    said = []
+    r.on_guide = lambda player, message: said.append(message)
+    r.real_added(PAD1)
+    r.set_front("tv", "couchdogs-app-plex", "long")
+    r.update(PAD1, PadState(buttons=HOME))
+    rig.clock.now += 0.1
+    r.update(PAD1, PadState())
+    assert said == ["guide down", "guide up after 100 ms: tap passed to couchdogs-app-plex"]
+
+
+def test_guide_without_a_screen_is_logged():
+    bare = Rig()  # the runner has not named a front yet
+    r = bare.router
+    said = []
+    r.on_guide = lambda player, message: said.append(message)
+    r.real_added(PAD1)
+    r.update(PAD1, PadState(buttons=HOME))
+    bare.clock.now += 0.1
+    r.update(PAD1, PadState())
+    assert said[-1] == "guide up after 100 ms: no screen yet, nothing to go home to"

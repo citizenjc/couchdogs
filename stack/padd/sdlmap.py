@@ -153,6 +153,10 @@ class Mapping:
         self.name = name
         self.binds = binds
 
+    def guide_keys(self) -> set[int]:
+        """The device's key codes bound to Guide (padd logs them raw)."""
+        return {b.source.code for b in self.binds if b.target == "guide" and b.source.kind == "b"}
+
     def read(self, device) -> PadState:
         pressed = set(device.active_keys())
         cache: dict[int, float] = {}

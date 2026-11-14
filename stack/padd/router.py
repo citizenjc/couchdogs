@@ -117,13 +117,17 @@ class Router:
                  spawn: Callable[[Callable[[], None]], None] | None = None,
                  on_error: Callable[[str], None] = lambda message: None,
                  may_plug: Callable[[str], bool] = lambda container: True,
-                 on_plugged: Callable[[int, str, float], None] = lambda player, container, took: None):
+                 on_plugged: Callable[[int, str, float], None] = lambda player, container, took: None,
+                 on_guide: Callable[[int, str], None] = lambda player, message: None):
         """spawn runs a plug job (default: a daemon thread). on_error gets a
         failed plug's message. may_plug(container) False skips plugging for
         now (padd's backoff after a failure); a later event or set_front
         tries again.
         on_plugged(player, container, seconds) after a plug that went in,
-        so the logs show how long plugging takes under a starting app."""
+        so the logs show how long plugging takes under a starting app.
+        on_guide(player, message) on every Guide press and release, with how
+        long it was held and what it did, to match "Home did nothing" reports
+        against what the pad sent. Called under the lock: keep it cheap."""
         self.make_pad = make_pad
         self.inject = inject
         self.remove = remove
@@ -133,6 +137,7 @@ class Router:
         self.on_error = on_error
         self.may_plug = may_plug
         self.on_plugged = on_plugged
+        self.on_guide = on_guide
         self._lock = threading.Lock()
         self._reals: dict[str, _Real] = {}
         self._pads: dict[tuple[int, str], VirtualPad] = {}
@@ -262,8 +267,12 @@ class Router:
                 and self._screen is not None
                 and self.clock() - real.guide_since >= LONG_HOLD):
             real.guide_used = True
+            self.on_guide(real.player, f"guide held {self._held_ms(real)} ms: home")
             return True
         return False
+
+    def _held_ms(self, real: _Real) -> int:
+        return round((self.clock() - real.guide_since) * 1000)
 
     def _route(self, real: _Real, state: PadState) -> tuple[str | None, Callable[[], None] | None]:
         """Sends state to the front app's pad. Returns the screen to send
@@ -274,15 +283,20 @@ class Router:
         if state.buttons & HOME:
             if real.guide_since is None:
                 real.guide_since, real.guide_used = self.clock(), False
+                self.on_guide(real.player, "guide down")
             if self._held_long(real):
                 home = self._screen
         elif real.guide_since is not None:
             held = self.clock() - real.guide_since
+            outcome = "already went home"
             if not real.guide_used:
                 if held >= LONG_HOLD or self._gesture == "short":
                     home = self._screen
+                    outcome = "home" if home is not None else "no screen yet, nothing to go home to"
                 elif self._gesture == "long":
                     real.tap_until = self.clock() + TAP_HOLD
+                    outcome = f"tap passed to {self._front}"
+            self.on_guide(real.player, f"guide up after {self._held_ms(real)} ms: {outcome}")
             real.guide_since, real.guide_used = None, False
         if real.tap_until is not None:
             app_state = replace(app_state, buttons=app_state.buttons | HOME)

@@ -43,7 +43,7 @@ from router import (A, B, BACK, DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT, DPAD_UP, HOME,
 # Linux input event codes (linux/input-event-codes.h). Kept here so the tests
 # need neither the evdev module nor a kernel.
 EV_SYN, EV_KEY, EV_ABS, EV_FF = 0x00, 0x01, 0x03, 0x15
-SYN_REPORT = 0
+SYN_REPORT, SYN_DROPPED = 0, 3
 BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST = 0x130, 0x131, 0x133, 0x134
 BTN_TL, BTN_TR, BTN_TL2, BTN_TR2 = 0x136, 0x137, 0x138, 0x139
 BTN_SELECT, BTN_START, BTN_MODE, BTN_THUMBL, BTN_THUMBR = 0x13A, 0x13B, 0x13C, 0x13D, 0x13E
@@ -296,8 +296,15 @@ class Pads:
     def read(self, path: str):
         """Until the pad goes away: a state per SYN_REPORT to the router."""
         pad = self._pads[path]
+        guide = pad.mapping.guide_keys() if pad.mapping else {BTN_MODE}
         try:
             for event in pad.device.read_loop():
+                # Raw Guide and lost events, to tell a tap the pad never sent
+                # from one sent and lost before the state below was read.
+                if event.type == EV_KEY and event.code in guide and event.value in (0, 1):
+                    log(f"pad player {pad.player}: guide key {'down' if event.value else 'up'}")
+                elif event.type == EV_SYN and event.code == SYN_DROPPED:
+                    log(f"pad player {pad.player}: the kernel dropped events (SYN_DROPPED)")
                 if event.type != EV_SYN or event.code != SYN_REPORT:
                     continue
                 state = pad.mapping.read(pad.device) if pad.mapping else read_state(pad.device, pad.axes)
@@ -691,7 +698,8 @@ def main():
                     on_error=lambda message: pads._error(f"pad plug: {message}"),
                     may_plug=backoff.ready,
                     on_plugged=lambda player, container, took:
-                        log(f"pad for player {player} plugged into {container} in {took * 1000:.0f} ms"))
+                        log(f"pad for player {player} plugged into {container} in {took * 1000:.0f} ms"),
+                    on_guide=lambda player, message: log(f"pad player {player}: {message}"))
     pads = Pads(router, sdl_db=load_sdl_db(env.get("PADD_SDL_DB") or "/app/gamecontrollerdb.txt"))
     signal.signal(signal.SIGTERM, lambda signum, frame: _stop(router))
     pads.scan()
