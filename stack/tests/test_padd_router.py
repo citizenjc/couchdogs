@@ -557,3 +557,29 @@ def test_pre_plugged_pad_starts_at_rest_then_gets_input(rig):
     r.update(PAD1, PadState(buttons=A, ls=(500, 0)))
     assert esde.states == [PadState(), PadState(buttons=A, ls=(500, 0))]
     assert len([p for p in rig.made if p.container == "couchdogs-app-es-de"]) == 1
+
+
+def test_button_held_across_set_front_arrives_released(rig):
+    # A held from the shell (the press that launched the app) must not
+    # arrive pressed in the app that just came to front.
+    r = rig.router
+    r.real_added(PAD1)
+    r.update(PAD1, PadState(buttons=A))
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+    esde = rig.pad("couchdogs-app-es-de")
+    assert esde.states == [PadState()]
+    r.tick()
+    assert esde.states == [PadState()]
+    r.update(PAD1, PadState())
+    assert esde.states == [PadState(), PadState()]
+
+
+def test_event_during_pre_plug_sends_latest_state(rig):
+    r = rig.router
+    rig.hold = True
+    r.real_added(PAD1)
+    rig.run_plugs()
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+    r.update(PAD1, PadState(buttons=B))  # pre-plug still pending
+    rig.run_plugs()
+    assert rig.pad("couchdogs-app-es-de").states == [PadState(buttons=B)]

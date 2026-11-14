@@ -43,6 +43,12 @@ the plug's docker execs. The first event for a player with no pad yet
 still plugs it, as a fallback. The runner repeats /front every second, so
 a plug that failed (an app still starting) is tried again then, once
 may_plug allows; a repeat finds the pads made or pending and does nothing.
+A pad plugged this way starts at rest, not with the player's latest state:
+a button still held from the app left behind (A that launched the app, say)
+would otherwise arrive pressed in the new app, and its release would read
+as a press there. It gets real state from the player's next event; an
+event that arrives while the plug is pending makes the finished pad get
+the latest state, as a plug started by an event does.
 """
 import threading
 import time
@@ -97,6 +103,12 @@ class _Real:
     sent: PadState = PadState()       # last state sent to the front app
 
 
+@dataclass(eq=False)
+class _Plug:
+    """A plug in flight; its identity is the token forget() invalidates."""
+    at_rest: bool  # finished pad starts released; False once an event came in
+
+
 class Router:
     def __init__(self, make_pad: Callable[[str, int], VirtualPad],
                  inject: Callable[[str, VirtualPad], None],
@@ -126,7 +138,7 @@ class Router:
         self._pads: dict[tuple[int, str], VirtualPad] = {}
         # (player, container) being plugged -> that plug's token. forget()
         # drops the entry, so a plug that finishes later knows it is stale.
-        self._plugging: dict[tuple[int, str], object] = {}
+        self._plugging: dict[tuple[int, str], _Plug] = {}
         self._latest: dict[int, PadState] = {}  # per player, for a pad still being plugged
         self._screen: str | None = None
         self._front: str | None = None
@@ -141,7 +153,7 @@ class Router:
                 for real in self._reals.values():
                     real.tap_until = None  # a Guide tap belongs to the app left behind
             self._screen, self._front, self._gesture = screen, container, gesture
-            jobs = [self._plug_job(player, container)
+            jobs = [self._plug_job(player, container, at_rest=True)
                     for player in sorted({r.player for r in self._reals.values()})]
         self._spawn_all(jobs)
 
@@ -180,7 +192,7 @@ class Router:
             taken = {r.player for r in self._reals.values()}
             player = next(n for n in range(1, len(taken) + 2) if n not in taken)
             self._reals[path] = _Real(player)
-            job = self._plug_job(player, self._front) if self._front is not None else None
+            job = self._plug_job(player, self._front, at_rest=True) if self._front is not None else None
         self._spawn_all([job])
         return player
 
@@ -265,16 +277,22 @@ class Router:
         if pad is not None:
             pad.set(app_state)
             return home, None
-        return home, self._plug_job(real.player, self._front)
+        pending = self._plugging.get(key)
+        if pending is not None:
+            pending.at_rest = False  # this event is real state for the new app
+            return home, None
+        return home, self._plug_job(real.player, self._front, at_rest=False)
 
-    def _plug_job(self, player: int, container: str) -> Callable[[], None] | None:
+    def _plug_job(self, player: int, container: str, at_rest: bool) -> Callable[[], None] | None:
         """Marks (player, container) pending and returns the job that plugs
         it, or None when its pad exists, is already being plugged, or
-        may_plug says not now. Cheap, so set_front can ask every second."""
+        may_plug says not now. Cheap, so set_front can ask every second.
+        at_rest: the finished pad starts released instead of with the
+        player's latest state (plugs not started by an event)."""
         key = (player, container)
         if key in self._pads or key in self._plugging or not self.may_plug(container):
             return None
-        token = object()
+        token = _Plug(at_rest)
         self._plugging[key] = token
         return lambda: self._plug(key, token)
 
@@ -287,7 +305,7 @@ class Router:
 
     # -- plug job, on its own thread --
 
-    def _plug(self, key: tuple[int, str], token: object):
+    def _plug(self, key: tuple[int, str], token: "_Plug"):
         """Makes and injects the pad without the lock, then stores it, or
         takes it out again if forget() ran meanwhile."""
         player, container = key
@@ -311,7 +329,8 @@ class Router:
                 # Only the app in front gets input: a pad plugged for an app
                 # that lost the front meanwhile stays at rest until it is back.
                 if container == self._front:
-                    pad.set(self._latest.get(player, PadState()))
+                    pad.set(PadState() if token.at_rest
+                            else self._latest.get(player, PadState()))
         if current:
             self.on_plugged(player, container, self.clock() - started)
         else:  # forgotten while plugging: the container is gone or going
@@ -321,7 +340,7 @@ class Router:
                 self.on_error(f"player {player} out of {container}: {e}")
             _close_quietly(pad)
 
-    def _plug_failed(self, key: tuple[int, str], token: object, message: str):
+    def _plug_failed(self, key: tuple[int, str], token: "_Plug", message: str):
         with self._lock:
             if self._plugging.get(key) is token:
                 del self._plugging[key]  # a later event tries again
