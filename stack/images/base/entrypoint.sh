@@ -49,6 +49,18 @@ else
     # 1000 matches the runner (stack/runner/spec.py) and the profile folders'
     # owner on the host. --init-groups picks up the device groups the
     # 20-couchdogs-devices.sh hook just added.
+    # COUCHDOGS_HOME is a test hook; apps always get /home/retro.
+    home=${COUCHDOGS_HOME:-/home/retro}
+    # Docker creates a missing bind-mount source (a new app's profile folder)
+    # as root:root, and the app could not write its own HOME. Only the folder
+    # itself, never recursive: an existing profile holds the user's saves.
+    if [[ -d "$home" && "$(stat -c %u "$home")" == 0 ]]; then
+        if [[ "$dry" == 1 ]]; then
+            echo "chown 1000:1000 $home"
+        else
+            chown 1000:1000 "$home"
+        fi
+    fi
     export HOME=/home/retro USER=retro LOGNAME=retro
     run=(setpriv --reuid=1000 --regid=1000 --init-groups -- "$@")
 fi

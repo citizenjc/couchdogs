@@ -201,3 +201,29 @@ def test_devices_hook_failure_does_not_stop_the_app(tmp_path: Path):
     assert out.stdout.endswith("after\n")
     if os.getgid() != 0:
         assert "couchdogs:" in out.stderr
+
+
+def test_entry_gives_a_root_owned_home_to_retro(tmp_path: Path):
+    # Final review I1: Docker creates a missing bind-mount source (a new
+    # profile folder) as root:root, and the app (uid 1000) then cannot write
+    # its HOME. /usr stands in for such a folder: root-owned on any machine.
+    out = run_entry(tmp_path, "true", COUCHDOGS_HOME="/usr").splitlines()
+    assert out == ["chown 1000:1000 /usr",
+                   "exec setpriv --reuid=1000 --regid=1000 --init-groups -- true"]
+
+
+def test_entry_leaves_a_user_owned_home_alone(tmp_path: Path):
+    home = tmp_path / "home"
+    home.mkdir()
+    if os.getuid() == 0:
+        os.chown(home, 1000, 1000)
+    out = run_entry(tmp_path, "true", COUCHDOGS_HOME=str(home)).splitlines()
+    assert out == ["exec setpriv --reuid=1000 --regid=1000 --init-groups -- true"]
+    # No home at all (an app without a profile folder): nothing to do.
+    out = run_entry(tmp_path, "true", COUCHDOGS_HOME=str(tmp_path / "missing")).splitlines()
+    assert out == ["exec setpriv --reuid=1000 --regid=1000 --init-groups -- true"]
+
+
+def test_entry_root_mode_never_chowns(tmp_path: Path):
+    out = run_entry(tmp_path, "gamescope", COUCHDOGS_RUN_AS="root", COUCHDOGS_HOME="/usr").splitlines()
+    assert out == ["exec gamescope"]
