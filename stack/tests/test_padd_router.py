@@ -97,12 +97,13 @@ def test_input_goes_only_to_front(rig):
     r = rig.router
     r.real_added(PAD1)
     r.update(PAD1, PadState(buttons=A))
+    r.update(PAD1, PadState())
     r.set_front("tv", "couchdogs-app-es-de", "short")
     r.update(PAD1, PadState(buttons=B))
     shell = rig.pad("couchdogs-tv-shell")
     esde = rig.pad("couchdogs-app-es-de")
     assert PadState(buttons=B) not in shell.states
-    assert esde.states == [PadState(buttons=B)]
+    assert esde.states == [PadState(), PadState(buttons=B)]  # plugged at rest on set_front
 
 
 def test_each_player_gets_own_pad(rig):
@@ -111,8 +112,8 @@ def test_each_player_gets_own_pad(rig):
     r.real_added(PAD2)
     r.update(PAD1, PadState(buttons=A))
     r.update(PAD2, PadState(buttons=B))
-    assert rig.pad("couchdogs-tv-shell", 1).states == [PadState(buttons=A)]
-    assert rig.pad("couchdogs-tv-shell", 2).states == [PadState(buttons=B)]
+    assert rig.pad("couchdogs-tv-shell", 1).states == [PadState(), PadState(buttons=A)]
+    assert rig.pad("couchdogs-tv-shell", 2).states == [PadState(), PadState(buttons=B)]
 
 
 def test_switch_releases_previous_pad(rig):
@@ -257,10 +258,10 @@ def test_forget_closes_pads(rig):
     esde = [p for p in rig.made if p.container == "couchdogs-app-es-de"]
     assert len(esde) == 2 and all(p.closed for p in esde)
     assert sorted(p.player for _, p in rig.removed) == [1, 2]
-    # Coming back later makes fresh pads.
+    # Coming back later makes fresh pads, one per player.
     r.set_front("tv", "couchdogs-app-es-de", "short")
     r.update(PAD1, PadState(buttons=B))
-    assert len([p for p in rig.made if p.container == "couchdogs-app-es-de"]) == 3
+    assert len([p for p in rig.made if p.container == "couchdogs-app-es-de"]) == 4
 
 
 def test_go_home_called_outside_lock(rig):
@@ -309,8 +310,8 @@ def test_guide_goes_home_while_plug_pending(rig):
     # waited on docker exec. A whole press must go Home before the pad is in.
     r = rig.router
     rig.hold = True
-    r.real_added(PAD1)
     r.set_front("tv", "couchdogs-app-es-de", "short")
+    r.real_added(PAD1)
     r.update(PAD1, PadState(buttons=HOME))
     rig.clock.now += 0.1
     r.update(PAD1, PadState())
@@ -350,7 +351,7 @@ def test_plug_finishing_after_front_moved_sends_nothing(rig):
     r.update(PAD1, PadState(buttons=B))
     rig.run_plugs()
     assert esde.states == [PadState(buttons=B)]
-    assert [c for c, _ in rig.injected] == ["couchdogs-app-es-de"]
+    assert [c for c, _ in rig.injected].count("couchdogs-app-es-de") == 1
 
 
 def test_forget_during_plug_closes_the_pad(rig):
@@ -384,7 +385,7 @@ def test_forget_then_new_plug_while_old_in_flight(rig):
     r.update(PAD1, PadState(buttons=B))
     rig.run_plugs()  # the new plug finishes first
     old_job()
-    live = [p for p in rig.made if not p.closed]
+    live = [p for p in rig.made if not p.closed and p.container == "couchdogs-app-es-de"]
     assert len(live) == 1 and live[0].states == [PadState(buttons=B)]
     assert len(rig.removed) == 1 and rig.removed[0][1].closed
 
@@ -413,11 +414,11 @@ def test_failed_plug_retried_by_next_event(rig):
             raise fails.pop()
         return rig.make_pad(container, player)
 
-    r.make_pad = flaky_make
     r.real_added(PAD1)
-    r.set_front("tv", "couchdogs-app-es-de", "short")
-    r.update(PAD1, PadState(buttons=A))
-    assert rig.made == [] and rig.errors == ["player 1 into couchdogs-app-es-de: not yet"]
+    r.make_pad = flaky_make
+    r.set_front("tv", "couchdogs-app-es-de", "short")  # the pre-plug fails
+    assert rig.errors == ["player 1 into couchdogs-app-es-de: not yet"]
+    assert [p.container for p in rig.made] == ["couchdogs-tv-shell"]
     r.update(PAD1, PadState(buttons=B))
     assert rig.pad("couchdogs-app-es-de").states == [PadState(buttons=B)]
 
@@ -496,3 +497,63 @@ def test_long_gesture_tap_lasts_a_few_frames(rig):
     assert plex.last == PadState(buttons=A)
     r.tick()
     assert plex.last == PadState(buttons=A)
+
+
+# -- pre-plug: pads go in when a container comes to the front --
+
+def test_set_front_plugs_every_player(rig):
+    r = rig.router
+    r.real_added(PAD1)
+    r.real_added(PAD2)
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+    esde = sorted(p.player for p in rig.made if p.container == "couchdogs-app-es-de")
+    assert esde == [1, 2]
+
+
+def test_repeated_set_front_does_not_plug_twice(rig):
+    r = rig.router
+    rig.hold = True
+    r.real_added(PAD1)
+    rig.run_plugs()
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+    r.set_front("tv", "couchdogs-app-es-de", "short")  # runner's reconcile, plug still pending
+    assert len(rig.jobs) == 1
+    rig.run_plugs()
+    r.set_front("tv", "couchdogs-app-es-de", "short")  # and once the pad is in
+    assert rig.jobs == []
+    assert len([p for p in rig.made if p.container == "couchdogs-app-es-de"]) == 1
+
+
+def test_real_added_with_front_plugs_at_once(rig):
+    r = rig.router
+    r.real_added(PAD1)
+    assert rig.pad("couchdogs-tv-shell").states == [PadState()]
+    assert [c for c, _ in rig.injected] == ["couchdogs-tv-shell"]
+
+
+def test_real_added_without_front_plugs_nothing():
+    rig = Rig()
+    rig.router.real_added(PAD1)
+    assert rig.made == []
+
+
+def test_set_front_retries_once_may_plug_allows(rig):
+    r = rig.router
+    r.real_added(PAD1)
+    r.may_plug = lambda container: container != "couchdogs-app-es-de"
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+    assert [p.container for p in rig.made] == ["couchdogs-tv-shell"]
+    r.may_plug = lambda container: True
+    r.set_front("tv", "couchdogs-app-es-de", "short")  # the runner's next /front
+    assert rig.pad("couchdogs-app-es-de").states == [PadState()]
+
+
+def test_pre_plugged_pad_starts_at_rest_then_gets_input(rig):
+    r = rig.router
+    r.real_added(PAD1)
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+    esde = rig.pad("couchdogs-app-es-de")
+    assert esde.states == [PadState()]
+    r.update(PAD1, PadState(buttons=A, ls=(500, 0)))
+    assert esde.states == [PadState(), PadState(buttons=A, ls=(500, 0))]
+    assert len([p for p in rig.made if p.container == "couchdogs-app-es-de"]) == 1

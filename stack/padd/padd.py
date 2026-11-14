@@ -467,8 +467,8 @@ class Injector:
 
 class Backoff:
     """After a failed plug into a container, its pads are not made again for
-    RETRY_AFTER s. The router retries on every pad event (hundreds a second),
-    and each try would start a plug job, make a uinput device and run docker
+    RETRY_AFTER s. The router retries on every pad event (hundreds a second)
+    and every /front (once a second), and each try would start a plug job, make a uinput device and run docker
     exec. The router asks ready() before starting one."""
 
     def __init__(self, clock=time.monotonic):

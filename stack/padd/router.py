@@ -35,6 +35,14 @@ update() only marks the pad pending and spawn()s the plug; make_pad() and
 inject() run without the lock, and the finished pad gets the player's
 latest state if its app is still in front. Events for a pending pad go
 nowhere else.
+
+When pads are plugged: as soon as a container comes to the front (and when
+a pad connects while one is in front), every player's pad is plugged for
+it, so the pads are in before the first press instead of costing that press
+the plug's docker execs. The first event for a player with no pad yet
+still plugs it, as a fallback. The runner repeats /front every second, so
+a plug that failed (an app still starting) is tried again then, once
+may_plug allows; a repeat finds the pads made or pending and does nothing.
 """
 import threading
 import time
@@ -100,7 +108,8 @@ class Router:
                  on_plugged: Callable[[int, str, float], None] = lambda player, container, took: None):
         """spawn runs a plug job (default: a daemon thread). on_error gets a
         failed plug's message. may_plug(container) False skips plugging for
-        now (padd's backoff after a failure); a later event tries again.
+        now (padd's backoff after a failure); a later event or set_front
+        tries again.
         on_plugged(player, container, seconds) after a plug that went in,
         so the logs show how long plugging takes under a starting app."""
         self.make_pad = make_pad
@@ -132,6 +141,9 @@ class Router:
                 for real in self._reals.values():
                     real.tap_until = None  # a Guide tap belongs to the app left behind
             self._screen, self._front, self._gesture = screen, container, gesture
+            jobs = [self._plug_job(player, container)
+                    for player in sorted({r.player for r in self._reals.values()})]
+        self._spawn_all(jobs)
 
     def forget(self, container: str):
         """The container stopped: its virtual pads go. remove() and close()
@@ -168,7 +180,9 @@ class Router:
             taken = {r.player for r in self._reals.values()}
             player = next(n for n in range(1, len(taken) + 2) if n not in taken)
             self._reals[path] = _Real(player)
-            return player
+            job = self._plug_job(player, self._front) if self._front is not None else None
+        self._spawn_all([job])
+        return player
 
     def real_removed(self, path: str):
         with self._lock:
@@ -251,11 +265,25 @@ class Router:
         if pad is not None:
             pad.set(app_state)
             return home, None
-        if key in self._plugging or not self.may_plug(self._front):
-            return home, None
+        return home, self._plug_job(real.player, self._front)
+
+    def _plug_job(self, player: int, container: str) -> Callable[[], None] | None:
+        """Marks (player, container) pending and returns the job that plugs
+        it, or None when its pad exists, is already being plugged, or
+        may_plug says not now. Cheap, so set_front can ask every second."""
+        key = (player, container)
+        if key in self._pads or key in self._plugging or not self.may_plug(container):
+            return None
         token = object()
         self._plugging[key] = token
-        return home, lambda: self._plug(key, token)
+        return lambda: self._plug(key, token)
+
+    def _spawn_all(self, jobs: list[Callable[[], None] | None]):
+        """Outside the lock: an inline spawn (tests) runs the job, which
+        takes the lock itself."""
+        for job in jobs:
+            if job is not None:
+                self.spawn(job)
 
     # -- plug job, on its own thread --
 
