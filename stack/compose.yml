@@ -1,13 +1,24 @@
-# Couchdogs stack: Wolf plus the TV client, with Couchdogs' fixes applied
-# inside containers (ADR 0004). Values come from .env (`./couchdogs setup`
-# writes it; .env.example lists every variable).
+# Couchdogs stack: Wolf plus the TV, with Couchdogs' fixes applied inside
+# containers (ADR 0004). Values come from .env (`./couchdogs setup` writes
+# it; .env.example lists every variable).
+#
+# Profiles (COMPOSE_PROFILES in .env picks one):
+#   tv      the TV is a Moonlight client of Wolf (or direct mode, ADR 0008)
+#   screen  Gamescope drives the TV, our runner starts apps, padd owns the
+#           pads (ADR 0009, 0013, M5)
+#   build   image builds only; never in COMPOSE_PROFILES, so `up` never
+#           builds. Build with the capped buildx builder (couchdogs-builder,
+#           commands in stack/images/README.md).
+# Runtime services name their image and never pull it (pull_policy: never):
+# a missing image fails loudly instead of building on the host.
 name: couchdogs
 
 services:
   # One-shot: writes the ES-DE app entry into Wolf's config.toml before Wolf
   # starts (Wolf's config has no includes or env substitution).
   wolf-config:
-    build: ./wolf-config
+    image: couchdogs-wolf-config
+    pull_policy: never
     restart: "no"
     mem_limit: 128m
     memswap_limit: 128m
@@ -25,28 +36,49 @@ services:
       - ./rom-aliases:/couchdogs/rom-aliases:ro
       - ${ROMS_DIR}:/roms:ro
 
-  # Builds the shell image Wolf starts (ADR 0010); the container itself exits
-  # at once. Wolf pulls an app image only when it cannot find it locally, so
-  # the local tag is used as is. Update with `docker compose build shell-image`.
-  # The first build compiles Servo (up to 7 GB RAM); later builds reuse its
-  # BuildKit cache, so keep the builder that holds it. A capped builder:
-  # `docker buildx create --driver docker-container --driver-opt memory=7g ...`.
+  # --- Image builds (profile build; the containers exit at once) -----------
+
+  # Same image names compose gave these two before they moved here, so an
+  # existing install keeps its images.
+  wolf-config-image:
+    build: ./wolf-config
+    image: couchdogs-wolf-config
+    profiles: [build]
+    restart: "no"
+    entrypoint: ["true"]
+    mem_limit: 64m
+    memswap_limit: 64m
+
+  tv-image:
+    build: ./tv
+    image: couchdogs-tv
+    profiles: [build]
+    restart: "no"
+    entrypoint: ["true"]
+    mem_limit: 64m
+    memswap_limit: 64m
+
+  # The shell image Wolf starts (ADR 0010) and the screen's shell. Wolf pulls
+  # an app image only when it cannot find it locally, so the local tag is
+  # used as is. The first build compiles Servo (up to 7 GB RAM); later builds
+  # reuse its BuildKit cache, so keep the builder that holds it.
   shell-image:
     build: ./shell/kiosk
     image: couchdogs-shell:local
+    profiles: [build]
     restart: "no"
     entrypoint: ["true"]
     mem_limit: 64m
     memswap_limit: 64m
 
   # Our own base image and the app images built on it (stack/images/README.md
-  # has the build order and the plain buildx commands the host uses). Build
-  # only, like shell-image. The app images take the base through a named
+  # has the build order). The app images take the base through a named
   # context, because a docker-container builder cannot see local images.
   base-image:
     build:
       context: ./images/base
     image: couchdogs-base:local
+    profiles: [build]
     restart: "no"
     entrypoint: ["true"]
     mem_limit: 64m
@@ -58,6 +90,7 @@ services:
       additional_contexts:
         "couchdogs-base:local": "service:base-image"
     image: couchdogs-screen:local
+    profiles: [build]
     restart: "no"
     entrypoint: ["true"]
     mem_limit: 64m
@@ -69,6 +102,7 @@ services:
       additional_contexts:
         "couchdogs-base:local": "service:base-image"
     image: couchdogs-es-de:local
+    profiles: [build]
     restart: "no"
     entrypoint: ["true"]
     mem_limit: 64m
@@ -80,10 +114,37 @@ services:
       additional_contexts:
         "couchdogs-base:local": "service:base-image"
     image: couchdogs-plex:local
+    profiles: [build]
     restart: "no"
     entrypoint: ["true"]
     mem_limit: 64m
     memswap_limit: 64m
+
+  # runner and padd copy files from several stack/ folders, so their context
+  # is stack/ (.dockerignore keeps Wolf's data and saves out of it).
+  runner-image:
+    build:
+      context: .
+      dockerfile: runner/Dockerfile
+    image: couchdogs-runner:local
+    profiles: [build]
+    restart: "no"
+    entrypoint: ["true"]
+    mem_limit: 64m
+    memswap_limit: 64m
+
+  padd-image:
+    build:
+      context: .
+      dockerfile: padd/Dockerfile
+    image: couchdogs-padd:local
+    profiles: [build]
+    restart: "no"
+    entrypoint: ["true"]
+    mem_limit: 64m
+    memswap_limit: 64m
+
+  # --- Always on ------------------------------------------------------------
 
   wolf:
     # Pinned by digest: updating Wolf is a deliberate one-line change.
@@ -120,9 +181,13 @@ services:
     device_cgroup_rules:
       - "c 13:* rmw"
 
+  # --- Profile tv -------------------------------------------------------------
+
   # The TV: Moonlight drawing full screen on the GPU's HDMI output.
   tv:
-    build: ./tv
+    image: couchdogs-tv
+    pull_policy: never
+    profiles: [tv]
     network_mode: host
     # Never kill a live client: that orphans Wolf pipelines. On stop the
     # supervisor ends the stream, then the Wolf session, within this grace.
@@ -167,5 +232,123 @@ services:
       - ${TV_DATA:-./data/tv}:/data
       - wolf-run:/run/wolf:rw
 
+  # --- Profile screen (M5) ----------------------------------------------------
+
+  # Gamescope as DRM master of the TV output, plus the PipeWire every app on
+  # this screen plays through (screen/entry.sh). No container_name: the
+  # runner restarts it by compose's name, couchdogs-screen-tv-1.
+  screen-tv:
+    image: couchdogs-screen:local
+    pull_policy: never
+    profiles: [screen]
+    restart: unless-stopped
+    init: true
+    mem_limit: 1g
+    memswap_limit: 1g
+    # Shared memory with the X11 clients in other containers (MIT-SHM).
+    ipc: host
+    # Gamescope has file capabilities and fails without SYS_NICE.
+    cap_add: [SYS_NICE]
+    devices: ["${DRI_CARD:?run ./couchdogs setup}", "${RENDER_NODE}", "/dev/snd"]
+    command: ["bash", "/usr/local/bin/couchdogs-screen"]
+    environment:
+      DRI_CARD: ${DRI_CARD}
+      SOUND_CARD: ${SOUND_CARD:-0}
+      TV_RESOLUTION: ${TV_RESOLUTION:-1920x1080}
+      TV_FPS: ${TV_FPS:-60}
+      SCREEN_AUDIO_SINK: ${SCREEN_AUDIO_SINK:-}
+      TV_KMS_CONNECTOR_NAME: ${TV_KMS_CONNECTOR_NAME:-}
+    volumes:
+      # Read-only udev, and no /dev/input: pads go through padd.
+      - /run/udev:/run/udev:ro
+      - tv-x11:/tmp/.X11-unix
+      - tv-run:/run/couchdogs
+      - ./screen/entry.sh:/usr/local/bin/couchdogs-screen:ro
+
+  # The home screen: backend plus Servo kiosk, an X11 client of screen-tv.
+  # Hostname: the runner finds the shell's windows by it (appid 769); padd
+  # execs into it by name to plug in the shell's own pad.
+  shell:
+    image: couchdogs-shell:local
+    pull_policy: never
+    profiles: [screen]
+    hostname: couchdogs-tv-shell
+    container_name: couchdogs-tv-shell
+    restart: unless-stopped
+    init: true
+    mem_limit: ${SHELL_MEM_LIMIT:-2g}
+    memswap_limit: ${SHELL_MEM_LIMIT:-2g}
+    ipc: host
+    depends_on: [screen-tv, runner]
+    devices: ["${RENDER_NODE:?run ./couchdogs setup}"]
+    # Pad nodes padd creates inside (mknod).
+    device_cgroup_rules: ["c 13:* rmw"]
+    tmpfs: ["/run/udev"]
+    entrypoint: ["bash", "/couchdogs/shell/screen-entry.sh"]
+    environment:
+      SHELL_BACKEND: runner
+      RUNNER_URL: http://runner:8980
+      DISPLAY: ":0"
+    volumes:
+      - ./shell:/couchdogs/shell:ro
+      - ./overlays/cont-init/40-couchdogs-udev.sh:/etc/cont-init.d/40-couchdogs-udev.sh:ro
+      - tv-x11:/tmp/.X11-unix
+      - tools:/opt/couchdogs-tools:ro
+
+  # Starts app containers from recipes/ within COUCHDOGS_MEM_BUDGET, sets the
+  # app in front, and serves Home Assistant's control API on 8960 (off while
+  # TV_CONTROL_TOKEN is empty). Internal API for shell and padd on 8980.
+  runner:
+    image: couchdogs-runner:local
+    pull_policy: never
+    profiles: [screen]
+    restart: unless-stopped
+    init: true
+    mem_limit: 256m
+    memswap_limit: 256m
+    ports: ["${TV_CONTROL_PORT:-8960}:8960"]
+    # Every <NAME>_DIR household folder in .env is a folder recipes can mount.
+    env_file: [.env]
+    environment:
+      # The host port is TV_CONTROL_PORT; inside it is always 8960.
+      TV_CONTROL_PORT: "8960"
+      RECIPES_DIR: /couchdogs/recipes
+      ROMS_LIST_DIR: /roms
+      DISPLAY: ":0"
+      PADD_URL: http://padd:8990
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - tv-x11:/tmp/.X11-unix
+      - ${COUCHDOGS_DIR:?run ./couchdogs setup}/recipes:/couchdogs/recipes:ro
+      # Listed only, to match ROM folders to systems; apps get their own mounts.
+      - ${ROMS_DIR:?run ./couchdogs setup}:/roms:ro
+
+  # The pad daemon (ADR 0013): grabs every real pad and feeds a virtual pad
+  # per player into the app in front.
+  padd:
+    image: couchdogs-padd:local
+    pull_policy: never
+    profiles: [screen]
+    restart: unless-stopped
+    init: true
+    mem_limit: 256m
+    memswap_limit: 256m
+    environment:
+      RUNNER_URL: http://runner:8980
+    devices: ["/dev/uinput"]
+    device_cgroup_rules: ["c 13:* rmw"]
+    volumes:
+      # A bind, not a device: pads come and go while padd runs.
+      - /dev/input:/dev/input
+      - /var/run/docker.sock:/var/run/docker.sock
+      - tools:/opt/couchdogs-tools
+
 volumes:
   wolf-run:
+  # Fixed names: the runner mounts them into app containers by name.
+  tv-x11:
+    name: couchdogs-tv-x11
+  tv-run:
+    name: couchdogs-tv-run
+  tools:
+    name: couchdogs-tools

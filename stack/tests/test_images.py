@@ -87,6 +87,7 @@ def test_build_services_in_compose():
         assert svc["build"]["context"] == f"./images/{name}", name
         assert svc["image"] == f"couchdogs-{name}:local", name
         assert svc["restart"] == "no", name
+        assert svc["profiles"] == ["build"], name
         assert svc["mem_limit"] == svc["memswap_limit"] == "64m", name
         if name != "base":
             # Compose builds the base first and hands it over by name, so the

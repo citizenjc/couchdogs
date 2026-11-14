@@ -32,4 +32,8 @@ RUN --mount=type=cache,target=/opt/cargo/registry \
     && cp target/release/couchdogs-kiosk /usr/local/bin/
 
 FROM ${BASE}
+# X11 tools to check the shell's windows on the screen (M5) from inside
+# (`docker exec`); the runner sets focus from its own container. Sound goes
+# to the screen's PipeWire, so no audio packages here.
+RUN dnf -q -y install xprop xwininfo xdotool && dnf clean all
 COPY --from=build /usr/local/bin/couchdogs-kiosk /usr/local/bin/couchdogs-kiosk

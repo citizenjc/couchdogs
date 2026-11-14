@@ -11,10 +11,14 @@ FROM couchdogs-base:local
 # must match the base's pipewire-libs exactly.
 RUN dnf -y install \
         gamescope-3.16.29-1.fc45 \
-        pipewire wireplumber pipewire-pulseaudio pipewire-alsa \
+        pipewire wireplumber pipewire-pulseaudio pipewire-alsa pulseaudio-utils \
         xprop-1.2.8-6.fc45 xwininfo-1.1.7-2.fc45 \
     && dnf clean all
 
 # Root: Gamescope is DRM master of the TV output. The entrypoint still runs
 # the cont-init hooks, it just does not drop to retro.
 ENV COUCHDOGS_RUN_AS=root
+# The base's HOME is retro's; PipeWire and WirePlumber keep their state under
+# root's own home here.
+ENV HOME=/root
+WORKDIR /root

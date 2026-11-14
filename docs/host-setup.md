@@ -23,7 +23,7 @@ Wolf starts one container per app session (`Wolf<App>_<id>`) and removes it when
 
 ## A Home Assistant button for the TV
 
-The TV container can restart its stream on request (ADR 0006). Set `TV_CONTROL_TOKEN` in `stack/.env` to a long random value (`openssl rand -hex 24`), then `docker compose up -d tv`. In Home Assistant's `configuration.yaml`, with the token in `secrets.yaml`:
+The TV can be restarted on request (ADR 0006). In profile `tv` the TV container serves this; in profile `screen` the runner does, on the same port and with the same token (at least 16 characters there; ADR 0013). Set `TV_CONTROL_TOKEN` in `stack/.env` to a long random value (`openssl rand -hex 24`), then `docker compose up -d`. In Home Assistant's `configuration.yaml`, with the token in `secrets.yaml`:
 
 ```yaml
 rest_command:
@@ -34,4 +34,4 @@ rest_command:
       Authorization: !secret couchdogs_tv_auth   # "Bearer <token>"
 ```
 
-Call `rest_command.couchdogs_tv_restart` from a button or script. `GET /status` with the same header returns the supervisor's state. The port is open to the LAN, guarded only by the token.
+Call `rest_command.couchdogs_tv_restart` from a button or script. `GET /status` with the same header returns the state. The runner also takes `POST /home` (home screen in front) and `POST /stop-front` (stop the app in front); [docs/architecture.md](architecture.md) lists its API. The port is open to the LAN, guarded only by the token.

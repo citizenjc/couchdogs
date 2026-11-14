@@ -1,0 +1,90 @@
+"""stack/screen/entry.sh (compose `screen-tv`) in DRY mode, on a fake /sys."""
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from conftest import STACK
+
+ENTRY = STACK / "screen/entry.sh"
+SHELL_ENTRY = STACK / "shell/screen-entry.sh"
+
+
+@pytest.fixture
+def sysfs(tmp_path: Path) -> Path:
+    root = tmp_path / "sys"
+    drm = root / "class/drm"
+    for name, status in (("card0-Virtual-1", "connected"), ("card1-DP-1", "disconnected"),
+                         ("card1-HDMI-A-2", "connected"), ("card1-Writeback-1", "unknown")):
+        (drm / name).mkdir(parents=True)
+        (drm / name / "status").write_text(status + "\n")
+    hda = root / "devices/pci0000:00/0000:01:00.1"
+    hda.mkdir(parents=True)
+    (root / "class/sound/card1").mkdir(parents=True)
+    (root / "class/sound/card1/device").symlink_to(hda)
+    return root
+
+
+def run(sysfs: Path, **env: str) -> subprocess.CompletedProcess:
+    base = {"PATH": os.environ["PATH"], "DRY": "1", "SYSFS_ROOT": str(sysfs),
+            "DRI_CARD": "/dev/dri/card1", "TV_RESOLUTION": "1920x1080", "SOUND_CARD": "1"}
+    return subprocess.run(["bash", str(ENTRY)], env={**base, **env},
+                          capture_output=True, text=True, timeout=10)
+
+
+def test_gamescope_on_the_connected_output(sysfs):
+    r = run(sysfs)
+    assert r.returncode == 0, r.stderr
+    assert "gamescope --backend drm -O HDMI-A-2 -e -W 1920 -H 1080 -w 1920 -h 1080 -r 60 -- sleep infinity" in r.stdout
+    last = r.stdout.splitlines()[-1]
+    assert last.startswith("exec ")
+    for var in ("WLR_LIBINPUT_NO_DEVICES=1", "LIBSEAT_BACKEND=noop", "R600_DEBUG=nodcc",
+                "XDG_RUNTIME_DIR=/run/couchdogs"):
+        assert var in last, var
+
+
+def test_sound_daemons_before_gamescope(sysfs):
+    out = run(sysfs).stdout.splitlines()
+    starts = [line for line in out if line.endswith(" &")]
+    assert starts == ["pipewire &", "wireplumber &", "pipewire-pulse &"]
+    assert out.index("pipewire &") < len(out) - 1
+
+
+def test_runtime_dir_open_to_apps(sysfs):
+    # Apps run as uid 1000 in other containers and connect to root's sockets.
+    out = run(sysfs).stdout
+    assert "chmod 1777 /run/couchdogs" in out
+    assert "chmod 0777 /run/couchdogs/pulse/native /run/couchdogs/pipewire-0" in out
+
+
+def test_default_sink_is_the_sound_cards_hdmi(sysfs):
+    assert "default sink: alsa_output.pci-0000_01_00.1.*" in run(sysfs).stdout
+    out = run(sysfs, SCREEN_AUDIO_SINK="alsa_output.usb-dac.analog-stereo").stdout
+    assert "default sink: alsa_output.usb-dac.analog-stereo" in out
+
+
+def test_connector_override_and_fps(sysfs):
+    r = run(sysfs, TV_KMS_CONNECTOR_NAME="DP-1", TV_FPS="50", TV_RESOLUTION="3840x2160")
+    assert "gamescope --backend drm -O DP-1 -e -W 3840 -H 2160 -w 3840 -h 2160 -r 50" in r.stdout
+
+
+def test_no_connected_output_lets_gamescope_pick(sysfs):
+    (sysfs / "class/drm/card1-HDMI-A-2/status").write_text("disconnected\n")
+    r = run(sysfs)
+    assert r.returncode == 0, r.stderr
+    assert "gamescope --backend drm -e -W 1920" in r.stdout
+    assert "no connected output on card1" in r.stderr
+
+
+def test_bad_resolution_fails(sysfs):
+    r = run(sysfs, TV_RESOLUTION="big")
+    assert r.returncode != 0
+    assert "TV_RESOLUTION" in r.stderr
+
+
+def test_shell_entry_syntax():
+    subprocess.run(["bash", "-n", str(SHELL_ENTRY)], check=True, timeout=10)
+    text = SHELL_ENTRY.read_text()
+    assert "SHELL_BACKEND=runner" in text and "/tmp/.X11-unix/X0" in text
+    assert "unset WAYLAND_DISPLAY" in text and "DISPLAY=:0" in text

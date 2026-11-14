@@ -5,7 +5,7 @@ Every image Couchdogs runs an app in is built on our own base. Upstream images a
 | Image | Directory | Holds |
 |---|---|---|
 | `couchdogs-base:local` | `base/` | Fedora 45 (pinned by digest), Mesa GL/EGL/Vulkan/VA drivers, the GLVND and Vulkan loaders, PipeWire/PulseAudio client libraries, user `retro` (uid 1000), the entrypoint |
-| `couchdogs-screen:local` | `screen/` | Gamescope, PipeWire with WirePlumber, `xprop`/`xwininfo`; runs as root (it drives the TV) |
+| `couchdogs-screen:local` | `screen/` | Gamescope, PipeWire with WirePlumber, `pactl`, `xprop`/`xwininfo`; runs as root with `HOME=/root` (it drives the TV); compose's `screen-tv` mounts `stack/screen/entry.sh` as its command |
 | `couchdogs-es-de:local` | `es-de/` | ES-DE 3.5.0, Dolphin 2609a, PCSX2 2.8.2, Cemu 2.6 (AppImages, extracted), RetroArch from Fedora |
 | `couchdogs-plex:local` | `plex/` | Plex HTPC from Flathub, app and runtime pinned to a commit |
 
@@ -19,7 +19,7 @@ NVIDIA: the userspace driver comes from the NVIDIA container toolkit at run time
 
 Build order: base first, then the others in any order. Every version and download is pinned, so a rebuild gives the same image; updating an app is a deliberate edit of its pin.
 
-On the host, build with the capped buildx builder (`couchdogs-builder`, see the `shell-image` comment in `stack/compose.yml`), never `docker compose build` with the default builder. A docker-container builder cannot see local images, so the base goes out as an OCI layout and the other images take it as a named build context:
+On the host, build with the capped buildx builder (`couchdogs-builder`, created with `docker buildx create --name couchdogs-builder --driver docker-container --driver-opt memory=7g`), never with the default builder. The shell image's first build compiles Servo (up to 7 GB RAM); keep the builder, its cache makes later builds fast. A docker-container builder cannot see local images, so the base goes out as an OCI layout and the other images take it as a named build context:
 
 ```bash
 cd stack/images
@@ -35,7 +35,23 @@ done
 
 The second base build comes from the builder's cache; it loads the base into Docker so `docker run couchdogs-base:local` works for checks.
 
-Compose does the same through `additional_contexts` (`service:base-image`): `docker compose build base-image screen-image es-de-image plex-image` (set `BUILDX_BUILDER=couchdogs-builder` first).
+Compose does the same through `additional_contexts` (`service:base-image`): `docker compose --profile build build base-image screen-image es-de-image plex-image` (set `BUILDX_BUILDER=couchdogs-builder` first).
+
+### The stack's own images
+
+The services `docker compose up -d` runs never build (`pull_policy: never`); every build service sits in the compose profile `build`, which `COMPOSE_PROFILES` never names. A missing image stops `up` with an error instead of a build on the host. The other images, with the same builder:
+
+```bash
+cd stack
+b="docker buildx build --builder couchdogs-builder --load"
+$b -t couchdogs-runner:local -f runner/Dockerfile .   # screen profile
+$b -t couchdogs-padd:local -f padd/Dockerfile .       # screen profile
+$b -t couchdogs-shell:local shell/kiosk               # both profiles (Wolf starts it in tv)
+$b -t couchdogs-tv tv                                 # tv profile
+$b -t couchdogs-wolf-config wolf-config               # always
+```
+
+The runner and padd copy files from several `stack/` folders, so their context is `stack/` itself; `stack/.dockerignore` sends only what their Dockerfiles copy (never Wolf's data or saves). `couchdogs-tv` and `couchdogs-wolf-config` keep the names compose gave them when it built them on `up`, so an existing install keeps its images. After updating Couchdogs, rebuild the images whose folders changed, then `docker compose up -d`.
 
 ## Credits
 

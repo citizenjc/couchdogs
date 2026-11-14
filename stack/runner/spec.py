@@ -140,6 +140,10 @@ def container_spec(recipe: Recipe, screen: str, appid: int,
             "NetworkMode": "bridge",
         },
     }
+    if recipe.cap_add:
+        body["HostConfig"]["CapAdd"] = list(recipe.cap_add)
+    if recipe.security_opt:
+        body["HostConfig"]["SecurityOpt"] = list(recipe.security_opt)
     if recipe.command:
         body["Cmd"] = list(recipe.command)
     return name, body

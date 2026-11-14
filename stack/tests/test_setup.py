@@ -218,3 +218,23 @@ def test_writes_every_setting_in_env_example(repo, tmp_path):
     assert r.returncode == 0, r.stderr
     example = (REPO / "stack/.env.example").read_text()
     assert set(re.findall(r"^([A-Z_]+)=", example, re.M)) <= set(read_env(repo)), "setup misses a setting"
+
+
+def test_new_install_keeps_the_tv_path(repo, tmp_path):
+    # The screen stack (profile `screen`) is switched on by hand once it has
+    # passed on the TV; setup starts everyone on the tv profile.
+    r = run(repo, make_sys(tmp_path / "sys"), ASSUME_YES="1")
+    assert r.returncode == 0, r.stderr
+    env = read_env(repo)
+    assert env["COMPOSE_PROFILES"] == "tv"
+    assert env["COUCHDOGS_MEM_BUDGET"] == "8g"
+    assert env["MEDIA_DIR"] == ""
+
+
+def test_rewrite_keeps_the_chosen_profile(repo, tmp_path):
+    (repo / "stack/.env").write_text("COMPOSE_PROFILES=screen\nCOUCHDOGS_MEM_BUDGET=12g\nMEDIA_DIR=/srv/media\n")
+    assert run(repo, make_sys(tmp_path / "sys"), stdin="rewrite\ny\n").returncode == 0
+    env = read_env(repo)
+    assert env["COMPOSE_PROFILES"] == "screen"
+    assert env["COUCHDOGS_MEM_BUDGET"] == "12g"
+    assert env["MEDIA_DIR"] == "/srv/media"

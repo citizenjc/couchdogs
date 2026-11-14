@@ -9,7 +9,7 @@ A broken recipe is skipped with an error line, never fatal: the shell still
 lists the other apps and shows why one is missing.
 """
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping
 
@@ -28,8 +28,14 @@ DEVICES = ("gpu", "sound")  # render node, /dev/snd
 COPIES = ("one", "many")
 HOME_GESTURES = ("short", "long")
 KEYS = {"id", "title", "icon", "image", "command", "env", "mem_limit", "devices",
-        "mounts", "home", "copies", "home_gesture", "overlay"}
+        "mounts", "home", "copies", "home_gesture", "overlay", "security"}
 MOUNT_KEYS = {"folder", "target", "read_only", "systems", "optional"}
+SECURITY_KEYS = {"cap_add", "security_opt"}
+# Docker capability names without the CAP_ prefix; ALL is as good as privileged.
+CAP_RE = re.compile(r"^(?!CAP_)(?!ALL$)[A-Z][A-Z_]*$")
+# Only switching Docker's default profiles off: a custom seccomp or AppArmor
+# profile or an SELinux label would name something on the host.
+SECURITY_OPTS = ("seccomp=unconfined", "apparmor=unconfined", "label=disable", "no-new-privileges")
 
 
 class RecipeError(Exception):
@@ -60,6 +66,10 @@ class Recipe:
     copies: str
     home_gesture: str
     overlay: bool
+    # Extra privileges the app needs (Docker CapAdd / SecurityOpt), e.g. a
+    # Flatpak sandbox. Empty for most apps.
+    cap_add: list[str] = field(default_factory=list)
+    security_opt: list[str] = field(default_factory=list)
 
 
 def _str(data: dict, key: str, default: str | None = None) -> str:
@@ -117,6 +127,22 @@ def _mount(item) -> Mount:
     )
 
 
+def _security(data: dict) -> tuple[list[str], list[str]]:
+    security = data.get("security", {})
+    if not isinstance(security, dict):
+        raise RecipeError(f"security: expected {{cap_add, security_opt}}, got {security!r}")
+    unknown = set(security) - SECURITY_KEYS
+    if unknown:
+        raise RecipeError(f"security: unknown key(s) {', '.join(sorted(map(str, unknown)))}")
+    caps = security.get("cap_add", [])
+    if not isinstance(caps, list) or not all(isinstance(c, str) and CAP_RE.match(c) for c in caps):
+        raise RecipeError(f"security: cap_add: expected capability names like SYS_ADMIN (not ALL), got {caps!r}")
+    opts = security.get("security_opt", [])
+    if not isinstance(opts, list) or any(o not in SECURITY_OPTS for o in opts):
+        raise RecipeError(f"security: security_opt: expected names from {', '.join(SECURITY_OPTS)}, got {opts!r}")
+    return list(caps), list(opts)
+
+
 def _parse(data) -> Recipe:
     if not isinstance(data, dict):
         raise RecipeError("expected a mapping of recipe keys")
@@ -158,6 +184,8 @@ def _parse(data) -> Recipe:
     if home is not None and (not isinstance(home, str) or not HOME_RE.match(home)):
         raise RecipeError(f"home: {home!r} must be a profile folder name, not a path")
 
+    cap_add, security_opt = _security(data)
+
     return Recipe(
         id=rid,
         title=_str(data, "title"),
@@ -172,6 +200,8 @@ def _parse(data) -> Recipe:
         copies=_choice(data, "copies", COPIES),
         home_gesture=_choice(data, "home_gesture", HOME_GESTURES),
         overlay=_bool(data, "overlay", False),
+        cap_add=cap_add,
+        security_opt=security_opt,
     )
 
 

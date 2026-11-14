@@ -128,3 +128,12 @@ def test_spec_command_and_env(env):
     assert hc["Binds"] == ["/srv/saves:/saves:rw", f"{env['COUCHDOGS_DIR']}/overlays/cont-init/"
                            "40-couchdogs-udev.sh:/etc/cont-init.d/40-couchdogs-udev.sh:ro"]
     assert hc["Devices"] == []
+
+
+def test_spec_security_passed_through(recipes, env):
+    _, body = spec.container_spec(recipes["plex"], "tv", 1000, env)
+    hc = body["HostConfig"]
+    assert hc["CapAdd"] == ["SYS_ADMIN"]
+    assert hc["SecurityOpt"] == ["seccomp=unconfined", "apparmor=unconfined"]
+    _, body = spec.container_spec(recipes["es-de"], "tv", 1000, env)
+    assert "CapAdd" not in body["HostConfig"] and "SecurityOpt" not in body["HostConfig"]

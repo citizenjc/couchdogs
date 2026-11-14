@@ -124,3 +124,36 @@ def test_unexpected_failure_skips_only_that_file(tmp_path, monkeypatch):
     recipes, errors = recipes_mod.load_recipes(tmp_path)
     assert list(recipes) == ["demo"]
     assert len(errors) == 1 and "b.yaml" in errors[0] and "unexpected" in errors[0]
+
+
+def test_security_field():
+    r = recipes_mod.parse_recipe(
+        with_key("security: {cap_add: [SYS_ADMIN], security_opt: [seccomp=unconfined, apparmor=unconfined]}"),
+        "demo.yaml")
+    assert r.cap_add == ["SYS_ADMIN"]
+    assert r.security_opt == ["seccomp=unconfined", "apparmor=unconfined"]
+    r = recipes_mod.parse_recipe(BASE, "demo.yaml")
+    assert r.cap_add == [] and r.security_opt == []
+
+
+@pytest.mark.parametrize("bad, msg", [
+    ("security: [SYS_ADMIN]", "security"),
+    ("security: {privileged: true}", "unknown key"),
+    ("security: {cap_add: SYS_ADMIN}", "cap_add"),
+    ("security: {cap_add: [ALL]}", "ALL"),
+    ("security: {cap_add: [sys_admin]}", "cap_add"),
+    ("security: {cap_add: [CAP_SYS_ADMIN]}", "cap_add"),
+    # A seccomp or AppArmor profile would be a host file: only 'unconfined'.
+    ("security: {security_opt: [seccomp=/etc/profile.json]}", "security_opt"),
+    ("security: {security_opt: [label=user:x]}", "security_opt"),
+])
+def test_security_rejects(bad, msg):
+    with pytest.raises(recipes_mod.RecipeError, match=msg):
+        recipes_mod.parse_recipe(with_key(bad), "demo.yaml")
+
+
+def test_plex_sandbox_needs_namespaces():
+    # Flatpak's setuid bwrap: what Wolf's default config gives its sandboxing apps.
+    plex = recipes_mod.load_recipes(STACK / "recipes")[0]["plex"]
+    assert plex.cap_add == ["SYS_ADMIN"]
+    assert plex.security_opt == ["seccomp=unconfined", "apparmor=unconfined"]
