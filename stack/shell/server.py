@@ -8,6 +8,8 @@ calls to the runner's internal API at RUNNER_URL:
   POST /api/launch {app_id, confirm_stop?}  {"started"} | {"front"} | {"needs_stop": [ids]}
                                             (ask, then send again with confirm_stop: true)
   POST /api/stop   {app_id}                 the runner's answer
+  POST /api/home                            shell in front, apps keep running (the
+                                            start card's Back); the runner's state
 """
 import json
 import mimetypes
@@ -65,6 +67,9 @@ class RunnerShell:
     def stop(self, app_id: str) -> dict:
         return self._runner("POST", "/stop", {"app_id": app_id}, timeout=RUNNER_ACTION_TIMEOUT)
 
+    def go_home(self) -> dict:
+        return self._runner("POST", "/home", {})
+
 
 def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> ThreadingHTTPServer:
     root = Path(web).resolve()
@@ -107,6 +112,8 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
             self.send(200, file.read_bytes(), ctype)
 
         def do_POST(self):
+            if self.path == "/api/home":  # no body needed
+                return self.api(shell.go_home)
             if self.path not in ("/api/launch", "/api/stop"):
                 return self.reply(404, {"error": "not found"})
             try:

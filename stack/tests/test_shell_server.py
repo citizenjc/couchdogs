@@ -195,3 +195,17 @@ def test_bad_path_is_not_found(http):
     assert status == 404
 
 
+
+
+def test_runner_home(runner_api):
+    runner_api["replies"][("POST", "/home")] = (200, {"apps": [], "errors": []})
+    assert runner_shell(runner_api).go_home() == {"apps": [], "errors": []}
+    assert runner_api["posts"] == [("/home", {})]
+
+
+def test_page_home_over_http(http, runner_api):
+    # The start card's Back: the shell goes back in front without the app
+    # stopping, and no app_id is needed for that.
+    runner_api["replies"][("POST", "/home")] = (200, {"apps": [], "errors": []})
+    assert post(http + "/api/home", {}) == (200, {"apps": [], "errors": []})
+    assert runner_api["posts"] == [("/home", {})]
