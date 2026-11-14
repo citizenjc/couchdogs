@@ -273,3 +273,21 @@ def test_sink_overrides():
     assert cmd[-1] == "fakesink"
     d = direct.Direct({"TV_VIDEO_SINK": "fakesink sync=false"})
     assert "kmssink" not in d.receiver_cmd("7")
+
+
+def test_connector_found_from_sysfs(tmp_path):
+    # kmssink takes the card's first connector even when nothing is plugged
+    # in there (on the host: DP-1, no modes), so pick the connected one.
+    sysfs, dev = tmp_path / "sys", tmp_path / "dev"
+    dev.mkdir()
+    (dev / "card1").touch()
+    for name, cid, status in [("card0-HDMI-A-1", 40, "connected"), ("card1-DP-1", 77, "disconnected"),
+                              ("card1-HDMI-A-2", 94, "connected")]:
+        (sysfs / name).mkdir(parents=True)
+        (sysfs / name / "connector_id").write_text(f"{cid}\n")
+        (sysfs / name / "status").write_text(f"{status}\n")
+    d = direct.Direct({"TV_SYSFS_DRM": str(sysfs), "TV_DEV_DRI": str(dev)})
+    assert "connector-id=94" in d.video_sink
+    # Nothing connected: leave the choice to kmssink.
+    (sysfs / "card1-HDMI-A-2" / "status").write_text("disconnected\n")
+    assert "connector-id" not in direct.Direct({"TV_SYSFS_DRM": str(sysfs), "TV_DEV_DRI": str(dev)}).video_sink

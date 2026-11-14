@@ -24,6 +24,22 @@ def log(msg: str) -> None:
     print(f"direct: {msg}", flush=True)
 
 
+def connected_connector(sysfs: Path, dev: Path) -> str:
+    """Id of the first connected connector on a card passed into the container.
+
+    kmssink otherwise takes the card's first connector even when nothing is
+    plugged in there, finds no modes and fails ("Could not get allowed GstCaps").
+    """
+    for c in sorted(sysfs.glob("card*-*")):
+        card = c.name.split("-", 1)[0]
+        try:
+            if (dev / card).exists() and (c / "status").read_text().strip() == "connected":
+                return (c / "connector_id").read_text().strip()
+        except OSError:
+            continue
+    return ""
+
+
 class Direct:
     def __init__(self, env: dict):
         self.sock = env.get("WOLF_SOCKET", "/run/wolf/wolf.sock")
@@ -37,7 +53,8 @@ class Direct:
         self.state_file = Path(env.get("TV_DIRECT_STATE", "/data/direct-session"))
         self.gst = env.get("GST_LAUNCH", "gst-launch-1.0")
         self.bridge = shlex.split(env.get("PADBRIDGE", "/padbridge.py"))
-        connector = env.get("TV_KMS_CONNECTOR", "")
+        connector = env.get("TV_KMS_CONNECTOR") or connected_connector(
+            Path(env.get("TV_SYSFS_DRM", "/sys/class/drm")), Path(env.get("TV_DEV_DRI", "/dev/dri")))
         self.video_sink = env.get("TV_VIDEO_SINK") or (
             "kmssink force-modesetting=true sync=false" + (f" connector-id={connector}" if connector else ""))
         self.audio_sink = env.get("TV_AUDIO_SINK") or "alsasink device=default sync=false"
