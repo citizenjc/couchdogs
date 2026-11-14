@@ -142,6 +142,18 @@ def test_short_guide_goes_home_not_to_app(rig):
     assert all(not s.buttons & HOME for s in rig.pad("couchdogs-app-es-de").states)
 
 
+def test_short_guide_released_late_still_goes_home(rig):
+    # TV check: Home "only after a few tries". A press released between
+    # SHORT_PRESS and LONG_HOLD used to do nothing at all.
+    r = rig.router
+    r.real_added(PAD1)
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+    r.update(PAD1, PadState(buttons=HOME))
+    rig.clock.now += 0.7
+    r.update(PAD1, PadState())
+    assert rig.home == ["tv"]
+
+
 def test_short_gesture_hold_also_goes_home_once(rig):
     r = rig.router
     r.real_added(PAD1)

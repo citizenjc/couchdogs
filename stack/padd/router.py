@@ -10,8 +10,8 @@ app nobody is looking at. So every switch and every unplug first sends an
 all-released PadState to the pads left behind.
 
 Guide (HOME bit) belongs to Couchdogs, per the front app's gesture:
-- "short": Guide never reaches the app; a press released within 0.5 s, or a
-  hold reaching 1 s, goes Home.
+- "short": Guide never reaches the app; any press goes Home on release, or
+  when a hold reaches 1 s.
 - "long" (apps that use Guide themselves): a hold reaching 1 s goes Home; a
   shorter press is held back and passed through as a tap on release, so the
   app never sees the start of a press that turns out to be Home. The tap
@@ -50,7 +50,6 @@ B = 0x2000
 X = 0x4000
 Y = 0x8000
 
-SHORT_PRESS = 0.5  # s: gesture "short", a Guide release before this goes Home
 LONG_HOLD = 1.0    # s: a Guide hold this long goes Home with either gesture
 TAP_HOLD = 0.05    # s: gesture "long", how long a passed-through tap stays down
 
@@ -203,7 +202,7 @@ class Router:
         elif real.guide_since is not None:
             held = self.clock() - real.guide_since
             if not real.guide_used:
-                if held >= LONG_HOLD or (self._gesture == "short" and held < SHORT_PRESS):
+                if held >= LONG_HOLD or self._gesture == "short":
                     home = self._screen
                 elif self._gesture == "long":
                     real.tap_until = self.clock() + TAP_HOLD
