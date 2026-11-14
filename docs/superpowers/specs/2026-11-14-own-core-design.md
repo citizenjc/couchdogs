@@ -19,7 +19,7 @@ What the first year of building on Wolf showed:
 
 1. Turn on the TV, pick up a pad, land on the Couchdogs home screen. Nothing ever needs a keyboard or SSH.
 2. One place for media and gaming: Plex or Jellyfin, YouTube, ES-DE, Steam (Big Picture, which also covers emulators inside Steam). Kodi is out.
-3. Every screen in the house: a Moonlight device sees one app, "Couchdogs", and from there either **joins the TV** (same picture, same game, its pad becomes another player) or gets **its own screen** (its own shell and apps).
+3. Every screen in the house: a Moonlight device sees one app, "Couchdogs", and from there either **joins another screen** (the TV, or a screen another device started: same picture, same game, its pad becomes another player) or gets **its own screen** (its own shell and apps). Joining works both ways: the TV can join a game the handheld started.
 4. Home shows installed apps only; a store lists tested recipes; a first-run wizard asks what the household uses and installs that.
 5. One app in front at a time, the Home button always returns to the shell, and every container has a memory limit (the host runs other services the house depends on).
 6. On the TV: no encode, so HDR and audio passthrough become possible where the GPU and TV allow (to be tested, see "Open").
@@ -53,7 +53,9 @@ TV:      [screen tv]  Gamescope --backend drm -e on HDMI + PipeWire
             └─ app     (one Wildlife container per app, e.g. ES-DE, Plex)
 Remote:  [server]     own Moonlight server (Wolf's protocol lib + payloaders)
             ├─ "own screen": [screen <device>] Gamescope --backend headless + shell + apps
-            └─ "join the TV": encode [screen tv]'s PipeWire stream
+            └─ "join a screen": encode that screen's PipeWire stream
+TV joins:  a viewer in [screen tv] shows a remote screen's PipeWire stream
+            (local frames, no encode)
 Pads:    [padd]       grabs every real pad and every remote pad,
                       feeds virtual pads (inputtino) into the app in front
 Apps:    [runner]     starts/stops containers with memory caps from recipes
@@ -81,7 +83,8 @@ Apps:    [runner]     starts/stops containers with memory caps from recipes
 - First catalogue: ES-DE, Steam Big Picture (`-gamepadui`), Plex HTPC, Jellyfin Desktop, YouTube through VacuumTube. Wildlife images where they exist; a slim own image on the Wildlife base for VacuumTube and Jellyfin Desktop.
 - The **runner** is ours (Wolf's runner is compiled into Wolf and tied to its event bus): a small service on the Docker API that creates, starts, waits, stops and removes app containers with `Memory`/`MemorySwap`, binds and device rules from the recipe, joins them to a screen, and reports state. It never removes volumes or user data.
 - **(my call)** Python, like `wolf-config` and the shell backend, with tests in `stack/tests/`. One app per screen in front; an app keeps running in the background when the user goes Home, until stopped from the shell or its memory is needed.
-- **Join or own copy (owner, 2026-11-14: one copy is fine for now; a choice would be better).** Opening an app that already runs on another screen asks: "Join the TV" or "Start my own". Each recipe says whether a second copy is safe (`copies: many`, for example a browser or Jellyfin) or not (`copies: one`, the default). Apps like Dolphin and ES-DE rewrite their config on exit, so two copies on one profile would overwrite each other's settings and saves; they offer only "Join" until a recipe gives the second copy its own profile (shared ROMs, separate config and saves).
+- **Join or own copy (owner, 2026-11-14: one copy is fine for now; give a choice where possible).** An app runs on the screen of the device that started it, TV or not. Opening an app that already runs on another screen asks: "Join <that screen>" or "Start my own". Each recipe says whether a second copy is safe (`copies: many`, for example a browser or Jellyfin) or not (`copies: one`, the default). Apps like Dolphin and ES-DE rewrite their config on exit, so two copies on one profile would overwrite each other's settings and saves; they offer only "Join" until a recipe gives the second copy its own profile (shared ROMs, separate config and saves).
+- **The TV joining a remote screen** (the handheld started the game, the TV opens it): the TV shows that screen through a small viewer app in the TV's Gamescope that reads the screen's PipeWire stream (same machine, so no encode). The picture keeps the starting device's resolution; **(my call)** the runner raises a headless screen to the TV's resolution when the TV joins, if Gamescope allows it without restarting the app (to be tested). A running app cannot move between Gamescopes, so "move it to the TV" would mean stop and restart (with a save state where the recipe supports one); later, not in M6.
 - **(my call) Memory budget.** `.env` gets one total for everything Couchdogs starts (default: what the host can spare, set by `setup`). Before starting an app the runner checks the budget and stops background apps, oldest first, after asking on screen. A remote device's own screen stays 30 minutes after it disconnects, then stops with its apps.
 
 ### 4. Pads: padd
@@ -90,7 +93,11 @@ Apps:    [runner]     starts/stops containers with memory caps from recipes
 - What this buys: the Home button (Guide) always goes back to the shell; apps in the background (Dolphin reads input when not focused) see nothing; emulator mappings always see the same pad name; TV and remote players in one game are handled alike.
 - The shell itself gets a virtual pad too, so its Gamepad API works without real pads in its container.
 - **(my call) Home gesture per recipe.** Default: a short Guide press goes Home. Apps that use Guide themselves (Steam Big Picture) set a long Guide press in their recipe. Existing combos inside apps (Back+Start in Dolphin) keep working because padd passes everything else through.
-- **(my call) Joined players are players.** A device that joins the TV gets a player pad in the TV's app; its Guide returns that device to its own screen and does nothing on the TV. No approval prompt on the TV at first; the TV shell shows who joined.
+- **Shared screens (owner, 2026-11-14: give options).** A screen with joined devices has one picture, so one thing is in front for everyone. Always true: Guide on a joined device takes only that device back to its own home (it leaves the shared screen, the game goes on). What the others may do on the shared screen is a household setting in the shell:
+  1. **Everyone controls** (**(my call)** default): any player can open Home on the shared screen and quit its app. Nobody gets stuck, which matters when the handheld started the game and the TV joined.
+  2. **The starter controls:** only the device that started the screen can go Home or quit; joined devices are players. If the starter disconnects, control passes to the device that joined first.
+  3. **Ask the starter:** a joined device's Home or quit shows a prompt on the starter's screen.
+  The screen shows who joined. No approval prompt to join at first.
 - **(my call)** C++ or Python with inputtino's Python bindings: Python first if the bindings cover joypads and rumble, C++ otherwise. Bluetooth pairing stays BlueZ on the host, driven from the shell (M3 step 3).
 
 ### 5. Remote: our Moonlight server
@@ -116,7 +123,7 @@ Apps:    [runner]     starts/stops containers with memory caps from recipes
 Each ends on the owner's TV.
 
 1. **M5 One compositor on the TV:** `screen-tv` + shell + runner + padd, ES-DE and one media app; Home button; Wolf still serves remote devices, but cannot show the TV's screen, so a device cannot join the TV's game until M6 (owner accepted the gap, 2026-11-14; no stopgap). Starts with the focus test below.
-2. **M6 Own server:** pairing from the TV shell, own screen per device, Join the TV with a second player. Wolf leaves the stack.
+2. **M6 Own server:** pairing from the TV shell, own screen per device, joining any screen (TV to handheld and back) with the shared-screen setting. Wolf leaves the stack.
 3. **M7 Store and wizard:** catalogue recipes, install with progress, first-run wizard.
 4. **M8 Moonlight fork.**
 
@@ -126,7 +133,8 @@ Each ends on the owner's TV.
 2. **Capture cost:** a headless Gamescope and the TV Gamescope's PipeWire node into a 1080p60 VAAPI encode while the TV runs: CPU, and whether the TV drops frames.
 3. **HDR and passthrough with Plex** on this GPU and TV. Reported broken for this GPU family with Gamescope HDR; SDR is the default until tested.
 4. Gamescope's 15 to 20 s startup spin (likely shader precompile with no pipeline cache): confirm with `top -H`.
-5. Every pad mapping made for Wolf's virtual pad (Dolphin, Wii) must still work with padd's virtual pad; keep the same name and layout to avoid redoing them.
+5. **TV viewer of a remote screen:** latency and CPU of a PipeWire viewer inside the TV's Gamescope, and whether a headless Gamescope can change resolution with an app running.
+6. Every pad mapping made for Wolf's virtual pad (Dolphin, Wii) must still work with padd's virtual pad; keep the same name and layout to avoid redoing them.
 
 ## Credit
 

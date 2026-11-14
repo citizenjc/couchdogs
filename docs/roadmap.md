@@ -44,7 +44,7 @@ Status: spike 2026-11-14: Gamescope's DRM backend in a container showed a test a
 
 ## M6: Own Moonlight server
 
-Our server from Wolf's parts (ADR 0012): pairing PIN typed with the pad on the TV, its own screen per device, "Join the TV" with a second player. Wolf's pairings are imported. Wolf leaves the stack.
+Our server from Wolf's parts (ADR 0012): pairing PIN typed with the pad on the TV, its own screen per device, joining any screen with a second player (the TV can join a game the handheld started). Wolf's pairings are imported. Wolf leaves the stack.
 
 ## M7: Store and first-run wizard
 
