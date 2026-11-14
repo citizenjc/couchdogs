@@ -50,7 +50,7 @@ $b -t couchdogs-shell:local shell/kiosk
 $b -t couchdogs-wolf-config wolf-config
 ```
 
-The runner and padd copy files from several `stack/` folders, so their context is `stack/` itself; `stack/.dockerignore` sends only what their Dockerfiles copy (never Wolf's data or saves). `couchdogs-wolf-config` keeps the name compose gave it when it built it on `up`, so an existing install keeps its image. After updating Couchdogs, rebuild the images whose folders changed, then `docker compose up -d`.
+The runner and padd copy files from several `stack/` folders, so their context is `stack/` itself; `stack/.dockerignore` sends only what their Dockerfiles copy (never Wolf's data or saves). `couchdogs-wolf-config` keeps the name compose gave it when it built it on `up`, so an existing install keeps its image. After updating Couchdogs, rebuild the images whose folders changed, then `docker compose up -d --remove-orphans` (it stops containers of removed services, such as the old `tv` client).
 
 ## Credits
 

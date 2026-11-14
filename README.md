@@ -48,6 +48,8 @@ Needs a Linux host with Docker Compose and a GPU wired to the TV over HDMI or Di
 4. `cd stack && docker compose up -d`. Wolf creates its config on the first start, so run `docker compose stop wolf && docker compose up -d` once more to add the ES-DE entry. Do the same after adding ROM folders or changing `.env`. Gamescope takes the TV, the home screen comes up on it, and Wolf serves remote devices ([docs/architecture.md](docs/architecture.md)).
 5. Pair a remote Moonlight device (phone, handheld): open Wolf's pairing page (see the Wolf docs).
 
+Updating: rebuild the images whose folders changed, then `cd stack && docker compose up -d --remove-orphans`. `--remove-orphans` stops containers of services that no longer exist; an install from before the one TV path still has `couchdogs-tv-1`, which would keep the TV output and stop Gamescope from taking it.
+
 Recommended host settings are in [docs/host-setup.md](docs/host-setup.md).
 
 ## Credits
