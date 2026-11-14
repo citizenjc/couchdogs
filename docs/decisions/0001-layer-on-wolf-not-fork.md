@@ -1,6 +1,6 @@
 # 0001: Build on Wolf as a layer, not a hard fork
 
-- Status: Accepted
+- Status: Superseded by ADR 0011 (2026-11-14)
 - Date: 2026-11-12
 
 ## Context

@@ -6,19 +6,19 @@ Plug it into the TV over HDMI and it is the box under your TV: a home screen, yo
 
 The name says both halves: the **couch** (it is a TV box first) and the **dogs** (a pack: many apps, many screens, one home).
 
-Couchdogs is built on [Wolf](https://github.com/games-on-whales/wolf) and the wider [Games on Whales](https://games-on-whales.github.io/) ecosystem. Wolf does the hard part (streaming, encoding, virtual inputs, app containers); Couchdogs finishes it for one specific use: the box under your TV. Full credit to the Games on Whales project.
+Couchdogs is built from good parts, each credited: [Gamescope](https://github.com/ValveSoftware/gamescope) drives the TV, [Servo](https://servo.org/) shows the home screen, and the [Games on Whales](https://games-on-whales.github.io/) project gives the Moonlight protocol code from [Wolf](https://github.com/games-on-whales/wolf), the virtual pads ([inputtino](https://github.com/games-on-whales/inputtino)) and the app images. Today the stack still runs Wolf for streaming; the own core replaces it step by step ([design](docs/superpowers/specs/2026-11-14-own-core-design.md), ADR 0011).
 
-> Status: private, early. M0 done: the first home server's TV runs from the Compose stack in `stack/`. M1 done: ES-DE under Gamescope, GameCube at full speed. Next: M2 (unbreakable TV session).
+> Status: private, early. The owner's TV runs from the Compose stack in `stack/`: our home screen in our own Servo browser, games on Wolf with the picture sent straight to HDMI. Next: Gamescope drives the TV (M5), then our own Moonlight server (M6). See [docs/roadmap.md](docs/roadmap.md).
 
 ## Who it is for
 
-First user: the owner, on a home server with an AMD GPU wired to the TV, shared with other services (camera recording, media server). Later: anyone running Wolf at home who wants a TV box rather than a streaming server.
+First user: the owner, on a home server with an AMD GPU wired to the TV, shared with other services (camera recording, media server). Later: anyone with a home server wired to a TV who wants a TV box that every other screen in the house can reach.
 
 ## Goals
 
 1. **TV-box experience on HDMI.** Turn on the TV, pick up the controller, you are on the home screen. Nothing on screen should ever require a keyboard.
 2. **Same session everywhere.** Any Moonlight client sees the same home screen and can join or resume the running session.
-3. **Your apps, not every app.** The home screen shows only what you installed. A store lists what is available (Plex, Kodi, YouTube, Steam, ES-DE, ...); pick once to install, then it lives on the home screen.
+3. **Your apps, not every app.** The home screen shows only what you installed. A store lists what is available (Plex, Jellyfin, YouTube, Steam, ES-DE, ...); pick once to install, then it lives on the home screen.
 4. **Controller-first.** A pairing screen for Bluetooth controllers; controllers that connect mid-session just work.
 5. **Unbreakable session.** No button on the TV leaves the box in a dead state (today, quitting Wolf UI on the TV leaves HDMI dead).
 6. **Console defaults.** One app full screen at a time; memory limits so one runaway app cannot freeze the host.
@@ -26,15 +26,15 @@ First user: the owner, on a home server with an AMD GPU wired to the TV, shared 
 
 ## Non-goals
 
-- Rewriting Wolf's streaming, encoding, input or container engine.
-- Building the apps themselves (Plex, Kodi, emulators come from the Games on Whales Wildlife images or upstream projects).
+- Writing our own video encoder or the apps' own code; we use GStreamer, upstream apps and the Wildlife images.
 - Multi-host or Kubernetes deployments (Games on Whales' Fenrir covers that).
 - A general desktop. Couchdogs is a console.
 
 ## Anti-goals (a failure even if it technically works)
 
 - A pile of host hacks only the author can maintain. Everything must be reproducible from this repo.
-- Drifting away from upstream Wolf so updates stop being possible.
+- Code copied without credit or against its licence.
+- A rewrite that never reaches the TV: the old path stays until its replacement has passed on the TV.
 - Needing SSH to recover from a normal TV action (quitting an app, a controller disconnecting).
 - Freezing the host's other services because a game misbehaved.
 

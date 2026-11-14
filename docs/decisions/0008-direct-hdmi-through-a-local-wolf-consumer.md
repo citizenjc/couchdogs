@@ -1,6 +1,6 @@
 # 0008: Direct HDMI output through a local Wolf consumer
 
-- Status: Proposed (decided while the owner was away; review before relying on it)
+- Status: Superseded by ADR 0009 (TV) and 0012 (remote), 2026-11-14; direct mode stays the fallback until Gamescope drives the TV
 - Date: 2026-11-13
 
 ## Context

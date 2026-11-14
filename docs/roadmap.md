@@ -28,19 +28,31 @@ Controller-driven home screen with installed apps only, store backed by the Wild
 2. Store: add apps from the Wildlife catalogue through `wolf-config` (Wolf's own add-app API loses video until a restart).
 3. Pairing: Bluetooth pads through the host's BlueZ.
 
-Status: step 1 built 2026-11-13, installed next to Wolf UI as app "Couchdogs". The TV still opens Wolf UI until the shell is checked on a screen (`TV_APP=Couchdogs` switches it). Since 2026-11-14 the TV opens the shell; the Servo kiosk replaces Firefox once checked on the TV (`SHELL_ENGINE`).
+Status: step 1 built 2026-11-13, installed next to Wolf UI as app "Couchdogs". The TV still opens Wolf UI until the shell is checked on a screen (`TV_APP=Couchdogs` switches it). Since 2026-11-14 the TV opens the shell in our Servo kiosk (checked on the TV: full screen, pad, launch and return, "feeling snappy"; `SHELL_ENGINE=firefox` falls back).
 
 ## M4: Direct HDMI output
 
 Show the TV's game straight on HDMI instead of encoding and decoding it on the same machine. Measure picture quality, latency and GPU load against the current path. Then HDR.
 
-Status: approach chosen 2026-11-13 (ADR 0008, Proposed): the TV container takes frames from Wolf over a socket and draws them itself; no Wolf code change. Upstream draft for gst-wayland-display ready, not posted. A test session on the host carried 1080p60 frames to another process with no drops (TV untouched). Built 2026-11-13: `TV_MODE=direct` in the TV container (session, receiver, pad bridge), off by default. On the host without the TV: Wolf's API created a virtual pad from bridge packets, and a direct-mode container with test sinks received Wolf UI at 60 fps. Next: the TV itself, which needs the owner. Audio passthrough is out of reach (apps output PCM).
+Status: on the owner's TV since 2026-11-14 (`TV_MODE=direct`); owner: same feel as Moonlight, much crisper. ADR 0008 is now Superseded by Gamescope on the TV (ADR 0009, M5). History: approach chosen 2026-11-13: the TV container takes frames from Wolf over a socket and draws them itself; no Wolf code change. Upstream draft for gst-wayland-display ready, not posted. A test session on the host carried 1080p60 frames to another process with no drops (TV untouched). Built 2026-11-13: `TV_MODE=direct` in the TV container (session, receiver, pad bridge), off by default. On the host without the TV: Wolf's API created a virtual pad from bridge packets, and a direct-mode container with test sinks received Wolf UI at 60 fps. Next: the TV itself, which needs the owner. Audio passthrough is out of reach (apps output PCM).
 
 ## M5: One compositor on the TV
 
-Gamescope drives HDMI itself and hosts the shell and apps; remote clients get its PipeWire stream (ADR 0009). Part of the own-base work.
+Gamescope drives HDMI and hosts the shell and apps (ADR 0009); our runner starts apps from recipes and one pad daemon owns the pads (ADR 0013). ES-DE and one media app first; the Home button always returns to the shell. Wolf keeps serving remote devices. Design: [own-core design](superpowers/specs/2026-11-14-own-core-design.md).
 
-Status: spike 2026-11-14: Gamescope's DRM backend in a container showed a test app and ES-DE on the TV at 1080p60, about 12% of one core. Open: a CPU spin in Gamescope's first 15 to 20 s, pads, the PipeWire path for remote clients, the design.
+Status: spike 2026-11-14: Gamescope's DRM backend in a container showed a test app and ES-DE on the TV at 1080p60, about 12% of one core. First step: the focus test (shell and an app in separate containers, switched from outside), which needs the owner at the TV. Open: a CPU spin in Gamescope's first 15 to 20 s.
+
+## M6: Own Moonlight server
+
+Our server from Wolf's parts (ADR 0012): pairing PIN typed with the pad on the TV, its own screen per device, "Join the TV" with a second player. Wolf's pairings are imported. Wolf leaves the stack.
+
+## M7: Store and first-run wizard
+
+Catalogue of tested recipes (ES-DE, Steam Big Picture, Plex HTPC, Jellyfin Desktop, YouTube through VacuumTube), install with progress and memory caps, a wizard on first start that asks what the household uses. Replaces M3 steps 2 and 3.
+
+## M8: Moonlight fork
+
+No-PIN pairing and "join the TV" before connecting; still reaches plain Sunshine and Wolf hosts.
 
 ## Before going public
 

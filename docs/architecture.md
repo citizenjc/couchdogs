@@ -1,6 +1,6 @@
 # Architecture
 
-Couchdogs is a distribution of Wolf: upstream parts, assembled and configured for a TV box, plus a small set of our own components. Closest comparison: LibreELEC (Kodi plus a minimal system, built to be a TV box). It ships as a Docker Compose stack the user runs; fixes are applied inside our containers, never by editing the host (ADR 0004).
+Couchdogs is built from good parts (ADR 0011). Today it runs on Wolf with our own shell and TV path; the own core in the [design](superpowers/specs/2026-11-14-own-core-design.md) replaces Wolf step by step (see Target). Closest comparison: LibreELEC (Kodi plus a minimal system, built to be a TV box). It ships as a Docker Compose stack the user runs; fixes are applied inside our containers, never by editing the host (ADR 0004).
 
 ## Layers
 
@@ -29,13 +29,13 @@ Encode then decode on one GPU costs picture quality and GPU time (shared with th
 ## Target
 
 ```
-App -> app compositor (Gamescope, see ADR 0003)
-    -> gst-wayland-display
-       |-> direct output to KMS/DRM on the TV (no encode)      [local screen]
-       '-> Wolf encode pipeline -> Moonlight clients           [every other screen]
+TV:      Gamescope on HDMI (ADR 0009) -- shell (Servo kiosk) + one container per app
+Remote:  our Moonlight server (ADR 0012) -- own headless Gamescope per device, or join the TV
+Pads:    one daemon grabs every pad and feeds a virtual pad into the app in front (ADR 0013)
+Apps:    recipes started by our runner, with memory caps (ADR 0013)
 ```
 
-The direct-output branch is the only piece that touches Wolf internals. It is proposed upstream first as an opt-in output; if not accepted, it lives as a small patch set rebased on each Wolf release (ADR 0001).
+No encode for the TV, one compositor per screen, one app ("Couchdogs") in every Moonlight client. Wolf, `wolf-config` and the TV container stay until each replacement has passed on the TV. Design and open questions: [own-core design](superpowers/specs/2026-11-14-own-core-design.md).
 
 ## The stack (`stack/`)
 
@@ -46,7 +46,7 @@ The direct-output branch is the only piece that touches Wolf internals. It is pr
 | `rom-aliases` | Maps ROM folder names from other schemes (RomM, Batocera, full names) to ES-DE system names; each folder is mounted read-only under its ES-DE name, never renamed |
 | `overlays/` | `cont-init/50-couchdogs.sh` runs as root inside the app container before the app starts (upstream images source `/etc/cont-init.d/*.sh`) and sets only our keys in Dolphin's config, plus per-game files in `GameSettings/`. `es-de/startup-app.sh` replaces the image's launch script (ADR 0005). `shell/` holds the shell's launch script (kiosk or Firefox, `SHELL_ENGINE`), its root start hook and Firefox policies |
 | `shell/` | The home screen (ADR 0007, 0010): `kiosk/` is our Servo browser (Rust), built by compose's `shell-image` service into `couchdogs-shell:local` on the Firefox image so `SHELL_ENGINE=firefox` falls back to Firefox. `server.py` (Python standard library) serves `web/` on 127.0.0.1 inside the shell's app container and is the only part that talks to Wolf's API socket. It starts apps the way Wolf UI does: a lobby per app, shared and kept when everyone leaves, joined by this Moonlight session |
-| `tv/` | Moonlight embedded build on KMS. `supervisor.py` keeps a stream on the TV: quit the old Wolf session, stream, start again when the stream ends or Moonlight sits on an error dialog; optional HTTP control for Home Assistant (ADR 0006). `TV_MODE=direct` (ADR 0008, untested on the TV) replaces Moonlight: `direct.py` opens a Wolf session through the API (socket shared in the `wolf-run` volume), `gst-launch` draws its raw frames with `kmssink` and plays audio on ALSA, `padbridge.py` sends the pads to Wolf. Only Bluetooth input devices get nodes inside |
+| `tv/` | Moonlight embedded build on KMS. `supervisor.py` keeps a stream on the TV: quit the old Wolf session, stream, start again when the stream ends or Moonlight sits on an error dialog; optional HTTP control for Home Assistant (ADR 0006). `TV_MODE=direct` (ADR 0008, on the owner's TV since 2026-11-14; Gamescope replaces it in M5) replaces Moonlight: `direct.py` opens a Wolf session through the API (socket shared in the `wolf-run` volume), `gst-launch` draws its raw frames with `kmssink` and plays audio on ALSA, `padbridge.py` sends the pads to Wolf. Only Bluetooth input devices get nodes inside |
 | `../couchdogs setup` | Detects the TV's GPU, render node, HDMI sound card and resolution from `/sys`; writes `stack/.env`. A rewrite keeps the data folders and TV choices from the old `.env` |
 
 Things that are easy to get wrong:
@@ -61,7 +61,7 @@ Things that are easy to get wrong:
 
 1. **Shell app**: controller-driven home screen + store + pairing UI (ADR 0007, shown by our Servo kiosk, ADR 0010). Home screen built in M3 (`stack/shell/`); store and pairing to come.
 2. **Store catalogue**: a list of available app definitions (mostly Wildlife images) with our config overlays (memory limits, compositor choice, controller mappings).
-3. **Session supervisor**: inside the TV container (ADR 0006); keeps the TV session alive, quits sessions cleanly before each new stream (never resume), and restarts the stream when it ends. Later shows the game straight on HDMI from a Wolf session of its own instead of through Moonlight (ADR 0008, M4).
+3. **Session supervisor**: inside the TV container (ADR 0006); keeps the TV session alive, quits sessions cleanly before each new stream (never resume), and restarts the stream when it ends. Shows the game straight on HDMI from a Wolf session of its own (ADR 0008, M4). Its Home Assistant control moves to the runner with the own core (ADR 0013).
 4. **App config overlays**: per-app defaults (Dolphin, pad mappings). Applied before the app starts, because these apps rewrite their config on exit. Built for ES-DE in M0 (`stack/overlays/`).
 5. **Host profile**: memory limits (in the stack), OOM policy and VM startup (documented in `docs/host-setup.md`, not applied).
 

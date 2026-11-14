@@ -1,10 +1,10 @@
 # AGENTS.md
 
-Couchdogs: a living-room console (Shield / Fire TV replacement) built as a layer on top of Games on Whales' Wolf. Read [README.md](README.md) and [docs/architecture.md](docs/architecture.md) before changing anything. Private setup (the real host, its prototype, where gitignored files live) is in `AGENTS.local.md` (gitignored). **Read it first if it exists.**
+Couchdogs: a living-room console (Shield / Fire TV replacement) built from good parts (Gamescope, Servo, Wolf's protocol code, inputtino, the Wildlife app images), each credited (ADR 0011). Read [README.md](README.md) and [docs/architecture.md](docs/architecture.md) before changing anything. Private setup (the real host, its prototype, where gitignored files live) is in `AGENTS.local.md` (gitignored). **Read it first if it exists.**
 
 ## Ground rules
 
-1. **Layer, don't fork.** Wolf, gst-wayland-display, inputtino and the Wildlife app images are consumed from upstream. A change that would help any Wolf user goes upstream first (see [docs/upstream.md](docs/upstream.md)). Patching upstream code here needs an ADR in `docs/decisions/`.
+1. **Built from good parts, credit upstream.** Pick each part on merit (ADR 0011). Prefer consuming a project unmodified; code copied in keeps its licence, a pinned origin and a credit (file header and README). A fix that would help that project's other users is offered upstream (see [docs/upstream.md](docs/upstream.md)). Bringing in or replacing a major part needs an ADR in `docs/decisions/`.
 2. **Decisions are recorded.** Anything that picks between real alternatives gets an ADR (`docs/decisions/NNNN-title.md`, status Proposed / Accepted / Superseded). Do not silently reverse an Accepted ADR.
 3. **Docs move with code.** If a change alters behaviour, architecture or setup, update the matching doc in the same commit.
 4. **No secrets in the repo.** No tokens, passwords, camera or stream URLs, SSH keys. Use placeholders and say where the real value lives.
