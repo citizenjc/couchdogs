@@ -35,14 +35,31 @@ class Clock:
 
 
 class Rig:
+    """Plug jobs run inline by default, so most tests read as if plugging
+    were synchronous; hold = True queues them for run_plugs() (races)."""
+
     def __init__(self):
         self.made = []
         self.injected = []
         self.removed = []
         self.home = []
+        self.errors = []
+        self.jobs = []
+        self.hold = False
         self.clock = Clock()
         self.router = Router(self.make_pad, self.inject, self.remove, self.home.append,
-                             clock=self.clock)
+                             clock=self.clock, spawn=self.spawn, on_error=self.errors.append)
+
+    def spawn(self, job):
+        if self.hold:
+            self.jobs.append(job)
+        else:
+            job()
+
+    def run_plugs(self):
+        jobs, self.jobs = self.jobs, []
+        for job in jobs:
+            job()
 
     def make_pad(self, container, player):
         pad = FakePad(container, player)
@@ -279,12 +296,166 @@ def test_guide_goes_home_when_inject_fails(rig):
     rig.router.inject = broken_inject
     r.real_added(PAD1)
     r.set_front("tv", "couchdogs-app-es-de", "short")
-    with pytest.raises(OSError):
-        r.update(PAD1, PadState(buttons=HOME))
+    r.update(PAD1, PadState(buttons=HOME))
     rig.clock.now += 0.2
-    with pytest.raises(OSError):
-        r.update(PAD1, PadState())
+    r.update(PAD1, PadState())
     assert rig.home == ["tv"]
+    assert rig.errors and "container gone" in rig.errors[0]
+    assert rig.made and all(p.closed for p in rig.made)
+
+
+def test_guide_goes_home_while_plug_pending(rig):
+    # TV check: Guide during ES-DE's startup was lost while the reader
+    # waited on docker exec. A whole press must go Home before the pad is in.
+    r = rig.router
+    rig.hold = True
+    r.real_added(PAD1)
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+    r.update(PAD1, PadState(buttons=HOME))
+    rig.clock.now += 0.1
+    r.update(PAD1, PadState())
+    assert rig.home == ["tv"]
+    assert len(rig.jobs) == 1  # one plug, not one per event
+    rig.run_plugs()
+    esde = rig.pad("couchdogs-app-es-de")
+    assert all(not s.buttons & HOME for s in esde.states)
+
+
+def test_latest_state_delivered_when_plug_finishes(rig):
+    r = rig.router
+    rig.hold = True
+    r.real_added(PAD1)
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+    r.update(PAD1, PadState(buttons=A))
+    r.update(PAD1, PadState(buttons=A | B, ls=(1000, 0)))
+    assert rig.made == []  # nothing made on the reader's thread
+    rig.run_plugs()
+    assert rig.pad("couchdogs-app-es-de").states == [PadState(buttons=A | B, ls=(1000, 0))]
+    r.update(PAD1, PadState())
+    assert rig.pad("couchdogs-app-es-de").last == PadState()
+
+
+def test_plug_finishing_after_front_moved_sends_nothing(rig):
+    r = rig.router
+    rig.hold = True
+    r.real_added(PAD1)
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+    r.update(PAD1, PadState(buttons=A))
+    r.set_front("tv", "couchdogs-tv-shell", "short")
+    rig.run_plugs()
+    esde = rig.pad("couchdogs-app-es-de")
+    assert esde.states == [] and not esde.closed
+    # Back in front: the stored pad is used, not plugged again.
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+    r.update(PAD1, PadState(buttons=B))
+    rig.run_plugs()
+    assert esde.states == [PadState(buttons=B)]
+    assert [c for c, _ in rig.injected] == ["couchdogs-app-es-de"]
+
+
+def test_forget_during_plug_closes_the_pad(rig):
+    r = rig.router
+    rig.hold = True
+    r.real_added(PAD1)
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+    r.update(PAD1, PadState(buttons=A))
+    r.forget("couchdogs-app-es-de")
+    rig.run_plugs()
+    esde = rig.pad("couchdogs-app-es-de")
+    assert esde.closed and esde.states == []
+    assert [(c, p) for c, p in rig.removed] == [("couchdogs-app-es-de", esde)]
+    # A fresh plug later is not mistaken for the stale one.
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+    r.update(PAD1, PadState(buttons=B))
+    rig.run_plugs()
+    fresh = [p for p in rig.made if p.container == "couchdogs-app-es-de" and not p.closed]
+    assert len(fresh) == 1 and fresh[0].states == [PadState(buttons=B)]
+
+
+def test_forget_then_new_plug_while_old_in_flight(rig):
+    r = rig.router
+    rig.hold = True
+    r.real_added(PAD1)
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+    r.update(PAD1, PadState(buttons=A))
+    old_job = rig.jobs.pop()
+    r.forget("couchdogs-app-es-de")
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+    r.update(PAD1, PadState(buttons=B))
+    rig.run_plugs()  # the new plug finishes first
+    old_job()
+    live = [p for p in rig.made if not p.closed]
+    assert len(live) == 1 and live[0].states == [PadState(buttons=B)]
+    assert len(rig.removed) == 1 and rig.removed[0][1].closed
+
+
+def test_plug_reports_how_long_it_took(rig):
+    r = rig.router
+    plugged = []
+    r.on_plugged = lambda player, container, took: plugged.append((player, container, took))
+
+    def slow_inject(container, pad):
+        rig.clock.now += 0.4
+        rig.inject(container, pad)
+
+    r.inject = slow_inject
+    r.real_added(PAD1)
+    r.update(PAD1, PadState(buttons=A))
+    assert plugged == [(1, "couchdogs-tv-shell", pytest.approx(0.4))]
+
+
+def test_failed_plug_retried_by_next_event(rig):
+    r = rig.router
+    fails = [OSError("not yet")]
+
+    def flaky_make(container, player):
+        if fails:
+            raise fails.pop()
+        return rig.make_pad(container, player)
+
+    r.make_pad = flaky_make
+    r.real_added(PAD1)
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+    r.update(PAD1, PadState(buttons=A))
+    assert rig.made == [] and rig.errors == ["player 1 into couchdogs-app-es-de: not yet"]
+    r.update(PAD1, PadState(buttons=B))
+    assert rig.pad("couchdogs-app-es-de").states == [PadState(buttons=B)]
+
+
+def test_may_plug_false_skips_plugging(rig):
+    r = rig.router
+    r.may_plug = lambda container: False
+    r.real_added(PAD1)
+    r.update(PAD1, PadState(buttons=A))
+    assert rig.made == []
+    r.may_plug = lambda container: True
+    r.update(PAD1, PadState(buttons=A))
+    assert len(rig.made) == 1
+
+
+def test_unplug_while_plug_pending_leaves_pad_at_rest(rig):
+    r = rig.router
+    rig.hold = True
+    r.real_added(PAD1)
+    r.update(PAD1, PadState(buttons=A))
+    r.real_removed(PAD1)
+    rig.run_plugs()
+    assert rig.pad("couchdogs-tv-shell").states == [PadState()]
+
+
+def test_update_does_not_hold_lock_during_plug(rig):
+    r = rig.router
+    seen = []
+
+    def make_pad(container, player):
+        seen.append(r._lock.acquire(blocking=False))
+        r._lock.release()
+        return rig.make_pad(container, player)
+
+    r.make_pad = make_pad
+    r.real_added(PAD1)
+    r.update(PAD1, PadState(buttons=A))
+    assert seen == [True]
 
 
 def test_forget_closes_every_pad_when_remove_fails(rig):

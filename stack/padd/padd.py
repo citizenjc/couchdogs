@@ -468,7 +468,8 @@ class Injector:
 class Backoff:
     """After a failed plug into a container, its pads are not made again for
     RETRY_AFTER s. The router retries on every pad event (hundreds a second),
-    and each try would make a uinput device and run docker exec."""
+    and each try would start a plug job, make a uinput device and run docker
+    exec. The router asks ready() before starting one."""
 
     def __init__(self, clock=time.monotonic):
         self.clock = clock
@@ -479,14 +480,19 @@ class Backoff:
         with self._lock:
             self._until[container] = self.clock() + RETRY_AFTER
 
-    def check(self, container: str):
+    def ready(self, container: str) -> bool:
         with self._lock:
             until = self._until.get(container)
             if until is None:
-                return
+                return True
             if self.clock() < until:
-                raise PaddError(f"{container}: plugging a pad failed, retrying shortly")
+                return False
             del self._until[container]
+            return True
+
+    def check(self, container: str):
+        if not self.ready(container):
+            raise PaddError(f"{container}: plugging a pad failed, retrying shortly")
 
 
 # -- the runner side --
@@ -655,8 +661,14 @@ def main():
             backoff.failed(container)
             raise
 
+    # Plugs run on their own threads (router.py says why); their errors are
+    # logged rate-limited like the readers' own.
     router = Router(make_pad, inject, injector.remove,
-                    functools.partial(go_home, url=env.get("RUNNER_URL") or "http://runner:8980"))
+                    functools.partial(go_home, url=env.get("RUNNER_URL") or "http://runner:8980"),
+                    on_error=lambda message: pads._error(f"pad plug: {message}"),
+                    may_plug=backoff.ready,
+                    on_plugged=lambda player, container, took:
+                        log(f"pad for player {player} plugged into {container} in {took * 1000:.0f} ms"))
     pads = Pads(router, sdl_db=load_sdl_db(env.get("PADD_SDL_DB") or "/app/gamecontrollerdb.txt"))
     pads.scan()
     _every(SCAN_EVERY, "scan", pads.scan)
