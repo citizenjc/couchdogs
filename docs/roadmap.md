@@ -22,13 +22,13 @@ Status: built 2026-11-13 (ADR 0006) and checked on the host (Wolf restart, an ou
 
 ## M3: Shell v1
 
-Controller-driven home screen with installed apps only, store backed by the Wildlife catalogue, pairing screen for Bluetooth pads. Replaces Wolf UI for the TV and every Moonlight client. A web page in a Wolf app (ADR 0007), shown by our own Servo kiosk (ADR 0010), in three steps:
+Controller-driven home screen with installed apps only, store backed by the Wildlife catalogue, pairing screen for Bluetooth pads. Replaces Wolf UI for the TV and every Moonlight client. A web page shown by our own Servo kiosk (ADR 0010), in three steps:
 
 1. Home screen: the apps of profile `user`, start or rejoin one, stop it.
 2. Store: add apps from the Wildlife catalogue through `wolf-config` (Wolf's own add-app API loses video until a restart).
 3. Pairing: Bluetooth pads through the host's BlueZ.
 
-Status: step 1 built 2026-11-13, installed next to Wolf UI as app "Couchdogs". The TV still opens Wolf UI until the shell is checked on a screen (`TV_APP=Couchdogs` switches it). Since 2026-11-14 the TV opens the shell in our Servo kiosk (checked on the TV: full screen, pad, launch and return, "feeling snappy"; `SHELL_ENGINE=firefox` falls back).
+Status: step 1 built 2026-11-13 as a Wolf app next to Wolf UI (ADR 0007); since 2026-11-14 the TV opens it in our Servo kiosk (checked on the TV: full screen, pad, launch and return, "feeling snappy"). With M5 the shell runs on the TV's Gamescope and asks our runner for apps; the Wolf app and the Firefox fallback left the stack (owner, 2026-11-14). Remote devices get the shell with our own server (M6).
 
 ## M4: Direct HDMI output
 

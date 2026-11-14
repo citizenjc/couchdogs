@@ -1,6 +1,6 @@
 # 0007: The shell is a web app shown by Firefox inside a Wolf app
 
-- Status: Superseded by ADR 0010 (the browser only; backend, page and lobby model still hold)
+- Status: Superseded by 0009/0013 (owner, 2026-11-14): the shell runs on the TV's Gamescope and asks our runner for apps, so the Wolf app, the lobby model and Wolf's socket left the shell (0010 had already replaced Firefox).
 - Date: 2026-11-13
 
 ## Context

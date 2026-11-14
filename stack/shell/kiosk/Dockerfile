@@ -1,8 +1,7 @@
 # syntax=docker/dockerfile:1
-# Couchdogs shell image (ADR 0010): the pinned Firefox app image (Gamescope,
-# Xwayland, Wolf's launch scripts) plus our Servo kiosk. Building on the same
-# base keeps the Firefox fallback one setting away and links the kiosk against
-# the libraries it runs with.
+# Couchdogs shell image (ADR 0010): our Servo kiosk, built and run on the
+# pinned Wildlife Firefox app image (Fedora, Mesa, X11 libraries), so the
+# kiosk links against the libraries it runs with. Firefox itself is not used.
 #
 # The first build compiles Servo: it needs about 5 GB of disk and up to 7 GB of
 # RAM with 3 jobs. Lower CARGO_BUILD_JOBS on a smaller host.

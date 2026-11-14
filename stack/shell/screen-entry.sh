@@ -1,8 +1,7 @@
 #!/bin/bash
 # Couchdogs shell on the screen (compose `shell`, M5): the backend with the
 # runner behind it, and the Servo kiosk as an X11 client of the screen's
-# Gamescope (shared /tmp/.X11-unix volume). Under Wolf the same image starts
-# through overlays/shell/ instead.
+# Gamescope (shared /tmp/.X11-unix volume).
 set -euo pipefail
 
 # Prepare /run/udev so padd can hot-plug this container's own virtual pad.
@@ -12,7 +11,7 @@ source "${UDEV_HOOK:-/etc/cont-init.d/40-couchdogs-udev.sh}"
 # The backend (127.0.0.1:8970) asks the runner for apps; restart it if it dies.
 (
     while true; do
-        SHELL_BACKEND=runner python3 /couchdogs/shell/server.py || true
+        python3 /couchdogs/shell/server.py || true
         echo "couchdogs-shell: backend exited, restarting" >&2
         sleep 1
     done

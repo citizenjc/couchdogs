@@ -216,7 +216,6 @@ services:
     tmpfs: ["/run/udev"]
     entrypoint: ["bash", "/couchdogs/shell/screen-entry.sh"]
     environment:
-      SHELL_BACKEND: runner
       RUNNER_URL: http://runner:8980
       DISPLAY: ":0"
     volumes:

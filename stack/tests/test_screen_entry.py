@@ -86,7 +86,9 @@ def test_bad_resolution_fails(sysfs):
 def test_shell_entry_syntax():
     subprocess.run(["bash", "-n", str(SHELL_ENTRY)], check=True, timeout=10)
     text = SHELL_ENTRY.read_text()
-    assert "SHELL_BACKEND=runner" in text and "/tmp/.X11-unix/X0" in text
+    assert "python3 /couchdogs/shell/server.py" in text and "/tmp/.X11-unix/X0" in text
+    # The kiosk exits 2 when the page crashes: started again, not left dead.
+    assert "couchdogs-kiosk http://127.0.0.1:8970/ ||" in text
     assert "unset WAYLAND_DISPLAY" in text and "DISPLAY=:0" in text
 
 

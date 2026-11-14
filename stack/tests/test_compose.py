@@ -152,7 +152,7 @@ def test_shell_on_the_screen():
     assert svc["devices"] == ["${RENDER_NODE:?run ./couchdogs setup}"]
     assert svc["device_cgroup_rules"] == ["c 13:* rmw"]
     assert svc["tmpfs"] == ["/run/udev"]
-    assert svc["environment"]["SHELL_BACKEND"] == "runner"
+    assert svc["environment"]["RUNNER_URL"] == "http://runner:8980"
     vols = volume_targets("shell")
     assert volume_name(vols["/opt/couchdogs-tools"]) == "couchdogs-tools"
     assert volume_name(vols["/tmp/.X11-unix"]) == "couchdogs-tv-x11"
