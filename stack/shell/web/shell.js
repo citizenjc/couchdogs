@@ -82,6 +82,7 @@ async function refresh() {
     $("errors").textContent = (home.errors || []).join("; ");
     if (!apps.length && !asking) say("No apps here yet.", true);
   } catch (e) {
+    cancel(); // the error replaces the question: A must not answer it unseen
     say("Cannot load the apps: " + e.message);
   }
 }

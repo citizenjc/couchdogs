@@ -69,8 +69,8 @@ class _Handler(BaseHTTPRequestHandler):
         """The JSON object sent, or None after answering 400."""
         try:
             length = int(self.headers.get("Content-Length") or 0)
-            if length > MAX_BODY:
-                raise ValueError("too large")
+            if not 0 <= length <= MAX_BODY:  # -1 would read until the client closes
+                raise ValueError("bad Content-Length")
             body = json.loads(self.rfile.read(length) or b"{}")
             if not isinstance(body, dict):
                 raise ValueError("not an object")

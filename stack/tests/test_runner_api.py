@@ -296,3 +296,16 @@ def test_reconcile_loop_survives_errors(fake, capsys):
     t.join(2)
     assert not t.is_alive()
     assert "garbled reply" in capsys.readouterr().err
+
+
+def test_negative_content_length_is_400(internal, fake):
+    # rfile.read(-1) would wait for the client to close: a hung handler.
+    host, port = internal.removeprefix("http://").split(":")
+    with socket.create_connection((host, int(port)), timeout=2) as s:
+        s.sendall(b"POST /launch HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n"
+                  b"Content-Length: -1\r\n\r\n{\"app_id\": \"es-de\"}")
+        reply = b""
+        while chunk := s.recv(4096):  # headers and body may come apart; the server closes
+            reply += chunk
+    assert reply.startswith(b"HTTP/1.0 400") and b"app_id" in reply
+    assert fake.calls == []
