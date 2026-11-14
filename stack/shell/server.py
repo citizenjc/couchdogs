@@ -28,6 +28,8 @@ WOLF_TIMEOUT = 10  # a lobby join waits up to 2 s inside Wolf
 # Wolf answers lobbies/create once the lobby's display is up and gives up
 # after 20 s; wait longer so Wolf's own error reaches the page.
 CREATE_TIMEOUT = 30
+# Python's table has no font types; the brand font is .ttf.
+mimetypes.add_type("font/ttf", ".ttf")
 
 
 class ShellError(Exception):

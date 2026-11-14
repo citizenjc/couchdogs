@@ -230,6 +230,9 @@ def http(wolf, tmp_path):
     web = tmp_path / "web"
     web.mkdir()
     (web / "index.html").write_text("<h1>home</h1>")
+    (web / "brand").mkdir()
+    (web / "brand" / "f.ttf").write_bytes(b"font")
+    (web / "brand" / "i.svg").write_text("<svg/>")
     (tmp_path / "outside.txt").write_text("private")
     srv = server.make_server(shell(wolf), web, "127.0.0.1", 0)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -259,6 +262,12 @@ def post(url, body):
 def test_serves_page(http):
     status, ctype, body = get(http + "/")
     assert status == 200 and body == b"<h1>home</h1>" and ctype.startswith("text/html")
+
+
+def test_brand_files_typed(http):
+    # Firefox needs real types for the brand font and icon.
+    assert get(http + "/brand/f.ttf")[1] == "font/ttf"
+    assert get(http + "/brand/i.svg")[1] == "image/svg+xml"
 
 
 def test_no_files_outside_web(http):
