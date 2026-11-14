@@ -40,7 +40,7 @@ Status: on the owner's TV since 2026-11-14 (`TV_MODE=direct`); owner: same feel 
 
 Gamescope drives HDMI and hosts the shell and apps (ADR 0009); our runner starts apps from recipes and one pad daemon owns the pads (ADR 0013). ES-DE and one media app first; the Home button always returns to the shell. Wolf keeps serving remote devices, but no device can join the TV's game until M6 (accepted by the owner). Design: [own-core design](superpowers/specs/2026-11-14-own-core-design.md).
 
-Status: spike 2026-11-14: Gamescope's DRM backend in a container showed a test app and ES-DE on the TV at 1080p60, about 12% of one core. First step: the focus test (shell and an app in separate containers, switched from outside), which needs the owner at the TV. Open: a CPU spin in Gamescope's first 15 to 20 s.
+Status: spike 2026-11-14: Gamescope's DRM backend in a container showed a test app and ES-DE on the TV at 1080p60, about 12% of one core. Focus test passed on the TV 2026-11-14: shell and an app in separate containers on one Gamescope, switched from outside (see the design's Open 1). Next: the M5 plan. Open: a CPU spin in Gamescope's first 15 to 20 s.
 
 ## M6: Own Moonlight server
 

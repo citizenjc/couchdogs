@@ -68,7 +68,7 @@ Apps:    [runner]     starts/stops containers with memory caps from recipes
 - Apps reach the screen through a shared runtime dir volume (Wayland socket, `/tmp/.X11-unix`, PipeWire and Pulse sockets), all running as the same UID as the screen.
 - **(my call)** Gamescope comes from the pinned Wildlife base image (3.16.x, which has the no-modifier fix this GPU needs), `R600_DEBUG=nodcc` kept, `/dev/input` not given to Gamescope (pads go through padd, keyboards are not used).
 - TV audio: PipeWire's ALSA sink on the TV's HDMI device. Passthrough needs the app to open the HDMI device directly, which is an open test.
-- Proven: Gamescope DRM on the TV at 1080p60 (ADR 0009 spike), Servo kiosk under Gamescope (ADR 0010). Not proven: focus switching across containers, the startup spin.
+- Proven: Gamescope DRM on the TV at 1080p60 (ADR 0009 spike), Servo kiosk under Gamescope (ADR 0010), focus switching across containers (Open 1). Not proven: the startup spin.
 
 ### 2. Shell
 
@@ -129,7 +129,7 @@ Each ends on the owner's TV.
 
 ## Open (needs the host and the TV)
 
-1. **Focus across containers:** shell (769) and an app in separate containers, each on its own Xwayland, switched with `GAMESCOPECTRL_BASELAYER_APPID`. Includes Steam `-gamepadui` (does it take over the baselayer?) and the ES-DE AppImage that would not run under the spike's Gamescope.
+1. **Focus across containers: passed on the TV 2026-11-14** for the basic case. Gamescope `-e` on HDMI in one container, the Servo shell and an app (glxgears) in two others, sharing only the X11 socket dir; the runner side set `STEAM_GAME` on each window with `xprop` from outside, and `GAMESCOPECTRL_BASELAYER_APPID` switched shell, app and back (screenshots and `GAMESCOPE_FOCUSED_APP` agree; the app ran at 60 fps). Learned: nothing is shown until the baselayer is set, so the runner sets it when the screen starts; Gamescope needs `WLR_LIBINPUT_NO_DEVICES=1` without `/dev/input`. Memory: screen 123 MB, shell 63 MB, app 20 MB. Still open: Steam `-gamepadui` (does it take over the baselayer?), the ES-DE AppImage, audio through the screen's PipeWire.
 2. **Capture cost:** a headless Gamescope and the TV Gamescope's PipeWire node into a 1080p60 VAAPI encode while the TV runs: CPU, and whether the TV drops frames.
 3. **HDR and passthrough with Plex** on this GPU and TV. Reported broken for this GPU family with Gamescope HDR; SDR is the default until tested.
 4. Gamescope's 15 to 20 s startup spin (likely shader precompile with no pipeline cache): confirm with `top -H`.
