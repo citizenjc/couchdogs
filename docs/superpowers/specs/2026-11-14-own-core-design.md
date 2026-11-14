@@ -79,7 +79,7 @@ Apps:    [runner]     starts/stops containers with memory caps from recipes
 
 ### 3. Apps: recipes and the runner
 
-- A **recipe** is a small file: image (pinned digest), how to launch (command, env, no `RUN_SWAY`/`RUN_GAMESCOPE`, so Wildlife images `exec` the app straight into our screen), memory limit, devices, mounts, pad rules, and the config overlay hook we already use (`cont-init`, ADR 0005).
+- A **recipe** is a small file: image (pinned digest), how to launch (command, env, no `RUN_SWAY`/`RUN_GAMESCOPE`, so Wildlife images `exec` the app straight into our screen), memory limit, devices, mounts (named household folders such as `roms` or `media`, mapped to host paths in `.env`; recipes never hold host paths), pad rules, and the config overlay hook we already use (`cont-init`, ADR 0005).
 - First catalogue: ES-DE, Steam Big Picture (`-gamepadui`), Plex HTPC, Jellyfin Desktop, YouTube through VacuumTube. Wildlife images where they exist; a slim own image on the Wildlife base for VacuumTube and Jellyfin Desktop.
 - The **runner** is ours (Wolf's runner is compiled into Wolf and tied to its event bus): a small service on the Docker API that creates, starts, waits, stops and removes app containers with `Memory`/`MemorySwap`, binds and device rules from the recipe, joins them to a screen, and reports state. It never removes volumes or user data.
 - **(my call)** Python, like `wolf-config` and the shell backend, with tests in `stack/tests/`. One app per screen in front; an app keeps running in the background when the user goes Home, until stopped from the shell or its memory is needed.
