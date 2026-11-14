@@ -1,0 +1,145 @@
+"""The Docker create body for one recipe on one screen.
+
+Apps run as X11 clients of the screen's own Gamescope (DISPLAY=:0 through
+the screen's shared X11 socket volume) and play sound through the screen's
+PipeWire. No RUN_SWAY / RUN_GAMESCOPE: the app does not start a compositor
+of its own. Host paths come only from `env` (.env): recipes name household
+folders, never paths.
+"""
+import sys
+import time
+from pathlib import Path
+from typing import Mapping
+
+from recipes import Mount, Recipe, RecipeError, folder_path
+from roms import list_folders, match_folders, parse_aliases
+
+UID = GID = 1000
+USER = "retro"
+RUN_DIR = "/run/couchdogs"
+UDEV_HOOK = "40-couchdogs-udev.sh"
+OVERLAY_HOOK = "50-couchdogs.sh"
+SOUND = "/dev/snd"
+
+
+def _required(env: Mapping[str, str], key: str, why: str) -> str:
+    value = env.get(key, "").rstrip("/")
+    if not value:
+        raise RecipeError(f"set {key} in .env ({why})")
+    return value
+
+
+def _device(path: str) -> dict:
+    return {"PathOnHost": path, "PathInContainer": path, "CgroupPermissions": "rwm"}
+
+
+def _system_binds(mount: Mount, path: str, env: Mapping[str, str]) -> list[str]:
+    """One bind per subfolder, under its ES-DE system name (like render.build_entry).
+
+    The runner sees the folder at <FOLDER>_LIST_DIR (default /<folder>, a
+    read-only mount in the runner container) and binds the host path.
+    """
+    key = f"{mount.folder.upper()}_LIST_DIR"
+    listing = Path(env.get(key) or f"/{mount.folder}")
+    try:
+        folders = list_folders(listing)
+        aliases = parse_aliases(Path(env.get("ALIASES") or "/couchdogs/rom-aliases").read_text())
+    except OSError as e:
+        raise RecipeError(f"folder {mount.folder!r}: cannot list it ({e})") from None
+    systems, log = match_folders(folders, aliases)
+    for line in log:
+        print(f"runner: {line}", file=sys.stderr)
+    mode = "ro" if mount.read_only else "rw"
+    target = mount.target.rstrip("/")
+    binds = []
+    for system, folder in sorted(systems.items()):
+        if ":" in folder:  # Docker's bind syntax is colon-separated
+            print(f"runner: {mount.folder}: {folder}: skipped, ':' in the name", file=sys.stderr)
+            continue
+        binds.append(f"{path}/{folder}:{target}/{system}:{mode}")
+    return binds
+
+
+def container_spec(recipe: Recipe, screen: str, appid: int,
+                   env: Mapping[str, str]) -> tuple[str, dict]:
+    """Container name and create body; RecipeError when .env lacks a value it needs."""
+    name = f"couchdogs-{screen}-{recipe.id}"
+
+    binds: list[str] = []
+    for mount in recipe.mounts:
+        try:
+            path = folder_path(mount.folder, env)
+        except RecipeError:
+            if mount.optional:
+                continue
+            raise
+        if mount.systems:
+            binds += _system_binds(mount, path, env)
+        else:
+            binds.append(f"{path}:{mount.target}:{'ro' if mount.read_only else 'rw'}")
+
+    if recipe.home:
+        data = _required(env, "COUCHDOGS_DATA", f"{recipe.id} keeps its settings there")
+        binds.append(f"{data}/profile-data/user/{recipe.home}:/home/{USER}:rw")
+
+    stack = _required(env, "COUCHDOGS_DIR", "the app hooks live there")
+    if recipe.overlay:
+        binds += [
+            f"{stack}/overlays/cont-init/{OVERLAY_HOOK}:/etc/cont-init.d/{OVERLAY_HOOK}:ro",
+            f"{stack}/overlays:/couchdogs/overlay:ro",
+        ]
+    # Every app: padd hot-plugs virtual pads into it, and libudev in the app
+    # only sees fake-udev's events once this hook has made /run/udev.
+    binds.append(f"{stack}/overlays/cont-init/{UDEV_HOOK}:/etc/cont-init.d/{UDEV_HOOK}:ro")
+
+    devices = []
+    for dev in recipe.devices:
+        if dev == "gpu":
+            devices.append(_device(_required(env, "RENDER_NODE", f"{recipe.id} needs the GPU")))
+        elif dev == "sound":
+            devices.append(_device(SOUND))
+
+    def volume(source: str, target: str, read_only: bool = False) -> dict:
+        return {"Type": "volume", "Source": source, "Target": target, "ReadOnly": read_only}
+
+    body = {
+        "Image": recipe.image,
+        "Hostname": name,
+        "Env": [
+            "DISPLAY=:0",
+            f"XDG_RUNTIME_DIR={RUN_DIR}",
+            f"PULSE_SERVER=unix:{RUN_DIR}/pulse/native",
+            f"PUID={UID}",
+            f"PGID={GID}",
+            f"UNAME={USER}",
+            f"COUCHDOGS_APPID={appid}",
+            *(f"{k}={v}" for k, v in recipe.env.items()),
+        ],
+        "Labels": {
+            "couchdogs.screen": screen,
+            "couchdogs.app": recipe.id,
+            "couchdogs.appid": str(appid),
+            "couchdogs.started": str(int(time.time())),
+        },
+        "HostConfig": {
+            # Equal: the app gets no swap on top of its cap (shared host).
+            "Memory": recipe.mem_limit,
+            "MemorySwap": recipe.mem_limit,
+            "Binds": binds,
+            "Mounts": [
+                volume(f"couchdogs-{screen}-x11", "/tmp/.X11-unix"),
+                volume(f"couchdogs-{screen}-run", RUN_DIR),
+                volume("couchdogs-tools", "/opt/couchdogs-tools", read_only=True),
+            ],
+            "Devices": devices,
+            # Pads (char major 13) are created later by padd through fake-udev.
+            "DeviceCgroupRules": ["c 13:* rmw"],
+            # As Wolf runs apps: Xwayland's MIT-SHM needs the screen's IPC namespace.
+            "IpcMode": "host",
+            "Tmpfs": {"/run/udev": "mode=755"},
+            "NetworkMode": "bridge",
+        },
+    }
+    if recipe.command:
+        body["Cmd"] = list(recipe.command)
+    return name, body
