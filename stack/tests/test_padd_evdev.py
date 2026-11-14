@@ -4,7 +4,9 @@ import base64
 import http.client
 import json
 import os
+import socket
 import threading
+import time
 import urllib.error
 import urllib.request
 from collections import namedtuple
@@ -13,6 +15,7 @@ import pytest
 
 import padd
 from dockerapi import DockerError
+from hotplug import FAKE_UDEV
 from router import (A, B, BACK, DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT, DPAD_UP, HOME, LEFT_BUTTON,
                     LEFT_STICK, RIGHT_BUTTON, RIGHT_STICK, START, X, Y, PadState)
 
@@ -137,6 +140,33 @@ def test_virtual_sysfs_path_is_skipped(tmp_path):
     assert padd.is_physical("/dev/input/event30", str(tmp_path)) is False
     assert padd.is_physical("/dev/input/event5", str(tmp_path)) is True
     assert padd.is_physical("/dev/input/event9", str(tmp_path)) is False  # gone
+
+
+def test_bluetooth_le_pad_under_uhid_is_physical(tmp_path):
+    # BlueZ puts BLE pads (HID over GATT) on uhid, which sysfs files under
+    # /devices/virtual/misc/uhid: those are real pads and must be taken.
+    make_sysfs(tmp_path, "event7", "devices/virtual/misc/uhid/0005:045E:0B13.0001/input/input7")
+    assert padd.is_physical("/dev/input/event7", str(tmp_path)) is True
+
+
+def test_wolf_named_pad_is_skipped(tmp_path):
+    # Wolf's pads for remote clients are uhid devices too, named "Wolf ...".
+    make_sysfs(tmp_path, "event8", "devices/virtual/misc/uhid/0003:045E:02EA.0002/input/input8")
+    dev = GrabDevice("/dev/input/event8", keys=[padd.BTN_SOUTH], axes=xpad())
+    dev.name = "Wolf X-Box One (virtual) pad"
+    opened = []
+
+    def open_device(path):
+        opened.append(path)
+        return dev
+
+    router = FakeRouter()
+    pads = padd.Pads(router, open_device=open_device, sysfs=str(tmp_path),
+                     list_nodes=lambda: ["/dev/input/event8"], start_reader=lambda *a: None)
+    pads.scan()
+    pads.scan()
+    assert opened == ["/dev/input/event8"]
+    assert router.added == [] and dev.closed and not dev.grabbed
 
 
 class FakeRouter:
@@ -297,14 +327,16 @@ def test_virtual_pad_sends_only_what_changed():
 # -- hot-plug into the app container --
 
 class FakeDocker:
-    def __init__(self, code=0, error=None):
-        self.code, self.error = code, error
+    def __init__(self, code=0, error=None, fail_on=None):
+        self.code, self.error, self.fail_on = code, error, fail_on
         self.calls = []
 
     def exec(self, name, cmd, user="root", timeout=None):
         self.calls.append((name, cmd[-1], timeout))
         if self.error:
             raise self.error
+        if self.fail_on and self.fail_on in cmd[-1]:
+            return 1, "mknod: File exists"
         return self.code, "out"
 
 
@@ -333,10 +365,15 @@ def test_inject_writes_hwdb_then_plugs_each_node(tmp_path):
     docker = FakeDocker()
     injector(tmp_path, docker).inject("couchdogs-tv-es-de", NodePad())
     cmds = [c for _, c, _ in docker.calls]
-    assert cmds[0].startswith("mkdir -p /run/udev/data && printf") and cmds[0].endswith("/run/udev/data/c13:104")
-    assert cmds[1].startswith("mkdir -p /dev/input && mknod /dev/input/event40 c 13 104 && chmod 777")
-    assert cmds[2].startswith("mkdir -p /dev/input && mknod /dev/input/js3 c 13 3 && chmod 777")
-    msg = base64.b64decode(cmds[1].rsplit(" ", 1)[1]).decode()
+    # A node name left in the container (padd restarted, a failed plug)
+    # would make mknod fail on every retry: cleared first.
+    assert cmds[0] == "rm -f /dev/input/event40 /run/udev/data/c13:104"
+    assert cmds[1] == "rm -f /dev/input/js3"
+    assert cmds[2].startswith("mkdir -p /run/udev/data && printf") and cmds[2].endswith("/run/udev/data/c13:104")
+    assert cmds[3].startswith("mkdir -p /dev/input && mknod /dev/input/event40 c 13 104 && chmod 777")
+    assert cmds[4].startswith("mkdir -p /dev/input && mknod /dev/input/js3 c 13 3 && chmod 777")
+    assert len(cmds) == 5
+    msg = base64.b64decode(cmds[3].rsplit(" ", 1)[1]).decode()
     assert "DEVPATH=/devices/virtual/input/input99/event40\0" in msg
     assert all(name == "couchdogs-tv-es-de" and timeout == padd.EXEC_TIMEOUT for name, _, timeout in docker.calls)
 
@@ -344,6 +381,19 @@ def test_inject_writes_hwdb_then_plugs_each_node(tmp_path):
 def test_inject_fails_on_nonzero_exit(tmp_path):
     with pytest.raises(padd.PaddError, match="exit 1"):
         injector(tmp_path, FakeDocker(code=1)).inject("couchdogs-tv-es-de", NodePad())
+
+
+def test_inject_unplugs_what_it_plugged_when_a_later_step_fails(tmp_path):
+    docker = FakeDocker(fail_on="mknod /dev/input/js3")
+    with pytest.raises(padd.PaddError, match="exit 1"):
+        injector(tmp_path, docker).inject("couchdogs-tv-es-de", NodePad())
+    cmds = [c for _, c, _ in docker.calls]
+    assert cmds[4].startswith("mkdir -p /dev/input && mknod /dev/input/js3")
+    rollback = cmds[5:]
+    assert len(rollback) == 2
+    assert rollback[0].startswith(FAKE_UDEV + " -m ") and rollback[0].endswith("&& rm /dev/input/event40")
+    assert "ACTION=remove" in base64.b64decode(rollback[0].split(" -m ")[1].split(" ")[0]).decode()
+    assert rollback[1] == "rm -f /run/udev/data/c13:104"
 
 
 def test_remove_unplugs_and_ignores_a_gone_container(tmp_path):
@@ -397,8 +447,8 @@ class RecRouter:
 def server():
     started = []
 
-    def start(router):
-        srv = padd.make_api(router, "127.0.0.1", 0)
+    def start(router, inspect=None):
+        srv = padd.make_api(router, "127.0.0.1", 0, inspect=inspect)
         threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
         started.append(srv)
         return f"http://127.0.0.1:{srv.server_address[1]}"
@@ -425,6 +475,75 @@ def test_api_front_and_forget(server):
     assert post(url + "/front", json.dumps({"screen": "tv", "container": "c1", "gesture": "long"}).encode())[0] == 200
     assert post(url + "/forget", json.dumps({"container": "c1"}).encode())[0] == 200
     assert router.calls == [("front", "tv", "c1", "long"), ("forget", "c1")]
+
+
+def front(url, container="c1"):
+    body = {"screen": "tv", "container": container, "gesture": "short"}
+    return post(url + "/front", json.dumps(body).encode())[0]
+
+
+def test_api_front_forgets_a_recreated_or_restarted_container(server, capsys):
+    # Pads are tracked by name. A container recreated (or restarted) under
+    # the same name has a fresh /dev: the old pads must be forgotten so they
+    # are plugged in again.
+    info = {}
+    router = RecRouter()
+
+    def inspect(name):
+        if isinstance(info.get(name), Exception):
+            raise info[name]
+        return info.get(name)
+
+    url = server(router, inspect=inspect)
+    t1, t2 = "2026-11-14T10:00:00Z", "2026-11-14T10:05:00Z"
+    info["c1"] = {"Id": "aaa", "State": {"StartedAt": t1}}
+    assert front(url) == 200
+    assert front(url) == 200  # same container: nothing forgotten
+    info["c1"] = {"Id": "bbb", "State": {"StartedAt": t1}}  # recreated
+    assert front(url) == 200
+    info["c1"] = {"Id": "bbb", "State": {"StartedAt": t2}}  # restarted
+    assert front(url) == 200
+    info["c1"] = DockerError(0, "daemon not reachable")  # unknown: route, keep what we know
+    assert front(url) == 200
+    info["c1"] = {"Id": "bbb", "State": {"StartedAt": t2}}
+    assert front(url) == 200
+    assert router.calls == [("front", "tv", "c1", "short"), ("front", "tv", "c1", "short"),
+                            ("forget", "c1"), ("front", "tv", "c1", "short"),
+                            ("forget", "c1"), ("front", "tv", "c1", "short"),
+                            ("front", "tv", "c1", "short"), ("front", "tv", "c1", "short")]
+    assert "daemon not reachable" in capsys.readouterr().err
+
+
+def test_api_forget_drops_the_known_container(server):
+    info = {"c1": {"Id": "aaa", "State": {"StartedAt": "t1"}}}
+    router = RecRouter()
+    url = server(router, inspect=info.get)
+    assert front(url) == 200
+    assert post(url + "/forget", json.dumps({"container": "c1"}).encode())[0] == 200
+    info["c1"] = {"Id": "bbb", "State": {"StartedAt": "t2"}}
+    assert front(url) == 200  # already forgotten: not again
+    assert [c[0] for c in router.calls] == ["front", "forget", "front"]
+
+
+def test_api_front_forget_error_still_routes(server, capsys):
+    info = {"c1": {"Id": "aaa", "State": {"StartedAt": "t1"}}}
+    router = RecRouter(error=DockerError(500, "boom"))
+    url = server(router, inspect=info.get)
+    assert front(url) == 200
+    info["c1"] = {"Id": "bbb", "State": {"StartedAt": "t1"}}
+    assert front(url) == 200
+    assert [c[0] for c in router.calls] == ["front", "forget", "front"]
+    assert "boom" in capsys.readouterr().err
+
+
+def test_api_client_gone_before_reply_is_quiet(server, capsys):
+    url = server(RecRouter())
+    port = int(url.rsplit(":", 1)[1])
+    s = socket.create_connection(("127.0.0.1", port), timeout=5)
+    s.sendall(b"POST /nope HTTP/1.1\r\nHost: x\r\nContent-Length: 100000\r\n\r\n" + b"x" * 10)
+    s.close()
+    time.sleep(0.2)
+    assert "Traceback" not in capsys.readouterr().err
 
 
 def test_api_forget_error_is_logged_not_fatal(server, capsys):

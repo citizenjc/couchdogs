@@ -34,7 +34,7 @@ from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from dockerapi import Docker, DockerError
-from hotplug import hwdb_remove_cmd, hwdb_write_cmd, plug_cmd, udev_events, unplug_cmd
+from hotplug import clear_cmd, hwdb_remove_cmd, hwdb_write_cmd, plug_cmd, udev_events, unplug_cmd
 from router import (A, B, BACK, DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT, DPAD_UP, HOME, LEFT_BUTTON,
                     LEFT_STICK, RIGHT_BUTTON, RIGHT_STICK, START, X, Y, PadState, Router)
 
@@ -72,6 +72,7 @@ LOG_REPEAT = 5.0   # s: the same error is logged at most this often
 GO_HOME_TIMEOUT = 2
 MAX_BODY = 64 * 1024
 GESTURES = ("short", "long")
+WOLF_NAME_PREFIX = "Wolf "  # Wolf's own pads (remote clients): never grabbed
 
 
 def log(message: str):
@@ -150,14 +151,21 @@ def read_state(device, axes: set[int] | None = None) -> PadState:
 
 
 def is_physical(path: str, sysfs: str = "/sys") -> bool:
-    """True when /dev/input/eventN belongs to real hardware. uinput devices
-    (our virtual pads, Wolf's) live under /devices/virtual/ and are skipped,
-    or padd would grab its own output."""
+    """True when /dev/input/eventN may be a real pad. uinput devices (our
+    virtual pads, Wolf's) live under /devices/virtual/input/ and are skipped,
+    or padd would grab its own output. Not all of /devices/virtual/: BlueZ
+    puts Bluetooth LE pads on uhid, under /devices/virtual/misc/uhid/."""
     link = os.path.join(sysfs, "class", "input", os.path.basename(path), "device")
     if not os.path.exists(link):
         return False
     real = os.path.realpath(link)
-    return not real.startswith(os.path.join(os.path.realpath(sysfs), "devices", "virtual") + "/")
+    return not real.startswith(os.path.join(os.path.realpath(sysfs), "devices", "virtual", "input") + "/")
+
+
+def is_wolfs(device) -> bool:
+    """Wolf's pads for remote clients (uhid, so not caught by the path check)
+    are named "Wolf ..."; they belong to the remote player, not to padd."""
+    return str(getattr(device, "name", "") or "").startswith(WOLF_NAME_PREFIX)
 
 
 def _open_device(path: str):
@@ -232,7 +240,7 @@ class Pads:
             return
         try:
             caps = device.capabilities(absinfo=False)
-            if BTN_SOUTH not in caps.get(EV_KEY, []):
+            if is_wolfs(device) or BTN_SOUTH not in caps.get(EV_KEY, []):
                 device.close()
                 self._skip.add(path)
                 return
@@ -342,6 +350,10 @@ def make_inputtino_pad(rumble: Callable[[int, int], None]) -> InputtinoPad:
 
 # -- into the app container --
 
+def _is_event(node: str) -> bool:
+    return os.path.basename(node).startswith("event")
+
+
 class Injector:
     """Plugs a virtual pad's nodes into a container and unplugs them (hotplug.py)."""
 
@@ -370,21 +382,47 @@ class Injector:
 
     def inject(self, container: str, pad):
         nodes = self._nodes(pad)
-        # As Wolf: the hwdb files first, so libudev has the properties when
-        # the "add" event arrives. Wolf writes one, for the event node.
+        # A node name left from an earlier pad would make mknod fail on every
+        # retry: cleared first, in its own exec so Wolf's plug command stays as is.
         for node, major, minor, _ in nodes:
-            if os.path.basename(node).startswith("event"):
-                self._run(container, hwdb_write_cmd(major, minor))
-        for node, major, minor, syspath in nodes:
-            for event in udev_events(node, major, minor, syspath, "add"):
-                self._run(container, plug_cmd(event))
+            self._run(container, clear_cmd(node, (major, minor) if _is_event(node) else None))
+        written, plugged = [], []
+        try:
+            # As Wolf: the hwdb files first, so libudev has the properties when
+            # the "add" event arrives. Wolf writes one, for the event node.
+            for node, major, minor, _ in nodes:
+                if _is_event(node):
+                    self._run(container, hwdb_write_cmd(major, minor))
+                    written.append((major, minor))
+            for node, major, minor, syspath in nodes:
+                for event in udev_events(node, major, minor, syspath, "add"):
+                    self._run(container, plug_cmd(event))
+                plugged.append((node, major, minor, syspath))
+        except Exception:
+            # Half a pad is no pad: take back what went in, so the app does
+            # not keep an event node without its js node (or the reverse).
+            self._undo(container, plugged, written)
+            raise
+
+    def _undo(self, container: str, plugged, written):
+        for node, major, minor, syspath in plugged:
+            for event in udev_events(node, major, minor, syspath, "remove"):
+                self._quietly(container, unplug_cmd(event))
+        for major, minor in written:
+            self._quietly(container, hwdb_remove_cmd(major, minor))
+
+    def _quietly(self, container: str, cmd: str):
+        try:
+            self._run(container, cmd)
+        except Exception as e:  # noqa: BLE001  the first error is the one to report
+            log(f"undo in {container}: {e}")
 
     def remove(self, container: str, pad):
         try:
             for node, major, minor, syspath in self._nodes(pad):
                 for event in udev_events(node, major, minor, syspath, "remove"):
                     self._run(container, unplug_cmd(event))
-                if os.path.basename(node).startswith("event"):
+                if _is_event(node):
                     self._run(container, hwdb_remove_cmd(major, minor))
         except DockerError as e:
             if e.status in (404, 409):  # gone or stopped: nothing left to unplug
@@ -429,15 +467,73 @@ def go_home(screen: str, url: str = "http://runner:8980"):
         log(f"home on {screen} failed: {e!r}")
 
 
-def make_api(router, host: str, port: int) -> ThreadingHTTPServer:
+class Fronts:
+    """Pads are tracked by container name, but a name can outlive its
+    container: recreated (the runner's remove failed before /forget, the
+    compose shell recreated) or restarted. Either way the app has a fresh
+    /dev and padd's pads for that name are stale. On /front the container's
+    Id and start time are compared with the ones seen before; a change
+    forgets the name first, so its pads are plugged in again."""
+
+    def __init__(self, router, inspect: Callable[[str], dict | None] | None):
+        self.router = router
+        self.inspect = inspect
+        self._seen: dict[str, tuple] = {}
+        self._lock = threading.Lock()
+
+    def _identity(self, container: str):
+        """(Id, StartedAt); None when the container is gone; ... when unknown."""
+        try:
+            info = self.inspect(container)
+        except Exception as e:  # noqa: BLE001  route anyway, keep what we know
+            log(f"inspect {container}: {e}")
+            return ...
+        if info is None:
+            return None
+        return info.get("Id"), (info.get("State") or {}).get("StartedAt")
+
+    def front(self, screen: str, container: str, gesture: str):
+        if self.inspect is not None:
+            identity = self._identity(container)
+            if identity is not ...:
+                with self._lock:
+                    old = self._seen.get(container)
+                    if identity is None:
+                        self._seen.pop(container, None)
+                    else:
+                        self._seen[container] = identity
+                if old is not None and old != identity:
+                    log(f"{container} was recreated or restarted: its pads are plugged in again")
+                    self._forget(container)
+        self.router.set_front(screen, container, gesture)
+
+    def forget(self, container: str):
+        with self._lock:
+            self._seen.pop(container, None)
+        self._forget(container)
+
+    def _forget(self, container: str):
+        try:
+            self.router.forget(container)
+        except Exception as e:  # noqa: BLE001  the pads are gone from padd either way
+            log(f"forget {container}: {e}")
+
+
+def make_api(router, host: str, port: int,
+             inspect: Callable[[str], dict | None] | None = None) -> ThreadingHTTPServer:
+    fronts = Fronts(router, inspect)
+
     class Handler(BaseHTTPRequestHandler):
         def reply(self, code: int, body: dict):
             data = json.dumps(body).encode()
-            self.send_response(code)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
+            try:
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            except (BrokenPipeError, ConnectionResetError):
+                self.close_connection = True  # the client left: nobody to answer
 
         def body(self, usage: str) -> dict | None:
             try:
@@ -461,7 +557,7 @@ def make_api(router, host: str, port: int) -> ThreadingHTTPServer:
                 screen, container, gesture = (body.get(k) for k in ("screen", "container", "gesture"))
                 if not all(isinstance(v, str) and v for v in (screen, container)) or gesture not in GESTURES:
                     return self.reply(400, {"error": f"expected {usage}"})
-                router.set_front(screen, container, gesture)
+                fronts.front(screen, container, gesture)
                 return self.reply(200, {"front": container})
             if self.path == "/forget":
                 body = self.body('{"container"}')
@@ -470,10 +566,7 @@ def make_api(router, host: str, port: int) -> ThreadingHTTPServer:
                 container = body.get("container")
                 if not isinstance(container, str) or not container:
                     return self.reply(400, {"error": 'expected {"container"}'})
-                try:
-                    router.forget(container)
-                except Exception as e:  # noqa: BLE001  the pads are gone from padd either way
-                    log(f"forget {container}: {e}")
+                fronts.forget(container)
                 return self.reply(200, {"forgot": container})
             self.reply(404, {"error": "not found"})
 
@@ -511,7 +604,8 @@ def main():
                           env.get("TOOLS_DIR", "/opt/couchdogs-tools"))
     except OSError as e:
         log(f"cannot install fake-udev ({e}): apps will not see pads appear")
-    injector = Injector(Docker())
+    docker = Docker()
+    injector = Injector(docker)
     backoff = Backoff()
     pads: Pads | None = None
 
@@ -534,7 +628,7 @@ def main():
     _every(TICK_EVERY, "tick", router.tick)
     port = int(env.get("PADD_PORT", "8990"))
     log(f"api: listening on 0.0.0.0:{port}")
-    make_api(router, "0.0.0.0", port).serve_forever()
+    make_api(router, "0.0.0.0", port, inspect=docker.inspect).serve_forever()
 
 
 if __name__ == "__main__":

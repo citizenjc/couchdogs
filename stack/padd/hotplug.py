@@ -123,3 +123,14 @@ def unplug_cmd(event: dict[str, str]) -> str:
     if "DEVNAME" not in event:
         return f"{FAKE_UDEV} -m {_message(event)}"
     return f"{FAKE_UDEV} -m {_message(event)} && rm {_devname(event)}"
+
+
+def clear_cmd(node: str, hwdb: tuple[int, int] | None = None) -> str:
+    """Removes a node name (and the hwdb file of the node about to be made)
+    left in the container, so Wolf's mknod does not fail with "File exists".
+    That happens when padd restarts while an app runs, or a plug failed part
+    way, and a new pad gets the same node name."""
+    name = _devname({"DEVNAME": node})
+    if hwdb is None:
+        return f"rm -f {name}"
+    return f"rm -f {name} {HWDB_DIR}/{hwdb_name(int(hwdb[0]), int(hwdb[1]))}"

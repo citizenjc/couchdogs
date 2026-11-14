@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+import hotplug
 from hotplug import (FAKE_UDEV, hwdb_entry, hwdb_name, hwdb_remove_cmd, hwdb_write_cmd,
                      plug_cmd, udev_events, unplug_cmd)
 
@@ -116,3 +117,10 @@ def test_udev_hook_failure_does_not_stop_the_caller(tmp_path):
                          capture_output=True, text=True)
     assert out.returncode == 0 and out.stdout == "after\n"
     assert "could not prepare" in out.stderr
+
+
+def test_clear_cmd_removes_a_stale_node_and_its_hwdb_file():
+    assert hotplug.clear_cmd("/dev/input/event40", (13, 104)) == "rm -f /dev/input/event40 /run/udev/data/c13:104"
+    assert hotplug.clear_cmd("/dev/input/js3") == "rm -f /dev/input/js3"
+    with pytest.raises(ValueError):
+        hotplug.clear_cmd("/dev/input/x;reboot")
