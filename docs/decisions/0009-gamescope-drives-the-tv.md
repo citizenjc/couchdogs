@@ -5,11 +5,11 @@
 
 ## Context
 
-Today a TV frame passes two compositors: the app's Gamescope runs nested inside Wolf's compositor (gst-wayland-display), which composites again, then the direct-mode consumer copies it to HDMI (ADR 0008). Gamescope is a full compositor with three backends: DRM (owns the display, as on the Steam Deck; game frames can flip straight to the screen), nested, and headless (frames out as a PipeWire stream). Wolf's video source is hardcoded to its own compositor (`waylanddisplaysrc` in `streaming.cpp`), so Wolf cannot take Gamescope's output without a code change. Moonshine, a Moonlight server, already runs every app in headless Gamescope.
+Today a TV frame passes two compositors: the app's Gamescope runs nested inside Wolf's compositor (gst-wayland-display), which composites again, then the direct-mode consumer copies it to HDMI (ADR 0008). Gamescope is a full compositor with three backends: DRM (owns the display, as on the Steam Deck; game frames can flip straight to the screen), nested, and headless (frames out as a PipeWire stream). Wolf starts its own compositor per session (`waylanddisplaysrc` in `streaming.cpp`), but an app can turn that off (`start_virtual_compositor = false`) and give its own `video.source`, so Wolf can encode another program's frames without a code change. Its image has no PipeWire GStreamer plugin, so Gamescope's PipeWire stream needs a small bridge into `unixfdsrc`, which the image has. Moonshine, a Moonlight server, already runs every app in headless Gamescope.
 
 ## Decision
 
-The TV runs one Gamescope with `--backend drm` on HDMI; the shell and apps run inside it. Remote Moonlight clients get the same Gamescope through its PipeWire stream, encoded by Wolf (upstream change, drafted first per ADR 0001) or by a Couchdogs encoder. Wolf stays for pairing and remote streaming until that path exists.
+The TV runs one Gamescope with `--backend drm` on HDMI; the shell and apps run inside it. Remote Moonlight clients get the same Gamescope through its PipeWire stream, encoded by Wolf through such an app (no Wolf code change) or by a Couchdogs encoder. Wolf stays for pairing and remote streaming until that path exists.
 
 ## Consequences
 
