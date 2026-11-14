@@ -25,6 +25,7 @@ import glob
 import json
 import os
 import shutil
+import signal
 import sys
 import threading
 import time
@@ -67,7 +68,7 @@ TRIGGER_MAX = 255                     # inputtino's trigger range (0..255)
 
 SCAN_EVERY = 1.0   # s
 TICK_EVERY = 0.02  # s, router.tick(): Guide holds and taps
-EXEC_TIMEOUT = 5   # s per Docker API call: inject runs under the router lock
+EXEC_TIMEOUT = 5   # s per Docker API call
 RETRY_AFTER = 2.0  # s before a container whose pad plug failed is tried again
 LOG_REPEAT = 5.0   # s: the same error is logged at most this often
 GO_HOME_TIMEOUT = 2
@@ -419,8 +420,9 @@ class Injector:
         nodes = self._nodes(pad)
         # A node name left from an earlier pad would make mknod fail on every
         # retry: cleared first, in its own exec so Wolf's plug command stays as is.
-        for node, major, minor, _ in nodes:
-            self._run(container, clear_cmd(node, (major, minor) if _is_event(node) else None))
+        for node, major, minor, syspath in nodes:
+            stale = udev_events(node, major, minor, syspath, "remove")[0]
+            self._run(container, clear_cmd(node, (major, minor) if _is_event(node) else None, remove=stale))
         written, plugged = [], []
         try:
             # As Wolf: the hwdb files first, so libudev has the properties when
@@ -638,6 +640,27 @@ def _every(seconds: float, what: str, fn):
     threading.Thread(target=loop, name=what, daemon=True).start()
 
 
+_stopping = threading.Event()
+
+
+def _stop(router):
+    """SIGTERM (docker stop, a rollout): tell every container its pads are
+    gone before they die with padd. On a thread: the signal lands on the
+    main thread, which may hold the router lock (an API call)."""
+    if _stopping.is_set():
+        return
+    _stopping.set()
+
+    def run():
+        try:
+            router.shutdown()
+            log("stop: pads unplugged from every container")
+        except Exception as e:  # noqa: BLE001
+            log(f"stop: {e}")
+        os._exit(0)
+    threading.Thread(target=run, daemon=True).start()
+
+
 def main():
     env = os.environ
     try:
@@ -670,6 +693,7 @@ def main():
                     on_plugged=lambda player, container, took:
                         log(f"pad for player {player} plugged into {container} in {took * 1000:.0f} ms"))
     pads = Pads(router, sdl_db=load_sdl_db(env.get("PADD_SDL_DB") or "/app/gamecontrollerdb.txt"))
+    signal.signal(signal.SIGTERM, lambda signum, frame: _stop(router))
     pads.scan()
     _every(SCAN_EVERY, "scan", pads.scan)
     _every(TICK_EVERY, "tick", router.tick)

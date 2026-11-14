@@ -125,12 +125,22 @@ def unplug_cmd(event: dict[str, str]) -> str:
     return f"{FAKE_UDEV} -m {_message(event)} && rm {_devname(event)}"
 
 
-def clear_cmd(node: str, hwdb: tuple[int, int] | None = None) -> str:
+def clear_cmd(node: str, hwdb: tuple[int, int] | None = None,
+              remove: dict[str, str] | None = None) -> str:
     """Removes a node name (and the hwdb file of the node about to be made)
     left in the container, so Wolf's mknod does not fail with "File exists".
     That happens when padd restarts while an app runs, or a plug failed part
-    way, and a new pad gets the same node name."""
+    way, and a new pad gets the same node name.
+
+    With `remove` (the "remove" uevent for this node), a node still there is
+    announced as gone first: the app may still hold the dead pad that had
+    the name, and gilrs (the shell) ignores an "add" for a name it believes
+    connected until it hears "remove"."""
     name = _devname({"DEVNAME": node})
-    if hwdb is None:
-        return f"rm -f {name}"
-    return f"rm -f {name} {HWDB_DIR}/{hwdb_name(int(hwdb[0]), int(hwdb[1]))}"
+    rm = f"rm -f {name}" if hwdb is None else f"rm -f {name} {HWDB_DIR}/{hwdb_name(int(hwdb[0]), int(hwdb[1]))}"
+    if remove is None:
+        return rm
+    if _devname(remove) != name:
+        raise ValueError(f"remove event is for {remove['DEVNAME']!r}, not {name!r}")
+    # Not chained with &&: the stale node goes even if the uevent fails.
+    return f"if [ -e {name} ]; then {FAKE_UDEV} -m {_message(remove)}; fi; {rm}"

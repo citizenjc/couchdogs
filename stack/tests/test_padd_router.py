@@ -583,3 +583,35 @@ def test_event_during_pre_plug_sends_latest_state(rig):
     r.update(PAD1, PadState(buttons=B))  # pre-plug still pending
     rig.run_plugs()
     assert rig.pad("couchdogs-app-es-de").states == [PadState(buttons=B)]
+
+
+def test_shutdown_unplugs_every_container_and_plugs_no_more(rig):
+    # padd stopping kills its virtual pads; an app that never hears "remove"
+    # (gilrs) keeps the dead pad and ignores a later pad on the same node name.
+    r = rig.router
+    r.real_added(PAD1)
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+    r.shutdown()
+    assert sorted(c for c, _ in rig.removed) == ["couchdogs-app-es-de", "couchdogs-tv-shell"]
+    assert all(p.closed for p in rig.made)
+    made = len(rig.made)
+    r.set_front("tv", "couchdogs-tv-shell", "short")
+    r.update(PAD1, PadState(buttons=A))
+    r.real_added(PAD2)
+    assert len(rig.made) == made
+
+
+def test_shutdown_unplugs_the_rest_when_one_remove_fails(rig):
+    r = rig.router
+    r.real_added(PAD1)
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+
+    def remove(container, pad):
+        rig.removed.append((container, pad))
+        if container == "couchdogs-app-es-de":
+            raise RuntimeError("exec failed")
+    r.remove = remove
+    with pytest.raises(RuntimeError):
+        r.shutdown()
+    assert sorted(c for c, _ in rig.removed) == ["couchdogs-app-es-de", "couchdogs-tv-shell"]
+    assert all(p.closed for p in rig.made)

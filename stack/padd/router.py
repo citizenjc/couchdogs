@@ -143,6 +143,7 @@ class Router:
         self._screen: str | None = None
         self._front: str | None = None
         self._gesture = "short"
+        self._closed = False  # shutdown() ran: no new pads
 
     # -- runner side --
 
@@ -179,6 +180,23 @@ class Router:
             try:
                 pad.close()
             except Exception as e:  # noqa: BLE001
+                first_error = first_error or e
+        if first_error is not None:
+            raise first_error
+
+    def shutdown(self):
+        """padd is stopping: its virtual pads die with it, so every container
+        is told they are gone (forget). An app that never hears "remove"
+        keeps the dead pad, and gilrs then ignores the next pad that gets
+        the same node name. No pads are made after this."""
+        with self._lock:
+            self._closed = True
+            containers = sorted({c for _, c in self._pads} | {c for _, c in self._plugging})
+        first_error = None
+        for container in containers:
+            try:
+                self.forget(container)
+            except Exception as e:  # noqa: BLE001  the other containers still get theirs
                 first_error = first_error or e
         if first_error is not None:
             raise first_error
@@ -290,7 +308,7 @@ class Router:
         at_rest: the finished pad starts released instead of with the
         player's latest state (plugs not started by an event)."""
         key = (player, container)
-        if key in self._pads or key in self._plugging or not self.may_plug(container):
+        if self._closed or key in self._pads or key in self._plugging or not self.may_plug(container):
             return None
         token = _Plug(at_rest)
         self._plugging[key] = token

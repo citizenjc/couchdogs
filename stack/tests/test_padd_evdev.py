@@ -367,8 +367,12 @@ def test_inject_writes_hwdb_then_plugs_each_node(tmp_path):
     cmds = [c for _, c, _ in docker.calls]
     # A node name left in the container (padd restarted, a failed plug)
     # would make mknod fail on every retry: cleared first.
-    assert cmds[0] == "rm -f /dev/input/event40 /run/udev/data/c13:104"
-    assert cmds[1] == "rm -f /dev/input/js3"
+    # It also gets a "remove" first: gilrs ignores an "add" on a name whose
+    # dead pad it never saw go.
+    assert cmds[0].startswith("if [ -e /dev/input/event40 ]; then /opt/couchdogs-tools/fake-udev -m ")
+    assert cmds[0].endswith("; fi; rm -f /dev/input/event40 /run/udev/data/c13:104")
+    assert "ACTION=remove\0" in base64.b64decode(cmds[0].split(" -m ")[1].split(";")[0]).decode()
+    assert cmds[1].startswith("if [ -e /dev/input/js3 ]; then ") and cmds[1].endswith("; fi; rm -f /dev/input/js3")
     assert cmds[2].startswith("mkdir -p /run/udev/data && printf") and cmds[2].endswith("/run/udev/data/c13:104")
     assert cmds[3].startswith("mkdir -p /dev/input && mknod /dev/input/event40 c 13 104 && chmod 777")
     assert cmds[4].startswith("mkdir -p /dev/input && mknod /dev/input/js3 c 13 3 && chmod 777")

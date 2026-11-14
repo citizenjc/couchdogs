@@ -124,3 +124,13 @@ def test_clear_cmd_removes_a_stale_node_and_its_hwdb_file():
     assert hotplug.clear_cmd("/dev/input/js3") == "rm -f /dev/input/js3"
     with pytest.raises(ValueError):
         hotplug.clear_cmd("/dev/input/x;reboot")
+
+
+def test_clear_cmd_sends_remove_for_a_node_left_in_the_container():
+    # An app that never heard "remove" for a dead pad on this name (gilrs)
+    # ignores the "add" of the next pad that gets the same name.
+    event = hotplug.udev_events("/dev/input/event40", 13, 104, "/devices/virtual/input/input99/event40",
+                                "remove", now=lambda: 1.0)[0]
+    cmd = hotplug.clear_cmd("/dev/input/event40", (13, 104), remove=event)
+    assert cmd == (f"if [ -e /dev/input/event40 ]; then {hotplug.FAKE_UDEV} -m {hotplug._message(event)}; fi;"
+                   " rm -f /dev/input/event40 /run/udev/data/c13:104")
