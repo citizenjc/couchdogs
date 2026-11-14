@@ -1,6 +1,6 @@
 # 0009: Gamescope drives the TV, one compositor
 
-- Status: Proposed (spike done, design not yet written)
+- Status: Accepted (owner, 2026-11-14)
 - Date: 2026-11-14
 
 ## Context

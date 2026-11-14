@@ -1,6 +1,6 @@
 # 0006: TV session supervisor inside the TV container
 
-- Status: Proposed (built while the owner was away; review before relying on it)
+- Status: Accepted (owner, 2026-11-14)
 - Date: 2026-11-13
 
 ## Context
