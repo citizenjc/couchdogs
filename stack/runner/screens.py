@@ -228,6 +228,22 @@ class Screens:
             raise RunnerError("set RENDER_NODE in .env (a device screen needs the GPU)")
         return node
 
+    def _card_node(self) -> str:
+        """The GPU's primary DRM node, next to the render node.
+
+        Headless Gamescope still creates a Vulkan device from the primary node,
+        and aborts with "physical device has no primary node" / "Failed to
+        create backend." when the container has only the render node (H1, seen
+        on the host). It never modesets and never takes DRM master, so the card
+        node being in a device screen does not take the TV's output.
+
+        CARD_NODE first; DRI_CARD is what compose gives the TV screen for the
+        same node (its example value is /dev/dri/card0), so an install that
+        already works needs no new setting.
+        """
+        return (self.env.get("CARD_NODE") or self.env.get("DRI_CARD")
+                or "/dev/dri/card0")
+
     def _shell_mem(self) -> int:
         raw = self.env.get("SHELL_MEM_LIMIT") or DEFAULT_SHELL_MEM
         try:
@@ -292,9 +308,10 @@ class Screens:
                 "IpcMode": "host",
                 # Gamescope has file capabilities and fails without SYS_NICE.
                 "CapAdd": ["SYS_NICE"],
-                # The render node only: a headless screen has no HDMI output
-                # and no card node, and audio is a null sink inside it.
-                "Devices": [_device(self._render_node())],
+                # The render node for the encoder, and the GPU's primary node:
+                # headless Gamescope needs a card node to exist as well. Audio
+                # is a null sink inside the screen and no output is used.
+                "Devices": [_device(self._render_node()), _device(self._card_node())],
                 "Binds": [f"{stack}/{ENTRY}:/usr/local/bin/couchdogs-screen:ro",
                           "/run/udev:/run/udev:ro"],
                 "Mounts": self._mounts(device),
@@ -406,9 +423,29 @@ class Screens:
         while True:
             if self._ready(device):
                 return True
+            code = self._exit_code(device)
+            if code is not None:
+                # The screen container exited (Gamescope aborts without its GPU
+                # nodes): polling `docker exec` into a stopped container cannot
+                # succeed, so the client gets its 503 at once instead of after
+                # READY_TIMEOUT. The exit code is the first thing to look at.
+                log(f"{device}: the screen exited with code {code} before it streamed")
+                return False
             if self.clock() >= end:
                 return False
             self.sleep(POLL)
+
+    def _exit_code(self, device: str) -> int | None:
+        """The screen container's exit code once it stopped, or None while it
+        still runs (or is not there yet)."""
+        info = self.docker.inspect(f"couchdogs-screen-{device}")
+        if info is None:
+            return None
+        state = info.get("State") or {}
+        if state.get("Running"):
+            return None
+        code = state.get("ExitCode")
+        return code if code is not None else -1
 
     def _ready(self, device: str) -> bool:
         """The screen's PipeWire socket exists and Gamescope publishes its node.

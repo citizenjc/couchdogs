@@ -129,6 +129,8 @@ COUCHDOGS_DIR=$STACK
 COUCHDOGS_DATA=$(keep COUCHDOGS_DATA "$STACK/data/wolf")
 DRI_CARD=/dev/dri/$card
 RENDER_NODE=/dev/dri/$render
+# Empty: the runner uses DRI_CARD (headless Gamescope needs a primary node too).
+CARD_NODE=$(keep CARD_NODE "")
 SOUND_CARD=$sound
 TV_RESOLUTION=$(keep TV_RESOLUTION "$mode")
 TV_FPS=$(keep TV_FPS 60)

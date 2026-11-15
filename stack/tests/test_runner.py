@@ -51,9 +51,10 @@ class FakeDocker:
         self.images = {"couchdogs-es-de:local", "couchdogs-plex:local"}
         self.calls = []
 
-    def add(self, name, labels, state="running", mounts=(), memory=0):
+    def add(self, name, labels, state="running", mounts=(), memory=0, exit_code=0):
         self.containers[name] = {"labels": dict(labels), "state": state,
-                                 "mounts": list(mounts), "memory": memory}
+                                 "mounts": list(mounts), "memory": memory,
+                                 "exit_code": exit_code}
 
     def _entry(self, name, c):
         return {"Names": ["/" + name], "Labels": dict(c["labels"]), "State": c["state"],
@@ -69,7 +70,8 @@ class FakeDocker:
         if c is None:
             return None
         return {"Name": "/" + name, "Config": {"Labels": dict(c["labels"])},
-                "State": {"Status": c["state"], "Running": c["state"] == "running"},
+                "State": {"Status": c["state"], "Running": c["state"] == "running",
+                          "ExitCode": c.get("exit_code", 0)},
                 "HostConfig": {"Memory": c["memory"]}}
 
     def image_inspect(self, image):

@@ -140,11 +140,15 @@ def test_open_screen_starts_screen_and_shell(screens, docker, env):
     assert hc["Init"] is True and hc["IpcMode"] == "host" and hc["CapAdd"] == ["SYS_NICE"]
     assert {"SCREEN_BACKEND=headless", "SCREEN_RESOLUTION=1280x720", "SCREEN_FPS=60",
             "XDG_RUNTIME_DIR=/run/couchdogs", "DISPLAY=:0"} <= set(screen["Env"])
-    # No sound card and no DRM card: a device screen is headless, the render
-    # node is all it needs.
-    assert hc["Devices"] == [{"PathOnHost": "/dev/dri/renderD128",
-                              "PathInContainer": "/dev/dri/renderD128",
-                              "CgroupPermissions": "rwm"}]
+    # The render node and the GPU's primary node: headless Gamescope makes its
+    # Vulkan device from the primary one and aborts without it, even though it
+    # never modesets and never takes DRM master (H1).
+    assert hc["Devices"] == [
+        {"PathOnHost": "/dev/dri/renderD128", "PathInContainer": "/dev/dri/renderD128",
+         "CgroupPermissions": "rwm"},
+        {"PathOnHost": "/dev/dri/card0", "PathInContainer": "/dev/dri/card0",
+         "CgroupPermissions": "rwm"},
+    ]
     assert subpaths(screen) == {
         (spec.SCREENS_VOLUME, f"{DEVICE}/x11", "/tmp/.X11-unix"),
         (spec.SCREENS_VOLUME, f"{DEVICE}/run", "/run/couchdogs"),
@@ -169,6 +173,47 @@ def test_open_screen_starts_screen_and_shell(screens, docker, env):
         ("couchdogs-tools", None, "/opt/couchdogs-tools"),
     }
     assert shell["Labels"]["couchdogs.screen"] == DEVICE
+
+
+def test_device_screen_card_node_follows_the_env(env, docker, padd, clock):
+    # A second GPU, or a card that is not card0: CARD_NODE says which, and
+    # DRI_CARD (compose's own card node for the TV) is the fallback so an
+    # install that already works needs no new setting.
+    env["CARD_NODE"] = "/dev/dri/card1"
+    s = screens_mod.Screens(env, docker, padd, clock=clock, sleep=clock.sleep,
+                            spawn=lambda fn: fn())
+    s.open(DEVICE, 1280, 720, 60)
+    devices = {d["PathOnHost"] for d in created(docker)[f"couchdogs-screen-{DEVICE}"]["HostConfig"]["Devices"]}
+    assert devices == {"/dev/dri/renderD128", "/dev/dri/card1"}
+
+    del env["CARD_NODE"]
+    env["DRI_CARD"] = "/dev/dri/card2"
+    fresh = screens_mod.Screens(env, docker, padd, clock=clock, sleep=clock.sleep,
+                                spawn=lambda fn: fn())
+    assert fresh._card_node() == "/dev/dri/card2"
+    del env["DRI_CARD"]
+    assert fresh._card_node() == "/dev/dri/card0"
+
+
+def test_a_dead_screen_answers_503_at_once(env, screens, docker, clock):
+    # Gamescope aborts at start (a missing GPU node did exactly that on the
+    # host) and the container exits. Polling `docker exec` into a stopped
+    # container for READY_TIMEOUT cannot succeed, so /screens gives up on the
+    # first pass instead of leaving the client waiting 30 s (H1).
+    docker.exec_output = ""
+    real_exec = docker.exec
+
+    def exec_and_die(name, cmd, user="root", timeout=30):
+        answer = real_exec(name, cmd, user=user, timeout=timeout)
+        docker.stop(f"couchdogs-screen-{DEVICE}")
+        docker.containers[f"couchdogs-screen-{DEVICE}"]["exit_code"] = 1
+        return answer
+
+    docker.exec = exec_and_die
+    with pytest.raises(screens_mod.ScreenNotReady):
+        screens.open(DEVICE, 1280, 720, 60)
+    polls = [e for e in docker.execs if e[1][:2] == ["pw-cli", "ls"]]
+    assert len(polls) == 1
 
 
 def test_open_screen_reuses_running(env, screens, docker, padd, clock):
