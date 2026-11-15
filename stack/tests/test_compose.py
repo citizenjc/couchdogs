@@ -49,6 +49,9 @@ def test_shell_image_built_by_compose():
 
 SERVICES = COMPOSE["services"]
 RUNTIME_SERVICES = {"screen-tv", "shell", "runner", "padd", "wolf", "wolf-config"}
+# Our own server (ADR 0012) wants Wolf's ports, so it starts only when the
+# owner switches to it: profile `server`, never in a plain `up`.
+SERVER_PROFILE_SERVICES = {"server"}
 BUILD_SERVICES = {"shell-image", "base-image", "screen-image", "es-de-image", "plex-image",
                   "runner-image", "padd-image", "wolf-config-image", "server-image"}
 
@@ -60,7 +63,7 @@ def profiles(name: str) -> list[str]:
 def test_services_are_the_runtime_and_the_builds():
     # Owner, 2026-11-14: the old Wolf-driven TV path (Moonlight or direct
     # mode) is gone, not a fallback.
-    assert set(SERVICES) == RUNTIME_SERVICES | BUILD_SERVICES
+    assert set(SERVICES) == RUNTIME_SERVICES | SERVER_PROFILE_SERVICES | BUILD_SERVICES
 
 
 def test_runtime_services_in_no_profile():
@@ -165,7 +168,7 @@ def test_runner():
     svc = SERVICES["runner"]
     assert svc["image"] == "couchdogs-runner:local" and svc["mem_limit"] == "256m"
     # Published on the host's TV_CONTROL_PORT, but always 8960 inside.
-    assert svc["ports"] == ["${TV_CONTROL_PORT:-8960}:8960"]
+    assert svc["ports"] == ["${TV_CONTROL_PORT:-8960}:8960", "127.0.0.1:${RUNNER_HOST_PORT:-8980}:8980"]
     assert svc["environment"]["TV_CONTROL_PORT"] == "8960"
     assert "/var/run/docker.sock:/var/run/docker.sock" in svc["volumes"]
     assert "${COUCHDOGS_DIR:?run ./couchdogs setup}/recipes:/couchdogs/recipes:ro" in svc["volumes"]
@@ -198,3 +201,50 @@ def test_runner_and_padd_images_build_from_stack():
 
 def test_screen_tv_render_node_guarded():
     assert SERVICES["screen-tv"]["devices"][1] == "${RENDER_NODE:?run ./couchdogs setup}"
+
+
+# --- Our own server (M6a, profile server) ------------------------------------
+
+
+def test_server_has_mem_limit_and_host_network():
+    svc = SERVICES["server"]
+    assert svc["image"] == "couchdogs-server:local"
+    assert svc["pull_policy"] == "never"
+    # Wolf's ports are on the host, and Moonlight clients must find the server
+    # where they found Wolf: no port mapping to get wrong.
+    assert svc["network_mode"] == "host"
+    assert svc["mem_limit"] == svc["memswap_limit"] == "512m"
+    assert svc["init"] is True
+    assert svc["restart"] == "unless-stopped"
+    assert svc["devices"] == ["${RENDER_NODE:?run ./couchdogs setup}"]
+    env = svc["environment"]
+    assert env["BASE_PORT"] == "${SERVER_BASE_PORT:-47989}"
+    assert env["STATE_DIR"] == "/var/lib/couchdogs-server"
+    assert env["RENDER_NODE"] == "${RENDER_NODE:?run ./couchdogs setup}"
+    assert env["PADD_SOCKET_DIR"] == "/run/couchdogs-padd"
+    vols = volume_targets("server")
+    assert volume_name(vols["/run/couchdogs-screens"]) == "couchdogs-screens"
+    assert volume_name(vols["/run/couchdogs-padd"]) == "couchdogs-padd"
+    assert volume_name(vols["/var/lib/couchdogs-server"]) == "couchdogs-server"
+    # Wolf's folder read-only: the import reads config.toml, cert.pem and key.pem.
+    assert vols["/wolf-cfg"] == "${COUCHDOGS_DATA}/cfg"
+    assert "${COUCHDOGS_DATA}/cfg:/wolf-cfg:ro" in svc["volumes"]
+
+
+def test_server_not_in_default_profile():
+    # One `up` must never start Wolf and our server together: both bind 47989.
+    assert profiles("server") == ["server"]
+
+
+def test_server_state_volume_has_fixed_name():
+    assert volume_name("server-state") == "couchdogs-server"
+
+
+def test_runner_internal_api_on_loopback_only():
+    # The server runs on the host network, where the name `runner` does not
+    # resolve, so the runner's internal API (no token) is published on the
+    # host's loopback: reachable by the server, invisible to the LAN.
+    assert SERVICES["server"]["environment"]["RUNNER_URL"] == "http://127.0.0.1:${RUNNER_HOST_PORT:-8980}"
+    published = [p for svc in SERVICES.values() for p in svc.get("ports", []) if p.endswith(":8980")]
+    assert published == ["127.0.0.1:${RUNNER_HOST_PORT:-8980}:8980"]
+    assert "${TV_CONTROL_PORT:-8960}:8960" in SERVICES["runner"]["ports"]

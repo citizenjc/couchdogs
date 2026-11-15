@@ -2,7 +2,8 @@
 """The runner's HTTP side: the shell's API, Home Assistant control, the 1 s loop.
 
 Internal API, for the shell and padd inside the compose network (not
-published, no token):
+published there, no token; also on the host's loopback only, as
+RUNNER_HOST_PORT, for our own server on the host network):
 
   GET  /home                          the apps for the page (Runner.state)
   POST /home                          shell in front (Guide, from padd)

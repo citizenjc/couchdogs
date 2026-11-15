@@ -46,6 +46,8 @@ Status: done 2026-11-15, on the owner's TV since 2026-11-14. Checked on the TV: 
 
 Our server from Wolf's parts (ADR 0012): pairing PIN typed with the pad on the TV, its own screen per device, joining any screen with a second player (the TV can join a game the handheld started). Wolf's pairings are imported. Wolf leaves the stack.
 
+Status: the server is built (Tasks 1 to 10: pairing, applist, launch, RTSP, capture, encode, streams, control channel, one screen per device) and Step 1 of the compose service is in (service `server`, profile `server`, `entry.sh` importing Wolf's identity). Not verified on the owner's host yet: the encode selftest there, a throwaway device sending pings, and the switch from Wolf with a real handheld launch. Those checks come next; until they pass, Wolf keeps serving remote devices.
+
 ## M7: Store and first-run wizard
 
 Catalogue of tested recipes (ES-DE, Steam Big Picture, Plex HTPC, Jellyfin Desktop, YouTube through VacuumTube), install with progress and memory caps, a wizard on first start that asks what the household uses. Replaces M3 steps 2 and 3.

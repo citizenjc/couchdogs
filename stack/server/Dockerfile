@@ -75,4 +75,10 @@ RUN apt-get update \
 # file to the path the library looks in.
 COPY --from=build /usr/share/pipewire/client.conf /usr/share/pipewire/client.conf
 COPY --from=build /src/build/couchdogs-server /usr/local/bin/couchdogs-server
-ENTRYPOINT ["/usr/local/bin/couchdogs-server"]
+# The Wolf import (Task 2) and the entry that runs it before the server: the
+# import reads /wolf-cfg, a read-only mount of Wolf's folder, and skips when a
+# cert.pem already exists. Its own path is fixed here, not on Python's default,
+# because the runtime image installs no other Python package.
+COPY import_wolf.py /usr/local/lib/couchdogs/import_wolf.py
+COPY entry.sh /usr/local/bin/couchdogs-server-entry
+ENTRYPOINT ["/usr/local/bin/couchdogs-server-entry"]
