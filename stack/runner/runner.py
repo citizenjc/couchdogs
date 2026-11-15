@@ -443,8 +443,10 @@ class Runner:
                 return
         # Gone with its screen: the screen is down or fresh now, or came back
         # a moment ago (an app can take a while to notice its display went).
+        # An xprop that timed out is no answer, not an unset baselayer: only a
+        # screen that answers without one counts as fresh.
         fresh = self._screen_fresh_at
-        restarted = (self.screen.baselayer() is None
+        restarted = (not self.screen.ready() or self.screen.baselayer_unset()
                      or (fresh is not None and self.clock() - fresh < SCREEN_RESTART_WINDOW))
         log(f"{front} in front is gone, back to the shell"
             + (" (its screen restarted)" if restarted else ""))
@@ -510,8 +512,15 @@ class Runner:
         log(f"opening {app_id} again after a screen restart")
 
         def reopen():
-            try:
-                self.launch(app_id)
-            except RunnerError as e:
-                log(f"could not open {app_id} again: {e}")
+            # This thread may have waited behind the player's own launch: look
+            # again under the launch lock, so it never replaces their choice.
+            with self._launch_lock:
+                front = self.front()
+                if front is not None:
+                    log(f"not opening {app_id} again: {front} is in front")
+                    return
+                try:
+                    self._launch(app_id, False)
+                except (RunnerError, DockerError) as e:
+                    log(f"could not open {app_id} again: {e}")
         self._start(reopen)

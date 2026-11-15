@@ -268,3 +268,30 @@ TEST_CASE("stop does not wait for a screen that is coming back", "[stream][recov
   stream.stop();
   CHECK(std::chrono::steady_clock::now() - started < 1s);
 }
+
+TEST_CASE("a second lost screen is opened again too", "[stream][recovery]") {
+  // The audio worker of a client that never sent an audio ping never takes the
+  // capture a recovery leaves for it. That must not stop a later loss from being
+  // recovered, or a second GPU reset freezes the picture for good.
+  couchdogs::RtpPorts ports(0, 0);
+  fake::Parts parts;
+  auto reopens = std::make_shared<std::atomic<int>>(0);
+  couchdogs::Stream stream(recovering_settings(reopens), ports, parts.factory());
+  fake::ClientSocket client;
+
+  stream.start();
+  stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
+  require_first_idr(client);
+
+  for (int loss = 1; loss <= 2; ++loss) {
+    INFO("loss " << loss);
+    const auto sources = parts.sources->load();
+    const auto before = parts.video->calls();
+    parts.lose_screen();
+    REQUIRE(wait_until([&] { return parts.sources->load() >= sources + 2; }, 2s));
+    REQUIRE(parts.video->wait_for_idr_after(before, 2s));
+    CHECK(reopens->load() == loss);
+  }
+  CHECK_FALSE(stream.failed());
+  stream.stop();
+}

@@ -126,6 +126,12 @@ class Screen:
     def baselayer(self) -> int | None:
         return self._root("GAMESCOPECTRL_BASELAYER_APPID")
 
+    def baselayer_unset(self) -> bool:
+        """True only when the screen answered and has no baselayer (a fresh
+        Gamescope); False when xprop failed, which says nothing."""
+        out = self._x("xprop", "-root", "GAMESCOPECTRL_BASELAYER_APPID")
+        return out is not None and _cardinal(_props(out).get("GAMESCOPECTRL_BASELAYER_APPID")) is None
+
     def set_baselayer(self, appid: int) -> bool:
         return self._x("xprop", "-root", "-f", "GAMESCOPECTRL_BASELAYER_APPID", "32co",
                        "-set", "GAMESCOPECTRL_BASELAYER_APPID", str(appid)) is not None

@@ -114,6 +114,7 @@ class FakeScreen:
         self.base_sets = []
         self.focus = None  # GAMESCOPE_FOCUSED_APP: set by a test, as Gamescope would
         self.focus_reads = 0
+        self.xprop_fails = False  # xprop timed out: no answer, not "unset"
 
     def ready(self):
         return self.up
@@ -128,7 +129,10 @@ class FakeScreen:
         return True
 
     def baselayer(self):
-        return self.base if self.up else None
+        return self.base if self.up and not self.xprop_fails else None
+
+    def baselayer_unset(self):
+        return self.up and not self.xprop_fails and self.base is None
 
     def set_baselayer(self, appid):
         if not self.up:
@@ -755,3 +759,34 @@ def test_a_failed_reopen_is_logged_not_raised(r, capsys):
     screen_back(r)
     assert r.front() is None
     assert "could not open es-de again" in capsys.readouterr().err
+
+
+def test_a_reopen_that_waited_does_not_override_the_players_choice(r, capsys):
+    # The reopen runs on its own thread and waits for the launch lock, maybe
+    # behind the player's own launch: once it gets the lock, it looks again.
+    later = []
+    r._start = later.append
+    r.launch("es-de")
+    gpu_reset(r)
+    screen_back(r)
+    assert len(later) == 1
+    r.launch("plex")
+    later[0]()
+    assert r.front() == "plex"
+    err = capsys.readouterr().err
+    assert "not opening es-de again: plex is in front" in err
+    assert "could not open es-de again" not in err
+    assert [c[1] for c in r.docker.named("create")] == ["couchdogs-tv-es-de", "couchdogs-tv-plex"]
+
+
+def test_a_failed_xprop_is_not_a_screen_restart(r):
+    # An xprop that times out answers nothing, which must not read as a fresh
+    # Gamescope: the player quit this app, it stays closed.
+    sync_reopen(r)
+    r.launch("es-de")
+    r.screen.xprop_fails = True
+    r.docker.containers["couchdogs-tv-es-de"]["state"] = "exited"
+    r.reconcile()
+    r.screen.xprop_fails = False
+    r.reconcile()
+    assert r.front() is None and len(r.docker.named("create")) == 1

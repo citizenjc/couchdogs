@@ -140,9 +140,11 @@ StreamFactory real_stream_factory();
 ///
 /// start() creates the captures (which throws when the screen's PipeWire daemon
 /// is unreachable, so the caller can answer the client) and the two workers. Each
-/// worker waits for its own ping; video sends its first frame as an IDR. stop()
-/// cancels the pacer and joins both workers, which is bounded by the pacer's
-/// cancel check (5 ms) and the audio read's timeout.
+/// worker waits for its own ping; video sends its first frame as an IDR.
+/// request_stop() only tells the threads to end and returns at once; stop() also
+/// joins them, which can take as long as the call they are in: a runner call
+/// asking for the screen again (up to the runner client's timeout) or an encoder
+/// that is still opening (ProcessVideoEncoder's open timeout).
 ///
 /// A stream outlives its encoder and its screen (ADR 0016): an encoder that fails
 /// (the helper process died on a GPU reset) is built again after
@@ -163,7 +165,11 @@ public:
   /// usable rate.
   void start();
 
-  /// Stops both workers. Safe to call twice.
+  /// Tells every thread to end without waiting for them: the stream sends
+  /// nothing more once its current packet batch is out. Safe to call twice.
+  void request_stop();
+
+  /// request_stop(), then joins every thread. Safe to call twice.
   void stop();
 
   /// Encodes the next frame as an IDR, which Moonlight asks for when its decoder
@@ -195,15 +201,18 @@ private:
 
   bool stopped() const { return stop_.load(std::memory_order_acquire); }
 
-  /// Starts the recovery thread unless one is already running or its sources
-  /// are waiting to be taken. Called by either worker when its capture is lost.
-  void start_recovery();
+  /// Starts the recovery thread unless one is already running or the caller's
+  /// capture is older than the newest recovery's (`generation`: that recovery's
+  /// capture is waiting for the caller). Called by either worker when its
+  /// capture is lost.
+  void start_recovery(std::uint64_t generation);
   /// The recovery thread: asks for the screen again and opens new captures, until
   /// it has them, the stream stops, or `recovery.screen_give_up` passes.
   void recover();
-  /// Takes the new capture the recovery thread left for this worker, if any.
-  bool take_video_source();
-  void take_audio_source();
+  /// Takes the new capture the recovery thread left for this worker, if any, and
+  /// sets `generation` to the recovery that made it.
+  bool take_video_source(std::uint64_t &generation);
+  void take_audio_source(std::uint64_t &generation);
 
   /// Sends one frame's packets the way Wolf's video sink did: in batches of at
   /// most 16, spread over the frame's send window.
@@ -239,6 +248,16 @@ private:
   std::mutex recovery_mutex_;
   std::condition_variable recovery_cv_;
   bool recovering_ = false;
+  /// How many recoveries delivered captures. A worker whose capture is from an
+  /// older one has a newer capture waiting, so its lost one starts nothing. A
+  /// counter rather than "a capture is waiting": the audio worker of a client
+  /// that never pinged audio never takes its capture, and that must not block
+  /// the next recovery.
+  std::uint64_t source_generation_ = 0;
+  /// When the last recovery delivered: a screen lost again soon after waits
+  /// `recovery.retry_delay` before the next try, so a daemon that accepts and
+  /// drops at once does not make a busy loop of runner calls.
+  std::chrono::steady_clock::time_point recovered_at_{};
   std::unique_ptr<FrameSource> pending_video_;
   std::unique_ptr<AudioSource> pending_audio_;
   std::thread recovery_thread_;

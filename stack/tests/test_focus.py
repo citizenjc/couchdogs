@@ -103,10 +103,12 @@ def test_reapplies_baselayer():
     run = FakeRun()
     screen = focus.Screen(run=run)
     assert screen.baselayer() is None
+    assert screen.baselayer_unset() is True
     assert screen.set_baselayer(focus.SHELL_APPID) is True
     assert run.calls[-1][0] == ["xprop", "-root", "-f", "GAMESCOPECTRL_BASELAYER_APPID", "32co",
                                 "-set", "GAMESCOPECTRL_BASELAYER_APPID", "769"]
     assert screen.baselayer() == 769
+    assert screen.baselayer_unset() is False
 
 
 def test_focused_app():
@@ -125,6 +127,7 @@ def test_screen_down_is_not_fatal():
     assert screen.ready() is False
     assert screen.windows() == []
     assert screen.baselayer() is None
+    assert screen.baselayer_unset() is False  # no answer is not "unset"
     assert screen.focused() is None
     assert screen.tag("0x1", 1000) is False
     assert screen.set_baselayer(769) is False

@@ -8,6 +8,7 @@
 // upstream case to port.
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <array>
 #include <chrono>
@@ -501,6 +502,44 @@ TEST_CASE("a stream that lost its screen asks the runner for it again", "[sessio
   CHECK(again.fps == 30);
   CHECK(manager.sessions.streaming("dtest"));
   manager.sessions.cancel("dtest");
+}
+
+TEST_CASE("a device that leaves while its screen comes back is let go at once", "[sessions]") {
+  // The leave arrives on the control channel's single thread: waiting there for
+  // the runner (up to 35 s on a cold screen) would freeze every other device's
+  // pads. The same goes for a cancel, which a Moonlight client waits on.
+  const bool leave = GENERATE(true, false);
+  INFO((leave ? "disconnected" : "cancel"));
+  Manager manager;
+  manager.sessions.launch(launch_request());
+  manager.sessions.announce("dtest", stream_config());
+  const auto target = manager.sessions.target_for_ip("127.0.0.1");
+  REQUIRE(target.has_value());
+  fake::ClientSocket client;
+  client.send_to(fake::payload_ping(target->ping_payload), manager.sessions.video_port());
+  REQUIRE(fake::readable(client.socket, 2s));
+
+  manager.runner.hold_open_of("dtest");
+  manager.parts.lose_screen();
+  REQUIRE(manager.runner.wait_until_held(2s));
+
+  // A backstop, so a stop that does wait fails this case instead of hanging it.
+  std::jthread backstop([&] {
+    std::this_thread::sleep_for(3s);
+    manager.runner.release();
+  });
+  const auto started = std::chrono::steady_clock::now();
+  if (leave) {
+    manager.sessions.disconnected("dtest", target->connect_data);
+  } else {
+    manager.sessions.cancel("dtest");
+  }
+  CHECK(std::chrono::steady_clock::now() - started < 500ms);
+  CHECK_FALSE(manager.sessions.streaming("dtest"));
+
+  manager.runner.release();
+  REQUIRE(wait_until([&] { return !manager.runner.released().empty(); }));
+  backstop.join();
 }
 
 TEST_CASE("the keepalive stops after the device left", "[sessions]") {

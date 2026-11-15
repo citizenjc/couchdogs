@@ -14,6 +14,7 @@
 #include <cstring>
 #include <format>
 #include <optional>
+#include <system_error>
 #include <thread>
 #include <tuple>
 #include <type_traits>
@@ -203,6 +204,7 @@ struct ProcessVideoEncoder::Impl {
     }
     argv.push_back(nullptr);
 
+    const pid_t parent = ::getpid();
     const pid_t child = ::fork();
     if (child < 0) {
       const auto error = errno;
@@ -216,6 +218,12 @@ struct ProcessVideoEncoder::Impl {
       sigset_t none;
       sigemptyset(&none);
       sigprocmask(SIG_SETMASK, &none, nullptr);
+      // Set before exec (it survives it) and checked against a server that died
+      // after fork: a helper outliving the server would hold the GPU for nothing.
+      ::prctl(PR_SET_PDEATHSIG, SIGKILL);
+      if (::getppid() != parent) {
+        _exit(127);
+      }
       if (::dup2(child_end, kEncodeHelperFd) < 0) {
         _exit(127);
       }
@@ -259,7 +267,26 @@ struct ProcessVideoEncoder::Impl {
       }
     }
     ::kill(pid, SIGKILL);
-    while (::waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {
+    // Bounded: a helper stuck in the kernel on a hung GPU dies only when the
+    // driver lets it, and the stream's thread must not wait for that. A helper
+    // still there after a second is reaped by a thread of its own.
+    const auto deadline = Clock::now() + std::chrono::milliseconds(1000);
+    while (Clock::now() < deadline) {
+      const auto reaped = ::waitpid(pid, nullptr, WNOHANG);
+      if (reaped == pid || (reaped < 0 && errno != EINTR)) {
+        pid = -1;
+        return;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    logs::log(logs::warning, "encoder helper {} did not exit a second after SIGKILL, reaping it later", pid);
+    try {
+      std::thread([child = pid] {
+        while (::waitpid(child, nullptr, 0) < 0 && errno == EINTR) {
+        }
+      }).detach();
+    } catch (const std::system_error &) {
+      // No thread to spare: the zombie stays until the server exits.
     }
     pid = -1;
   }

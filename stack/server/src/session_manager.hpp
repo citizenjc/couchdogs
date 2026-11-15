@@ -125,8 +125,9 @@ public:
   ///
   /// The launch record stays, so a /resume soon after brings back the same screen
   /// (its launch re-opens it). Called from the control channel's single ENet
-  /// thread, so it queues the runner call rather than blocking that thread: pads
-  /// of every other device travel through it.
+  /// thread, so it stops the stream without waiting for it and queues the wait
+  /// and the runner call rather than blocking that thread: pads of every other
+  /// device travel through it.
   void disconnected(const std::string &device, std::uint32_t connect_data);
 
   /// Runs when a launch leaves the session layer (relaunch, cancel, stop_all) and
@@ -203,6 +204,11 @@ private:
   /// One keepalive pass: re-calls open_screen for every device whose stream runs.
   void keepalive_once();
 
+  /// Stops `stream` without waiting for it, and hands the wait to the screen
+  /// worker. For callers that must answer at once: a stream recovering its
+  /// screen can be inside a runner call for the runner client's whole timeout.
+  void retire(std::shared_ptr<Stream> stream);
+
   /// Tells the launch-ended handler that `launch` is over. Called after its stream
   /// has stopped, and without the member lock (the handler ends a control peer).
   void ended(const std::shared_ptr<Launch> &launch);
@@ -222,11 +228,13 @@ private:
   std::mutex handler_mutex_;
   OnLaunchEnded on_launch_ended_;
 
-  /// The screen worker: its own thread, and the queue of devices whose screen a
-  /// disconnect released (deduplicated, so a device waits once).
+  /// The screen worker: its own thread, the streams it waits for (retire), and
+  /// the queue of devices whose screen a disconnect released (deduplicated, so a
+  /// device waits once). Streams first, so a release follows its stream's end.
   std::mutex worker_mutex_;
   std::condition_variable worker_cv_;
   bool worker_stop_ = false;
+  std::deque<std::shared_ptr<Stream>> retired_streams_;
   std::deque<std::string> pending_releases_;
   std::thread worker_thread_;
 };

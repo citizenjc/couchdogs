@@ -215,23 +215,25 @@ void Stream::start() {
             settings_.config.bitrate_kbps);
 }
 
-void Stream::stop() {
+void Stream::request_stop() {
   stop_.store(true, std::memory_order_release);
   ping_cv_.notify_all();
   if (pacer_) {
     pacer_->cancel();
   }
+  // Under the lock, so a recovery that is between its stopped() check and its
+  // wait cannot miss the notification.
+  std::lock_guard lock(recovery_mutex_);
+  recovery_cv_.notify_all();
+}
+
+void Stream::stop() {
+  request_stop();
   if (video_thread_.joinable()) {
     video_thread_.join();
   }
   if (audio_thread_.joinable()) {
     audio_thread_.join();
-  }
-  {
-    // Under the lock, so a recovery that is between its stopped() check and its
-    // wait cannot miss the notification.
-    std::lock_guard lock(recovery_mutex_);
-    recovery_cv_.notify_all();
   }
   if (recovery_thread_.joinable()) {
     recovery_thread_.join();
@@ -287,6 +289,7 @@ void Stream::run_video() {
     bool need_idr = true;
     int encoder_failures = 0;
     auto encoder_retry_at = std::chrono::steady_clock::time_point{};
+    std::uint64_t generation = 0;
     // An encoder that fails is dropped and built again a little later (ADR 0016:
     // on a GPU reset Mesa aborts the encoder's helper process, and the GPU needs
     // a moment before a new one opens). Only failures in a row count, so a stream
@@ -308,7 +311,7 @@ void Stream::run_video() {
     };
 
     while (!stopped()) {
-      if (take_video_source()) {
+      if (take_video_source(generation)) {
         // A restarted Gamescope may come back at another size or format; an IDR
         // costs one frame and gives the client's decoder a clean start either way.
         need_idr = true;
@@ -317,7 +320,7 @@ void Stream::run_video() {
         // The pacer keeps repeating the last picture from the lost capture, so
         // the client sees a still frame instead of nothing while the screen
         // comes back.
-        start_recovery();
+        start_recovery(generation);
       }
       const auto frame = pacer_->next(*video_source_);
       if (!frame) {
@@ -370,9 +373,9 @@ void Stream::run_video() {
   }
 }
 
-void Stream::start_recovery() {
+void Stream::start_recovery(std::uint64_t generation) {
   std::lock_guard lock(recovery_mutex_);
-  if (recovering_ || pending_video_ || pending_audio_ || stopped()) {
+  if (recovering_ || generation != source_generation_ || stopped()) {
     return;
   }
   if (recovery_thread_.joinable()) {
@@ -384,6 +387,13 @@ void Stream::start_recovery() {
 
 void Stream::recover() {
   logs::log(logs::warning, "[stream {}] lost the screen, asking the runner for it again", settings_.device);
+  {
+    std::unique_lock lock(recovery_mutex_);
+    if (recovered_at_ != std::chrono::steady_clock::time_point{} &&
+        std::chrono::steady_clock::now() - recovered_at_ < settings_.recovery.screen_give_up) {
+      recovery_cv_.wait_for(lock, settings_.recovery.retry_delay, [this] { return stopped(); });
+    }
+  }
   const auto give_up_at = std::chrono::steady_clock::now() + settings_.recovery.screen_give_up;
   std::string last_error = "no attempt finished";
   while (!stopped()) {
@@ -399,8 +409,12 @@ void Stream::recover() {
       auto video = factory_.video(settings_.pipewire_socket, settings_.screen_node);
       auto audio = factory_.audio(settings_.pipewire_socket, settings_.config.audio_channels);
       std::lock_guard lock(recovery_mutex_);
+      // Replaces a capture an earlier recovery left for a worker that never took
+      // it (an audio worker still waiting for its ping).
       pending_video_ = std::move(video);
       pending_audio_ = std::move(audio);
+      ++source_generation_;
+      recovered_at_ = std::chrono::steady_clock::now();
       recovering_ = false;
       logs::log(logs::info, "[stream {}] screen reached again", settings_.device);
       return;
@@ -424,19 +438,21 @@ void Stream::recover() {
   }
 }
 
-bool Stream::take_video_source() {
+bool Stream::take_video_source(std::uint64_t &generation) {
   std::lock_guard lock(recovery_mutex_);
   if (!pending_video_) {
     return false;
   }
   video_source_ = std::move(pending_video_);
+  generation = source_generation_;
   return true;
 }
 
-void Stream::take_audio_source() {
+void Stream::take_audio_source(std::uint64_t &generation) {
   std::lock_guard lock(recovery_mutex_);
   if (pending_audio_) {
     audio_source_ = std::move(pending_audio_);
+    generation = source_generation_;
   }
 }
 
@@ -455,10 +471,11 @@ void Stream::run_audio() {
     std::vector<std::int16_t> pcm(opus_samples(settings_.config.audio_channels,
                                                settings_.config.audio_packet_ms));
     const auto timeout = std::chrono::milliseconds(std::max(1, settings_.config.audio_packet_ms));
+    std::uint64_t generation = 0;
     while (!stopped()) {
-      take_audio_source();
+      take_audio_source(generation);
       if (audio_source_->lost()) {
-        start_recovery();
+        start_recovery(generation);
       }
       if (!audio_source_->read(pcm, timeout)) {
         continue; // no audio yet; the capture kept what it had

@@ -93,6 +93,16 @@ void SessionManager::stop_all() {
   if (worker_thread_.joinable()) {
     worker_thread_.join();
   }
+  // Streams a leave or cancel retired that the worker did not get to: they still
+  // send on ports_, which the destructor stops next.
+  std::deque<std::shared_ptr<Stream>> retired;
+  {
+    std::lock_guard lock(worker_mutex_);
+    retired.swap(retired_streams_);
+  }
+  for (auto &stream : retired) {
+    stream->stop();
+  }
 }
 
 std::string SessionManager::launch(const LaunchRequest &request) {
@@ -154,8 +164,9 @@ void SessionManager::cancel(const std::string &device) {
   if (!launch) {
     return;
   }
+  // Not joined here: the client waits for this answer (ADR 0016).
   if (launch->stream) {
-    launch->stream->stop();
+    retire(std::move(launch->stream));
   }
   ended(launch);
   release_screen(device);
@@ -181,10 +192,10 @@ void SessionManager::disconnected(const std::string &device, std::uint32_t conne
     stream = std::move(it->second->stream);
   }
 
-  // Outside the member lock: stopping joins the stream's workers, which is bounded
-  // by the pacer's 5 ms cancel check and the audio read's one packet.
+  // Not joined here: this runs on the control channel's single ENet thread, and a
+  // stream recovering its screen can be inside a runner call (ADR 0016).
   if (stream) {
-    stream->stop();
+    retire(std::move(stream));
   }
   logs::log(logs::info, "[session {}] the device left, stopping its stream and releasing its screen", device);
 
@@ -399,11 +410,31 @@ void SessionManager::release_screen(const std::string &device) {
   }
 }
 
+void SessionManager::retire(std::shared_ptr<Stream> stream) {
+  stream->request_stop();
+  {
+    std::lock_guard lock(worker_mutex_);
+    retired_streams_.push_back(std::move(stream));
+  }
+  worker_cv_.notify_one();
+}
+
 void SessionManager::screen_worker() {
   const auto interval = settings_.screen_keepalive;
   std::unique_lock lock(worker_mutex_);
-  const auto queued = [this] { return worker_stop_ || !pending_releases_.empty(); };
+  const auto queued = [this] {
+    return worker_stop_ || !retired_streams_.empty() || !pending_releases_.empty();
+  };
   while (!worker_stop_) {
+    if (!retired_streams_.empty()) {
+      auto stream = std::move(retired_streams_.front());
+      retired_streams_.pop_front();
+      lock.unlock();
+      stream->stop();
+      stream.reset();
+      lock.lock();
+      continue;
+    }
     if (!pending_releases_.empty()) {
       const auto device = pending_releases_.front();
       pending_releases_.pop_front();
