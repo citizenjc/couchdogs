@@ -8,12 +8,14 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -92,6 +94,25 @@ private:
 /// 50 fps on purpose: a tick is exactly 20 ms, so the time expectations are exact.
 constexpr int kFps = 50;
 constexpr auto kTick = 20ms;
+
+/// The real clock, with a count of the sleeps it has entered: the one threaded
+/// case has to cancel while `next` is genuinely blocked in a sleep, and a thread
+/// that sleeps has no other way of saying so.
+class SleepingClock final : public couchdogs::Clock {
+public:
+  SteadyTime now() override { return steady_.now(); }
+
+  void sleep_until(SteadyTime deadline) override {
+    sleeps_.fetch_add(1, std::memory_order_acq_rel);
+    steady_.sleep_until(deadline);
+  }
+
+  int sleeps() const { return sleeps_.load(std::memory_order_acquire); }
+
+private:
+  couchdogs::SteadyClock steady_;
+  std::atomic<int> sleeps_{0};
+};
 
 } // namespace
 
@@ -194,6 +215,45 @@ TEST_CASE("pacer cancel wakes a waiting next", "[pacer]") {
     // restart this one.
     REQUIRE_FALSE(pacer.next(source));
   }
+}
+
+TEST_CASE("pacer cancel from another thread wakes next", "[pacer]") {
+  // The one case with real threads and real sleeps: it is the path Task 8 uses to
+  // stop a stream (a screen is torn down from another thread while the stream
+  // thread waits for a frame), and no fake clock can show that the wait comes
+  // back. Costs a few ms of real time.
+  // 1 fps on purpose: the tick is a second away, so the wait for a first frame is
+  // a long sleep. With the 5 ms slices a cancel is noticed within a few ms; a
+  // pacer that slept the whole second would take about a second to come back, and
+  // on a screen that never sends a frame that is a launch that hangs.
+  constexpr int kSlowFps = 1;
+  SleepingClock clock;
+  couchdogs::Pacer pacer(kSlowFps, clock);
+  FakeSource source; // publishes nothing, so next() waits for the first frame
+
+  std::optional<couchdogs::Frame> result;
+  std::thread stream([&] { result = pacer.next(source); });
+
+  // Wait for next() to be inside a real sleep, not merely between its source
+  // check and the first sleep: a cancel at that point would only prove that the
+  // flag is read once, not that a sleeping wait is woken.
+  const auto spin_deadline = std::chrono::steady_clock::now() + 2s;
+  while (clock.sleeps() == 0 && std::chrono::steady_clock::now() < spin_deadline) {
+    std::this_thread::yield();
+  }
+  REQUIRE(clock.sleeps() > 0);
+
+  const auto before = std::chrono::steady_clock::now();
+  pacer.cancel();
+  stream.join();
+  const auto waited = std::chrono::steady_clock::now() - before;
+
+  REQUIRE_FALSE(result);
+  REQUIRE(pacer.cancelled());
+  // A wait sleeps in kCancelCheckInterval slices, so this bound is wide (20 times
+  // the slice) and still fails on a pacer that only looks at the flag once per
+  // tick, or never.
+  REQUIRE(waited < 100ms);
 }
 
 TEST_CASE("pacer re-anchors instead of bursting", "[pacer]") {
