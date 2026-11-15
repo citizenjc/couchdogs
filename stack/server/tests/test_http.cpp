@@ -41,7 +41,6 @@
 using Catch::Matchers::ContainsSubstring;
 using namespace std::chrono_literals;
 using couchdogs::Status;
-
 namespace {
 
 // Wolf's captured pairing exchange (tests/testMoonlight.cpp, "PairingData"
@@ -316,6 +315,42 @@ std::string make_pairing_secret(const std::string &client_key_pem, std::string *
   *client_secret = crypto::random(16);
   return crypto::str_to_hex(*client_secret + crypto::sign(*client_secret, client_key_pem));
 }
+
+/// The server's log lines written while this object lives. The logger writes to
+/// fd 2, so a pairing's log line can be pinned without a log interface.
+class StderrCapture {
+public:
+  StderrCapture() {
+    static int counter = 0;
+    path_ = std::filesystem::temp_directory_path() /
+            ("couchdogs-log-" + std::to_string(::getpid()) + "-" + std::to_string(++counter));
+    std::fflush(stderr);
+    saved_ = ::dup(fileno(stderr));
+    REQUIRE(::freopen(path_.c_str(), "w", stderr) != nullptr);
+  }
+
+  ~StderrCapture() {
+    std::fflush(stderr);
+    if (saved_ >= 0) {
+      ::dup2(saved_, fileno(stderr));
+      ::close(saved_);
+    }
+    std::filesystem::remove(path_);
+  }
+
+  StderrCapture(const StderrCapture &) = delete;
+  StderrCapture &operator=(const StderrCapture &) = delete;
+
+  std::string text() {
+    std::fflush(stderr);
+    std::ifstream in(path_);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+  }
+
+private:
+  std::filesystem::path path_;
+  int saved_ = -1;
+};
 
 /// Moonlight's side of phase 3: decrypt the server's challengeresponse, keep the
 /// server challenge, hash it with the client certificate's signature and the
@@ -728,6 +763,20 @@ TEST_CASE("pairing phases", "[HTTP]") {
     REQUIRE(reloaded.clients[0].name == "1234");
     REQUIRE(state.clients.size() == 1);
     REQUIRE(state.clients[0].pem == client_cert_pem);
+  }
+
+  SECTION("the pairing log names the client that paired") {
+    // The debugging line an owner reads when a household device pairs: which
+    // address did it come from. Never the certificate, a key or the PIN.
+    StderrCapture capture;
+    REQUIRE(begin_and_enter_pin(pairing, cache_key, kClientCertHex, kSalt).status == Status::ok);
+    complete_pairing(pairing, cache_key, kClientCertHex, {}, kSalt, kClientPairingSecret);
+    const auto line = capture.text();
+    INFO(line);
+    CHECK_THAT(line, ContainsSubstring("device from 10.0.0.2 is paired"));
+    // The line names the device, never its certificate, its key or the PIN.
+    CHECK_THAT(line, !ContainsSubstring(client_cert_pem));
+    CHECK_THAT(line, !ContainsSubstring(kPin));
   }
 
   SECTION("Out of order protections") {

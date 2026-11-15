@@ -108,6 +108,9 @@ private:
   /// What the phases keep between requests (Wolf's state::PairCache).
   struct Cache {
     std::string name;
+    /// The address the pairing request came from: the one thing the paired
+    /// device is logged by, so an owner can tell which household device paired.
+    std::string client_ip;
     std::string client_cert; // PEM
     std::string aes_key;     // derived from the PIN and the client's salt
     std::optional<std::string> server_secret;

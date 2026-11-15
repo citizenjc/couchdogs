@@ -410,6 +410,7 @@ Pairing::Result Pairing::finish_phase1(const Request &request, const std::string
     auto [xml, aes_key] = moonlight::pair::get_server_cert(pin, request.salt, state_.cert_pem);
     Cache entry; // the remaining fields are set by phases 2 and 3
     entry.name = request.name;
+    entry.client_ip = request.client_ip;
     entry.client_cert = crypto::hex_to_str(request.client_cert, true);
     entry.aes_key = aes_key;
     entry.last_phase = 1;
@@ -543,7 +544,9 @@ Pairing::Result Pairing::phase4(const std::string &cache_key, const std::string 
     }
     add_client(state_dir_, client);
   }
-  logs::log(logs::info, "pairing: device from {} is paired", client_pairing_secret.empty() ? "nowhere" : "");
+  // The address, so an owner reading the log knows which device paired. Never the
+  // certificate, a key or the PIN.
+  logs::log(logs::info, "pairing: device from {} is paired", cache.client_ip);
   return {Status::ok, std::move(xml)};
 }
 
