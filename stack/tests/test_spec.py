@@ -71,7 +71,7 @@ def test_spec_basics(recipes, env):
 def test_spec_rom_systems(recipes, env):
     _, body = spec.container_spec(recipes["es-de"], "tv", 1000, env)
     roms = [b for b in body["HostConfig"]["Binds"] if ":/ROMs" in b]
-    # Mapped like render.build_entry: folder names kept, mounted under the ES-DE name.
+    # Folder names kept, mounted under the ES-DE name.
     assert roms == [
         "/srv/library/roms/gamecube:/ROMs/gc:ro",
         "/srv/library/roms/Sony PlayStation 2:/ROMs/ps2:ro",

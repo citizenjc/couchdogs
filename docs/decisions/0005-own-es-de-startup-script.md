@@ -1,6 +1,6 @@
 # 0005: Our own ES-DE startup script
 
-- Status: Accepted
+- Status: Superseded (2026-11-15: Wolf left the stack; our ES-DE image on our own base starts ES-DE itself, so no Wolf ES-DE entry needs this script)
 - Date: 2026-11-13
 
 ## Context

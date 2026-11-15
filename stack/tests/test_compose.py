@@ -15,26 +15,10 @@ def test_every_service_has_memory_limit():
         assert svc["memswap_limit"] == svc["mem_limit"], name
 
 
-def test_wolf_pinned_by_digest():
-    assert re.fullmatch(r"ghcr\.io/games-on-whales/wolf@sha256:[0-9a-f]{64}", COMPOSE["services"]["wolf"]["image"])
-
-
 def test_env_example_lists_all_vars():
     used = set(re.findall(r"\$\{([A-Z_]+)", COMPOSE_TEXT))
     listed = set(re.findall(r"^([A-Z_]+)=", ENV_EXAMPLE, re.M))
     assert used <= listed, used - listed
-
-
-def test_wolf_container_name_kept():
-    # Wolf finds its own container to translate /etc/wolf to the host path;
-    # the prototype ran it as "wolf", keep that.
-    assert COMPOSE["services"]["wolf"]["container_name"] == "wolf"
-
-
-def test_renderer_gets_app_memory_limits():
-    env = COMPOSE["services"]["wolf-config"]["environment"]
-    assert env["APP_MEM_LIMIT"] == "${APP_MEM_LIMIT:-6g}"
-    assert env["WOLF_UI_MEM_LIMIT"] == "${WOLF_UI_MEM_LIMIT:-1g}"
 
 
 def test_shell_image_built_by_compose():
@@ -48,12 +32,10 @@ def test_shell_image_built_by_compose():
 # --- One TV path: plain `up` starts everything but the builds -----------------
 
 SERVICES = COMPOSE["services"]
-RUNTIME_SERVICES = {"screen-tv", "shell", "runner", "padd", "wolf", "wolf-config"}
-# Our own server (ADR 0012) wants Wolf's ports, so it starts only when the
-# owner switches to it: profile `server`, never in a plain `up`.
-SERVER_PROFILE_SERVICES = {"server"}
+# Our own server replaced Wolf (ADR 0012): a plain `up` starts it with the TV.
+RUNTIME_SERVICES = {"screen-tv", "shell", "runner", "padd", "server"}
 BUILD_SERVICES = {"shell-image", "base-image", "screen-image", "es-de-image", "plex-image",
-                  "runner-image", "padd-image", "wolf-config-image", "server-image"}
+                  "runner-image", "padd-image", "server-image"}
 
 
 def profiles(name: str) -> list[str]:
@@ -63,7 +45,7 @@ def profiles(name: str) -> list[str]:
 def test_services_are_the_runtime_and_the_builds():
     # Owner, 2026-11-14: the old Wolf-driven TV path (Moonlight or direct
     # mode) is gone, not a fallback.
-    assert set(SERVICES) == RUNTIME_SERVICES | SERVER_PROFILE_SERVICES | BUILD_SERVICES
+    assert set(SERVICES) == RUNTIME_SERVICES | BUILD_SERVICES
 
 
 def test_runtime_services_in_no_profile():
@@ -99,12 +81,6 @@ def test_runtime_services_never_build_or_pull_our_images():
             assert svc["image"] in {SERVICES[b]["image"] for b in BUILD_SERVICES}, name
 
 
-def test_existing_local_image_names_kept():
-    # The name compose gave the wolf-config build before, so an existing
-    # install keeps its image.
-    assert SERVICES["wolf-config"]["image"] == SERVICES["wolf-config-image"]["image"] == "couchdogs-wolf-config"
-
-
 def test_screen_volumes_have_fixed_names():
     # The runner mounts them into app containers by these names (spec.py).
     names = {v["name"] for v in COMPOSE["volumes"].values() if v and "name" in v}
@@ -115,7 +91,8 @@ def volume_targets(name: str) -> dict[str, str]:
     """Container path -> source for one service's volumes (short syntax)."""
     out = {}
     for v in SERVICES[name].get("volumes", []):
-        src, dst = v.split(":")[:2]
+        # A source can be ${VAR:-default}, whose ":-" is not a separator.
+        src, dst = re.match(r"((?:\$\{[^}]*\}|[^:$])+):([^:]+)", v).groups()
         out[dst] = src
     return out
 
@@ -203,7 +180,7 @@ def test_screen_tv_render_node_guarded():
     assert SERVICES["screen-tv"]["devices"][1] == "${RENDER_NODE:?run ./couchdogs setup}"
 
 
-# --- Our own server (M6a, profile server) ------------------------------------
+# --- Our own server (M6a) ------------------------------------
 
 
 def test_server_has_mem_limit_and_host_network():
@@ -227,13 +204,15 @@ def test_server_has_mem_limit_and_host_network():
     assert volume_name(vols["/run/couchdogs-padd"]) == "couchdogs-padd"
     assert volume_name(vols["/var/lib/couchdogs-server"]) == "couchdogs-server"
     # Wolf's folder read-only: the import reads config.toml, cert.pem and key.pem.
-    assert vols["/wolf-cfg"] == "${COUCHDOGS_DATA}/cfg"
-    assert "${COUCHDOGS_DATA}/cfg:/wolf-cfg:ro" in svc["volumes"]
+    assert vols["/wolf-cfg"] == "${COUCHDOGS_DATA:-./data/wolf}/cfg"
+    assert "${COUCHDOGS_DATA:-./data/wolf}/cfg:/wolf-cfg:ro" in svc["volumes"]
 
 
-def test_server_not_in_default_profile():
-    # One `up` must never start Wolf and our server together: both bind 47989.
-    assert profiles("server") == ["server"]
+def test_wolf_left_the_stack():
+    # Our server took Wolf's ports and its pairings; no Wolf path is kept
+    # beside it (rollback is the host backup, not a profile).
+    assert not {"wolf", "wolf-config", "wolf-config-image"} & set(SERVICES)
+    assert "games-on-whales/wolf" not in COMPOSE_TEXT
 
 
 def test_server_state_volume_has_fixed_name():

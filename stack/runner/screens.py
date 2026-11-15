@@ -29,7 +29,7 @@ from typing import Mapping
 
 from dockerapi import Docker, DockerError
 from focus import TIMEOUT, Screen
-from render import ConfigError, parse_size
+from sizes import ConfigError, parse_size
 from runner import Runner, RunnerError, log
 from spec import RUN_DIR, SCREENS_VOLUME, volume_mount
 

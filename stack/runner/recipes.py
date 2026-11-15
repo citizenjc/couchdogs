@@ -15,7 +15,7 @@ from typing import Mapping
 
 import yaml
 
-from render import ConfigError, parse_size
+from sizes import ConfigError, parse_size
 
 FOLDER_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 ID_RE = re.compile(r"^[a-z][a-z0-9-]*$")

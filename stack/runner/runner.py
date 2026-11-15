@@ -30,7 +30,7 @@ from typing import Mapping
 from dockerapi import Docker, DockerError
 from focus import SHELL_APPID, Screen, assign
 from recipes import Recipe, RecipeError, load_recipes
-from render import ConfigError, parse_size
+from sizes import ConfigError, parse_size
 from spec import container_spec
 
 SCREEN = "tv"

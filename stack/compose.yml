@@ -1,6 +1,6 @@
 # Couchdogs stack: Gamescope drives the TV (screen-tv), the shell and the
-# runner's apps run inside it, padd owns the pads (ADR 0009, 0013), and Wolf
-# streams to remote Moonlight devices until our own server replaces it
+# runner's apps run inside it, padd owns the pads (ADR 0009, 0013), and our
+# own Moonlight server streams a screen of its own to each remote device
 # (ADR 0012). Values come from .env (`./couchdogs setup` writes it;
 # .env.example lists every variable).
 #
@@ -9,45 +9,10 @@
 # commands in stack/images/README.md).
 # Runtime services name their image and never pull it (pull_policy: never):
 # a missing image fails loudly instead of building on the host.
-# Profile `server` holds our own Moonlight server (ADR 0012): it wants Wolf's
-# ports, so `up` never starts it beside Wolf. Switch with
-# `docker compose stop wolf && docker compose --profile server up -d server`.
 name: couchdogs
 
 services:
-  # One-shot: writes the ES-DE app entry for remote Moonlight devices into
-  # Wolf's config.toml before Wolf starts (Wolf's config has no includes or
-  # env substitution).
-  wolf-config:
-    image: couchdogs-wolf-config
-    pull_policy: never
-    restart: "no"
-    mem_limit: 128m
-    memswap_limit: 128m
-    environment:
-      ROMS_DIR: ${ROMS_DIR:?run ./couchdogs setup}
-      BIOS_DIR: ${BIOS_DIR:?run ./couchdogs setup}
-      COUCHDOGS_DIR: ${COUCHDOGS_DIR:?run ./couchdogs setup}
-      APP_MEM_LIMIT: ${APP_MEM_LIMIT:-6g}
-      WOLF_UI_MEM_LIMIT: ${WOLF_UI_MEM_LIMIT:-1g}
-      ESDE_APPIMAGE: ${ESDE_APPIMAGE:-}
-    volumes:
-      - ${COUCHDOGS_DATA:-./data/wolf}:/etc/wolf:rw
-      - ./rom-aliases:/couchdogs/rom-aliases:ro
-      - ${ROMS_DIR}:/roms:ro
-
   # --- Image builds (profile build; the containers exit at once) -----------
-
-  # Same image name compose gave it before it moved here, so an existing
-  # install keeps its image.
-  wolf-config-image:
-    build: ./wolf-config
-    image: couchdogs-wolf-config
-    profiles: [build]
-    restart: "no"
-    entrypoint: ["true"]
-    mem_limit: 64m
-    memswap_limit: 64m
 
   # The shell's image: our Servo kiosk (ADR 0010). The first build compiles
   # Servo (up to 7 GB RAM); later builds reuse its BuildKit cache, so keep
@@ -111,7 +76,7 @@ services:
     memswap_limit: 64m
 
   # runner and padd copy files from several stack/ folders, so their context
-  # is stack/ (.dockerignore keeps Wolf's data and saves out of it).
+  # is stack/ (.dockerignore keeps app profiles and saves out of it).
   runner-image:
     build:
       context: .
@@ -146,15 +111,15 @@ services:
     mem_limit: 64m
     memswap_limit: 64m
 
+  # --- Remote devices -----------------------------------------------------------
+
   # Our own Moonlight server (M6a, ADR 0012, 0015): Wolf's protocol on Wolf's
-  # ports, one screen per device from the runner. Profile `server`: Wolf holds
-  # these ports until the owner switches, and a plain `up` never starts both.
-  # network_mode: host for the same reason Wolf has it: Moonlight clients look
-  # for the server at the host's address on ports derived from BASE_PORT.
+  # ports, one screen per device from the runner. network_mode: host because
+  # Moonlight clients look for the server at the host's address on ports
+  # derived from BASE_PORT.
   server:
     image: couchdogs-server:local
     pull_policy: never
-    profiles: [server]
     network_mode: host
     restart: unless-stopped
     init: true
@@ -179,43 +144,11 @@ services:
       # padd's remote pad sockets, one bound by each side, so either can
       # restart alone.
       - padd-sock:/run/couchdogs-padd
-      # Wolf's config dir, read-only: entry.sh imports its cert, key and
-      # pairings on the first start, then never again.
-      - ${COUCHDOGS_DATA}/cfg:/wolf-cfg:ro
+      # A former Wolf install's config dir, read-only: entry.sh imports its
+      # cert, key and pairings on the first start, so devices paired with Wolf
+      # need no new PIN, then never again. Absent on a new install.
+      - ${COUCHDOGS_DATA:-./data/wolf}/cfg:/wolf-cfg:ro
       - server-state:/var/lib/couchdogs-server
-
-  # --- Remote devices (until our own Moonlight server, ADR 0012) -------------
-
-  wolf:
-    # Pinned by digest: updating Wolf is a deliberate one-line change.
-    # Wolf finds its own container to map /etc/wolf to the host path; same
-    # name as the Games on Whales docs and the prototype.
-    container_name: wolf
-    image: ghcr.io/games-on-whales/wolf@sha256:47ce7a0b67ee6645d2c6fefd8fdda7fee49a00e327c39597a04e84a0cd052910
-    network_mode: host
-    restart: unless-stopped
-    # Safety cap: a runaway Wolf pipeline restarts Wolf instead of freezing
-    # the host. Normal use is 100 to 220 MB.
-    mem_limit: 4g
-    memswap_limit: 4g
-    depends_on:
-      wolf-config:
-        condition: service_completed_successfully
-    environment:
-      WOLF_RENDER_NODE: ${RENDER_NODE:?run ./couchdogs setup}
-    volumes:
-      # Wolf reads its own mounts to find the host path of /etc/wolf, which it
-      # needs when it mounts app data into app containers.
-      - ${COUCHDOGS_DATA:-./data/wolf}:/etc/wolf:rw
-      - /var/run/docker.sock:/var/run/docker.sock:rw
-      - /dev/:/dev/:rw
-      - /run/udev:/run/udev:rw
-    devices:
-      - /dev/dri
-      - /dev/uinput
-      - /dev/uhid
-    device_cgroup_rules:
-      - "c 13:* rmw"
 
   # --- The TV ------------------------------------------------------------------
 

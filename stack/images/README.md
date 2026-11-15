@@ -48,10 +48,9 @@ $b -t couchdogs-runner:local -f runner/Dockerfile .
 $b -t couchdogs-padd:local -f padd/Dockerfile .
 $b -t couchdogs-server:local server
 $b -t couchdogs-shell:local shell/kiosk
-$b -t couchdogs-wolf-config wolf-config
 ```
 
-The runner and padd copy files from several `stack/` folders, so their context is `stack/` itself; `stack/.dockerignore` sends only what their Dockerfiles copy (never Wolf's data or saves). The server builds from its own folder (`stack/server`, C++ with Wolf's vendored protocol library); its `test` stage runs the C++ tests through `stack/server/test.sh`. `couchdogs-wolf-config` keeps the name compose gave it when it built it on `up`, so an existing install keeps its image. After updating Couchdogs, rebuild the images whose folders changed, then `docker compose up -d --remove-orphans` (it stops containers of removed services, such as the old `tv` client).
+The runner and padd copy files from several `stack/` folders, so their context is `stack/` itself; `stack/.dockerignore` sends only what their Dockerfiles copy (never app profiles or saves). The server builds from its own folder (`stack/server`, C++ with Wolf's vendored protocol library); its `test` stage runs the C++ tests through `stack/server/test.sh`. After updating Couchdogs, rebuild the images whose folders changed, then `docker compose up -d --remove-orphans` (it stops containers of removed services, such as Wolf and the old `tv` client).
 
 ## Credits
 

@@ -63,7 +63,7 @@ def screen_mounts(screen: str) -> list[dict]:
 
 
 def _system_binds(mount: Mount, path: str, env: Mapping[str, str]) -> list[str]:
-    """One bind per subfolder, under its ES-DE system name (like render.build_entry).
+    """One bind per subfolder, under its ES-DE system name.
 
     The runner sees the folder at <FOLDER>_LIST_DIR (default /<folder>, a
     read-only mount in the runner container) and binds the host path.

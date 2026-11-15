@@ -6,9 +6,9 @@ Plug it into the TV over HDMI and it is the box under your TV: a home screen, yo
 
 The name says both halves: the **couch** (it is a TV box first) and the **dogs** (a pack: many apps, many screens, one home).
 
-Couchdogs is built from good parts, each credited: [Gamescope](https://github.com/ValveSoftware/gamescope) drives the TV, [Servo](https://servo.org/) shows the home screen, and the [Games on Whales](https://games-on-whales.github.io/) project gives the Moonlight protocol code from [Wolf](https://github.com/games-on-whales/wolf), the virtual pads ([inputtino](https://github.com/games-on-whales/inputtino)) and, through its Wildlife images, the recipes for installing each app on our own base image ([stack/images/](stack/images/README.md)). For remote devices the stack still runs Wolf until our own server passes its checks on the owner's host (M6, [design](docs/superpowers/specs/2026-11-14-own-core-design.md), ADR 0011).
+Couchdogs is built from good parts, each credited: [Gamescope](https://github.com/ValveSoftware/gamescope) drives the TV, [Servo](https://servo.org/) shows the home screen, and the [Games on Whales](https://games-on-whales.github.io/) project gives the Moonlight protocol code from [Wolf](https://github.com/games-on-whales/wolf), the virtual pads ([inputtino](https://github.com/games-on-whales/inputtino)) and, through its Wildlife images, the recipes for installing each app on our own base image ([stack/images/](stack/images/README.md)). Remote devices reach our own Moonlight server, built on Wolf's protocol code (M6, [design](docs/superpowers/specs/2026-11-14-own-core-design.md), ADR 0011, 0012).
 
-> Status: private, early. The owner's TV runs from the Compose stack in `stack/` (M5): Gamescope drives HDMI, our home screen runs in our own Servo browser, and our runner and pad daemon start apps (ES-DE, Plex) and own the pads. Remote devices still go through Wolf; our own Moonlight server is built but not yet switched to on the owner's host (M6, [docs/roadmap.md](docs/roadmap.md)).
+> Status: private, early. The owner's TV runs from the Compose stack in `stack/` (M5): Gamescope drives HDMI, our home screen runs in our own Servo browser, and our runner and pad daemon start apps (ES-DE, Plex) and own the pads. Remote devices get a screen of their own from our own Moonlight server (M6, [docs/roadmap.md](docs/roadmap.md)).
 
 ## Who it is for
 
@@ -45,30 +45,14 @@ Needs a Linux host with Docker Compose and a GPU wired to the TV over HDMI or Di
 1. `git clone` this repo on the host.
 2. `./couchdogs setup` (finds the GPU, its HDMI sound and the TV's resolution; asks for your ROM and BIOS folders; writes `stack/.env`).
 3. Build the images with a capped buildx builder ([stack/images/README.md](stack/images/README.md)). `up` never builds: a missing image stops it with an error. After updating Couchdogs, rebuild the images whose folders changed.
-4. `cd stack && docker compose up -d`. Wolf creates its config on the first start, so run `docker compose stop wolf && docker compose up -d` once more to add the ES-DE entry. Do the same after adding ROM folders or changing `.env`. Gamescope takes the TV, the home screen comes up on it, and Wolf serves remote devices ([docs/architecture.md](docs/architecture.md)).
-5. Pair a remote Moonlight device (phone, handheld): open Wolf's pairing page (see the Wolf docs).
+4. `cd stack && docker compose up -d`. Gamescope takes the TV, the home screen comes up on it, and our server answers remote Moonlight devices ([docs/architecture.md](docs/architecture.md)).
+5. Pair a remote Moonlight device (phone, handheld): add the host in Moonlight, then send the PIN it shows from a shell on the host: `curl -d '{"pin":"1234"}' http://127.0.0.1:47989/pin` with that PIN (M6b moves this onto the TV, typed with the pad).
 
-### Switching from Wolf to our own server
+### Coming from Wolf
 
-Both answer on Wolf's ports, so only one runs at a time. Our server is the compose profile `server`: a plain `up` never starts it, so it never runs beside Wolf.
+Point `COUCHDOGS_DATA` at Wolf's old data folder. On its first start the server imports Wolf's certificate, key and pairings from its `cfg/` folder, once, so devices paired with Wolf keep working without a new PIN; it never replaces an identity devices have already paired with. Wolf itself is not part of the stack.
 
-```bash
-cd stack
-docker compose stop wolf
-docker compose --profile server up -d server
-```
-
-Devices already paired with Wolf keep working: on its first start the server imports Wolf's certificate, key and pairings from Wolf's config folder, once, and never replaces an identity devices have already paired with. Back to Wolf:
-
-```bash
-cd stack
-docker compose stop server
-docker compose up -d
-```
-
-The server image is built like the stack's other images ([stack/images/README.md](stack/images/README.md)); `up` never builds it.
-
-Updating: rebuild the images whose folders changed, then `cd stack && docker compose up -d --remove-orphans`. `--remove-orphans` stops containers of services that no longer exist; an install from before the one TV path still has `couchdogs-tv-1`, which would keep the TV output and stop Gamescope from taking it. Once you have switched to our own server, update with `docker compose --profile server up -d --remove-orphans` and keep `wolf` stopped: a plain `up -d` would start Wolf beside the server and the two fight over the ports.
+Updating: rebuild the images whose folders changed, then `cd stack && docker compose up -d --remove-orphans`. `--remove-orphans` stops containers of services that no longer exist (an older install's `wolf`, `wolf-config` and `couchdogs-tv-1`; Wolf would hold the server's ports, the old TV client the TV output).
 
 Recommended host settings are in [docs/host-setup.md](docs/host-setup.md).
 
