@@ -1,5 +1,7 @@
 // Ported from Wolf (games-on-whales/wolf, MIT) tests/testMoonlight.cpp at dfbcda0;
-// changes: kept the serverinfo, pairing and launch cases; dropped the ones that need Wolf's state, apps and HTTP endpoints (Tasks 2, 3 and 4 of the M6a plan port those).
+// changes: kept the serverinfo, pairing and launch cases. The HTTP pairing cases
+// move to Task 3 with the endpoints they test; Wolf's state cases and "Multiple
+// users" are not ported, since our own state is new (Task 2).
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>

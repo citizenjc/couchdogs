@@ -10,7 +10,6 @@ Games on Whales (Wolf)
 ----------------------
 
   stack/server/third_party/wolf/          MIT
-  stack/server/compat/ (interface only)   MIT
 
   Copyright (c) 2022 Games on Whales
 
@@ -26,6 +25,17 @@ Games on Whales (Wolf)
   the base image's entrypoint model are ported from the same project; their
   headers say so.
 
+Stack Overflow
+--------------
+
+  stack/server/cmake/TargetLinkLibrariesSystem.cmake    CC BY-SA 4.0
+
+  The `target_link_libraries_system` function in that file is answer 52136398 by
+  sebastian (https://stackoverflow.com/users/1523730/sebastian) to
+  https://stackoverflow.com/q/52135983, licensed CC BY-SA 4.0. It comes to us
+  through Wolf, which keeps the "Taken from" line; the file's header says the
+  function is unmodified.
+
 Dependencies built or fetched at build time (not in this repository)
 --------------------------------------------------------------------
 
@@ -33,6 +43,6 @@ Dependencies built or fetched at build time (not in this repository)
   nanors           MIT             https://github.com/sleepybishop/nanors, pinned 19f07b51
   range-v3         BSL-1.0         https://github.com/ericniebler/range-v3, 0.12.0
   cpp-peglib       MIT             https://github.com/yhirose/cpp-peglib, v1.8.5
-  Catch2           BSL-1.0         https://github.com/catchorg/Catch2, v3.8.0 (test only)
+  Catch2           BSL-1.0         https://github.com/catchorg/Catch2, 3.x (v3.8.0 when fetched, Debian's package when installed; test only)
   Boost            BSL-1.0         Debian's libboost-dev
   OpenSSL          Apache-2.0      Debian's libssl-dev

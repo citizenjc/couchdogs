@@ -1,8 +1,11 @@
 # Copied from Wolf (games-on-whales/wolf, MIT) cmake/TargetLinkLibrariesSystem.cmake at dfbcda0;
-# changes: added this header.
+# changes: none to the function, this header added.
 #
 # Wolf's protocol library calls this function; it imports libraries as SYSTEM so
-# that warnings from a dependency are not reported as ours.
+# that warnings from a dependency are not reported as ours. The function itself is
+# a Stack Overflow snippet: see the "Taken from" line below (CC BY-SA 4.0,
+# attribution in NOTICE).
+# Taken from: https://stackoverflow.com/a/52136398
 
 function(target_link_libraries_system target)
     set(options PRIVATE PUBLIC INTERFACE)

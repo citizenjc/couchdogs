@@ -1,5 +1,6 @@
 // Ported from Wolf (games-on-whales/wolf, MIT) tests/testCrypto.cpp at dfbcda0;
-// changes: added the x509 is_paired cases (Wolf's verification_error cases are gone with it).
+// changes: added the x509 is_paired cases; Wolf's cases for the removed
+// verification_error lived in its testMoonlight.cpp and are not ported.
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>

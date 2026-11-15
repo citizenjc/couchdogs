@@ -26,6 +26,11 @@ Copied paths (all from the tree above, byte for byte unless listed under
   src/moonlight-protocol/rtsp/parser.hpp
   LICENSE
 
+Also copied, from the upstream path `cmake/TargetLinkLibrariesSystem.cmake` into
+our `stack/server/cmake/`, so the vendored CMakeLists can call it:
+
+  cmake/TargetLinkLibrariesSystem.cmake
+
 Every copied file starts with a header naming its upstream path and what we
 changed; `changes: none` means the bytes below the header are Wolf's.
 
@@ -40,6 +45,11 @@ Changes:
   built a chain and had a moonlight-embedded workaround that accepted any
   certificate from an unknown issuer.
 - Everything else is unmodified.
+
+- `cmake/TargetLinkLibrariesSystem.cmake`: Wolf's `target_link_libraries_system`
+  helper, copied with only a header added. The function itself is a Stack Overflow
+  answer (sebastian, https://stackoverflow.com/a/52136398, CC BY-SA 4.0); Wolf's
+  "Taken from" line is kept and `NOTICE` carries the attribution.
 
 Not copied, because it is not protocol code: Wolf's `src/core/.../helpers/logger.hpp`
 (boost-log and fmt) is the one Wolf header `rtsp/parser.hpp` includes. Our
