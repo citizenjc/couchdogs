@@ -1,0 +1,132 @@
+// Couchdogs' session layer (M6a Task 8): launches, streams, the client's pings,
+// relaunch and cancel, joined together behind the Sessions interface Task 3's
+// endpoints call.
+//
+// Ours, not copied: Wolf kept all of this in its event bus and immer atoms
+// (src/moonlight-server/sessions/moonlight.cpp at dfbcda0), so a launch was a
+// chain of events no single file could follow. Here one class owns the launches
+// and the streams, which is what makes "a relaunch ends the old stream and keeps
+// the screen" a line instead of an event-bus invariant.
+
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <span>
+#include <string>
+
+#include <boost/asio/ip/udp.hpp>
+
+#include <runner_client.hpp>
+#include <rtsp.hpp>
+#include <sessions.hpp>
+#include <stream.hpp>
+
+namespace couchdogs {
+
+/// The serving side of Sessions: a launch asks the runner for the device's
+/// screen, the ANNOUNCE builds the stream, and the client's pings start it.
+///
+/// Thread-safe: the HTTP, HTTPS, RTSP and ping threads all call in. A launch is
+/// serialised against another launch (the runner can take 30 s to start a cold
+/// screen, and two streams for one device must never exist); everything else
+/// holds the member lock only for map work.
+class SessionManager final : public Sessions {
+public:
+  struct Settings {
+    /// The server's base port: the RTSP url points at base + 21, and the UDP
+    /// sockets bind base + 111 (video) and base + 211 (audio), Wolf's offsets.
+    int base_port = 47989;
+    /// Overrides for the two UDP ports. 0 lets the kernel choose, which the tests
+    /// use so they cannot collide with a running server.
+    std::optional<int> video_port;
+    std::optional<int> audio_port;
+    /// The node the screen's Gamescope publishes inside its PipeWire daemon.
+    std::string screen_node = "gamescope";
+    /// The GPU's DRM render node the encoder runs on.
+    std::string render_node = "/dev/dri/renderD128";
+  };
+
+  SessionManager(Settings settings, RunnerClient &runner, StreamFactory factory);
+  ~SessionManager() override;
+
+  SessionManager(const SessionManager &) = delete;
+  SessionManager &operator=(const SessionManager &) = delete;
+
+  /// Binds both UDP ports (which the constructor already does) and starts reading
+  /// pings. Throws when a port is taken.
+  void start();
+
+  /// Stops every stream and keeps every screen open: a server restart must leave
+  /// the screens and the apps in them running, and Task 10's idle timer stops an
+  /// unused screen later. Safe to call twice.
+  void stop_all();
+
+  // Sessions
+  std::string launch(const LaunchRequest &request) override;
+  void cancel(const std::string &device) override;
+  bool streaming(const std::string &device) override;
+
+  /// The launch from `client_ip` (normalised here): what RTSP's SETUP hands the
+  /// client and its ANNOUNCE starts.
+  std::optional<Rtsp::RtspTarget> target_for_ip(const std::string &client_ip) const;
+
+  /// The callback for Rtsp (the socket's peer address arrives normalised).
+  Rtsp::DeviceForIp device_for_ip();
+
+  /// A complete ANNOUNCE for `device`: starts (or replaces) its stream. Throws
+  /// when the device has no launch, which RTSP answers with 500.
+  void announce(const std::string &device, const StreamConfig &config);
+
+  int video_port() const { return ports_.video_port(); }
+  int audio_port() const { return ports_.audio_port(); }
+
+private:
+  /// One launch: the secrets Moonlight learns at SETUP, the screen the runner
+  /// opened, and the stream once the client announced.
+  struct Launch {
+    std::string device;
+    /// The client that launched, normalised. RTSP's target and the legacy 4-byte
+    /// ping's fallback match on it.
+    std::string client_ip;
+    /// Moonlight echoes these 16 bytes in its UDP ping (Wolf's SS_PING payload).
+    /// Printable ASCII only: they travel in an RTSP header value.
+    std::array<std::uint8_t, 16> ping_payload{};
+    /// Moonlight's ENet connect data (Task 9 matches the control channel on it).
+    std::uint32_t connect_data = 0;
+    std::array<std::uint8_t, 16> aes_key{};
+    std::uint32_t aes_key_id = 0;
+    ScreenInfo screen;
+    std::shared_ptr<Stream> stream;
+  };
+
+  /// Removes and returns the device's launch, so its stream can be stopped
+  /// without holding the lock.
+  std::shared_ptr<Launch> take(const std::string &device);
+
+  /// Matches a ping to a launch and hands it to that stream. Requires no lock
+  /// when called (it takes the member lock itself).
+  void on_ping(RtpChannel channel,
+               const boost::asio::ip::udp::endpoint &sender,
+               std::span<const std::uint8_t> payload);
+
+  StreamSettings stream_settings(const Launch &launch, const StreamConfig &config) const;
+
+  Settings settings_;
+  RunnerClient &runner_;
+  StreamFactory factory_;
+  RtpPorts ports_;
+
+  /// Serialises launches: two launches for one device must not both open a
+  /// screen, and a relaunch must have ended the old stream before the new one
+  /// starts.
+  std::mutex launch_mutex_;
+  mutable std::mutex mutex_;
+  std::map<std::string, std::shared_ptr<Launch>> launches_;
+};
+
+} // namespace couchdogs

@@ -20,6 +20,7 @@
 #include <helpers/logger.hpp>
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
+#include <rtsp.hpp>
 #include <server_http.hpp>
 #include <sstream>
 #include <stdexcept>
@@ -803,7 +804,11 @@ void Http::start() {
 
     LaunchRequest launch_request;
     launch_request.device = device;
-    launch_request.client_ip = peer_address<SimpleWeb::HTTPS>(request);
+    // Both addresses are normalised (an IPv6 socket reports an IPv4 peer as
+    // ::ffff:a.b.c.d): the client's so RTSP finds this launch again, the server's
+    // so the url it gets is one it can dial.
+    launch_request.client_ip = normalize_peer_ip(peer_address<SimpleWeb::HTTPS>(request));
+    launch_request.server_ip = normalize_peer_ip(local_address<SimpleWeb::HTTPS>(request));
 
     // mode is "WxHxFPS"; Wolf's default when the client leaves it out.
     const auto mode = get_header(query, "mode").value_or("1920x1080x60");

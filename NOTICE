@@ -36,6 +36,14 @@ Games on Whales (Wolf)
   RTP packet layout, video frame splitting, Reed-Solomon FEC and AES-encrypted
   Opus audio, on plain buffers instead of GStreamer elements.
 
+  stack/server/src/stream.{hpp,cpp} ports Wolf's RTP ping socket and the socket
+  and pacing parts of its streaming sink (its src/moonlight-server/rtp and
+  src/moonlight-server/streaming at the same commit): one UDP socket per port,
+  the pacer and encoder feeding it, and Wolf's paced batch send (at most 16
+  packets, 80% of a gigabit), on our own capture and packetizer instead of
+  GStreamer. `session_manager.{hpp,cpp}` and `runner_client.{hpp,cpp}` beside it
+  are ours: Wolf's launch and session flow lived in its event bus.
+
 Stack Overflow
 --------------
 

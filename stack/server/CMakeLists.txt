@@ -150,7 +150,9 @@ add_executable(server_tests
         tests/test_packetizer.cpp
         tests/test_rtsp.cpp
         tests/test_rtsp_parser.cpp
-        tests/test_state.cpp)
+        tests/test_sessions.cpp
+        tests/test_state.cpp
+        tests/test_stream.cpp)
 target_link_libraries(server_tests PRIVATE couchdogs_core Catch2::Catch2)
 target_compile_options(server_tests PRIVATE -Wall -Wextra)
 # Wolf's rtsp/parser.hpp is header-only and has unused lambda parameters; Wolf

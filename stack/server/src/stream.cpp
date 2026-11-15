@@ -1,0 +1,393 @@
+// Couchdogs' streams (M6a Task 8). See stream.hpp for what this is and what
+// changed from Wolf.
+//
+// Adapted from Wolf (games-on-whales/wolf, MIT) src/moonlight-server/rtp/
+// udp-ping.cpp and the socket and pacing parts of src/moonlight-server/streaming/
+// streaming.cpp at dfbcda0; changes: no GStreamer, the ping payload is matched by
+// the session layer, sends are plain datagrams instead of Wolf's sendmmsg batch,
+// and a stream stops by cancelling its pacer.
+
+#include <stream.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <stdexcept>
+#include <string_view>
+#include <utility>
+
+#include <boost/asio.hpp>
+#include <helpers/logger.hpp>
+
+namespace couchdogs {
+namespace {
+
+namespace asio = boost::asio;
+using udp = asio::ip::udp;
+
+/// The largest ping Moonlight sends is SS_PING (16 payload bytes plus a sequence
+/// number). Wolf's buffer was 2048 bytes; keeping that leaves room for a client
+/// that sends more than it needs to.
+constexpr std::size_t kPingBufferBytes = 2048;
+
+/// Wolf's pacing constants (streaming.cpp:405-415 at dfbcda0). Wolf capped a
+/// batch at 16 packets or 64 KB, whichever is smaller, and set the rate to 80% of
+/// a gigabit per millisecond from the negotiated packet size. Both are kept: they
+/// keep a 60 Hz frame from arriving as one burst that a Wi-Fi link's queue would
+/// drop.
+constexpr std::size_t kMaxBatchPackets = 16;
+constexpr std::size_t kMaxBatchBytes = 65536;
+constexpr long kPacingBitsPerSecond = 1000000000L;
+constexpr long kPacingPercent = 80;
+
+/// The samples one Opus packet takes: 48 kHz times the frame length.
+std::size_t opus_samples(int channels, int frame_ms) {
+  const auto per_ms = static_cast<std::size_t>(channels) * 48000u / 1000u;
+  return per_ms * static_cast<std::size_t>(std::max(1, frame_ms));
+}
+
+} // namespace
+
+// --- The shared UDP ports ----------------------------------------------------
+
+struct RtpPorts::Impl {
+  Impl(int video, int audio) : video_socket(io), audio_socket(io) {
+    bind(video_socket, video, "video");
+    bind(audio_socket, audio, "audio");
+  }
+
+  /// Binds one port on every address, as Wolf did (udp::endpoint(udp::v4(), port)):
+  /// a client may reach the server over Wi-Fi, Ethernet or loopback.
+  static void bind(udp::socket &socket, int port, std::string_view name) {
+    boost::system::error_code error;
+    socket.open(udp::v4(), error);
+    if (!error) {
+      socket.set_option(asio::socket_base::reuse_address(true), error);
+    }
+    if (!error) {
+      socket.bind(udp::endpoint(udp::v4(), static_cast<unsigned short>(port)), error);
+    }
+    if (error) {
+      throw boost::system::system_error(error, std::format("cannot bind the {} UDP port {}", name, port));
+    }
+  }
+
+  void receive(RtpChannel channel) {
+    auto &socket = channel == RtpChannel::video ? video_socket : audio_socket;
+    auto &buffer = channel == RtpChannel::video ? video_buffer : audio_buffer;
+    auto &sender = channel == RtpChannel::video ? video_sender : audio_sender;
+    socket.async_receive_from(asio::buffer(buffer), sender,
+                              [this, channel](const boost::system::error_code &error, std::size_t bytes) {
+                                if (error) {
+                                  if (error != asio::error::operation_aborted) {
+                                    logs::log(logs::warning, "[rtp] ping receive failed: {}", error.message());
+                                  }
+                                  return; // stopped
+                                }
+                                const auto &buffer =
+                                    channel == RtpChannel::video ? video_buffer : audio_buffer;
+                                const auto &sender =
+                                    channel == RtpChannel::video ? video_sender : audio_sender;
+                                if (on_ping) {
+                                  try {
+                                    on_ping(channel,
+                                            sender,
+                                            std::span<const std::uint8_t>(buffer.data(), bytes));
+                                  } catch (const std::exception &handler_error) {
+                                    // One bad ping must not stop the port: every other
+                                    // client keeps streaming through it.
+                                    logs::log(logs::warning, "[rtp] ping handler failed: {}",
+                                              handler_error.what());
+                                  }
+                                }
+                                receive(channel);
+                              });
+  }
+
+  asio::io_context io;
+  udp::socket video_socket;
+  udp::socket audio_socket;
+  std::array<std::uint8_t, kPingBufferBytes> video_buffer{};
+  std::array<std::uint8_t, kPingBufferBytes> audio_buffer{};
+  udp::endpoint video_sender;
+  udp::endpoint audio_sender;
+  OnPing on_ping;
+  std::thread thread;
+  bool started = false;
+};
+
+RtpPorts::RtpPorts(int video_port, int audio_port) : impl_(std::make_unique<Impl>(video_port, audio_port)) {}
+
+RtpPorts::~RtpPorts() { stop(); }
+
+void RtpPorts::start(OnPing on_ping) {
+  if (impl_->started) {
+    throw std::logic_error("the RTP ports are already started");
+  }
+  impl_->started = true;
+  impl_->on_ping = std::move(on_ping);
+  impl_->receive(RtpChannel::video);
+  impl_->receive(RtpChannel::audio);
+  impl_->thread = std::thread([this] { impl_->io.run(); });
+  logs::log(logs::info,
+            "[rtp] listening for pings on {} (video) and {} (audio)",
+            impl_->video_socket.local_endpoint().port(),
+            impl_->audio_socket.local_endpoint().port());
+}
+
+void RtpPorts::stop() {
+  if (!impl_) {
+    return;
+  }
+  impl_->io.stop();
+  boost::system::error_code ignored;
+  impl_->video_socket.close(ignored);
+  impl_->audio_socket.close(ignored);
+  if (impl_->thread.joinable()) {
+    impl_->thread.join();
+  }
+}
+
+bool RtpPorts::send(RtpChannel channel, std::span<const std::uint8_t> packet, const udp::endpoint &to) {
+  boost::system::error_code error;
+  auto &socket = channel == RtpChannel::video ? impl_->video_socket : impl_->audio_socket;
+  socket.send_to(asio::buffer(packet.data(), packet.size()), to, 0, error);
+  return !error;
+}
+
+int RtpPorts::video_port() const {
+  return impl_->video_socket.local_endpoint().port();
+}
+
+int RtpPorts::audio_port() const {
+  return impl_->audio_socket.local_endpoint().port();
+}
+
+// --- The factory --------------------------------------------------------------
+
+StreamFactory real_stream_factory() {
+  StreamFactory factory;
+  factory.video = [](const std::filesystem::path &pipewire_socket, const std::string &node) {
+    return std::unique_ptr<FrameSource>(std::make_unique<VideoCapture>(pipewire_socket, node));
+  };
+  factory.audio = [](const std::filesystem::path &pipewire_socket, int channels) {
+    return std::unique_ptr<AudioSource>(std::make_unique<AudioCapture>(pipewire_socket, channels));
+  };
+  factory.video_encoder = [](const StreamConfig &config, const std::string &render_node) {
+    return std::unique_ptr<VideoCodec>(std::make_unique<VideoEncoder>(config, render_node));
+  };
+  factory.audio_encoder = [](int channels, int frame_ms) {
+    return std::unique_ptr<AudioCodec>(std::make_unique<OpusEncoder>(channels, frame_ms));
+  };
+  return factory;
+}
+
+// --- One stream ---------------------------------------------------------------
+
+Stream::Stream(StreamSettings settings, RtpPorts &ports, StreamFactory factory)
+    : settings_(std::move(settings)), ports_(ports), factory_(std::move(factory)) {}
+
+Stream::~Stream() { stop(); }
+
+void Stream::start() {
+  if (video_thread_.joinable() || audio_thread_.joinable()) {
+    throw std::logic_error("this stream is already started");
+  }
+  // The pacer throws for an fps the client never should have negotiated, and the
+  // captures throw when the screen's PipeWire daemon is unreachable: both belong
+  // to the caller (RTSP answers its 500), not to a worker thread.
+  pacer_ = std::make_unique<Pacer>(settings_.config.fps, clock_);
+  video_source_ = factory_.video(settings_.pipewire_socket, settings_.screen_node);
+  audio_source_ = factory_.audio(settings_.pipewire_socket, settings_.config.audio_channels);
+
+  video_thread_ = std::thread([this] { run_video(); });
+  audio_thread_ = std::thread([this] { run_audio(); });
+  logs::log(logs::debug,
+            "[stream {}] waiting for the client's pings ({} fps, {} kbit/s)",
+            settings_.device,
+            settings_.config.fps,
+            settings_.config.bitrate_kbps);
+}
+
+void Stream::stop() {
+  stop_.store(true, std::memory_order_release);
+  ping_cv_.notify_all();
+  if (pacer_) {
+    pacer_->cancel();
+  }
+  if (video_thread_.joinable()) {
+    video_thread_.join();
+  }
+  if (audio_thread_.joinable()) {
+    audio_thread_.join();
+  }
+}
+
+void Stream::request_idr() { idr_requested_.store(true, std::memory_order_release); }
+
+std::optional<udp::endpoint> Stream::wait_for_ping(RtpChannel channel) {
+  std::unique_lock lock(ping_mutex_);
+  auto &endpoint = channel == RtpChannel::video ? video_endpoint_ : audio_endpoint_;
+  ping_cv_.wait(lock, [&] { return stopped() || endpoint.has_value(); });
+  if (stopped() || !endpoint) {
+    return std::nullopt;
+  }
+  return *endpoint;
+}
+
+void Stream::on_ping(RtpChannel channel, const udp::endpoint &sender) {
+  {
+    std::lock_guard lock(ping_mutex_);
+    auto &endpoint = channel == RtpChannel::video ? video_endpoint_ : audio_endpoint_;
+    if (endpoint) {
+      // The first ping decides the destination, as Wolf's ping event did: a
+      // client does not move its RTP port mid-stream, and a forged later ping
+      // cannot redirect a running stream.
+      return;
+    }
+    endpoint = sender;
+  }
+  ping_cv_.notify_all();
+}
+
+bool Stream::waiting(RtpChannel channel) const {
+  std::lock_guard lock(ping_mutex_);
+  const auto &endpoint = channel == RtpChannel::video ? video_endpoint_ : audio_endpoint_;
+  return !stopped() && !endpoint.has_value();
+}
+
+void Stream::run_video() {
+  const auto destination = wait_for_ping(RtpChannel::video);
+  if (!destination) {
+    return;
+  }
+
+  try {
+    // The packetizer refuses a minimum above 255 while RTSP accepts up to 256 (a
+    // Moonlight client sends its own minimum): clamp instead of answering 500.
+    VideoPacketizer packetizer(settings_.config.packet_size,
+                               settings_.config.fec_percentage,
+                               std::clamp(settings_.config.min_fec_packets, 0, 255));
+    std::unique_ptr<VideoCodec> encoder;
+    bool sent_any = false;
+    while (!stopped()) {
+      const auto frame = pacer_->next(*video_source_);
+      if (!frame) {
+        return; // the pacer was cancelled
+      }
+      if (!encoder) {
+        // Built on the first frame: the encoder's filter graph depends on the
+        // captured frame's size and pixel format, not only on the negotiation.
+        encoder = factory_.video_encoder(settings_.config, settings_.render_node);
+      }
+      // Moonlight's decoder needs an IDR to start, and another whenever it asks
+      // for one (Task 9's control channel calls request_idr).
+      const bool idr = idr_requested_.exchange(false, std::memory_order_acq_rel) || !sent_any;
+      const auto unit = encoder->encode(*frame, idr);
+      if (unit.empty()) {
+        // The encoder held this frame (a driver that lags); the next tick sends
+        // the next one rather than blocking the pacer.
+        continue;
+      }
+      send_video_frame(packetizer.packetize(unit, idr), *destination);
+      sent_any = true;
+    }
+  } catch (const std::exception &error) {
+    // A video failure ends the stream: there is nothing left to show, so
+    // streaming() must stop calling the device busy. An audio failure below only
+    // costs the sound, because the picture keeps going.
+    failed_.store(true, std::memory_order_release);
+    logs::log(logs::error, "[stream {}] video stopped: {}", settings_.device, error.what());
+  }
+}
+
+void Stream::run_audio() {
+  const auto destination = wait_for_ping(RtpChannel::audio);
+  if (!destination) {
+    return;
+  }
+
+  try {
+    AudioPacketizer packetizer(settings_.config.encrypt_audio,
+                               settings_.aes_key,
+                               settings_.aes_key_id,
+                               settings_.config.audio_packet_ms);
+    auto encoder = factory_.audio_encoder(settings_.config.audio_channels, settings_.config.audio_packet_ms);
+    std::vector<std::int16_t> pcm(opus_samples(settings_.config.audio_channels,
+                                               settings_.config.audio_packet_ms));
+    const auto timeout = std::chrono::milliseconds(std::max(1, settings_.config.audio_packet_ms));
+    while (!stopped()) {
+      if (!audio_source_->read(pcm, timeout)) {
+        continue; // no audio yet; the capture kept what it had
+      }
+      const auto packets = packetizer.packetize(encoder->encode(pcm));
+      for (const auto &packet : packets) {
+        if (!ports_.send(RtpChannel::audio, packet, *destination)) {
+          if (!send_failure_logged_.exchange(true, std::memory_order_acq_rel)) {
+            logs::log(logs::warning,
+                      "[stream {}] the client's audio port stopped accepting packets",
+                      settings_.device);
+          }
+          break;
+        }
+      }
+    }
+  } catch (const std::exception &error) {
+    logs::log(logs::error, "[stream {}] audio stopped: {}", settings_.device, error.what());
+  }
+}
+
+void Stream::send_video_frame(const std::vector<Packet> &packets, const udp::endpoint &to) {
+  // Wolf's video send (streaming.cpp:231-310 at dfbcda0), kept: the rate is 80%
+  // of a gigabit per millisecond from the packet size, a batch is at most 16
+  // packets (or 64 KB, Sunshine's limit per send), and a frame's send window
+  // carries into the next frame so frames do not pile up bursts when the link is
+  // the limit. What is gone is GStreamer's buffer list and Wolf's sendmmsg: our
+  // packets are already vectors, so a batch is a plain loop of datagrams.
+  const auto packet_size = std::max(16, settings_.config.packet_size);
+  const auto max_batch = std::min(kMaxBatchPackets, kMaxBatchBytes / static_cast<std::size_t>(packet_size));
+  const auto per_ms = static_cast<std::size_t>(
+      std::max(1L, kPacingBitsPerSecond * kPacingPercent / 100 / 1000 / (packet_size * 8L)));
+
+  auto window_start = std::max(next_frame_start_, std::chrono::steady_clock::now());
+  std::size_t sent = 0;
+  std::size_t in_window = 0;
+  while (sent < packets.size()) {
+    if (stopped()) {
+      return;
+    }
+    if (in_window == per_ms) {
+      // One millisecond of this frame's budget is spent: continue no earlier than
+      // its share of the window. A new window starts every millisecond, so the
+      // sleep is under a millisecond and stop() is never held up by much.
+      const auto due = window_start + std::chrono::nanoseconds(1'000'000) *
+                                           static_cast<long long>(sent) /
+                                           static_cast<long long>(per_ms);
+      if (const auto now = std::chrono::steady_clock::now(); now < due) {
+        std::this_thread::sleep_until(due);
+      }
+      in_window = 0;
+      continue;
+    }
+
+    const auto batch = std::min({per_ms - in_window, max_batch, packets.size() - sent});
+    for (std::size_t index = 0; index < batch; ++index) {
+      if (!ports_.send(RtpChannel::video, packets[sent + index], to)) {
+        if (!send_failure_logged_.exchange(true, std::memory_order_acq_rel)) {
+          logs::log(logs::warning,
+                    "[stream {}] the client's video port stopped accepting packets",
+                    settings_.device);
+        }
+        return;
+      }
+    }
+    sent += batch;
+    in_window += batch;
+  }
+  next_frame_start_ = window_start + std::chrono::nanoseconds(1'000'000) * static_cast<long long>(sent) /
+                                         static_cast<long long>(per_ms);
+}
+
+} // namespace couchdogs

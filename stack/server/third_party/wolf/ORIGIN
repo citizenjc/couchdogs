@@ -66,8 +66,14 @@ on its immer session atoms and event bus and became our
 (`src/moonlight-server/gst-plugin/video.hpp`, `audio.hpp`, `utils.hpp`): two
 GStreamer elements that became our `stack/server/src/packetizer.{hpp,cpp}`, with
 `std::vector<uint8_t>` packets instead of GstBuffers and the element state as
-constructor arguments. Those files keep the same header format: upstream path, this
-commit, and what changed.
+constructor arguments. So are its RTP ping socket (`src/moonlight-server/rtp/
+udp-ping.cpp`) and the socket and pacing parts of its streaming sink
+(`src/moonlight-server/streaming/streaming.cpp`), which became our
+`stack/server/src/stream.{hpp,cpp}`: one UDP socket per port, the pacer and
+encoder feeding it, and Wolf's paced batch send. Those files keep the same header
+format: upstream path, this commit, and what changed. `session_manager.{hpp,cpp}`
+and `runner_client.{hpp,cpp}` have no upstream: Wolf's launch and session flow
+lived in its event bus, and it had no runner screen API.
 
 Not copied, because it is not protocol code: Wolf's `src/core/.../helpers/logger.hpp`
 (boost-log and fmt) is the one Wolf header `rtsp/parser.hpp` includes. Our

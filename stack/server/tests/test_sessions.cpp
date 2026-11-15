@@ -1,0 +1,324 @@
+// Couchdogs' session layer (M6a Task 8): launch, announce, the client's pings,
+// relaunch and cancel, with a fake runner, fake captures, fake encoders and real
+// loopback UDP. Review focus 1 lives here: the handheld drops Wi-Fi and launches
+// again while the old stream still runs.
+//
+// Ours, not copied: Wolf's session layer ran on its event bus and its own runner
+// API (src/moonlight-server/sessions/moonlight.cpp at dfbcda0), so there is no
+// upstream case to port.
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <future>
+#include <iterator>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <boost/json.hpp>
+#include <server_http.hpp>
+
+#include <runner_client.hpp>
+#include <session_manager.hpp>
+#include <sessions.hpp>
+#include <stream.hpp>
+
+#include "fake_stream.hpp"
+
+using namespace std::chrono_literals;
+
+namespace {
+
+/// The runner without containers: it answers the screen the stream's fake capture
+/// would connect to and records every call.
+class FakeRunner final : public couchdogs::RunnerClient {
+public:
+  struct Open {
+    std::string device;
+    int width = 0;
+    int height = 0;
+    int fps = 0;
+  };
+
+  couchdogs::ScreenInfo open_screen(const std::string &device, int width, int height, int fps) override {
+    opens.push_back({device, width, height, fps});
+    return {device, std::filesystem::path("/run/couchdogs-screens") / device / "run/pipewire-0"};
+  }
+
+  void release_screen(const std::string &device) override { released.push_back(device); }
+
+  std::vector<Open> opens;
+  std::vector<std::string> released;
+};
+
+/// A session layer with everything faked, on ephemeral UDP ports so the cases
+/// cannot collide with a running server.
+struct Manager {
+  fake::Parts parts;
+  FakeRunner runner;
+  couchdogs::SessionManager sessions;
+
+  Manager() : sessions(settings(), runner, parts.factory()) { sessions.start(); }
+
+  static couchdogs::SessionManager::Settings settings() {
+    couchdogs::SessionManager::Settings settings;
+    // Only the RTSP url uses the base port; the two UDP sockets get their own
+    // ephemeral ports below, because a test must not need a fixed one.
+    settings.base_port = 47000;
+    settings.video_port = 0;
+    settings.audio_port = 0;
+    settings.render_node = "/dev/dri/renderD128";
+    return settings;
+  }
+};
+
+couchdogs::LaunchRequest launch_request(const std::string &device = "dtest") {
+  couchdogs::LaunchRequest request;
+  request.device = device;
+  request.width = 1280;
+  request.height = 720;
+  request.fps = 30;
+  request.aes_key.fill(0x11);
+  request.aes_key_id = 7;
+  request.audio_channels = 2;
+  request.client_ip = "127.0.0.1";
+  request.server_ip = "127.0.0.1";
+  return request;
+}
+
+couchdogs::StreamConfig stream_config() {
+  couchdogs::StreamConfig config;
+  config.codec = couchdogs::Codec::H264;
+  config.width = 1280;
+  config.height = 720;
+  config.fps = 30;
+  config.bitrate_kbps = 1000;
+  config.packet_size = 1392;
+  config.audio_channels = 2;
+  // One packet per frame keeps the cases readable; FEC has its own tests.
+  config.fec_percentage = 0;
+  config.min_fec_packets = 0;
+  return config;
+}
+
+} // namespace
+
+TEST_CASE("stream starts only after the ping", "[sessions]") {
+  Manager manager;
+  REQUIRE(manager.sessions.launch(launch_request()) == "rtsp://127.0.0.1:47021");
+  // A launch alone opens the screen; the stream waits for the ANNOUNCE.
+  CHECK_FALSE(manager.sessions.streaming("dtest"));
+  REQUIRE(manager.runner.opens.size() == 1);
+  CHECK(manager.runner.opens[0].device == "dtest");
+  CHECK(manager.runner.opens[0].width == 1280);
+  CHECK(manager.runner.opens[0].height == 720);
+  CHECK(manager.runner.opens[0].fps == 30);
+
+  manager.sessions.announce("dtest", stream_config());
+  REQUIRE(manager.sessions.streaming("dtest"));
+
+  fake::ClientSocket client;
+  CHECK_FALSE(fake::readable(client.socket, 300ms));
+
+  // Wolf's legacy 4-byte ping: a client that has no payload. Exactly one stream
+  // waits from this address, so it is matched (Wolf also matched the port).
+  const std::array<std::uint8_t, 4> legacy{0, 0, 0, 0};
+  client.send_to(legacy, manager.sessions.video_port());
+
+  REQUIRE(fake::readable(client.socket, 2s));
+  CHECK(fake::frame_type(fake::receive_datagram(client.socket)) == 2);
+}
+
+TEST_CASE("a ping with the wrong payload starts nothing", "[sessions]") {
+  Manager manager;
+  manager.sessions.launch(launch_request());
+  manager.sessions.announce("dtest", stream_config());
+
+  const auto target = manager.sessions.target_for_ip("127.0.0.1");
+  REQUIRE(target.has_value());
+
+  fake::ClientSocket client;
+  auto wrong = target->ping_payload;
+  wrong.fill('A');
+  if (wrong == target->ping_payload) {
+    wrong.fill('B');
+  }
+  client.send_to(fake::payload_ping(wrong), manager.sessions.video_port());
+  CHECK_FALSE(fake::readable(client.socket, 300ms));
+
+  // The launch's own payload starts it, which is what SETUP handed the client.
+  client.send_to(fake::payload_ping(target->ping_payload), manager.sessions.video_port());
+  REQUIRE(fake::readable(client.socket, 2s));
+  CHECK(fake::frame_type(fake::receive_datagram(client.socket)) == 2);
+}
+
+TEST_CASE("relaunch replaces the stream and keeps the screen", "[sessions]") {
+  Manager manager;
+  const auto request = launch_request();
+  manager.sessions.launch(request);
+  manager.sessions.announce("dtest", stream_config());
+
+  const auto first = manager.sessions.target_for_ip("127.0.0.1");
+  REQUIRE(first.has_value());
+
+  // Let the first stream run against a client that is listening, so its silence
+  // after the relaunch means it really ended.
+  fake::ClientSocket client;
+  client.send_to(fake::payload_ping(first->ping_payload), manager.sessions.video_port());
+  REQUIRE(fake::readable(client.socket, 2s));
+  CHECK(fake::frame_type(fake::receive_datagram(client.socket)) == 2);
+  const auto captures_before = manager.parts.sources->load();
+
+  // The handheld dropped Wi-Fi and launched again while the old stream still ran.
+  REQUIRE(manager.sessions.launch(request) == "rtsp://127.0.0.1:47021");
+
+  // The old stream ended before the new one exists. Its client gets no more
+  // video; at 30 fps a still-running stream would send within a tick.
+  while (fake::readable(client.socket, 50ms)) {
+    (void)fake::receive_datagram(client.socket);
+  }
+  CHECK_FALSE(fake::readable(client.socket, 300ms));
+
+  // The screen stayed open: the runner was asked for it again (and reuses the
+  // running one, Task 10) and was not told to release it.
+  CHECK_FALSE(manager.sessions.streaming("dtest"));
+  REQUIRE(manager.runner.opens.size() == 2);
+  CHECK(manager.runner.released.empty());
+
+  // A new launch gets a fresh ping payload, so an old client's ping cannot start
+  // the new stream.
+  const auto second = manager.sessions.target_for_ip("127.0.0.1");
+  REQUIRE(second.has_value());
+  CHECK(second->ping_payload != first->ping_payload);
+
+  manager.sessions.announce("dtest", stream_config());
+  REQUIRE(manager.sessions.streaming("dtest"));
+  // A new stream creates new captures (video and audio).
+  CHECK(manager.parts.sources->load() == captures_before + 2);
+
+  client.send_to(fake::payload_ping(first->ping_payload), manager.sessions.video_port());
+  CHECK_FALSE(fake::readable(client.socket, 300ms));
+  client.send_to(fake::payload_ping(second->ping_payload), manager.sessions.video_port());
+  REQUIRE(fake::readable(client.socket, 2s));
+  CHECK(fake::frame_type(fake::receive_datagram(client.socket)) == 2);
+}
+
+TEST_CASE("cancel stops the stream and releases the screen", "[sessions]") {
+  Manager manager;
+  manager.sessions.launch(launch_request());
+  manager.sessions.announce("dtest", stream_config());
+
+  const auto target = manager.sessions.target_for_ip("127.0.0.1");
+  REQUIRE(target.has_value());
+  fake::ClientSocket client;
+  client.send_to(fake::payload_ping(target->ping_payload), manager.sessions.video_port());
+  REQUIRE(fake::readable(client.socket, 2s));
+  CHECK(fake::frame_type(fake::receive_datagram(client.socket)) == 2);
+
+  manager.sessions.cancel("dtest");
+
+  REQUIRE(manager.runner.released == std::vector<std::string>{"dtest"});
+  CHECK_FALSE(manager.sessions.streaming("dtest"));
+  CHECK_FALSE(manager.sessions.target_for_ip("127.0.0.1").has_value());
+  while (fake::readable(client.socket, 50ms)) {
+    (void)fake::receive_datagram(client.socket);
+  }
+  CHECK_FALSE(fake::readable(client.socket, 300ms));
+}
+
+TEST_CASE("min_fec_packets 256 is clamped before the packetizer", "[sessions]") {
+  Manager manager;
+  manager.sessions.launch(launch_request());
+
+  auto config = stream_config();
+  // RTSP accepts up to 256, the packetizer refuses above 255: a client asking for
+  // 256 must get a stream, not a 500.
+  config.min_fec_packets = 256;
+  REQUIRE_NOTHROW(manager.sessions.announce("dtest", config));
+
+  const auto target = manager.sessions.target_for_ip("127.0.0.1");
+  REQUIRE(target.has_value());
+  fake::ClientSocket client;
+  client.send_to(fake::payload_ping(target->ping_payload), manager.sessions.video_port());
+  REQUIRE(fake::readable(client.socket, 2s));
+  CHECK(fake::frame_type(fake::receive_datagram(client.socket)) == 2);
+}
+
+TEST_CASE("the runner client opens and releases a screen over HTTP", "[sessions]") {
+  // A stand-in for Task 10's runner: the same two calls, answered with the same
+  // JSON, on a loopback port.
+  SimpleWeb::Server<SimpleWeb::HTTP> runner;
+  runner.config.address = "127.0.0.1";
+  runner.config.port = 0;
+  runner.config.thread_pool_size = 1;
+
+  std::mutex mutex;
+  std::vector<std::string> paths;
+  std::string open_body;
+  runner.resource["^/screens$"]["POST"] = [&](auto response, auto request) {
+    std::lock_guard lock(mutex);
+    paths.push_back("POST /screens");
+    open_body.assign(std::istreambuf_iterator<char>(request->content), {});
+    response->write(SimpleWeb::StatusCode::success_ok,
+                    R"({"screen":"dtest","pipewire":"/run/couchdogs-screens/dtest/run/pipewire-0"})",
+                    {{"Content-Type", "application/json"}});
+  };
+  runner.resource["^/screens/([^/]+)/release$"]["POST"] = [&](auto response, auto request) {
+    std::lock_guard lock(mutex);
+    paths.push_back("POST /screens/" + request->path_match[1].str() + "/release");
+    response->write(SimpleWeb::StatusCode::success_ok, R"({"released":true})");
+  };
+
+  std::promise<unsigned short> bound;
+  std::thread serving([&runner, &bound] {
+    runner.start([&bound](unsigned short port) { bound.set_value(port); });
+  });
+  // Ends the server and joins its thread however this case ends, so a failed
+  // assertion reports the case instead of aborting the test binary.
+  struct Guard {
+    SimpleWeb::Server<SimpleWeb::HTTP> &server;
+    std::thread &thread;
+    ~Guard() {
+      server.stop();
+      if (thread.joinable()) {
+        thread.join();
+      }
+    }
+  } guard{runner, serving};
+
+  auto port = bound.get_future();
+  REQUIRE(port.wait_for(5s) == std::future_status::ready);
+
+  couchdogs::HttpRunnerClient client("http://127.0.0.1:" + std::to_string(port.get()));
+  std::optional<couchdogs::ScreenInfo> screen;
+  std::string open_error;
+  try {
+    screen = client.open_screen("dtest", 1280, 720, 30);
+  } catch (const std::exception &error) {
+    open_error = error.what();
+  }
+  INFO("open_screen failed: " << open_error);
+  REQUIRE(screen.has_value());
+  CHECK(screen->screen == "dtest");
+  CHECK(screen->pipewire_socket == "/run/couchdogs-screens/dtest/run/pipewire-0");
+  client.release_screen("dtest");
+
+  {
+    std::lock_guard lock(mutex);
+    REQUIRE(paths.size() == 2);
+    CHECK(paths[0] == "POST /screens");
+    CHECK(paths[1] == "POST /screens/dtest/release");
+    const auto body = boost::json::parse(open_body);
+    CHECK(body.at("device").as_string() == "dtest");
+    CHECK(body.at("width").as_int64() == 1280);
+    CHECK(body.at("height").as_int64() == 720);
+    CHECK(body.at("fps").as_int64() == 30);
+  }
+}

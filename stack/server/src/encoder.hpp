@@ -82,6 +82,23 @@ void apply(const VideoSettings &settings, AVCodecContext *context);
 /// tested without a GPU.
 std::optional<VideoSettings> retry_without_slices(const VideoSettings &settings);
 
+/// What a stream drives on the video side: VideoEncoder, or a test's fake, so the
+/// stream's loop is tested with no GPU (M6a Task 8).
+struct VideoCodec {
+  virtual ~VideoCodec() = default;
+
+  /// The contract is VideoEncoder::encode's below.
+  virtual std::vector<uint8_t> encode(const Frame &frame, bool force_idr) = 0;
+};
+
+/// What a stream drives on the audio side, for the same reason.
+struct AudioCodec {
+  virtual ~AudioCodec() = default;
+
+  /// The contract is OpusEncoder::encode's below.
+  virtual std::vector<uint8_t> encode(std::span<const int16_t> pcm) = 0;
+};
+
 /// Encodes the screen's frames with the GPU's H.264 or HEVC encoder.
 ///
 /// The filter graph and the encoder are built on the first frame and rebuilt
@@ -94,10 +111,10 @@ std::optional<VideoSettings> retry_without_slices(const VideoSettings &settings)
 /// the device or the encoder: on a machine without VAAPI that is expected.
 ///
 /// One thread calls encode() at a time (the stream's).
-class VideoEncoder {
+class VideoEncoder : public VideoCodec {
 public:
   VideoEncoder(const StreamConfig &config, std::string render_node);
-  ~VideoEncoder();
+  ~VideoEncoder() override;
 
   VideoEncoder(const VideoEncoder &) = delete;
   VideoEncoder &operator=(const VideoEncoder &) = delete;
@@ -109,7 +126,7 @@ public:
   ///
   /// `force_idr` makes this frame an IDR with its parameter sets in band, which
   /// is what Moonlight asks for when its decoder needs a fresh keyframe.
-  std::vector<uint8_t> encode(const Frame &frame, bool force_idr);
+  std::vector<uint8_t> encode(const Frame &frame, bool force_idr) override;
 
 private:
   struct Impl;
@@ -129,13 +146,13 @@ private:
 /// mapping_family setup in encoder.cpp).
 ///
 /// One thread calls encode() at a time (the stream's).
-class OpusEncoder {
+class OpusEncoder : public AudioCodec {
 public:
   /// `channels` is 2, 6 or 8: the counts DESCRIBE advertises. `frame_ms` is the
   /// Opus frame length (StreamConfig::audio_packet_ms); 5 unless a client asks
   /// for another length.
   explicit OpusEncoder(int channels, int frame_ms = 5);
-  ~OpusEncoder();
+  ~OpusEncoder() override;
 
   OpusEncoder(const OpusEncoder &) = delete;
   OpusEncoder &operator=(const OpusEncoder &) = delete;
@@ -148,7 +165,7 @@ public:
   /// One packet from exactly samples_per_packet() interleaved 48 kHz samples.
   /// Throws std::invalid_argument for any other length (the capture hands over
   /// exactly one frame) and std::runtime_error when no packet came out.
-  std::vector<uint8_t> encode(std::span<const int16_t> pcm);
+  std::vector<uint8_t> encode(std::span<const int16_t> pcm) override;
 
   /// The OpusHead libavcodec wrote when the encoder opened: the identification
   /// header Moonlight's decoder needs for surround. 19 bytes for plain stereo

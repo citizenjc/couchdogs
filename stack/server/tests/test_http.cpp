@@ -504,6 +504,9 @@ TEST_CASE("launch passes mode and rikey", "[HTTP]") {
   REQUIRE(request.aes_key_id == 12345);
   REQUIRE(request.audio_channels == 2);
   REQUIRE(request.client_ip == "127.0.0.1");
+  // The url is built from the address this connection reached us on, which is
+  // what a client on the LAN has to dial back (Wolf's sessionUrl0).
+  REQUIRE(request.server_ip == "127.0.0.1");
   // The url comes from the Sessions layer, which is what opens the screen.
   REQUIRE(reply.body.find("<sessionUrl0>rtsp://127.0.0.1:48010</sessionUrl0>") != std::string::npos);
   REQUIRE_THAT(reply.body, ContainsSubstring("<gamesession>1</gamesession>"));

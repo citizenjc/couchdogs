@@ -95,11 +95,22 @@ private:
 /// 5 ms, which is the Opus frame Moonlight sends. The samples wait in a bounded
 /// ring, half a second of audio, for the encoder, which drops the oldest audio if
 /// it falls further behind than that rather than growing without end.
-class AudioCapture {
+
+/// What a stream reads its audio from: AudioCapture, or a test's fake. The
+/// interface exists so Task 8's stream runs its real thread with no PipeWire
+/// daemon behind it.
+struct AudioSource {
+  virtual ~AudioSource() = default;
+
+  /// The contract is AudioCapture::read's below.
+  virtual bool read(std::span<int16_t> out, std::chrono::milliseconds timeout) = 0;
+};
+
+class AudioCapture final : public AudioSource {
 public:
   /// Throws std::runtime_error when the daemon cannot be reached.
   AudioCapture(std::filesystem::path pipewire_socket, int channels);
-  ~AudioCapture();
+  ~AudioCapture() override;
 
   AudioCapture(const AudioCapture &) = delete;
   AudioCapture &operator=(const AudioCapture &) = delete;
@@ -110,7 +121,7 @@ public:
   /// a short read never leaves a gap in the stream. `out` must be no longer than
   /// the ring (half a second of audio); anything longer throws
   /// std::invalid_argument, since it could never be filled.
-  bool read(std::span<int16_t> out, std::chrono::milliseconds timeout);
+  bool read(std::span<int16_t> out, std::chrono::milliseconds timeout) override;
 
 private:
   struct Impl;

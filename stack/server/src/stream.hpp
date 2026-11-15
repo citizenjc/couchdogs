@@ -1,0 +1,205 @@
+// Couchdogs' streams (M6a Task 8): a launched, announced session becomes a
+// pacer-driven encoder whose RTP packets leave the video and audio sockets the
+// client pinged.
+//
+// Adapted from Wolf (games-on-whales/wolf, MIT) src/moonlight-server/rtp/
+// udp-ping.cpp and the socket and pacing parts of src/moonlight-server/streaming/
+// streaming.cpp at dfbcda0; changes: GStreamer's appsink, buffer lists and
+// sendmmsg batch are one loop per channel over a FrameSource, a VideoPacketizer
+// and a plain UDP send (ADR 0015 removes GStreamer, and Wolf's platform send
+// batch is Linux syscall code we do not need yet), the ping payload is matched by
+// the session layer instead of Wolf's event bus, a failing send is logged once per
+// stream instead of per packet, and a stream stops by cancelling its pacer instead
+// of by tearing down a pipeline.
+
+#pragma once
+
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <span>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <boost/asio/ip/udp.hpp>
+
+#include <capture.hpp>
+#include <encoder.hpp>
+#include <pacer.hpp>
+#include <packetizer.hpp>
+#include <rtsp.hpp>
+
+namespace couchdogs {
+
+/// Moonlight's two RTP streams. The client pings the port SETUP named and then
+/// receives on that same port from the same server socket.
+enum class RtpChannel { video, audio };
+
+/// The video and audio UDP sockets, one of each for every stream on the server.
+///
+/// A ping tells the server where to send: the sender's address and port become
+/// that stream's destination. So the sockets cannot belong to a stream (TEARDOWN,
+/// relaunch and a second device would each need to bind the same advertised
+/// ports); Wolf kept one socket per port and so do we (rtp/udp-ping.cpp at
+/// dfbcda0). Sends happen on the stream's thread while the ping reads run on this
+/// object's thread, which is the concurrency Wolf shipped.
+class RtpPorts {
+public:
+  /// A ping: which channel it came on, who sent it, and its bytes (Moonlight's
+  /// SS_PING: the 16-byte payload SETUP handed the client, then a sequence
+  /// number; Wolf also accepted a bare 4-byte ping).
+  using OnPing =
+      std::function<void(RtpChannel, const boost::asio::ip::udp::endpoint &, std::span<const std::uint8_t>)>;
+
+  /// Binds both ports in the calling thread, so a taken port is an exception the
+  /// caller sees. 0 lets the kernel choose, which the tests use; the real ports
+  /// are then in video_port() and audio_port().
+  RtpPorts(int video_port, int audio_port);
+  ~RtpPorts();
+
+  RtpPorts(const RtpPorts &) = delete;
+  RtpPorts &operator=(const RtpPorts &) = delete;
+
+  /// Starts reading pings on their own thread. `on_ping` runs there and must not
+  /// throw. Call once.
+  void start(OnPing on_ping);
+
+  /// Closes both sockets and joins the reading thread. Safe to call twice.
+  void stop();
+
+  /// One datagram to `to`, or false when the socket refused it.
+  bool send(RtpChannel channel, std::span<const std::uint8_t> packet,
+            const boost::asio::ip::udp::endpoint &to);
+
+  int video_port() const;
+  int audio_port() const;
+
+private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+/// Everything a stream needs from its launch and its ANNOUNCE.
+struct StreamSettings {
+  std::string device;
+  StreamConfig config;
+  /// The launch's AES key and key id (Moonlight's rikey and rikeyid). Only used
+  /// when the client asked for encrypted audio, and never logged.
+  std::array<std::uint8_t, 16> aes_key{};
+  std::uint32_t aes_key_id = 0;
+  /// The screen the runner opened for this device: where the capture connects.
+  std::filesystem::path pipewire_socket;
+  /// The screen's Gamescope node in that PipeWire daemon.
+  std::string screen_node = "gamescope";
+  /// The GPU's DRM render node the video encoder runs on.
+  std::string render_node;
+};
+
+/// Creates the machine-backed parts of a stream. Four functions rather than a
+/// class so a test supplies fakes (no PipeWire, no GPU) while the stream's own
+/// threads run for real.
+struct StreamFactory {
+  std::function<std::unique_ptr<FrameSource>(const std::filesystem::path &pipewire_socket, const std::string &node)>
+      video;
+  std::function<std::unique_ptr<AudioSource>(const std::filesystem::path &pipewire_socket, int channels)> audio;
+  std::function<std::unique_ptr<VideoCodec>(const StreamConfig &config, const std::string &render_node)> video_encoder;
+  std::function<std::unique_ptr<AudioCodec>(int channels, int frame_ms)> audio_encoder;
+};
+
+/// The factory a served stream uses: PipeWire capture and libavcodec encoders.
+StreamFactory real_stream_factory();
+
+/// One device's stream: it waits for the client's pings, then turns the screen's
+/// frames into RTP packets at the negotiated rate, and the screen's audio into
+/// Opus packets.
+///
+/// start() creates the captures (which throws when the screen's PipeWire daemon
+/// is unreachable, so the caller can answer the client) and the two workers. Each
+/// worker waits for its own ping; video sends its first frame as an IDR. stop()
+/// cancels the pacer and joins both workers, which is bounded by the pacer's
+/// cancel check (5 ms) and the audio read's timeout.
+class Stream {
+public:
+  Stream(StreamSettings settings, RtpPorts &ports, StreamFactory factory);
+  ~Stream();
+
+  Stream(const Stream &) = delete;
+  Stream &operator=(const Stream &) = delete;
+
+  /// Starts the workers. Throws when a capture cannot open or the fps is not a
+  /// usable rate.
+  void start();
+
+  /// Stops both workers. Safe to call twice.
+  void stop();
+
+  /// Encodes the next frame as an IDR, which Moonlight asks for when its decoder
+  /// lost the picture (Wolf's IDRRequestEvent).
+  void request_idr();
+
+  /// The ping for `channel` arrived from `sender`. The first one decides where
+  /// that channel sends; the worker then starts. Called from the ping thread.
+  void on_ping(RtpChannel channel, const boost::asio::ip::udp::endpoint &sender);
+
+  /// Whether this channel is still waiting for its first ping. The legacy 4-byte
+  /// ping's match needs it.
+  bool waiting(RtpChannel channel) const;
+
+  /// Whether the video worker gave up (a capture or encoder failed after start),
+  /// leaving a stream object that can never send. /serverinfo must not call such a
+  /// device busy.
+  bool failed() const { return failed_.load(std::memory_order_acquire); }
+
+  const std::string &device() const { return settings_.device; }
+
+private:
+  void run_video();
+  void run_audio();
+
+  /// Waits until `channel` has a destination, or the stream stops. Nothing when
+  /// it stopped first.
+  std::optional<boost::asio::ip::udp::endpoint> wait_for_ping(RtpChannel channel);
+
+  bool stopped() const { return stop_.load(std::memory_order_acquire); }
+
+  /// Sends one frame's packets the way Wolf's video sink did: in batches of at
+  /// most 16, spread over the frame's send window.
+  void send_video_frame(const std::vector<Packet> &packets, const boost::asio::ip::udp::endpoint &to);
+
+  StreamSettings settings_;
+  RtpPorts &ports_;
+  StreamFactory factory_;
+  SteadyClock clock_;
+  std::unique_ptr<Pacer> pacer_;
+  std::unique_ptr<FrameSource> video_source_;
+  std::unique_ptr<AudioSource> audio_source_;
+
+  mutable std::mutex ping_mutex_;
+  std::condition_variable ping_cv_;
+  std::optional<boost::asio::ip::udp::endpoint> video_endpoint_;
+  std::optional<boost::asio::ip::udp::endpoint> audio_endpoint_;
+
+  std::atomic<bool> stop_{false};
+  std::atomic<bool> idr_requested_{false};
+  /// Set when the video worker could not continue; see failed().
+  std::atomic<bool> failed_{false};
+  /// One log line per stream about a refused send, not one per packet: a client
+  /// that went away would otherwise fill the log at 60 frames a second. Both
+  /// workers share it.
+  std::atomic<bool> send_failure_logged_{false};
+  /// Where the next frame's send window starts (Wolf's pacing.next_frame_start).
+  std::chrono::steady_clock::time_point next_frame_start_ = std::chrono::steady_clock::now();
+
+  std::thread video_thread_;
+  std::thread audio_thread_;
+};
+
+} // namespace couchdogs

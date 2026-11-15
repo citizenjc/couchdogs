@@ -2,18 +2,24 @@
 // MIT protocol library (third_party/wolf/ORIGIN, ADR 0011) with GStreamer
 // dropped and libavcodec encoding instead (ADR 0015).
 //
-// The server itself is wired up in Tasks 8 to 10. Until then this entry point
-// carries the one command that can be checked on a machine with a GPU:
-// `selftest-encode`, which runs synthetic frames through the real encoder at a
-// fixed rate and prints what it achieved (Task 11 runs it on the host).
+// `serve` is the server: the Moonlight HTTP(S) endpoints, RTSP, and the streams
+// whose screens come from the runner (Tasks 3 to 8). The control channel (remote
+// pads, encrypted input, IDR requests) arrives in Task 9. `selftest-encode` is the
+// one command that can be checked on a machine with a GPU.
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <exception>
+#include <filesystem>
+#include <format>
 #include <memory>
+#include <pthread.h>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -23,15 +29,28 @@
 #include <charconv>
 
 #include <encoder.hpp>
+#include <helpers/logger.hpp>
+#include <http.hpp>
 #include <rtsp.hpp>
+#include <runner_client.hpp>
+#include <session_manager.hpp>
+#include <state.hpp>
+#include <stream.hpp>
 
 namespace {
 
 constexpr std::string_view kUsage =
-    "usage: couchdogs-server selftest-encode <hevc|h264> <WxH> <fps> <seconds> [render_node]\n"
+    "usage: couchdogs-server serve\n"
+    "       couchdogs-server selftest-encode <hevc|h264> <WxH> <fps> <seconds> [render_node]\n"
     "\n"
-    "Encodes synthetic frames at the given rate through the real VAAPI encoder and\n"
-    "prints the frame rate it measured. render_node defaults to /dev/dri/renderD128.\n";
+    "serve runs the Moonlight server. It reads BASE_PORT (47989), STATE_DIR\n"
+    "(/var/lib/couchdogs-server), RUNNER_URL (http://127.0.0.1:8980) and\n"
+    "RENDER_NODE (/dev/dri/renderD128) from the environment, and stops every stream\n"
+    "on SIGTERM without stopping the screens.\n"
+    "\n"
+    "selftest-encode encodes synthetic frames at the given rate through the real\n"
+    "VAAPI encoder and prints the frame rate it measured. render_node defaults to\n"
+    "/dev/dri/renderD128.\n";
 
 bool parse_int(std::string_view text, int &value) {
   const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
@@ -45,6 +64,96 @@ bool parse_size(std::string_view text, int &width, int &height) {
     return false;
   }
   return parse_int(text.substr(0, cross), width) && parse_int(text.substr(cross + 1), height);
+}
+
+/// The environment value `name`, or `fallback` when it is unset or empty.
+std::string env_value(const char *name, const char *fallback) {
+  const char *value = std::getenv(name);
+  return value != nullptr && *value != '\0' ? std::string(value) : std::string(fallback);
+}
+
+/// A whole port number, so a typo in BASE_PORT is an error at start instead of a
+/// server that never listens.
+int env_port(const char *name, int fallback) {
+  const char *value = std::getenv(name);
+  if (value == nullptr || *value == '\0') {
+    return fallback;
+  }
+  const std::string_view text(value);
+  int port = 0;
+  const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), port);
+  if (error != std::errc{} || end != text.data() + text.size() || port <= 0 || port > 65535) {
+    throw std::runtime_error(std::format("{} must be a port number, not {}", name, text));
+  }
+  return port;
+}
+
+/// `serve`: the server on the ports Wolf uses, with the runner on the compose
+/// network providing a screen per device. Blocks until SIGTERM or SIGINT, then
+/// stops every stream (the screens and their apps stay up) and exits 0.
+int serve() {
+  // Signals have to be blocked before the first thread exists: every thread
+  // inherits the mask, and the one watcher below takes them through sigwait.
+  // Handling them in a signal handler would not be signal-safe (stop() joins
+  // threads), and stopping the streams is exactly what an orderly exit needs.
+  sigset_t signals;
+  sigemptyset(&signals);
+  sigaddset(&signals, SIGTERM);
+  sigaddset(&signals, SIGINT);
+  if (pthread_sigmask(SIG_BLOCK, &signals, nullptr) != 0) {
+    throw std::runtime_error("cannot block SIGTERM and SIGINT");
+  }
+
+  const auto base_port = env_port("BASE_PORT", 47989);
+  const std::filesystem::path state_dir = env_value("STATE_DIR", "/var/lib/couchdogs-server");
+  const auto runner_url = env_value("RUNNER_URL", "http://127.0.0.1:8980");
+  const auto render_node = env_value("RENDER_NODE", "/dev/dri/renderD128");
+
+  auto state = couchdogs::load_state(state_dir);
+  couchdogs::HttpRunnerClient runner(runner_url);
+
+  couchdogs::SessionManager::Settings sessions_settings;
+  sessions_settings.base_port = base_port;
+  sessions_settings.render_node = render_node;
+  couchdogs::SessionManager sessions(sessions_settings, runner, couchdogs::real_stream_factory());
+  sessions.start();
+
+  couchdogs::Rtsp rtsp(base_port,
+                       sessions.device_for_ip(),
+                       [&sessions](const std::string &device, const couchdogs::StreamConfig &config) {
+                         sessions.announce(device, config);
+                       });
+  rtsp.start();
+
+  couchdogs::Http http(state, state_dir, sessions, base_port, base_port - 5);
+  http.start();
+
+  std::atomic<bool> handled{false};
+  std::thread watcher([&] {
+    int signal = 0;
+    if (sigwait(&signals, &signal) != 0) {
+      return;
+    }
+    handled.store(true, std::memory_order_release);
+    logs::log(logs::info, "stopping every stream on signal {}", signal);
+    sessions.stop_all();
+    rtsp.stop();
+    http.stop();
+  });
+
+  http.wait();
+  rtsp.wait();
+  // If something other than a signal ended the servers, the watcher is still in
+  // sigwait: wake it with a signal of its own, so the join below cannot hang. On a
+  // thread that already left sigwait this is a harmless ESRCH.
+  if (!handled.load(std::memory_order_acquire)) {
+    pthread_kill(watcher.native_handle(), SIGTERM);
+  }
+  watcher.join();
+
+  sessions.stop_all();
+  logs::log(logs::info, "couchdogs-server stopped");
+  return 0;
 }
 
 /// Paints the gradient the whole frame starts as, for the columns [from, to):
@@ -159,6 +268,14 @@ int selftest_encode(const std::vector<std::string_view> &args) {
 
 int main(int argc, char **argv) {
   const std::vector<std::string_view> args(argv, argv + argc);
+  if (args.size() >= 2 && args[1] == "serve") {
+    try {
+      return serve();
+    } catch (const std::exception &error) {
+      std::fprintf(stderr, "couchdogs-server serve: %s\n", error.what());
+      return 1;
+    }
+  }
   if (args.size() >= 2 && args[1] == "selftest-encode") {
     try {
       return selftest_encode(args);
@@ -170,12 +287,6 @@ int main(int argc, char **argv) {
     }
   }
 
-  std::puts("couchdogs-server: Couchdogs' Moonlight server.\n"
-            "\n"
-            "This build has the protocol library, capture, encoders and their tests; the\n"
-            "streaming endpoints arrive in the next M6a tasks. On a machine with a GPU:\n"
-            "  couchdogs-server selftest-encode hevc 1920x1080 60 10\n"
-            "Run the tests with:\n"
-            "  docker buildx build --builder couchdogs-builder --target test stack/server");
-  return 0;
+  std::fputs(std::string(kUsage).c_str(), stderr);
+  return 2;
 }

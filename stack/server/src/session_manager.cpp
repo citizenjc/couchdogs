@@ -1,0 +1,275 @@
+// Couchdogs' session layer (M6a Task 8). See session_manager.hpp for what it is
+// and why it is ours rather than Wolf's event-driven version.
+
+#include <session_manager.hpp>
+
+#include <algorithm>
+#include <format>
+#include <random>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+#include <helpers/logger.hpp>
+
+namespace couchdogs {
+namespace {
+
+using udp = boost::asio::ip::udp;
+
+/// Wolf's offset from BASE_PORT for RTSP (rtsp/servers.cpp at dfbcda0): the url a
+/// launch answers with points there.
+constexpr int kRtspOffset = 21;
+
+/// 16 printable ASCII bytes (33..126). They travel in an RTSP header value
+/// (X-SS-Ping-Payload), so a CR, LF or NUL would end or corrupt that reply.
+std::array<std::uint8_t, 16> random_ping_payload() {
+  std::random_device source;
+  std::uniform_int_distribution<int> printable(33, 126);
+  std::array<std::uint8_t, 16> payload{};
+  for (auto &byte : payload) {
+    byte = static_cast<std::uint8_t>(printable(source));
+  }
+  return payload;
+}
+
+/// Moonlight's ENet connect data, which Task 9 matches the control connection on.
+std::uint32_t random_connect_data() { return static_cast<std::uint32_t>(std::random_device{}()); }
+
+} // namespace
+
+SessionManager::SessionManager(Settings settings, RunnerClient &runner, StreamFactory factory)
+    : settings_(std::move(settings)),
+      runner_(runner),
+      factory_(std::move(factory)),
+      ports_(settings_.video_port.value_or(settings_.base_port + 111),
+             settings_.audio_port.value_or(settings_.base_port + 211)) {}
+
+SessionManager::~SessionManager() {
+  stop_all();
+  ports_.stop();
+}
+
+void SessionManager::start() {
+  ports_.start([this](RtpChannel channel, const udp::endpoint &sender, std::span<const std::uint8_t> payload) {
+    on_ping(channel, sender, payload);
+  });
+}
+
+void SessionManager::stop_all() {
+  std::vector<std::shared_ptr<Stream>> streams;
+  {
+    std::lock_guard lock(mutex_);
+    for (auto &[device, launch] : launches_) {
+      if (launch->stream) {
+        streams.push_back(std::move(launch->stream));
+      }
+    }
+    launches_.clear();
+  }
+  // No release_screen here: the screens and the apps in them outlive a server
+  // restart, and Task 10 stops an unused screen on its own timer.
+  for (auto &stream : streams) {
+    stream->stop();
+  }
+}
+
+std::string SessionManager::launch(const LaunchRequest &request) {
+  // One launch at a time: the runner can take 30 s to start a cold screen, and
+  // two launches for one device must never both open a screen and start streams.
+  std::lock_guard serial(launch_mutex_);
+
+  // The device's old stream ends first, but its screen stays: this is the
+  // handheld that dropped Wi-Fi and launched again, and the app in the screen
+  // keeps running (review focus 1).
+  if (auto previous = take(request.device)) {
+    if (previous->stream) {
+      previous->stream->stop();
+    }
+  }
+
+  // Outside the member lock: up to 30 s on a cold screen, and pings for other
+  // devices keep arriving while it runs.
+  auto screen = runner_.open_screen(request.device, request.width, request.height, request.fps);
+
+  auto launch = std::make_shared<Launch>();
+  launch->device = request.device;
+  launch->client_ip = normalize_peer_ip(request.client_ip);
+  launch->ping_payload = random_ping_payload();
+  launch->connect_data = random_connect_data();
+  launch->aes_key = request.aes_key;
+  launch->aes_key_id = request.aes_key_id;
+  launch->screen = std::move(screen);
+
+  {
+    std::lock_guard lock(mutex_);
+    launches_[request.device] = std::move(launch);
+  }
+
+  // Wolf's sessionUrl0: the address the client reached us on, and RTSP's port.
+  // A client on the LAN cannot use 127.0.0.1 or the address it dialled by name.
+  return std::format("rtsp://{}:{}", normalize_peer_ip(request.server_ip), settings_.base_port + kRtspOffset);
+}
+
+void SessionManager::cancel(const std::string &device) {
+  auto launch = take(device);
+  if (!launch) {
+    return;
+  }
+  if (launch->stream) {
+    launch->stream->stop();
+  }
+  try {
+    runner_.release_screen(device);
+  } catch (const std::exception &error) {
+    // The client is gone either way; an unreachable runner must not turn a cancel
+    // into a 500, and Task 10's idle timer would stop the screen later anyway.
+    logs::log(logs::warning, "[session {}] the runner did not release the screen: {}", device, error.what());
+  }
+}
+
+bool SessionManager::streaming(const std::string &device) {
+  std::lock_guard lock(mutex_);
+  const auto it = launches_.find(device);
+  return it != launches_.end() && it->second->stream != nullptr && !it->second->stream->failed();
+}
+
+std::optional<Rtsp::RtspTarget> SessionManager::target_for_ip(const std::string &client_ip) const {
+  const auto address = normalize_peer_ip(client_ip);
+  std::lock_guard lock(mutex_);
+  for (const auto &[device, launch] : launches_) {
+    if (launch->client_ip == address) {
+      return Rtsp::RtspTarget{launch->device, launch->ping_payload, launch->connect_data};
+    }
+  }
+  return std::nullopt;
+}
+
+Rtsp::DeviceForIp SessionManager::device_for_ip() {
+  return [this](const std::string &client_ip) { return target_for_ip(client_ip); };
+}
+
+void SessionManager::announce(const std::string &device, const StreamConfig &config) {
+  std::shared_ptr<Launch> launch;
+  std::shared_ptr<Stream> previous;
+  {
+    std::lock_guard lock(mutex_);
+    const auto it = launches_.find(device);
+    if (it == launches_.end()) {
+      throw std::runtime_error("no launch for " + device);
+    }
+    launch = it->second;
+    previous = std::move(launch->stream);
+  }
+
+  // Stop the previous stream before the replacement can send: a client must never
+  // receive two streams, which is what a duplicate ANNOUNCE would otherwise do.
+  if (previous) {
+    previous->stop();
+  }
+
+  auto stream = std::make_shared<Stream>(stream_settings(*launch, config), ports_, factory_);
+  stream->start();
+
+  {
+    std::lock_guard lock(mutex_);
+    const auto it = launches_.find(device);
+    if (it == launches_.end() || it->second != launch) {
+      // The device relaunched while this ANNOUNCE was starting its captures: the
+      // newer launch owns the stream, so this one ends instead of running beside
+      // it.
+      stream->stop();
+      return;
+    }
+    launch->stream = stream;
+  }
+
+  logs::log(logs::info,
+            "[session {}] streaming {} at {}x{}x{}",
+            device,
+            config.codec == Codec::HEVC ? "HEVC" : "H.264",
+            config.width,
+            config.height,
+            config.fps);
+}
+
+std::shared_ptr<SessionManager::Launch> SessionManager::take(const std::string &device) {
+  std::lock_guard lock(mutex_);
+  const auto it = launches_.find(device);
+  if (it == launches_.end()) {
+    return nullptr;
+  }
+  auto launch = it->second;
+  launches_.erase(it);
+  return launch;
+}
+
+void SessionManager::on_ping(RtpChannel channel, const udp::endpoint &sender, std::span<const std::uint8_t> payload) {
+  const auto sender_ip = normalize_peer_ip(sender.address().to_string());
+  std::shared_ptr<Stream> stream;
+  {
+    std::lock_guard lock(mutex_);
+
+    std::shared_ptr<Launch> matched;
+    if (payload.size() >= 16) {
+      // Moonlight echoes the 16 bytes SETUP gave it (moonlight::SS_PING carries
+      // them, then a sequence number). Only that launch's stream may start: a
+      // client on another device, or an old launch after a relaunch, gets
+      // nothing.
+      for (const auto &[device, launch] : launches_) {
+        if (std::equal(launch->ping_payload.begin(), launch->ping_payload.end(), payload.begin())) {
+          matched = launch;
+          break;
+        }
+      }
+      if (!matched) {
+        logs::log(logs::debug, "[rtp] a ping with a payload no launch owns, ignoring it");
+        return;
+      }
+    } else if (payload.size() == 4) {
+      // Wolf's legacy ping, a client that sends none: match the one stream from
+      // this address that is still waiting for this channel. With two waiting
+      // (a second screen on the same NAT address) there is no way to tell them
+      // apart, so neither starts.
+      for (const auto &[device, launch] : launches_) {
+        if (launch->client_ip != sender_ip || !launch->stream || !launch->stream->waiting(channel)) {
+          continue;
+        }
+        if (matched) {
+          logs::log(logs::warning,
+                    "[rtp] a legacy ping from {} could belong to two streams, ignoring it",
+                    sender_ip);
+          return;
+        }
+        matched = launch;
+      }
+      if (!matched) {
+        return;
+      }
+    } else {
+      // Neither Moonlight's ping nor Wolf's legacy one: nothing to match.
+      return;
+    }
+    stream = matched->stream;
+  }
+
+  if (stream) {
+    // The sender's address and port become this channel's destination (Wolf's
+    // ping event carried the same pair).
+    stream->on_ping(channel, sender);
+  }
+}
+
+StreamSettings SessionManager::stream_settings(const Launch &launch, const StreamConfig &config) const {
+  StreamSettings settings;
+  settings.device = launch.device;
+  settings.config = config;
+  settings.aes_key = launch.aes_key;
+  settings.aes_key_id = launch.aes_key_id;
+  settings.pipewire_socket = launch.screen.pipewire_socket;
+  settings.screen_node = settings_.screen_node;
+  settings.render_node = settings_.render_node;
+  return settings;
+}
+
+} // namespace couchdogs

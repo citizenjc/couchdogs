@@ -33,6 +33,10 @@ struct LaunchRequest {
   int audio_channels = 0;
   /// The address the client connected from, for the RTSP session match.
   std::string client_ip;
+  /// The address this server was reached on, for the RTSP url the launch answers
+  /// with: a client on the LAN cannot dial 127.0.0.1 or the name it looked the
+  /// host up by (Wolf's sessionUrl0).
+  std::string server_ip;
 };
 
 /// The streams a device can have. One stream per device; there is no shared
