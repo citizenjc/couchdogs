@@ -266,10 +266,10 @@ def test_pair_socket_default_path():
 def test_home_carries_the_waiting_devices(runner_api, pair_socket):
     state, path = pair_socket
     state["reply"] = lambda request: {"pending": [
-        {"id": "a1b2c3d4", "name": "roth", "address": "192.168.1.5", "waiting_s": 3}]}
+        {"id": "a1b2c3d4", "name": "roth", "address": "203.0.113.5", "waiting_s": 3}]}
     home = pair_shell(runner_api, path).home()
     # The page draws a card from these three; waiting_s is the server's business.
-    assert home["pairing"] == [{"id": "a1b2c3d4", "name": "roth", "address": "192.168.1.5"}]
+    assert home["pairing"] == [{"id": "a1b2c3d4", "name": "roth", "address": "203.0.113.5"}]
     assert home["apps"][0]["id"] == "es-de"
     assert state["requests"] == [{"op": "list"}]
 
@@ -296,7 +296,7 @@ def test_home_does_not_wait_for_a_silent_socket(tmp_path):
 def test_api_home_includes_pairing(pair_http):
     url, state = pair_http
     state["reply"] = lambda request: {"pending": [
-        {"id": "a1b2c3d4", "name": "roth", "address": "192.168.1.5", "waiting_s": 1}]}
+        {"id": "a1b2c3d4", "name": "roth", "address": "203.0.113.5", "waiting_s": 1}]}
     status, _, body = get(url + "/api/home")
     assert status == 200 and json.loads(body)["pairing"][0]["id"] == "a1b2c3d4"
 
