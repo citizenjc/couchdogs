@@ -114,6 +114,14 @@ std::string SessionManager::launch(const LaunchRequest &request) {
 }
 
 void SessionManager::cancel(const std::string &device) {
+  // Wait for a launch of this device that is still in the runner: a client that
+  // backs out of Moonlight during a cold screen start must have that launch
+  // cleaned up, not return before it exists (which would leave the screen to the
+  // runner's idle timer and a launch record nobody can match). Same lock order as
+  // launch(): the device lock, then the member lock.
+  const auto device_lock = launch_lock(device);
+  std::lock_guard serial(*device_lock);
+
   auto launch = take(device);
   if (!launch) {
     return;

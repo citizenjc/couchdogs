@@ -55,12 +55,19 @@ public:
       opens_.push_back({device, width, height, fps});
     }
     block_if_held(device);
+    // Recorded after the hold: a case can tell open_screen's return from its
+    // start, which is what dates a release against it.
+    {
+      std::lock_guard lock(mutex_);
+      calls_.push_back("opened:" + device);
+    }
     return {device, std::filesystem::path("/run/couchdogs-screens") / device / "run/pipewire-0"};
   }
 
   void release_screen(const std::string &device) override {
     std::lock_guard lock(mutex_);
     released_.push_back(device);
+    calls_.push_back("released:" + device);
   }
 
   std::vector<Open> opens() const {
@@ -71,6 +78,13 @@ public:
   std::vector<std::string> released() const {
     std::lock_guard lock(mutex_);
     return released_;
+  }
+
+  /// The runner calls in the order they completed ("opened:<device>" after
+  /// open_screen returned, "released:<device>" on release_screen).
+  std::vector<std::string> calls() const {
+    std::lock_guard lock(mutex_);
+    return calls_;
   }
 
   /// Holds the next open_screen for `device` until release().
@@ -110,6 +124,7 @@ private:
   std::condition_variable blocked_cv_;
   std::vector<Open> opens_;
   std::vector<std::string> released_;
+  std::vector<std::string> calls_;
   std::string held_device_;
   bool blocked_ = false;
   bool gate_open_ = true;
@@ -220,6 +235,35 @@ TEST_CASE("a launch for one device does not wait for another device's", "[sessio
   CHECK(fast_url.get() == "rtsp://127.0.0.1:47021");
   REQUIRE(slow_url.has_value());
   CHECK(*slow_url == "rtsp://127.0.0.1:47021");
+}
+
+TEST_CASE("cancel during a launch waits and then releases", "[sessions]") {
+  Manager manager;
+  manager.runner.hold_open_of("dtest");
+
+  // The client is cold-starting its screen, as backing out of Moonlight does.
+  std::thread launching([&] { (void)manager.sessions.launch(launch_request()); });
+  REQUIRE(manager.runner.wait_until_held(5s));
+
+  std::promise<void> cancelled;
+  std::thread cancelling([&] {
+    manager.sessions.cancel("dtest");
+    cancelled.set_value();
+  });
+  auto cancel_done = cancelled.get_future();
+  // The cancel waits for the launch's device lock, so it cannot be done while
+  // open_screen is still held.
+  CHECK(cancel_done.wait_for(200ms) == std::future_status::timeout);
+
+  manager.runner.release();
+  launching.join();
+  cancelling.join();
+
+  // The launch finished, then the cancel stopped that launch and released its
+  // screen: nothing is left behind for a client that already left.
+  CHECK_FALSE(manager.sessions.streaming("dtest"));
+  CHECK_FALSE(manager.sessions.target_for_ip("127.0.0.1").has_value());
+  CHECK(manager.runner.calls() == std::vector<std::string>{"opened:dtest", "released:dtest"});
 }
 
 TEST_CASE("a ping with the wrong payload starts nothing", "[sessions]") {
