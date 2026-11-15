@@ -227,3 +227,13 @@ def test_entry_leaves_a_user_owned_home_alone(tmp_path: Path):
 def test_entry_root_mode_never_chowns(tmp_path: Path):
     out = run_entry(tmp_path, "gamescope", COUCHDOGS_RUN_AS="root", COUCHDOGS_HOME="/usr").splitlines()
     assert out == ["exec gamescope"]
+
+
+def test_screen_image_has_what_the_runner_execs_in_it():
+    # The runner decides a device screen is ready by running `pw-cli ls Node`
+    # inside it (screens.py NODE); Fedora ships pw-cli in pipewire-utils, not
+    # in pipewire. Without it every /screens waits 30 s and answers 503.
+    import screens
+    assert screens.NODE[0] == "pw-cli"
+    text = (IMAGES / "screen" / "Dockerfile").read_text()
+    assert "pipewire-utils" in text.split()

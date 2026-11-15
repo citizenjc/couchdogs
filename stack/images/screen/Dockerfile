@@ -8,10 +8,12 @@ FROM couchdogs-base:local
 # release build and, with no update published, the one in the Firefox image
 # that passed on the TV. Release-repo builds never leave the mirrors, so the
 # pins keep working after updates land. PipeWire is not pinned: its packages
-# must match the base's pipewire-libs exactly.
+# must match the base's pipewire-libs exactly. pipewire-utils is pw-cli,
+# which the runner execs here to see that a device screen is streaming.
 RUN dnf -y install \
         gamescope-3.16.29-1.fc45 \
         pipewire wireplumber pipewire-pulseaudio pipewire-alsa pulseaudio-utils \
+        pipewire-utils \
         xprop-1.2.8-6.fc45 xwininfo-1.1.7-2.fc45 xhost-1.0.10-3.fc45 \
     && dnf clean all
 
