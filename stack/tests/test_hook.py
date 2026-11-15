@@ -146,3 +146,37 @@ def test_created_dirs_chowned(home: Path, tmp_path: Path):
               ".local/share/dolphin-emu/GameSettings/GFYE69.ini"]:
         assert home / d in chowned, d
     assert home not in chowned
+
+
+WOLF_RULES = """<?xml version="1.0"?>
+<!-- Wolf ES-DE image ships standalone emulators in /Applications/*-emu.AppImage -->
+<ruleList>
+    <emulator name="DOLPHIN"><rule type="staticpath"><entry>/Applications/dolphin-emu.AppImage</entry></rule></emulator>
+    <emulator name="PCSX2"><rule type="staticpath"><entry>/Applications/pcsx2-emu.AppImage</entry></rule></emulator>
+</ruleList>
+"""
+
+
+def find_rules(home: Path) -> Path:
+    return home / "ES-DE/custom_systems/es_find_rules.xml"
+
+
+def test_wolf_find_rules_set_aside(home: Path):
+    f = find_rules(home)
+    f.parent.mkdir(parents=True)
+    f.write_text(WOLF_RULES)
+    log = run_hook(home)
+    assert not f.exists()
+    assert (f.parent / "es_find_rules.xml.before-couchdogs").read_text() == WOLF_RULES
+    assert "es_find_rules.xml points only at Wolf's /Applications" in log
+    assert run_hook(home).count("es_find_rules") == 0
+
+
+def test_mixed_find_rules_kept(home: Path):
+    f = find_rules(home)
+    f.parent.mkdir(parents=True)
+    mixed = WOLF_RULES.replace("/Applications/pcsx2-emu.AppImage", "/opt/my/pcsx2")
+    f.write_text(mixed)
+    log = run_hook(home)
+    assert f.read_text() == mixed
+    assert "/Applications/dolphin-emu.AppImage" in log and "missing" in log

@@ -122,3 +122,23 @@ fi
 if [[ -d "$overlay/dolphin-emu/GameSettings" ]]; then
     merge_dir "$overlay/dolphin-emu/GameSettings" "$home/.local/share/dolphin-emu/GameSettings" GameSettings/
 fi
+
+# A profile carried over from Wolf's ES-DE can hold custom find rules that
+# point at that image's /Applications/*-emu.AppImage. ES-DE then takes those
+# instead of its own rules, and every emulator it names is "not found". When
+# every rule is such a missing path, set the file aside so ES-DE's own rules
+# find our emulators on PATH; with any other rule in it, keep it and say which.
+rules="$home/ES-DE/custom_systems/es_find_rules.xml"
+if [[ -f "$rules" ]]; then
+    mapfile -t entries < <(sed -nE 's#.*<entry>([^<]*)</entry>.*#\1#p' "$rules")
+    stale=()
+    for e in "${entries[@]}"; do
+        [[ "$e" == /Applications/* && ! -e "$e" ]] && stale+=("$e")
+    done
+    if ((${#stale[@]})) && ((${#stale[@]} == ${#entries[@]})) && [[ ! -e "$rules.before-couchdogs" ]]; then
+        mv "$rules" "$rules.before-couchdogs"
+        echo "couchdogs: es_find_rules.xml points only at Wolf's /Applications, set aside as es_find_rules.xml.before-couchdogs"
+    elif ((${#stale[@]})); then
+        echo "couchdogs: es_find_rules.xml names missing emulators: ${stale[*]}" >&2
+    fi
+fi
