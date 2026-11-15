@@ -11,7 +11,8 @@
 @font-face { font-family: Quicksand; src: url(brand/Quicksand-Bold.ttf); font-weight: 700; }
 :root { color-scheme: dark; --bg: #121318; --tile: #13203D; --focus: #FC7749; --text: #FAF7F2;
         --dogs: #F46A3A; --dim: #A3A6B0; --band: #FAF7F2; --navy: #13203D;
-        /* Fixed heights of the top line and the bottom bar: cards centre between them. */
+        /* Fixed heights of the top line and the bottom bar; cards centre in the
+           space above the bar. */
         --top-h: 9vh; --bar-h: 10vh; }
 * { box-sizing: border-box; }
 body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
@@ -69,10 +70,10 @@ h1 .dogs { color: var(--dogs); }
 
 /* Cards: the options menu, the start card, questions and errors. The page
    behind is dimmed with a plain translucent layer; the card centres in the
-   space between the top line and the bottom bar. */
+   space above the bottom bar. */
 #overlay { position: fixed; z-index: 1; top: 0; left: 0; right: 0; bottom: 0; display: none; align-items: center;
            justify-content: center; background: rgba(0, 0, 0, .65);
-           padding: var(--top-h) 0 var(--bar-h); }
+           padding: 0 0 var(--bar-h); }
 #overlay.open { display: flex; animation: fade .18s ease-out; }
 #card { min-width: 56vh; max-width: 80vw; padding: 5vh 6vh; border-radius: 3vh; background: var(--tile);
         box-shadow: 0 2vh 6vh rgba(0, 0, 0, .5); display: flex; flex-direction: column; align-items: center;
