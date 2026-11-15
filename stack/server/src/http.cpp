@@ -837,17 +837,24 @@ void Http::start() {
     std::copy_n(key.begin(), launch_request.aes_key.size(), launch_request.aes_key.begin());
 
     auto rikeyid = get_header(query, "rikeyid");
-    uint32_t key_id = 0;
     if (!rikeyid) {
       fail("Missing rikeyid");
       return;
     }
+    // Moonlight builds rikeyid from a signed 32-bit int (the IV's first four
+    // bytes read big-endian, sent with QString::number), so about half of all
+    // launches send a negative number for the upper half of the uint32 range.
+    // Wolf's std::stoul wrapped those to the same bits, so accept every integer
+    // in [-2147483648, 4294967295] and refuse anything else. Only the number is
+    // read here, and it is never logged.
+    int64_t key_id = 0;
     auto [id_end, id_error] = std::from_chars(rikeyid->data(), rikeyid->data() + rikeyid->size(), key_id);
-    if (id_error != std::errc() || id_end != rikeyid->data() + rikeyid->size()) {
+    if (id_error != std::errc() || id_end != rikeyid->data() + rikeyid->size() || key_id < INT32_MIN ||
+        key_id > UINT32_MAX) {
       fail("Malformed rikeyid");
       return;
     }
-    launch_request.aes_key_id = key_id;
+    launch_request.aes_key_id = static_cast<uint32_t>(key_id);
 
     // surroundAudioInfo's low 16 bits are the channel count (196610 = 0x30002 is
     // stereo); Wolf read it the same way.

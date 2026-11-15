@@ -33,6 +33,7 @@
 #include <string>
 #include <thread>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 using Catch::Matchers::ContainsSubstring;
@@ -506,6 +507,51 @@ TEST_CASE("launch passes mode and rikey", "[HTTP]") {
   // The url comes from the Sessions layer, which is what opens the screen.
   REQUIRE(reply.body.find("<sessionUrl0>rtsp://127.0.0.1:48010</sessionUrl0>") != std::string::npos);
   REQUIRE_THAT(reply.body, ContainsSubstring("<gamesession>1</gamesession>"));
+}
+
+TEST_CASE("rikeyid accepts Moonlight's signed 32-bit values", "[HTTP]") {
+  TestServer server;
+  auto client = server.pair("phone");
+  server.start();
+
+  // Moonlight builds rikeyid from a signed 32-bit int (the IV's first four bytes
+  // read big-endian and sent with QString::number), so about half of all launches
+  // send a negative number for the upper half of the uint32 range. Wolf's stoul
+  // wrapped it; both spellings of the same four bytes must start the same stream.
+  auto launch = [&](const std::string &rikeyid) {
+    return https_get(server.http->https_port(),
+                     "/launch?appid=1&mode=1920x1080x60&rikey=00112233445566778899aabbccddeeff&rikeyid=" +
+                         rikeyid,
+                     client);
+  };
+
+  std::vector<std::pair<std::string, uint32_t>> accepted{{"12345", 12345u},
+                                                         {"-1", 0xFFFFFFFFu},
+                                                         {"-2147483648", 0x80000000u},
+                                                         {"4294967295", 0xFFFFFFFFu}};
+  for (const auto &[text, expected] : accepted) {
+    const auto before = server.sessions.requests.size();
+    auto reply = launch(text);
+    INFO("rikeyid=" << text);
+    REQUIRE(reply.status == 200);
+    REQUIRE(server.sessions.requests.size() == before + 1);
+    REQUIRE(server.sessions.requests.back().aes_key_id == expected);
+  }
+
+  // Anything that is not one integer in range is still refused, and starts
+  // nothing: past the uint32 range, past the int32 range, empty, trailing junk,
+  // a double sign, hex.
+  const auto launches = server.sessions.requests.size();
+  for (const auto &text : {std::string("4294967296"),
+                           std::string("-2147483649"),
+                           std::string(""),
+                           std::string("12x"),
+                           std::string("--1"),
+                           std::string("0x10")}) {
+    INFO("rikeyid=" << text);
+    REQUIRE(launch(text).status == 400);
+  }
+  REQUIRE(server.sessions.requests.size() == launches);
 }
 
 TEST_CASE("resume behaves as launch", "[HTTP]") {
