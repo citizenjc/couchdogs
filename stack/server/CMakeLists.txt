@@ -60,14 +60,20 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/compat)
 # Everything in src/ except the entry point, so tests can link the parts.
 file(GLOB CORE_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
 list(REMOVE_ITEM CORE_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
+# src/ is the library's public interface: tests include <state.hpp> and later
+# tasks include their own headers the same way.
 if(CORE_SOURCES)
     add_library(couchdogs_core STATIC ${CORE_SOURCES})
     target_link_libraries(couchdogs_core PUBLIC wolf::moonlight)
+    target_include_directories(couchdogs_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 else()
     # Nothing but main.cpp yet: Task 2 adds the first real source. An INTERFACE
     # library keeps the promised target without a placeholder file.
     add_library(couchdogs_core INTERFACE)
     target_link_libraries(couchdogs_core INTERFACE wolf::moonlight)
+    # INTERFACE targets reject PUBLIC, and a library with no sources has no
+    # include path of its own anyway.
+    target_include_directories(couchdogs_core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 endif()
 
 add_executable(couchdogs-server src/main.cpp)
@@ -91,7 +97,8 @@ add_executable(server_tests
         tests/main.cpp
         tests/test_crypto.cpp
         tests/test_moonlight.cpp
-        tests/test_rtsp_parser.cpp)
+        tests/test_rtsp_parser.cpp
+        tests/test_state.cpp)
 target_link_libraries(server_tests PRIVATE couchdogs_core Catch2::Catch2)
 target_compile_options(server_tests PRIVATE -Wall -Wextra)
 # Wolf's rtsp/parser.hpp is header-only and has unused lambda parameters; Wolf
