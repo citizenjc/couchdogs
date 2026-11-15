@@ -6,8 +6,9 @@
 // are std::vector<uint8_t>, so no GstBuffer is allocated, mapped or copied), the
 // audio element's uninitialised shard buffers are zeroed, an audio packet that
 // would have run past those buffers skips FEC, a packet size Wolf would have
-// divided by zero is refused, and the fields are written through the same packed
-// structs Wolf cast buffer memory to.
+// divided by zero is refused, the video sequence number advances with every frame
+// even when FEC is off (see packetizer.hpp), and the fields are written through the
+// same packed structs Wolf cast buffer memory to.
 
 #include <packetizer.hpp>
 
@@ -236,6 +237,10 @@ std::vector<Packet> VideoPacketizer::packetize(std::span<const uint8_t> frame, b
   }
 
   if (fec_percentage_ == 0) {
+    // Deviation from Wolf: its element advanced the counter only inside the two FEC
+    // branches, so with FEC off every frame went out with the same sequence numbers.
+    // A client tracks packets by that number, so we advance here too; the counter is
+    // also what the stream layer reads for the next frame.
     sequence_number_ += static_cast<uint32_t>(data_packets);
     ++frame_number_;
     return packets;

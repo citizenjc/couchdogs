@@ -9,8 +9,10 @@
 // own entry points took from the element: `add_padding` for video and the packet
 // duration for audio. The audio element's FEC shard buffers are zeroed instead of
 // left uninitialised, a packet too large for them skips FEC instead of overflowing
-// them, and a payload size Wolf would have divided by zero is refused. The wire
-// bytes themselves are Wolf's, field for field.
+// them, a payload size Wolf would have divided by zero is refused, and the video
+// sequence number advances with every frame even when FEC is off (Wolf repeated the
+// previous frame's numbers, which a client's packet tracking cannot use). Apart from
+// that counter, the wire bytes are Wolf's, field for field.
 
 #pragma once
 
@@ -122,6 +124,13 @@ std::array<uint8_t, 16> derive_iv(uint32_t key_id, uint32_t sequence);
 /// streaming pipeline never changed it, but its tests set it to false, so it is an
 /// argument here. Throws std::invalid_argument for a packet size Wolf would have
 /// divided by zero (16 or less).
+///
+/// One further deviation: the sequence number advances with every frame, including
+/// with FEC off. Wolf advanced it only inside its FEC branches, so a FEC-off frame of
+/// its repeated the previous frame's numbers (its RTSP layer always asked for 20%, so
+/// its own server never took that path). Ours repeats a number only after 65536
+/// packets, because a client tracks packets by it and the stream layer reads
+/// sequence_number() for the next frame.
 class VideoPacketizer {
 public:
   VideoPacketizer(int payload_size, int fec_percentage, int min_fec_packets, bool add_padding = true);

@@ -27,8 +27,8 @@
 // offset on, so the shard's first 12 bytes are not sent and are zero here, which is
 // why the comparison starts at the RTP header length as Wolf's did. Wolf's "IV that
 // isn't a number" case is not portable: our key id is a uint32 and has nothing to
-// parse. The empty frame, one-payload frame, wrapped sequence numbers, refused packet
-// size and byte-for-byte packet layout are our cases.
+// parse. The empty frame, one-payload frame, wrapped sequence numbers (with FEC on and
+// off), refused packet size and byte-for-byte packet layout are our cases.
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -562,30 +562,73 @@ TEST_CASE("RTP video packet layout", "[packetizer]") {
 }
 
 TEST_CASE("RTP video sequence numbers wrap at 65535", "[packetizer]") {
-  // FEC off, so a frame is one packet and 65536 frames take the counter round.
-  VideoPacketizer packetizer(1392, 0, 0, /*add_padding=*/true);
+  // Two paths: FEC off (one packet per frame) and FEC on at Moonlight's 20% with a
+  // minimum of two parity packets (three sequence numbers per frame, which is what
+  // the server actually sends; rtsp.cpp fixes the percentage at 20). Wolf advanced
+  // the counter only on the FEC path, so the second case is where our behaviour
+  // differs from its (see packetizer.hpp).
   const std::array<uint8_t, 1> frame{0xAB};
 
-  std::vector<Packet> last_three;
-  for (std::uint32_t i = 0; i < 65537; ++i) {
-    auto packets = packetizer.packetize(frame, /*idr=*/true);
-    REQUIRE(packets.size() == 1u);
-    if (i >= 65534) {
-      last_three.push_back(packets.at(0));
+  SECTION("Without FEC, 65536 frames take the counter round") {
+    VideoPacketizer packetizer(1392, 0, 0, /*add_padding=*/true);
+
+    std::vector<Packet> last_three;
+    for (std::uint32_t i = 0; i < 65537; ++i) {
+      auto packets = packetizer.packetize(frame, /*idr=*/true);
+      REQUIRE(packets.size() == 1u);
+      if (i >= 65534) {
+        last_three.push_back(packets.at(0));
+      }
     }
+
+    REQUIRE(packetizer.sequence_number() == 65537u);
+    REQUIRE(packetizer.frame_number() == 65537u);
+
+    REQUIRE(boost::endian::big_to_native(field<couchdogs::VideoRtpHeaders>(last_three.at(0)).rtp.sequenceNumber) ==
+            65534);
+    REQUIRE(boost::endian::big_to_native(field<couchdogs::VideoRtpHeaders>(last_three.at(1)).rtp.sequenceNumber) ==
+            65535);
+    // Wolf kept a uint32 counter and truncated only the wire field.
+    REQUIRE(boost::endian::big_to_native(field<couchdogs::VideoRtpHeaders>(last_three.at(2)).rtp.sequenceNumber) == 0);
+    REQUIRE(field<couchdogs::VideoRtpHeaders>(last_three.at(2)).packet.streamPacketIndex == (65536u << 8));
+    REQUIRE(field<couchdogs::VideoRtpHeaders>(last_three.at(2)).packet.frameIndex == 65536u);
   }
 
-  REQUIRE(packetizer.sequence_number() == 65537u);
-  REQUIRE(packetizer.frame_number() == 65537u);
+  SECTION("With FEC, a frame takes three numbers and the counter wraps mid-frame") {
+    VideoPacketizer packetizer(1392, 20, 2, /*add_padding=*/true);
 
-  REQUIRE(boost::endian::big_to_native(field<couchdogs::VideoRtpHeaders>(last_three.at(0)).rtp.sequenceNumber) ==
-          65534);
-  REQUIRE(boost::endian::big_to_native(field<couchdogs::VideoRtpHeaders>(last_three.at(1)).rtp.sequenceNumber) ==
-          65535);
-  // Wolf kept a uint32 counter and truncated only the wire field.
-  REQUIRE(boost::endian::big_to_native(field<couchdogs::VideoRtpHeaders>(last_three.at(2)).rtp.sequenceNumber) == 0);
-  REQUIRE(field<couchdogs::VideoRtpHeaders>(last_three.at(2)).packet.streamPacketIndex == (65536u << 8));
-  REQUIRE(field<couchdogs::VideoRtpHeaders>(last_three.at(2)).packet.frameIndex == 65536u);
+    // Every frame is one payload packet plus the two minimum parity packets, so frame
+    // i owns sequence numbers 3i, 3i+1 and 3i+2; frame 21845 owns 65535, 65536 and
+    // 65537.
+    std::vector<Packet> straddling;
+    std::vector<Packet> after;
+    for (std::uint32_t i = 0; i < 21847; ++i) {
+      auto packets = packetizer.packetize(frame, /*idr=*/true);
+      REQUIRE(packets.size() == 3u);
+      if (i == 21845) {
+        straddling = std::move(packets);
+      } else if (i == 21846) {
+        after = std::move(packets);
+      }
+    }
+
+    REQUIRE(packetizer.sequence_number() == 21847u * 3u);
+    REQUIRE(packetizer.frame_number() == 21847u);
+
+    auto sequence_of = [](const Packet &packet) {
+      return boost::endian::big_to_native(field<couchdogs::VideoRtpHeaders>(packet).rtp.sequenceNumber);
+    };
+    REQUIRE(sequence_of(straddling.at(0)) == 65535);
+    REQUIRE(sequence_of(straddling.at(1)) == 0);
+    REQUIRE(sequence_of(straddling.at(2)) == 1);
+    REQUIRE(field<couchdogs::VideoRtpHeaders>(straddling.at(0)).packet.streamPacketIndex == (65535u << 8));
+    REQUIRE(field<couchdogs::VideoRtpHeaders>(straddling.at(0)).packet.frameIndex == 21845u);
+
+    // The next frame carries on from the wrapped number, not from the truncated one.
+    REQUIRE(sequence_of(after.at(0)) == 2);
+    REQUIRE(field<couchdogs::VideoRtpHeaders>(after.at(0)).packet.streamPacketIndex == (65538u << 8));
+    REQUIRE(field<couchdogs::VideoRtpHeaders>(after.at(0)).packet.frameIndex == 21846u);
+  }
 }
 
 TEST_CASE_METHOD(FecFixture, "RTP audio sequence numbers wrap at 65535", "[packetizer]") {
