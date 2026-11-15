@@ -57,6 +57,38 @@ add_subdirectory(third_party/wolf/moonlight-protocol)
 # Wolf's boost-log logger. compat/ provides that one interface on std::format.
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/compat)
 
+# HTTP(S): Simple-Web-Server, the fork Wolf pins (it supports current Boost and
+# lets a subclass take over the TLS accept loop, which the client-certificate
+# handling needs). Header only; we bring our own Boost.Asio and OpenSSL.
+FetchContent_Declare(
+        simplewebserver
+        GIT_REPOSITORY https://gitlab.com/ReenigneArcher/Simple-Web-Server.git
+        GIT_TAG 546895a9)
+# It adds its own test executables whenever BUILD_TESTING is on, which CTest's
+# default turns on for us; its io test starts a server. Our own tests are added
+# unconditionally, so the variable can be off while the fetch configures.
+set(COUCHDOGS_BUILD_TESTING ${BUILD_TESTING})
+set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(simplewebserver)
+set(BUILD_TESTING ${COUCHDOGS_BUILD_TESTING} CACHE BOOL "" FORCE)
+
+# The app icon Moonlight asks for on /appasset. It is baked into the binary the
+# way Wolf bakes its PIN page, so the runtime image needs no extra file; the
+# PNG is generated from stack/brand/couchdogs-icon.svg (see brand/README.md).
+set(BRAND_ICON ${CMAKE_CURRENT_SOURCE_DIR}/brand/couchdogs-icon.png)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${BRAND_ICON})
+function(make_includable input_file output_file)
+    # HEX first: the bytes are a PNG, and a raw string literal in C++ source
+    # cannot hold arbitrary binary safely.
+    file(READ ${input_file} content HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," content "${content}")
+    file(WRITE ${output_file}
+            "// Generated from ${input_file} at configure time; do not edit.\n"
+            "inline constexpr unsigned char kBrandIconPng[] = {${content}};\n"
+            "inline constexpr unsigned long kBrandIconPngSize = sizeof(kBrandIconPng);\n")
+endfunction()
+make_includable(${BRAND_ICON} ${CMAKE_CURRENT_BINARY_DIR}/brand/icon.include.hpp)
+
 # Everything in src/ except the entry point, so tests can link the parts.
 file(GLOB CORE_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
 list(REMOVE_ITEM CORE_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
@@ -64,8 +96,10 @@ list(REMOVE_ITEM CORE_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 # tasks include their own headers the same way.
 if(CORE_SOURCES)
     add_library(couchdogs_core STATIC ${CORE_SOURCES})
-    target_link_libraries(couchdogs_core PUBLIC wolf::moonlight)
+    target_link_libraries(couchdogs_core PUBLIC wolf::moonlight simple-web-server)
     target_include_directories(couchdogs_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    # src/http.cpp includes the generated icon header (brand/icon.include.hpp).
+    target_include_directories(couchdogs_core PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 else()
     # Nothing but main.cpp yet: Task 2 adds the first real source. An INTERFACE
     # library keeps the promised target without a placeholder file.
@@ -96,6 +130,7 @@ endif()
 add_executable(server_tests
         tests/main.cpp
         tests/test_crypto.cpp
+        tests/test_http.cpp
         tests/test_moonlight.cpp
         tests/test_rtsp_parser.cpp
         tests/test_state.cpp)

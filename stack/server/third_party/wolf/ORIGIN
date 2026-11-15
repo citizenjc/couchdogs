@@ -51,6 +51,11 @@ Changes:
   answer (sebastian, https://stackoverflow.com/a/52136398, CC BY-SA 4.0); Wolf's
   "Taken from" line is kept and `NOTICE` carries the attribution.
 
+Ported rather than copied: Wolf's REST layer (`src/moonlight-server/rest/endpoints.hpp`,
+`servers.cpp`, `custom-https.cpp`) is tied to its config, event bus and session
+atoms, so it became our `stack/server/src/http.{hpp,cpp}`. Those files keep the
+same header format: upstream path, this commit, and what changed.
+
 Not copied, because it is not protocol code: Wolf's `src/core/.../helpers/logger.hpp`
 (boost-log and fmt) is the one Wolf header `rtsp/parser.hpp` includes. Our
 `stack/server/compat/helpers/logger.hpp` provides that same interface on

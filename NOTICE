@@ -25,6 +25,10 @@ Games on Whales (Wolf)
   the base image's entrypoint model are ported from the same project; their
   headers say so.
 
+  stack/server/src/http.{hpp,cpp} ports Wolf's REST layer (its
+  src/moonlight-server/rest at the commit above) onto our own state; the file
+  header names what changed.
+
 Stack Overflow
 --------------
 
@@ -44,5 +48,6 @@ Dependencies built or fetched at build time (not in this repository)
   range-v3         BSL-1.0         https://github.com/ericniebler/range-v3, 0.12.0
   cpp-peglib       MIT             https://github.com/yhirose/cpp-peglib, v1.8.5
   Catch2           BSL-1.0         https://github.com/catchorg/Catch2, 3.x (v3.8.0 when fetched, Debian's package when installed; test only)
+  Simple-Web-Server MIT            https://gitlab.com/ReenigneArcher/Simple-Web-Server, pinned 546895a9 (Wolf's fork; header-only HTTP(S) server)
   Boost            BSL-1.0         Debian's libboost-dev
   OpenSSL          Apache-2.0      Debian's libssl-dev

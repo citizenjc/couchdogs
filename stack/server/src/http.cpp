@@ -1,0 +1,944 @@
+// Couchdogs' Moonlight endpoints (M6a Task 3). See http.hpp for what they are
+// and what changed from Wolf.
+//
+// Adapted from Wolf (games-on-whales/wolf, MIT) src/moonlight-server/rest/
+// endpoints.hpp, servers.cpp and custom-https.cpp at dfbcda0; changes: one app,
+// clients from Task 2's state directory, x509::is_paired instead of Wolf's config
+// lookup, the PIN from POST /pin on loopback instead of an HTML page plus event
+// bus, the RTSP url comes from the Sessions layer, and requests are validated
+// (Wolf dereferenced optional headers and std::stoi'd client input directly).
+
+#include <http.hpp>
+
+#include <algorithm>
+#include <array>
+#include <boost/asio/ssl.hpp>
+#include <cctype>
+#include <charconv>
+#include <condition_variable>
+#include <crypto/crypto.hpp>
+#include <helpers/logger.hpp>
+#include <openssl/ssl.h>
+#include <openssl/x509.h>
+#include <server_http.hpp>
+#include <sstream>
+#include <stdexcept>
+#include <string_view>
+#include <thread>
+#include <utility>
+
+#include <boost/json.hpp>
+#include <boost/property_tree/xml_parser.hpp>
+
+#include <brand/icon.include.hpp>
+
+namespace pt = boost::property_tree;
+
+// ---------------------------------------------------------------------------
+// The TLS server: Wolf's fork of Simple-Web-Server's HTTPS server.
+// ---------------------------------------------------------------------------
+
+namespace SimpleWeb {
+
+using HTTPS = asio::ssl::stream<asio::ip::tcp::socket>;
+
+/// Adapted from Wolf (games-on-whales/wolf, MIT) src/moonlight-server/rest/
+/// custom-https.cpp at dfbcda0; changes: the bound port is kept for tests and
+/// logs, the session id context is always set (Wolf's flag never was), OpenSSL
+/// 3's SSL_get1_peer_certificate, and Wolf's "stream truncated" log line is gone
+/// (dropped connections are normal with Moonlight clients).
+///
+/// Simple-Web-Server would refuse the handshake when a client certificate does
+/// not verify. Moonlight clients are self-signed, so there is nothing to verify
+/// against: the certificate is accepted here and each endpoint checks whether it
+/// is one we paired with (x509::is_paired), which lets the client get the 401 it
+/// understands instead of a TLS error. Pairing itself runs over the plain port.
+template <> class Server<HTTPS> : public ServerBase<HTTPS> {
+public:
+  Server(const std::string &certification_file, const std::string &private_key_file)
+      : ServerBase<HTTPS>::ServerBase(443), context(asio::ssl::context::tls_server) {
+    context.use_certificate_chain_file(certification_file);
+    context.use_private_key_file(private_key_file, asio::ssl::context::pem);
+    context.set_verify_mode(asio::ssl::verify_peer | asio::ssl::verify_fail_if_no_peer_cert |
+                            asio::ssl::verify_client_once);
+    context.set_verify_callback([](int /*verified*/, asio::ssl::verify_context & /*context*/) {
+      // A connection has to exist to answer 401, so never fail here.
+      return 1;
+    });
+
+    this->on_error = [](std::shared_ptr<typename ServerBase<HTTPS>::Request> /*request*/, const error_code &error) {
+      logs::log(logs::debug, "HTTPS connection ended: {}", error.message());
+    };
+  }
+
+  /// The port the acceptor actually bound (config.port may have been 0).
+  unsigned short bound_port() const { return bound_port_; }
+
+  /// The certificate the client presented, or null when it presented none.
+  static x509::x509_ptr get_client_cert(const std::shared_ptr<typename ServerBase<HTTPS>::Request> &request) {
+    auto connection = request->connection.lock();
+    if (!connection) {
+      return {};
+    }
+    return {SSL_get1_peer_certificate(connection->socket->native_handle()), ::X509_free};
+  }
+
+protected:
+  asio::ssl::context context;
+
+  void after_bind() override {
+    bound_port_ = acceptor->local_endpoint().port();
+    // Requiring a client certificate and then resuming a TLS session needs a
+    // session id context, or OpenSSL aborts the resumed handshake.
+    auto session_id_context = std::to_string(bound_port_) + ':';
+    session_id_context.append(config.address.rbegin(), config.address.rend());
+    SSL_CTX_set_session_id_context(context.native_handle(),
+                                   reinterpret_cast<const unsigned char *>(session_id_context.data()),
+                                   static_cast<unsigned int>(
+                                       std::min<std::size_t>(session_id_context.size(), SSL_MAX_SSL_SESSION_ID_LENGTH)));
+  }
+
+  // Wolf's accept loop, unmodified except for the on_error line above.
+  void accept() override {
+    auto connection = create_connection(*io_service, context);
+
+    acceptor->async_accept(connection->socket->lowest_layer(), [this, connection](const error_code &ec) {
+      auto lock = connection->handler_runner->continue_lock();
+      if (!lock)
+        return;
+
+      if (ec != error::operation_aborted)
+        this->accept();
+
+      auto session = std::make_shared<Session>(config.max_request_streambuf_size, connection);
+
+      if (!ec) {
+        asio::ip::tcp::no_delay option(true);
+        error_code ignored;
+        session->connection->socket->lowest_layer().set_option(option, ignored);
+
+        session->connection->set_timeout(config.timeout_request);
+        session->connection->socket->async_handshake(asio::ssl::stream_base::server, [this, session](const error_code &ec) {
+          session->connection->cancel_timeout();
+          auto lock = session->connection->handler_runner->continue_lock();
+          if (!lock)
+            return;
+          if (!ec)
+            this->read(session);
+          else if (this->on_error)
+            this->on_error(session->request, ec);
+        });
+      } else if (this->on_error) {
+        this->on_error(session->request, ec);
+      }
+    });
+  }
+
+private:
+  unsigned short bound_port_ = 0;
+};
+
+} // namespace SimpleWeb
+
+namespace couchdogs {
+namespace {
+
+using XML = moonlight::XML;
+using SimpleWeb::CaseInsensitiveMultimap;
+
+/// The only app (Moonlight app id 1): a launch means "this device's screen",
+/// and a device has one screen (Task 8).
+constexpr std::string_view kAppTitle = "Couchdogs";
+constexpr std::string_view kAppId = "1";
+constexpr int kAppIdNumber = 1;
+
+// A screen is 1080p; 720p is offered because the encoder scales to whatever the
+// client picks (ADR 0015: the scale_vaapi filter). AV1 is never advertised.
+const immer::array<moonlight::DisplayMode> &display_modes() {
+  static const immer::array<moonlight::DisplayMode> modes{{1920, 1080, 60}, {1280, 720, 60}};
+  return modes;
+}
+
+// --- request and response plumbing ------------------------------------------
+
+template <class T>
+std::string peer_address(const std::shared_ptr<typename SimpleWeb::ServerBase<T>::Request> &request) {
+  return request->remote_endpoint().address().to_string();
+}
+
+template <class T>
+std::string local_address(const std::shared_ptr<typename SimpleWeb::ServerBase<T>::Request> &request) {
+  return request->local_endpoint().address().to_string();
+}
+
+std::optional<std::string> get_header(const CaseInsensitiveMultimap &headers, const std::string &key) {
+  auto it = headers.find(key);
+  if (it == headers.end()) {
+    return std::nullopt;
+  }
+  return it->second;
+}
+
+std::string xml_to_str(const XML &xml) {
+  std::ostringstream data;
+  pt::write_xml(data, xml);
+  return data.str();
+}
+
+template <class T>
+void send(typename SimpleWeb::ServerBase<T>::Response &response,
+          Status status,
+          const std::string &body,
+          std::string_view content_type = "text/xml") {
+  CaseInsensitiveMultimap headers;
+  headers.emplace("Content-Type", content_type);
+  response.write(static_cast<SimpleWeb::StatusCode>(static_cast<int>(status)), body, headers);
+  response.close_connection_after_response = true;
+}
+
+template <class T>
+void send_xml(std::shared_ptr<typename SimpleWeb::ServerBase<T>::Response> response, Status status, const XML &xml) {
+  send<T>(*response, status, xml_to_str(xml));
+}
+
+/// Moonlight's pairing failure body (Wolf's fail_pair): the client reads
+/// root.paired, the message helps when reading a packet capture.
+XML fail_pair(const std::string &message) {
+  // The messages are fixed strings: no certificate, PIN or key ever goes here.
+  logs::log(logs::warning, "pairing: {}", message);
+  XML xml;
+  xml.put("root.paired", 0);
+  xml.put("root.<xmlattr>.status_code", 400);
+  xml.put("root.<xmlattr>.status_message", message);
+  return xml;
+}
+
+/// Moonlight hex-encodes every pairing value. crypto::hex_to_str assumes whole
+/// bytes and walks the string backwards, so anything else is refused here rather
+/// than letting it read out of bounds.
+bool is_hex(std::string_view value) {
+  if (value.size() % 2 != 0) {
+    return false;
+  }
+  return std::all_of(value.begin(), value.end(), [](unsigned char c) { return std::isxdigit(c) != 0; });
+}
+
+bool parse_int(std::string_view text, int *out) {
+  auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), *out);
+  return error == std::errc() && end == text.data() + text.size();
+}
+
+/// A MAC address Moonlight can show and wake the host with. The server has no
+/// single interface to ask, so derive a stable locally administered one from the
+/// host's unique id: same host, same address.
+std::string local_mac(const std::string &uniqueid) {
+  const auto digest = crypto::sha256(uniqueid);
+  std::string mac;
+  for (std::size_t i = 0; i < 12; i += 2) {
+    if (!mac.empty()) {
+      mac.push_back(':');
+    }
+    mac += digest.substr(i, 2);
+  }
+  mac[0] = '0'; // 02:.. locally administered, rather than claiming a vendor
+  mac[1] = '2';
+  return mac;
+}
+
+/// The launch answer (Wolf's launch_success): the url comes from the Sessions
+/// layer, which owns the RTSP address.
+XML launch_answer(const std::string &rtsp_url) {
+  XML xml;
+  xml.put("root.<xmlattr>.status_code", 200);
+  xml.put("root.sessionUrl0", rtsp_url);
+  xml.put("root.gamesession", 1);
+  return xml;
+}
+
+XML not_found_answer() {
+  XML xml;
+  xml.put("root.<xmlattr>.status_code", 404);
+  return xml;
+}
+
+XML unauthorized(const std::string &path) {
+  XML xml;
+  xml.put("root.<xmlattr>.status_code", 401);
+  xml.put("root.<xmlattr>.query", path);
+  xml.put("root.<xmlattr>.status_message", "The client is not authorized. Certificate verification failed.");
+  return xml;
+}
+
+/// The one app Moonlight lists. Its icon is the brand PNG baked into the binary
+/// (brand/icon.include.hpp), so there is no per-app icon path to carry.
+immer::vector<moonlight::App> app_list() {
+  return immer::vector<moonlight::App>{
+      moonlight::App{.title = std::string(kAppTitle),
+                     .id = std::string(kAppId),
+                     .support_hdr = false,
+                     .icon_png_path = std::nullopt}};
+}
+
+/// Simple-Web-Server's plain HTTP server, with the port it actually bound.
+class HttpServer final : public SimpleWeb::Server<SimpleWeb::HTTP> {
+public:
+  explicit HttpServer(unsigned short port) { config.port = port; }
+
+  unsigned short bound_port() const { return bound_port_; }
+
+protected:
+  void after_bind() override { bound_port_ = acceptor->local_endpoint().port(); }
+
+private:
+  unsigned short bound_port_ = 0;
+};
+
+} // namespace
+
+// --- POST /pin's loopback rule ---------------------------------------------
+
+bool is_loopback(const std::string &address) {
+  // "::ffff:127.0.0.1" is what a v6 socket reports for a v4 loopback peer.
+  return address == "127.0.0.1" || address == "::1" || address == "::ffff:127.0.0.1";
+}
+
+// --- pairing ----------------------------------------------------------------
+
+Pairing::Pairing(State &state,
+                 std::filesystem::path state_dir,
+                 std::mutex &clients_mutex,
+                 std::chrono::milliseconds pin_timeout)
+    : state_(state), state_dir_(std::move(state_dir)), clients_mutex_(clients_mutex), pin_timeout_(pin_timeout) {}
+
+std::vector<Pairing::Pending> Pairing::take_expired() {
+  std::vector<Pending> expired;
+  const auto now = std::chrono::steady_clock::now();
+  for (auto it = pending_.begin(); it != pending_.end();) {
+    if (now - it->started < pin_timeout_) {
+      ++it;
+      continue;
+    }
+    expired.push_back(std::move(*it));
+    it = pending_.erase(it);
+  }
+  return expired;
+}
+
+void Pairing::begin(const Request &request, std::function<void(Result)> reply) {
+  std::vector<Pending> superseded;
+  std::optional<Result> refused;
+  {
+    std::lock_guard lock(mutex_);
+    superseded = take_expired();
+
+    if (cache_.contains(request.cache_key)) {
+      // Wolf's out-of-order check: a client already past phase 1 that asks for
+      // the server certificate again is not retrying, it is confused.
+      cache_.erase(request.cache_key);
+      refused = Result{Status::bad_request, fail_pair("Out of order pair request (phase 1)")};
+    } else {
+      // A device that asks to pair again replaces its dangling request instead of
+      // leaving it waiting for a PIN that is now meant for someone else.
+      for (auto it = pending_.begin(); it != pending_.end();) {
+        if (it->request.cache_key != request.cache_key && it->request.client_ip != request.client_ip) {
+          ++it;
+          continue;
+        }
+        superseded.push_back(std::move(*it));
+        it = pending_.erase(it);
+      }
+      pending_.push_back(Pending{request, std::move(reply), std::chrono::steady_clock::now()});
+    }
+  }
+
+  // Answer outside the lock: writing to those connections is not pairing state.
+  for (auto &old : superseded) {
+    old.reply({Status::bad_request, fail_pair("Superseded by a newer pair request")});
+  }
+  if (refused) {
+    // In this branch `reply` was not moved into pending_.
+    if (reply) {
+      reply(*refused);
+    }
+    return;
+  }
+  logs::log(logs::info, "pairing: waiting for the PIN for a device at {}", request.client_ip);
+}
+
+bool Pairing::enter_pin(const std::string &pin) {
+  if (pin.empty()) {
+    return false;
+  }
+
+  std::vector<Pending> expired;
+  std::optional<Pending> next;
+  std::optional<Result> answer;
+  {
+    std::lock_guard lock(mutex_);
+    expired = take_expired();
+    if (!pending_.empty()) {
+      next = std::move(pending_.front());
+      pending_.erase(pending_.begin());
+      answer = finish_phase1(next->request, pin);
+    }
+  }
+
+  for (auto &old : expired) {
+    old.reply({Status::bad_request, fail_pair("No PIN was entered in time")});
+  }
+  if (!next || !answer) {
+    return false;
+  }
+  next->reply(*answer);
+  return true;
+}
+
+std::size_t Pairing::waiting() const {
+  std::lock_guard lock(mutex_);
+  return pending_.size();
+}
+
+Pairing::Result Pairing::finish_phase1(const Request &request, const std::string &pin) {
+  if (!is_hex(request.salt) || !is_hex(request.client_cert)) {
+    return {Status::bad_request, fail_pair("Malformed pair request")};
+  }
+
+  try {
+    // The key is derived from the salt and the PIN; the answer carries the server
+    // certificate, which the client verifies us with in phase 2.
+    auto [xml, aes_key] = moonlight::pair::get_server_cert(pin, request.salt, state_.cert_pem);
+    Cache entry; // the remaining fields are set by phases 2 and 3
+    entry.name = request.name;
+    entry.client_cert = crypto::hex_to_str(request.client_cert, true);
+    entry.aes_key = aes_key;
+    entry.last_phase = 1;
+    cache_[request.cache_key] = std::move(entry);
+    return {Status::ok, xml};
+  } catch (const std::runtime_error &) {
+    // Nothing secret goes in the message: no salt, certificate or key.
+    return {Status::bad_request, fail_pair("Pairing failed")};
+  }
+}
+
+Pairing::Result Pairing::phase2(const std::string &cache_key, const std::string &client_challenge) {
+  std::lock_guard lock(mutex_);
+  auto it = cache_.find(cache_key);
+  if (it == cache_.end()) {
+    return {Status::bad_request, fail_pair("No pairing in progress for this client")};
+  }
+  auto &entry = it->second;
+  if (entry.last_phase != 1) {
+    cache_.erase(it);
+    return {Status::bad_request, fail_pair("Out of order pair request (phase 2)")};
+  }
+  if (!is_hex(client_challenge)) {
+    cache_.erase(it);
+    return {Status::bad_request, fail_pair("Invalid client challenge")};
+  }
+
+  try {
+    auto server_cert = x509::cert_from_string(state_.cert_pem);
+    if (!server_cert) {
+      cache_.erase(it);
+      return {Status::bad_request, fail_pair("Server certificate is unreadable")};
+    }
+    auto [xml, server_secret_pair] =
+        moonlight::pair::send_server_challenge(entry.aes_key, client_challenge, x509::get_cert_signature(server_cert));
+    entry.server_secret = server_secret_pair.first;
+    entry.server_challenge = server_secret_pair.second;
+    entry.last_phase = 2;
+    return {Status::ok, xml};
+  } catch (const std::runtime_error &) {
+    cache_.erase(it);
+    return {Status::bad_request, fail_pair("Invalid client challenge")};
+  }
+}
+
+Pairing::Result Pairing::phase3(const std::string &cache_key, const std::string &server_challenge_resp) {
+  std::lock_guard lock(mutex_);
+  auto it = cache_.find(cache_key);
+  if (it == cache_.end()) {
+    return {Status::bad_request, fail_pair("No pairing in progress for this client")};
+  }
+  auto &entry = it->second;
+  if (entry.last_phase != 2 || !entry.server_secret) {
+    cache_.erase(it);
+    return {Status::bad_request, fail_pair("Out of order pair request (phase 3)")};
+  }
+  if (!is_hex(server_challenge_resp)) {
+    cache_.erase(it);
+    return {Status::bad_request, fail_pair("Invalid server challenge response")};
+  }
+
+  try {
+    // The client's answer is encrypted with the pairing key and carries the hash
+    // of our challenge; the server secret is signed with our key so the client
+    // can check us in phase 4.
+    auto [xml, client_hash] = moonlight::pair::get_client_hash(entry.aes_key,
+                                                               *entry.server_secret,
+                                                               server_challenge_resp,
+                                                               state_.key_pem);
+    entry.client_hash = client_hash;
+    entry.last_phase = 3;
+    return {Status::ok, xml};
+  } catch (const std::runtime_error &) {
+    cache_.erase(it);
+    return {Status::bad_request, fail_pair("Invalid server challenge response")};
+  }
+}
+
+Pairing::Result Pairing::phase4(const std::string &cache_key, const std::string &client_pairing_secret) {
+  std::lock_guard lock(mutex_);
+  auto it = cache_.find(cache_key);
+  if (it == cache_.end()) {
+    return {Status::bad_request, fail_pair("No pairing in progress for this client")};
+  }
+  if (it->second.last_phase != 3 || !it->second.server_challenge || !it->second.client_hash) {
+    cache_.erase(it);
+    return {Status::bad_request, fail_pair("Out of order pair request (phase 4)")};
+  }
+
+  Cache cache = std::move(it->second);
+  cache_.erase(cache_key); // every phase-4 answer ends the pairing
+
+  if (!is_hex(client_pairing_secret)) {
+    return {Status::bad_request, fail_pair("Malformed client pairing secret")};
+  }
+  auto client_cert = x509::cert_from_string(cache.client_cert);
+  if (!client_cert) {
+    return {Status::bad_request, fail_pair("Unable to parse client certificate")};
+  }
+
+  XML xml;
+  try {
+    xml = moonlight::pair::client_pair(cache.aes_key,
+                                       *cache.server_challenge,
+                                       *cache.client_hash,
+                                       client_pairing_secret,
+                                       x509::get_cert_signature(client_cert),
+                                       x509::get_cert_public_key(client_cert));
+  } catch (const std::runtime_error &) {
+    return {Status::bad_request, fail_pair("Invalid client pairing secret")};
+  }
+
+  if (xml.get<int>("root.paired") != 1) {
+    // client_pair explains itself; keep its status message.
+    return {Status::bad_request, std::move(xml)};
+  }
+
+  // Paired: remember the device for the next start and for HTTPS right away. One
+  // lock covers add_client and State::clients (the HTTP layer owns it; HTTPS
+  // reads the list).
+  {
+    std::lock_guard clients_lock(clients_mutex_);
+    ClientCert client{.name = cache.name, .pem = cache.client_cert};
+    auto existing = std::find_if(state_.clients.begin(), state_.clients.end(), [&client](const ClientCert &other) {
+      return other.pem == client.pem;
+    });
+    if (existing != state_.clients.end()) {
+      *existing = client;
+    } else {
+      state_.clients.push_back(client);
+    }
+    add_client(state_dir_, client);
+  }
+  logs::log(logs::info, "pairing: device from {} is paired", client_pairing_secret.empty() ? "nowhere" : "");
+  return {Status::ok, std::move(xml)};
+}
+
+// --- the servers ------------------------------------------------------------
+
+struct Http::Impl {
+  // `dir` and the member are separate names on purpose: pairing holds a
+  // reference to the member, and the parameter is moved from.
+  Impl(State &state, std::filesystem::path dir, Sessions &sessions, int http_port, int https_port)
+      : state(state), state_dir(std::move(dir)), sessions(sessions), clients_mutex(),
+        pairing(state, state_dir, clients_mutex), requested_http_port(http_port),
+        requested_https_port(https_port), mac(local_mac(state.uniqueid)) {}
+
+  /// Whether this certificate is one we paired with. The list is copied under
+  /// the lock: x509::is_paired walks it while pairing may append to it.
+  bool is_paired(X509 *certificate) {
+    std::vector<std::string> paired;
+    {
+      std::lock_guard lock(clients_mutex);
+      paired.reserve(state.clients.size());
+      for (const auto &client : state.clients) {
+        paired.push_back(client.pem);
+      }
+    }
+    return x509::is_paired(certificate, paired);
+  }
+
+  XML server_info(const std::string &host_ip, bool secure, const std::string &device) {
+    const bool busy = secure && sessions.streaming(device);
+    return moonlight::serverinfo(busy,
+                                 busy ? kAppIdNumber : 0,
+                                 https->bound_port(),
+                                 http->bound_port(),
+                                 state.uniqueid,
+                                 state.hostname,
+                                 mac,
+                                 host_ip,
+                                 display_modes(),
+                                 secure ? 1 : 0,
+                                 /*support_hevc=*/true,
+                                 /*support_av1=*/false);
+  }
+
+  State &state;
+  std::filesystem::path state_dir;
+  Sessions &sessions;
+  /// The one lock for State::clients and add_client: pairing writes, HTTPS reads.
+  std::mutex clients_mutex;
+  Pairing pairing;
+  int requested_http_port;
+  int requested_https_port;
+  std::string mac;
+
+  std::unique_ptr<HttpServer> http;
+  std::unique_ptr<SimpleWeb::Server<SimpleWeb::HTTPS>> https;
+  std::thread http_thread;
+  std::thread https_thread;
+
+  std::mutex lifecycle; // start() and stop() never overlap
+  std::mutex wait_mutex; // wait()'s condition
+  std::condition_variable finished;
+  bool started = false;
+  bool stopped = false;
+};
+
+Http::Http(State &state, std::filesystem::path state_dir, Sessions &sessions, int http_port, int https_port)
+    : impl_(std::make_unique<Impl>(state, std::move(state_dir), sessions, http_port, https_port)) {}
+
+Http::~Http() { stop(); }
+
+void Http::start() {
+  std::lock_guard lock(impl_->lifecycle);
+  if (impl_->started) {
+    return;
+  }
+
+  auto *impl = impl_.get();
+
+  impl_->http = std::make_unique<HttpServer>(static_cast<unsigned short>(impl_->requested_http_port));
+  impl_->http->config.address = "0.0.0.0";
+
+  auto not_found = [](auto response, auto /*request*/) {
+    send<SimpleWeb::HTTP>(*response, Status::not_found, xml_to_str(not_found_answer()));
+  };
+  impl_->http->default_resource["GET"] = not_found;
+  impl_->http->default_resource["POST"] = not_found;
+
+  impl_->http->resource["^/serverinfo$"]["GET"] = [impl](auto response, auto request) {
+    send_xml<SimpleWeb::HTTP>(response,
+                              Status::ok,
+                              impl->server_info(local_address<SimpleWeb::HTTP>(request), false, {}));
+  };
+
+  impl_->http->resource["^/pair$"]["GET"] = [impl](auto response, auto request) {
+    const auto query = request->parse_query_string();
+    auto uniqueid = get_header(query, "uniqueid");
+    if (!uniqueid) {
+      send_xml<SimpleWeb::HTTP>(response,
+                                Status::bad_request,
+                                fail_pair("Received pair request without uniqueid, stopping."));
+      return;
+    }
+    const auto client_ip = peer_address<SimpleWeb::HTTP>(request);
+    const auto cache_key = *uniqueid + "@" + client_ip;
+
+    // Phase 1: salt and certificate in, server certificate out once the PIN is
+    // in. The answer is written later, from the thread that enters the PIN.
+    auto salt = get_header(query, "salt");
+    auto client_cert = get_header(query, "clientcert");
+    if (salt && client_cert) {
+      impl->pairing.begin({.cache_key = cache_key,
+                           .name = *uniqueid,
+                           .client_ip = client_ip,
+                           .client_cert = *client_cert,
+                           .salt = *salt},
+                          [response](Pairing::Result result) {
+                            send_xml<SimpleWeb::HTTP>(response, result.status, result.xml);
+                          });
+      return;
+    }
+
+    // Phases 2 to 4: one of the client's challenges, or its pairing secret.
+    if (auto challenge = get_header(query, "clientchallenge")) {
+      auto result = impl->pairing.phase2(cache_key, *challenge);
+      send_xml<SimpleWeb::HTTP>(response, result.status, result.xml);
+      return;
+    }
+    if (auto challenge = get_header(query, "serverchallengeresp")) {
+      auto result = impl->pairing.phase3(cache_key, *challenge);
+      send_xml<SimpleWeb::HTTP>(response, result.status, result.xml);
+      return;
+    }
+    if (auto secret = get_header(query, "clientpairingsecret")) {
+      auto result = impl->pairing.phase4(cache_key, *secret);
+      send_xml<SimpleWeb::HTTP>(response, result.status, result.xml);
+      return;
+    }
+
+    send_xml<SimpleWeb::HTTP>(response,
+                              Status::bad_request,
+                              fail_pair("Unable to match pair with any phase, you can retry pairing from Moonlight"));
+  };
+
+  impl_->http->resource["^/pin$"]["POST"] = [impl](auto response, auto request) {
+    // Only the operator at this machine enters a PIN (M6b moves this into the
+    // shell); Moonlight never posts one, and the LAN must not be able to.
+    const auto peer = peer_address<SimpleWeb::HTTP>(request);
+    if (!is_loopback(peer)) {
+      logs::log(logs::warning, "POST /pin refused from {}", peer);
+      send<SimpleWeb::HTTP>(*response, Status::forbidden, xml_to_str(fail_pair("The PIN is entered on the server")));
+      return;
+    }
+
+    std::string body{std::istreambuf_iterator<char>(request->content), {}};
+    std::string pin;
+    try {
+      const auto parsed = boost::json::parse(body);
+      if (const auto *value = parsed.as_object().if_contains("pin"); value && value->is_string()) {
+        pin = value->as_string().c_str();
+      }
+    } catch (const std::exception &) {
+      send<SimpleWeb::HTTP>(*response, Status::bad_request, "expected {\"pin\":\"1234\"}", "text/plain");
+      return;
+    }
+
+    if (pin.empty()) {
+      send<SimpleWeb::HTTP>(*response, Status::bad_request, "expected {\"pin\":\"1234\"}", "text/plain");
+      return;
+    }
+    if (!impl->pairing.enter_pin(pin)) {
+      send<SimpleWeb::HTTP>(*response, Status::bad_request, "no pairing is waiting for a PIN", "text/plain");
+      return;
+    }
+    send<SimpleWeb::HTTP>(*response, Status::ok, "OK", "text/plain");
+  };
+
+  impl_->https = std::make_unique<SimpleWeb::Server<SimpleWeb::HTTPS>>((impl_->state_dir / "cert.pem").string(),
+                                                                      (impl_->state_dir / "key.pem").string());
+  impl_->https->config.port = static_cast<unsigned short>(impl_->requested_https_port);
+  impl_->https->config.address = "0.0.0.0";
+
+  auto not_found_https = [](auto response, auto /*request*/) {
+    send<SimpleWeb::HTTPS>(*response, Status::not_found, xml_to_str(not_found_answer()));
+  };
+  impl_->https->default_resource["GET"] = not_found_https;
+  impl_->https->default_resource["POST"] = not_found_https;
+
+  // Every HTTPS endpoint needs a paired client certificate first (Wolf's
+  // get_client_if_paired); the device id comes from that certificate.
+  auto paired_route = [impl](const std::string &pattern, auto handler) {
+    impl->https->resource[pattern]["GET"] = [impl, handler](auto response, auto request) {
+      auto certificate = SimpleWeb::Server<SimpleWeb::HTTPS>::get_client_cert(request);
+      std::string device;
+      if (certificate && impl->is_paired(certificate.get())) {
+        try {
+          device = device_id(x509::get_cert_pem(certificate));
+        } catch (const std::runtime_error &) {
+          certificate.reset();
+        }
+      }
+      if (!certificate || device.empty()) {
+        logs::log(logs::warning, "HTTPS request from an unpaired client refused");
+        send_xml<SimpleWeb::HTTPS>(response, Status::unauthorized, unauthorized(request->path));
+        return;
+      }
+      handler(response, request, device);
+    };
+  };
+
+  paired_route("^/serverinfo$", [impl](auto response, auto request, const std::string &device) {
+    send_xml<SimpleWeb::HTTPS>(response,
+                               Status::ok,
+                               impl->server_info(local_address<SimpleWeb::HTTPS>(request), true, device));
+  });
+
+  paired_route("^/pair$", [](auto response, auto request, const std::string &) {
+    // Phase 5: the client proves it kept the certificate it paired with simply by
+    // getting here over TLS.
+    const auto phrase = get_header(request->parse_query_string(), "phrase");
+    if (!phrase || *phrase != "pairchallenge") {
+      send_xml<SimpleWeb::HTTPS>(response, Status::bad_request, fail_pair("Expected phrase=pairchallenge"));
+      return;
+    }
+    XML xml;
+    xml.put("root.paired", 1);
+    xml.put("root.<xmlattr>.status_code", 200);
+    send_xml<SimpleWeb::HTTPS>(response, Status::ok, xml);
+  });
+
+  paired_route("^/applist$", [](auto response, auto request, const std::string &) {
+    send_xml<SimpleWeb::HTTPS>(response, Status::ok, moonlight::applist(app_list()));
+  });
+
+  paired_route("^/appasset$", [](auto response, auto request, const std::string &) {
+    if (auto appid = get_header(request->parse_query_string(), "appid"); !appid || *appid != kAppId) {
+      send<SimpleWeb::HTTPS>(*response, Status::not_found, "asset not found", "text/plain");
+      return;
+    }
+    send<SimpleWeb::HTTPS>(*response,
+                           Status::ok,
+                           std::string(reinterpret_cast<const char *>(kBrandIconPng), kBrandIconPngSize),
+                           "image/png");
+  });
+
+  // /launch and /resume do the same thing: start this device's stream. There is
+  // no session to resume in M6a, so a resume is a fresh stream of the same screen
+  // (Task 8 replaces the running one).
+  auto launch = [impl](auto response, auto request, const std::string &device) {
+    const auto query = request->parse_query_string();
+    const auto fail = [response](const std::string &message) {
+      send_xml<SimpleWeb::HTTPS>(response, Status::bad_request, fail_pair(message));
+    };
+
+    if (auto appid = get_header(query, "appid"); !appid || *appid != kAppId) {
+      fail("Unknown app");
+      return;
+    }
+
+    LaunchRequest launch_request;
+    launch_request.device = device;
+    launch_request.client_ip = peer_address<SimpleWeb::HTTPS>(request);
+
+    // mode is "WxHxFPS"; Wolf's default when the client leaves it out.
+    const auto mode = get_header(query, "mode").value_or("1920x1080x60");
+    std::array<std::string_view, 3> size_fps;
+    std::size_t start = 0;
+    std::size_t parts = 0;
+    while (start <= mode.size() && parts < size_fps.size()) {
+      auto end = mode.find('x', start);
+      if (end == std::string::npos) {
+        end = mode.size();
+      }
+      size_fps[parts++] = std::string_view(mode).substr(start, end - start);
+      start = end + 1;
+    }
+    if (parts != size_fps.size() || !parse_int(size_fps[0], &launch_request.width) ||
+        !parse_int(size_fps[1], &launch_request.height) || !parse_int(size_fps[2], &launch_request.fps) ||
+        launch_request.width <= 0 || launch_request.height <= 0 || launch_request.fps <= 0) {
+      fail("Malformed mode");
+      return;
+    }
+
+    // rikey is the 16-byte stream key (hex, Moonlight's reversed byte order);
+    // rikeyid is the base for the per-packet IV. Without them the stream is
+    // unusable, so both are required.
+    auto rikey = get_header(query, "rikey");
+    if (!rikey || !is_hex(*rikey) || rikey->size() != 2 * launch_request.aes_key.size()) {
+      fail("Malformed rikey");
+      return;
+    }
+    const auto key = crypto::hex_to_str(*rikey, true);
+    std::copy_n(key.begin(), launch_request.aes_key.size(), launch_request.aes_key.begin());
+
+    auto rikeyid = get_header(query, "rikeyid");
+    uint32_t key_id = 0;
+    if (!rikeyid) {
+      fail("Missing rikeyid");
+      return;
+    }
+    auto [id_end, id_error] = std::from_chars(rikeyid->data(), rikeyid->data() + rikeyid->size(), key_id);
+    if (id_error != std::errc() || id_end != rikeyid->data() + rikeyid->size()) {
+      fail("Malformed rikeyid");
+      return;
+    }
+    launch_request.aes_key_id = key_id;
+
+    // surroundAudioInfo's low 16 bits are the channel count (196610 = 0x30002 is
+    // stereo); Wolf read it the same way.
+    int surround = 196610;
+    if (auto value = get_header(query, "surroundAudioInfo"); value && !parse_int(*value, &surround)) {
+      fail("Malformed surroundAudioInfo");
+      return;
+    }
+    launch_request.audio_channels = surround & 0xffff;
+    if (launch_request.audio_channels < 1) {
+      launch_request.audio_channels = 2;
+    }
+
+    try {
+      const auto url = impl->sessions.launch(launch_request);
+      send_xml<SimpleWeb::HTTPS>(response, Status::ok, launch_answer(url));
+    } catch (const std::exception &) {
+      // The reason is not printed: this layer cannot know what a streaming
+      // exception carries, and no key material may reach the log.
+      logs::log(logs::error, "launch failed");
+      fail("Unable to start the stream");
+    }
+  };
+  paired_route("^/launch$", launch);
+  paired_route("^/resume$", launch);
+
+  paired_route("^/cancel$", [impl](auto response, auto request, const std::string &device) {
+    impl->sessions.cancel(device);
+    XML xml;
+    xml.put("root.<xmlattr>.status_code", 200);
+    xml.put("root.cancel", 1);
+    send_xml<SimpleWeb::HTTPS>(response, Status::ok, xml);
+  });
+
+  // Bind both ports here, in the calling thread, so a taken port is an
+  // exception from start() and not a crash inside a server thread. With
+  // thread_pool_size 0, Simple-Web-Server binds and accepts but does not run its
+  // io loop: the two threads below do, one per server, until stop().
+  impl_->http->config.thread_pool_size = 0;
+  impl_->https->config.thread_pool_size = 0;
+  impl_->http->start();
+  impl_->https->start();
+  logs::log(logs::info, "HTTP server listening on port {}", impl_->http->bound_port());
+  logs::log(logs::info, "HTTPS server listening on port {}", impl_->https->bound_port());
+
+  impl_->http_thread = std::thread([impl] { impl->http->io_service->run(); });
+  impl_->https_thread = std::thread([impl] { impl->https->io_service->run(); });
+  impl_->started = true;
+}
+
+void Http::stop() {
+  std::lock_guard lock(impl_->lifecycle);
+  if (!impl_->started) {
+    return;
+  }
+  {
+    std::lock_guard wait_lock(impl_->wait_mutex);
+    if (impl_->stopped) {
+      return;
+    }
+    impl_->stopped = true;
+  }
+
+  if (impl_->http) {
+    impl_->http->stop();
+  }
+  if (impl_->https) {
+    impl_->https->stop();
+  }
+  if (impl_->http_thread.joinable()) {
+    impl_->http_thread.join();
+  }
+  if (impl_->https_thread.joinable()) {
+    impl_->https_thread.join();
+  }
+  impl_->finished.notify_all();
+}
+
+void Http::wait() {
+  std::unique_lock lock(impl_->wait_mutex);
+  impl_->finished.wait(lock, [this] { return impl_->stopped; });
+}
+
+int Http::http_port() const { return impl_->http ? impl_->http->bound_port() : 0; }
+
+int Http::https_port() const { return impl_->https ? impl_->https->bound_port() : 0; }
+
+void run_http(State &state, const std::filesystem::path &state_dir, Sessions &sessions, int base_port) {
+  Http http(state, state_dir, sessions, base_port, base_port - 5);
+  http.start();
+  http.wait();
+}
+
+} // namespace couchdogs

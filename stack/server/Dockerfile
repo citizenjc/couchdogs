@@ -29,6 +29,9 @@ COPY compat ./compat
 COPY third_party ./third_party
 COPY src ./src
 COPY tests ./tests
+# The app icon is baked into the binary at configure time (CMakeLists.txt), so
+# the runtime image needs no asset file.
+COPY brand ./brand
 RUN cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
     && cmake --build build
 
