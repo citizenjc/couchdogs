@@ -26,7 +26,7 @@ First user: the owner, on a home server with an AMD GPU wired to the TV, shared 
 
 ## Non-goals
 
-- Writing our own video encoder or the apps' own code; we use GStreamer and upstream apps, installed the way the Wildlife images do.
+- Writing our own video encoder or the apps' own code; we use libavcodec and upstream apps, installed the way the Wildlife images do.
 - Multi-host or Kubernetes deployments (Games on Whales' Fenrir covers that).
 - A general desktop. Couchdogs is a console.
 

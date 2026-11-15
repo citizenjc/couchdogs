@@ -9,7 +9,7 @@ Remote devices (phone, handheld, laptop) reach Couchdogs through Moonlight. Opti
 
 ## Decision
 
-Write our own server in C++ around Wolf's protocol library and payloaders, copied at a pinned commit with credit. It lists one app, "Couchdogs": a device gets its own headless Gamescope screen, or joins the TV's screen. Encode is GStreamer from the screen's PipeWire node into VAAPI H.264/HEVC. Pairing PINs are typed with the pad in the shell. Wolf's paired clients and server certificate are imported so no device re-pairs.
+Write our own server in C++ around Wolf's protocol library and payloaders, copied at a pinned commit with credit. It lists one app, "Couchdogs": a device gets its own headless Gamescope screen, or joins the TV's screen. Encode is GStreamer from the screen's PipeWire node into VAAPI H.264/HEVC (superseded by ADR 0015: `libpipewire` capture, libavcodec encode). Pairing PINs are typed with the pad in the shell. Wolf's paired clients and server certificate are imported so no device re-pairs.
 
 ## Consequences
 
