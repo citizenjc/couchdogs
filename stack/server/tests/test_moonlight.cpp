@@ -40,7 +40,7 @@ TEST_CASE("Mocked serverinfo", "[MoonlightProtocol]") {
                              uuid,
                              hostname,
                              "AA:BB:CC:DD",
-                             "192.168.99.1",
+                             "198.51.100.1",
                              displayModes,
                              false,
                              true,
@@ -58,7 +58,7 @@ TEST_CASE("Mocked serverinfo", "[MoonlightProtocol]") {
             "<HttpsPort>0</HttpsPort>"
             "<ExternalPort>1</ExternalPort>"
             "<mac>AA:BB:CC:DD</mac>"
-            "<LocalIP>192.168.99.1</LocalIP>"
+            "<LocalIP>198.51.100.1</LocalIP>"
             "<SupportedDisplayMode>"
             "<DisplayMode><Width>1920</Width><Height>1080</Height><RefreshRate>60</RefreshRate></DisplayMode>"
             "<DisplayMode><Width>1024</Width><Height>768</Height><RefreshRate>30</RefreshRate></DisplayMode>"
@@ -77,7 +77,7 @@ TEST_CASE("Mocked serverinfo", "[MoonlightProtocol]") {
                              uuid,
                              hostname,
                              "AA:BB:CC:DD",
-                             "192.168.1.1",
+                             "203.0.113.1",
                              displayModes,
                              true,
                              false,
@@ -95,7 +95,7 @@ TEST_CASE("Mocked serverinfo", "[MoonlightProtocol]") {
             "<HttpsPort>0</HttpsPort>"
             "<ExternalPort>1</ExternalPort>"
             "<mac>AA:BB:CC:DD</mac>"
-            "<LocalIP>192.168.1.1</LocalIP>"
+            "<LocalIP>203.0.113.1</LocalIP>"
             "<SupportedDisplayMode>"
             "<DisplayMode><Width>1920</Width><Height>1080</Height><RefreshRate>60</RefreshRate></DisplayMode>"
             "<DisplayMode><Width>1024</Width><Height>768</Height><RefreshRate>30</RefreshRate></DisplayMode>"
@@ -246,10 +246,10 @@ TEST_CASE("Pairing moonlight", "[MoonlightProtocol]") {
 
 
 TEST_CASE("launch", "[MoonlightProtocol]") {
-  auto result = launch_success("192.168.1.1", "3021");
+  auto result = launch_success("203.0.113.1", "3021");
   REQUIRE(xml_to_str(result) == "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
                                 "<root status_code=\"200\">"
-                                "<sessionUrl0>rtsp://192.168.1.1:3021</sessionUrl0>"
+                                "<sessionUrl0>rtsp://203.0.113.1:3021</sessionUrl0>"
                                 "<gamesession>1</gamesession>"
                                 "</root>");
 }

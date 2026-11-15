@@ -430,11 +430,11 @@ TEST_CASE("announce refuses what the server cannot serve", "[rtsp]") {
 
 TEST_CASE("IPv4-mapped peer addresses are normalised", "[rtsp]") {
   // An IPv6 socket reports an IPv4 peer mapped; the launch recorded it dotted.
-  REQUIRE(couchdogs::normalize_peer_ip("::ffff:192.168.1.227") == "192.168.1.227");
+  REQUIRE(couchdogs::normalize_peer_ip("::ffff:198.51.100.227") == "198.51.100.227");
   REQUIRE(couchdogs::normalize_peer_ip("::ffff:127.0.0.1") == "127.0.0.1");
   REQUIRE(couchdogs::normalize_peer_ip("::FFFF:127.0.0.1") == "127.0.0.1");
   // Everything else is untouched.
-  REQUIRE(couchdogs::normalize_peer_ip("192.168.1.227") == "192.168.1.227");
+  REQUIRE(couchdogs::normalize_peer_ip("198.51.100.227") == "198.51.100.227");
   REQUIRE(couchdogs::normalize_peer_ip("::1") == "::1");
   REQUIRE(couchdogs::normalize_peer_ip("2001:db8::5") == "2001:db8::5");
   REQUIRE(couchdogs::normalize_peer_ip("::ffff:not-an-address") == "::ffff:not-an-address");
@@ -557,7 +557,7 @@ TEST_CASE("rtsp matches the device by peer address only", "[rtsp]") {
     // server's memory with it, see docs/upstream-drafts/wolf-rtsp-empty-fake-ip.md).
     TestRtsp server{""};
     // The uri names another device; the peer address is what decides.
-    const auto reply = send_request(server.port(), options_request("rtsp://192.168.1.227:48010"));
+    const auto reply = send_request(server.port(), options_request("rtsp://198.51.100.227:48010"));
     REQUIRE(reply.has_value());
     REQUIRE(reply->response.status_code == 454);
     REQUIRE(reply->seq_number == 1);

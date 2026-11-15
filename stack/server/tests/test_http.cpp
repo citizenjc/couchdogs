@@ -869,7 +869,7 @@ TEST_CASE("POST /pin accepts only the loopback address", "[HTTP]") {
   REQUIRE(couchdogs::is_loopback("127.0.0.1"));
   REQUIRE(couchdogs::is_loopback("::1"));
   REQUIRE(couchdogs::is_loopback("::ffff:127.0.0.1"));
-  REQUIRE_FALSE(couchdogs::is_loopback("192.168.1.10"));
+  REQUIRE_FALSE(couchdogs::is_loopback("198.51.100.10"));
   REQUIRE_FALSE(couchdogs::is_loopback("10.0.0.2"));
   REQUIRE_FALSE(couchdogs::is_loopback(""));
 
