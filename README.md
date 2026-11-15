@@ -46,7 +46,7 @@ Needs a Linux host with Docker Compose and a GPU wired to the TV over HDMI or Di
 2. `./couchdogs setup` (finds the GPU, its HDMI sound and the TV's resolution; asks for your ROM and BIOS folders; writes `stack/.env`).
 3. Build the images with a capped buildx builder ([stack/images/README.md](stack/images/README.md)). `up` never builds: a missing image stops it with an error. After updating Couchdogs, rebuild the images whose folders changed.
 4. `cd stack && docker compose up -d`. Gamescope takes the TV, the home screen comes up on it, and our server answers remote Moonlight devices ([docs/architecture.md](docs/architecture.md)).
-5. Pair a remote Moonlight device (phone, handheld): add the host in Moonlight, then send the PIN it shows from a shell on the host: `curl -d '{"pin":"1234"}' http://127.0.0.1:47989/pin` with that PIN (M6b moves this onto the TV, typed with the pad).
+5. Pair a remote Moonlight device (phone, handheld): add the host in Moonlight. The TV's home screen shows a "Pair <name>?" card; type the PIN the device shows with the pad (Up/Down change a digit, Left/Right move, A sends). Without the TV, send it from a shell on the host: `curl -d '{"pin":"1234"}' http://127.0.0.1:47989/pin` (this works when one device waits; with several, use the TV).
 
 ### Coming from Wolf
 
