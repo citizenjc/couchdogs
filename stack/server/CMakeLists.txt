@@ -58,6 +58,12 @@ include_directories(SYSTEM ${Boost_INCLUDE_DIRS})
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(PipeWire REQUIRED IMPORTED_TARGET libpipewire-0.3)
 
+# libavcodec encodes the video with the GPU (VAAPI) and the audio with libopus
+# (Task 7, ADR 0015); libavfilter does the colour conversion on the GPU
+# (hwupload,scale_vaapi) so the CPU never touches a YUV frame. The three are
+# separate libraries with their own pkg-config files.
+pkg_check_modules(LibAV REQUIRED IMPORTED_TARGET libavcodec libavfilter libavutil)
+
 add_subdirectory(third_party/wolf/moonlight-protocol)
 
 # Wolf's RTSP parser logs through <helpers/logger.hpp>, which upstream is
@@ -103,7 +109,7 @@ list(REMOVE_ITEM CORE_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 # tasks include their own headers the same way.
 if(CORE_SOURCES)
     add_library(couchdogs_core STATIC ${CORE_SOURCES})
-    target_link_libraries(couchdogs_core PUBLIC wolf::moonlight simple-web-server PkgConfig::PipeWire)
+    target_link_libraries(couchdogs_core PUBLIC wolf::moonlight simple-web-server PkgConfig::PipeWire PkgConfig::LibAV)
     target_include_directories(couchdogs_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
     # src/http.cpp includes the generated icon header (brand/icon.include.hpp).
     target_include_directories(couchdogs_core PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
@@ -111,7 +117,7 @@ else()
     # Nothing but main.cpp yet: Task 2 adds the first real source. An INTERFACE
     # library keeps the promised target without a placeholder file.
     add_library(couchdogs_core INTERFACE)
-    target_link_libraries(couchdogs_core INTERFACE wolf::moonlight PkgConfig::PipeWire)
+    target_link_libraries(couchdogs_core INTERFACE wolf::moonlight PkgConfig::PipeWire PkgConfig::LibAV)
     # INTERFACE targets reject PUBLIC, and a library with no sources has no
     # include path of its own anyway.
     target_include_directories(couchdogs_core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -137,6 +143,7 @@ endif()
 add_executable(server_tests
         tests/main.cpp
         tests/test_crypto.cpp
+        tests/test_encoder.cpp
         tests/test_http.cpp
         tests/test_moonlight.cpp
         tests/test_pacer.cpp

@@ -17,11 +17,15 @@ FROM ${BASE} AS build
 # CMake finds it instead of fetching the upstream tag (both are supported);
 # libpipewire-0.3-dev carries the spa headers the capture needs, and pipewire-bin
 # is where trixie ships /usr/share/pipewire/client.conf, the one file the runtime
-# stage copies out of here (the library package does not carry it).
+# stage copies out of here (the library package does not carry it). The three
+# libav*-dev packages are libavcodec (the VAAPI and Opus encoders), libavfilter
+# (hwupload,scale_vaapi) and libavutil (frames, the VAAPI device); Task 7 links
+# them through pkg-config.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         build-essential cmake ninja-build git ca-certificates pkg-config \
         libssl-dev libboost-dev libpipewire-0.3-dev pipewire-bin catch2 \
+        libavcodec-dev libavfilter-dev libavutil-dev \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 # Wolf's pinned dependencies (immer, nanors, range-v3, cpp-peglib) are fetched at
@@ -54,12 +58,16 @@ FROM ${BASE} AS runtime
 #   - libspa-0.2-modules brings the spa plugins the same startup needs: support
 #     (the loop), audioconvert and videoconvert (the streams' format pods).
 #     Without it pw_stream_connect fails with EINVAL.
+# libavcodec61, libavfilter10 and libavutil59 are the encoder and its filter graph
+# (Task 7); Debian's build enables the VAAPI encoders and the libopus encoder, so
+# those come with libavcodec61 and its own dependency on libopus0.
 # This image runs no PipeWire daemon and no session manager: the screen container
-# has those. libavcodec joins this list with Task 7.
+# has those.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         libssl3t64 libpipewire-0.3-0t64 libpipewire-0.3-modules libspa-0.2-modules \
         mesa-va-drivers python3 ca-certificates \
+        libavcodec61 libavfilter10 libavutil59 \
     && rm -rf /var/lib/apt/lists/*
 # The client configuration: pw_context_new loads client.conf and returns ENOENT
 # without it. It lives in pipewire-bin, which would also bring tools this image
