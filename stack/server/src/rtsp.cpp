@@ -48,9 +48,16 @@ constexpr int kFecPercentage = 20;
 constexpr std::size_t kMaxRequestBytes = 64 * 1024;
 constexpr std::size_t kReadChunk = 4096;
 
-// Wolf's read deadline: a client that connects and stops talking must not hold a
-// socket, and with it the server's patience, forever.
-constexpr auto kReadTimeout = 2500ms;
+// Wolf's read deadline: one per request, from accept to its last byte. A client
+// that connects and stops talking must not hold a socket, and neither must one
+// that trickles a byte at a time (a fresh deadline per read would let it).
+constexpr auto kDefaultReadTimeout = 2500ms;
+
+// How long the accept loop waits after a failed accept. Re-arming at once would
+// spin this thread at 100% for as long as the failure lasts, and an accept fails
+// when the process is out of descriptors - which the HTTP servers and the streams
+// share. The retry returns at once when the acceptor has been closed by stop().
+constexpr auto kAcceptRetryDelay = 250ms;
 
 // --- Reading the client's SDP ------------------------------------------------
 
@@ -276,9 +283,10 @@ rtsp::RTSP_PACKET setup(const rtsp::RTSP_PACKET &request, const Ports &ports, co
 /// connection per request and reads until the FIN, which is what Wolf does too.
 class Connection : public std::enable_shared_from_this<Connection> {
 public:
-  Connection(asio::io_context &io, Ports ports, Rtsp::DeviceForIp device_for_ip, Rtsp::OnAnnounce on_announce)
+  Connection(asio::io_context &io, Ports ports, Rtsp::DeviceForIp device_for_ip, Rtsp::OnAnnounce on_announce,
+             std::chrono::milliseconds read_timeout)
       : socket_(io), deadline_(io), ports_(ports), device_for_ip_(std::move(device_for_ip)),
-        on_announce_(std::move(on_announce)) {}
+        on_announce_(std::move(on_announce)), read_timeout_(read_timeout) {}
 
   tcp::socket &socket() { return socket_; }
 
@@ -297,6 +305,24 @@ public:
     // it dotted, so normalise before asking which device owns the address.
     client_ip_ = normalize_peer_ip(peer.address().to_string());
     logs::log(logs::trace, "[RTSP] connection from {}", client_ip_);
+
+    // One deadline for the whole request, armed here and never restarted by a read
+    // (Wolf's net.hpp:139-148): re-arming per chunk would let a client that sends
+    // one byte every 2 s keep its socket until it reached the 64 KB cap.
+    deadline_.expires_after(read_timeout_);
+    deadline_.async_wait([self = shared_from_this()](const boost::system::error_code &error) {
+      if (error) {
+        return; // cancelled: the request arrived, or the connection is closing
+      }
+      // Wolf's guard: only a deadline that really has passed may end a connection
+      // that the read path has already moved on.
+      if (self->deadline_.expiry() > asio::steady_timer::clock_type::now()) {
+        return;
+      }
+      logs::log(logs::debug, "[RTSP] no complete request from {} in time", self->client_ip_);
+      self->close();
+    });
+
     read();
   }
 
@@ -309,23 +335,11 @@ private:
   };
 
   void read() {
-    // Re-armed per read: a request that arrives in pieces still gets the whole
-    // timeout, but one that stops arriving is dropped.
-    deadline_.expires_after(kReadTimeout);
-    deadline_.async_wait([self = shared_from_this()](const boost::system::error_code &error) {
-      if (error) {
-        return; // cancelled by the read handler below
-      }
-      logs::log(logs::debug, "[RTSP] no complete request from {} in time", self->client_ip_);
-      self->close();
-    });
-
     socket_.async_read_some(asio::buffer(chunk_), [self = shared_from_this()](const boost::system::error_code &error,
                                                                              std::size_t bytes_read) {
-      self->deadline_.cancel();
       if (error) {
-        // The peer hung up: a truncated request, or the deadline above cancelled
-        // the read. There is nobody left to answer.
+        // The peer hung up: a truncated request, or the deadline in start()
+        // cancelled the read. There is nobody left to answer.
         logs::log(logs::debug, "[RTSP] reading from {} ended: {}", self->client_ip_, error.message());
         self->close();
         return;
@@ -350,6 +364,9 @@ private:
       case Completeness::complete:
         break;
       }
+      // The request arrived in time: the deadline has nothing left to guard. Drop it
+      // before answering, so a slow write cannot be cut off by it.
+      self->deadline_.cancel();
       self->handle();
     });
   }
@@ -533,6 +550,7 @@ private:
   Ports ports_;
   Rtsp::DeviceForIp device_for_ip_;
   Rtsp::OnAnnounce on_announce_;
+  std::chrono::milliseconds read_timeout_;
 };
 
 } // namespace
@@ -639,9 +657,10 @@ std::string normalize_peer_ip(std::string_view address) {
 // --- The server --------------------------------------------------------------
 
 struct Rtsp::Impl {
-  Impl(int base_port, DeviceForIp device_lookup, OnAnnounce announce_handler)
+  Impl(int base_port, DeviceForIp device_lookup, OnAnnounce announce_handler, std::chrono::milliseconds read_timeout)
       : ports{base_port + kRtspOffset, base_port + kVideoOffset, base_port + kAudioOffset, base_port + kControlOffset},
-        device_for_ip(std::move(device_lookup)), on_announce(std::move(announce_handler)) {}
+        device_for_ip(std::move(device_lookup)), on_announce(std::move(announce_handler)),
+        read_timeout(read_timeout) {}
 
   void start() {
     bind_acceptor();
@@ -711,21 +730,36 @@ private:
   }
 
   void accept() {
-    auto connection = std::make_shared<Connection>(io, ports, device_for_ip, on_announce);
+    if (!acceptor.is_open()) {
+      return; // stopped
+    }
+    auto connection = std::make_shared<Connection>(io, ports, device_for_ip, on_announce, read_timeout);
     acceptor.async_accept(connection->socket(), [this, connection](const boost::system::error_code &error) {
-      // Re-arm first: whatever goes wrong serving this connection must not stop
-      // the port from accepting the next one.
-      if (acceptor.is_open()) {
-        accept();
-      }
       if (error) {
-        logs::log(logs::debug, "[RTSP] accept failed: {}", error.message());
+        if (error == asio::error::operation_aborted) {
+          return; // stop() closed the acceptor
+        }
+        // A failed accept is usually the process being out of descriptors, which
+        // the HTTP servers and the streams in this process share: re-arming at once
+        // would spin this thread at 100% for as long as that lasts, taking the rest
+        // of the server with it. Wait before trying again.
+        logs::log(logs::warning, "[RTSP] accept failed: {}, retrying in {} ms", error.message(),
+                  kAcceptRetryDelay.count());
+        accept_retry_.expires_after(kAcceptRetryDelay);
+        accept_retry_.async_wait([this](const boost::system::error_code &retry_error) {
+          if (!retry_error) {
+            accept();
+          }
+        });
         return;
       }
+      // Re-arm before serving this connection, so whatever goes wrong in it cannot
+      // stop the port from accepting the next one.
+      accept();
       try {
         connection->start();
-      } catch (const std::exception &error) {
-        logs::log(logs::warning, "[RTSP] error serving a connection: {}", error.what());
+      } catch (const std::exception &serving_error) {
+        logs::log(logs::warning, "[RTSP] error serving a connection: {}", serving_error.what());
       }
     });
   }
@@ -749,13 +783,15 @@ public:
   Ports ports;
   DeviceForIp device_for_ip;
   OnAnnounce on_announce;
+  std::chrono::milliseconds read_timeout;
   asio::io_context io;
   tcp::acceptor acceptor{io};
+  asio::steady_timer accept_retry_{io};
   std::thread thread;
 };
 
-Rtsp::Rtsp(int base_port, DeviceForIp device_for_ip, OnAnnounce on_announce)
-    : impl_(std::make_unique<Impl>(base_port, std::move(device_for_ip), std::move(on_announce))) {}
+Rtsp::Rtsp(int base_port, DeviceForIp device_for_ip, OnAnnounce on_announce, std::chrono::milliseconds read_timeout)
+    : impl_(std::make_unique<Impl>(base_port, std::move(device_for_ip), std::move(on_announce), read_timeout)) {}
 
 Rtsp::~Rtsp() {
   impl_->stop();
@@ -791,7 +827,7 @@ int Rtsp::control_port() const {
 }
 
 void run_rtsp(int base_port, Rtsp::DeviceForIp device_for_ip, Rtsp::OnAnnounce on_announce) {
-  Rtsp rtsp(base_port, std::move(device_for_ip), std::move(on_announce));
+  Rtsp rtsp(base_port, std::move(device_for_ip), std::move(on_announce), kDefaultReadTimeout);
   rtsp.start();
   rtsp.wait();
 }

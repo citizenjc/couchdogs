@@ -33,6 +33,7 @@ using Catch::Matchers::Equals;
 #include <string_view>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -47,18 +48,38 @@ namespace {
 
 // --- The client side ---------------------------------------------------------
 
-/// Sends one request on a fresh connection and returns everything the server
-/// sends back. Moonlight opens one connection per RTSP request and reads until
-/// the server closes it, so the read ends at EOF; the receive timeout only fires
-/// when the server breaks that contract, and then the test fails on the reply.
-std::string exchange(int port, std::string_view request, bool hang_up = false) {
-  asio::io_context io;
+/// A blocking socket to the test server, with a 10 s receive timeout so a server
+/// that never answers fails the test instead of hanging it.
+tcp::socket connect_to(asio::io_context &io, int port) {
   tcp::socket socket(io);
   tcp::resolver resolver(io);
   asio::connect(socket, resolver.resolve("127.0.0.1", std::to_string(port)));
-
   const timeval timeout{.tv_sec = 10, .tv_usec = 0};
   setsockopt(socket.native_handle(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+  return socket;
+}
+
+/// Everything the peer sends until it closes. recv() directly, not asio's
+/// synchronous read: asio waits in select() where SO_RCVTIMEO does not apply, so a
+/// server that never closed would hang the test instead of failing it.
+std::string read_until_closed(tcp::socket &socket) {
+  std::string received;
+  std::array<char, 256> chunk{};
+  while (true) {
+    const auto read = ::recv(socket.native_handle(), chunk.data(), chunk.size(), 0);
+    if (read <= 0) {
+      return received; // closed, reset, or the receive timeout
+    }
+    received.append(chunk.data(), static_cast<std::size_t>(read));
+  }
+}
+
+/// Sends one request on a fresh connection and returns everything the server
+/// sends back. Moonlight opens one connection per RTSP request and reads until
+/// the server closes it, so the read ends at EOF.
+std::string exchange(int port, std::string_view request, bool hang_up = false) {
+  asio::io_context io;
+  auto socket = connect_to(io, port);
 
   asio::write(socket, asio::buffer(request));
   if (hang_up) {
@@ -68,16 +89,7 @@ std::string exchange(int port, std::string_view request, bool hang_up = false) {
     socket.shutdown(tcp::socket::shutdown_send, ignored);
   }
 
-  std::string reply;
-  std::array<char, 4096> chunk{};
-  while (true) {
-    boost::system::error_code ec;
-    const auto read = socket.read_some(asio::buffer(chunk), ec);
-    reply.append(chunk.data(), read);
-    if (ec) {
-      break;
-    }
-  }
+  const auto reply = read_until_closed(socket);
   boost::system::error_code ignored;
   socket.close(ignored);
   return reply;
@@ -225,10 +237,12 @@ public:
   static constexpr std::string_view kPingPayload = "0123456789abcdef";
   static constexpr std::uint32_t kConnectData = 0xDEADBEEF;
 
-  explicit TestRtsp(std::string device = "dev1")
+  /// The default deadline is Wolf's 2.5 s; the deadline cases pass something short
+  /// so the test does not spend seconds waiting for each one.
+  explicit TestRtsp(std::string device = "dev1", std::chrono::milliseconds read_timeout = std::chrono::milliseconds(2500))
       : base_(free_base_port()), device_(std::move(device)),
         rtsp_(base_, [this](const std::string &ip) { return device_for_ip(ip); },
-              [this](const std::string &device, StreamConfig config) { on_announce(device, config); }) {
+              [this](const std::string &device, StreamConfig config) { on_announce(device, config); }, read_timeout) {
     rtsp_.start();
   }
 
@@ -641,8 +655,8 @@ TEST_CASE("bad requests are answered and the server keeps serving", "[rtsp]") {
   }
 
   SECTION("a request cut short mid-body") {
-    // The client sends half an ANNOUNCE and hangs up: the server must not wait
-    // for the rest of it forever, and must not treat the partial body as a body.
+    // The client sends half an ANNOUNCE and hangs up: the server must not treat the
+    // partial body as a body.
     const auto reply = exchange(server.port(),
                                 "ANNOUNCE streamid=control/13/0 RTSP/1.0\r\nCSeq: 6\r\nContent-type: application/sdp\r\n"
                                 "Content-length: 500\r\n\r\nv=0\r\na=x-nv-video[0].clientViewportWd:1920\r\n",
@@ -651,11 +665,59 @@ TEST_CASE("bad requests are answered and the server keeps serving", "[rtsp]") {
     REQUIRE(server.announces().empty());
     still_serving();
   }
+}
 
-  SECTION("a client that says nothing") {
-    // Same port contract, no bytes at all: the read deadline closes it.
-    const auto reply = exchange(server.port(), "", true);
-    INFO("reply to the silent client: " << reply);
-    still_serving();
+TEST_CASE("rtsp closes a client that misses the read deadline", "[rtsp]") {
+  // A short deadline keeps the test fast; Wolf's is 2.5 s.
+  constexpr auto kDeadline = std::chrono::milliseconds(300);
+
+  SECTION("a client that sends nothing") {
+    TestRtsp server{"dev1", kDeadline};
+    asio::io_context io;
+    auto socket = connect_to(io, server.port());
+    const auto started = std::chrono::steady_clock::now();
+
+    // Connected and silent, with no half-close: only the server's deadline can end
+    // this one, and it has to.
+    REQUIRE(read_until_closed(socket).empty());
+    const auto elapsed = std::chrono::steady_clock::now() - started;
+    INFO("silent client closed after " << elapsed.count() / 1000000 << " ms");
+    REQUIRE(elapsed >= kDeadline / 2);
+    REQUIRE(elapsed < std::chrono::seconds(5));
+    REQUIRE(server.announces().empty());
   }
+
+  SECTION("a client that trickles one byte at a time") {
+    TestRtsp server{"dev1", kDeadline};
+    asio::io_context io;
+    auto socket = connect_to(io, server.port());
+    const auto started = std::chrono::steady_clock::now();
+
+    // A byte every 100 ms is faster than the deadline, so a deadline that restarted
+    // on every read would keep this connection alive until it filled the 64 KB
+    // request cap (about an hour); one deadline per request closes it on time.
+    boost::system::error_code error;
+    for (int attempt = 0; attempt < 20 && !error; ++attempt) {
+      asio::write(socket, asio::buffer("O", 1), error);
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    const auto partial = read_until_closed(socket);
+    const auto elapsed = std::chrono::steady_clock::now() - started;
+
+    // Nothing was answered (it never sent a whole request), and the server stopped
+    // us long before the loop was done trickling.
+    REQUIRE(partial.empty());
+    INFO("trickling client closed after " << elapsed.count() / 1000000 << " ms");
+    REQUIRE(elapsed < std::chrono::seconds(2));
+  }
+}
+
+TEST_CASE("rtsp server stops with no client connected", "[rtsp]") {
+  // The pending accept completes with operation_aborted here. It must not retry,
+  // and wait() has to return rather than leave a spinning thread behind.
+  const auto started = std::chrono::steady_clock::now();
+  {
+    TestRtsp server;
+  }
+  REQUIRE(std::chrono::steady_clock::now() - started < std::chrono::seconds(2));
 }

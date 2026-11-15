@@ -16,6 +16,7 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -115,7 +116,13 @@ public:
   /// `base_port` is the server's base port (BASE_PORT, 47989 by default). RTSP is
   /// served on base + 21, and SETUP advertises base + 111 (video), base + 211
   /// (audio) and base + 10 (control): Wolf's offsets.
-  Rtsp(int base_port, DeviceForIp device_for_ip, OnAnnounce on_announce);
+  ///
+  /// `read_timeout` bounds one whole request, from accept to its last byte (Wolf's
+  /// single deadline, rtsp/net.hpp:139-148 at dfbcda0); a client that trickles a
+  /// byte at a time does not get a fresh one. The default is Wolf's 2.5 s, and
+  /// tests shrink it.
+  Rtsp(int base_port, DeviceForIp device_for_ip, OnAnnounce on_announce,
+       std::chrono::milliseconds read_timeout = std::chrono::milliseconds(2500));
   ~Rtsp();
 
   Rtsp(const Rtsp &) = delete;
