@@ -11,7 +11,10 @@
 #pragma once
 
 #include <array>
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -19,6 +22,7 @@
 #include <functional>
 #include <span>
 #include <string>
+#include <thread>
 
 #include <boost/asio/ip/udp.hpp>
 
@@ -32,10 +36,16 @@ namespace couchdogs {
 /// The serving side of Sessions: a launch asks the runner for the device's
 /// screen, the ANNOUNCE builds the stream, and the client's pings start it.
 ///
-/// Thread-safe: the HTTP, HTTPS, RTSP and ping threads all call in. Launches are
-/// serialised per device (the runner can take 30 s to start a cold screen, and two
-/// streams for one device must never exist) and one device's launch never waits for
-/// another's; everything else holds the member lock only for map work.
+/// It also owns screen lifetime: a device that leaves stops the session and the
+/// session releases the screen, while a stream that runs asks the runner for its
+/// screen again every few minutes so the runner's idle timer never stops a screen
+/// somebody is playing on (see Settings::screen_keepalive).
+///
+/// Thread-safe: the HTTP, HTTPS, RTSP and ping threads all call in, plus its own
+/// screen worker. Launches are serialised per device (the runner can take 30 s to
+/// start a cold screen, and two streams for one device must never exist) and one
+/// device's launch never waits for another's; everything else holds the member
+/// lock only for map work.
 class SessionManager final : public Sessions {
 public:
   struct Settings {
@@ -50,6 +60,13 @@ public:
     std::string screen_node = "gamescope";
     /// The GPU's DRM render node the encoder runs on.
     std::string render_node = "/dev/dri/renderD128";
+    /// How often, while a device's stream runs, the server asks the runner for
+    /// that device's screen again (Task 10's `/screens` is idempotent and clears
+    /// the screen's idle deadline). The server owns screen lifetime: a device does
+    /// not call /screens again while it streams, so after a runner restart the
+    /// runner's own idle timer would stop a screen someone is playing on.
+    /// Zero turns the keepalive off; the tests use a short interval.
+    std::chrono::milliseconds screen_keepalive = std::chrono::minutes(5);
   };
 
   SessionManager(Settings settings, RunnerClient &runner, StreamFactory factory);
@@ -66,7 +83,6 @@ public:
   /// the screens and the apps in them running, and Task 10's idle timer stops an
   /// unused screen later. Safe to call twice.
   void stop_all();
-
   // Sessions
   std::string launch(const LaunchRequest &request) override;
   void cancel(const std::string &device) override;
@@ -97,10 +113,21 @@ public:
   /// matches.
   std::optional<ControlTarget> control_target(std::uint32_t connect_data) const;
 
-  /// Ends the device's stream but keeps its launch and screen: the client said
-  /// goodbye on the control channel, and a later ANNOUNCE of the same launch may
-  /// start a new stream.
-  void stop_stream(const std::string &device);
+  /// The control channel's client is gone: ENet disconnected it, or it timed out,
+  /// or it sent Moonlight's termination packet. A Moonlight client ends a session
+  /// with a plain disconnect, so this is the usual way a stream ends.
+  ///
+  /// When `connect_data` is still the device's current launch, the stream stops
+  /// and the screen is released (its idle timer starts) once. A release for a
+  /// launch that is already gone, or for an older peer of a relaunch, does
+  /// nothing: our own relaunch and cancel end the stream and must not let an old
+  /// peer release the screen the new stream is about to use.
+  ///
+  /// The launch record stays, so a /resume soon after brings back the same screen
+  /// (its launch re-opens it). Called from the control channel's single ENet
+  /// thread, so it queues the runner call rather than blocking that thread: pads
+  /// of every other device travel through it.
+  void disconnected(const std::string &device, std::uint32_t connect_data);
 
   /// Runs when a launch leaves the session layer (relaunch, cancel, stop_all) and
   /// its stream has stopped: the control channel ends that launch's client and
@@ -127,8 +154,19 @@ private:
     std::uint32_t connect_data = 0;
     std::array<std::uint8_t, 16> aes_key{};
     std::uint32_t aes_key_id = 0;
+    /// The size and rate the client asked for, so the screen keepalive asks the
+    /// runner for the same screen.
+    int width = 0;
+    int height = 0;
+    int fps = 0;
     ScreenInfo screen;
     std::shared_ptr<Stream> stream;
+    /// The device left on the control channel and its screen was released. Set
+    /// once: a disconnect and the client's termination packet both arrive for the
+    /// same peer, and the screen is released once.
+    bool left = false;
+    /// The last keepalive failed, so a failing streak is logged once.
+    bool keepalive_failed = false;
   };
 
   /// Removes and returns the device's launch, so its stream can be stopped
@@ -152,6 +190,19 @@ private:
 
   StreamSettings stream_settings(const Launch &launch, const StreamConfig &config) const;
 
+  /// Releases the device's screen through the runner, logging instead of throwing:
+  /// the client is gone either way, and the runner's idle timer is the backstop.
+  void release_screen(const std::string &device);
+
+  /// The one thread that talks to the runner about screens the server already
+  /// owns: the periodic keepalive (screen_keepalive) and the releases a
+  /// disconnect queued. One thread, because both must not overlap with each other
+  /// or with a launch for the same device (each takes the device's launch lock).
+  void screen_worker();
+
+  /// One keepalive pass: re-calls open_screen for every device whose stream runs.
+  void keepalive_once();
+
   /// Tells the launch-ended handler that `launch` is over. Called after its stream
   /// has stopped, and without the member lock (the handler ends a control peer).
   void ended(const std::shared_ptr<Launch> &launch);
@@ -170,6 +221,14 @@ private:
   /// calls back into the session layer cannot deadlock.
   std::mutex handler_mutex_;
   OnLaunchEnded on_launch_ended_;
+
+  /// The screen worker: its own thread, and the queue of devices whose screen a
+  /// disconnect released (deduplicated, so a device waits once).
+  std::mutex worker_mutex_;
+  std::condition_variable worker_cv_;
+  bool worker_stop_ = false;
+  std::deque<std::string> pending_releases_;
+  std::thread worker_thread_;
 };
 
 } // namespace couchdogs

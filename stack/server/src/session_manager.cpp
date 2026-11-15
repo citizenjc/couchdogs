@@ -54,9 +54,18 @@ void SessionManager::start() {
   ports_.start([this](RtpChannel channel, const udp::endpoint &sender, std::span<const std::uint8_t> payload) {
     on_ping(channel, sender, payload);
   });
+  // The screen worker also starts when the keepalive is off: it is where a
+  // disconnect's release runs.
+  worker_thread_ = std::thread([this] { screen_worker(); });
 }
 
 void SessionManager::stop_all() {
+  {
+    std::lock_guard lock(worker_mutex_);
+    worker_stop_ = true;
+  }
+  worker_cv_.notify_all();
+
   std::vector<std::shared_ptr<Launch>> launches;
   {
     std::lock_guard lock(mutex_);
@@ -76,6 +85,13 @@ void SessionManager::stop_all() {
   // is still sending it frames.
   for (const auto &launch : launches) {
     ended(launch);
+  }
+
+  // Last, so the streams above stop at once even when a keepalive is in flight: a
+  // worker inside a runner call cannot be interrupted, and the runner client's
+  // timeout bounds this join, the same window a launch handler has at shutdown.
+  if (worker_thread_.joinable()) {
+    worker_thread_.join();
   }
 }
 
@@ -110,6 +126,9 @@ std::string SessionManager::launch(const LaunchRequest &request) {
   launch->connect_data = random_connect_data();
   launch->aes_key = request.aes_key;
   launch->aes_key_id = request.aes_key_id;
+  launch->width = request.width;
+  launch->height = request.height;
+  launch->fps = request.fps;
   launch->screen = std::move(screen);
 
   {
@@ -139,13 +158,47 @@ void SessionManager::cancel(const std::string &device) {
     launch->stream->stop();
   }
   ended(launch);
-  try {
-    runner_.release_screen(device);
-  } catch (const std::exception &error) {
-    // The client is gone either way; an unreachable runner must not turn a cancel
-    // into a 500, and Task 10's idle timer would stop the screen later anyway.
-    logs::log(logs::warning, "[session {}] the runner did not release the screen: {}", device, error.what());
+  release_screen(device);
+}
+
+void SessionManager::disconnected(const std::string &device, std::uint32_t connect_data) {
+  // The device's own launch lock first, like launch() and cancel(): a release must
+  // never overlap a launch for the same device, or the release's idle deadline and
+  // the launch's open_screen race and one of them loses.
+  const auto device_lock = launch_lock(device);
+  std::lock_guard serial(*device_lock);
+
+  std::shared_ptr<Stream> stream;
+  {
+    std::lock_guard lock(mutex_);
+    const auto it = launches_.find(device);
+    // Not this launch: our relaunch took it (a newer peer's connect data is the
+    // current one), cancel removed it, or this peer already left.
+    if (it == launches_.end() || it->second->connect_data != connect_data || it->second->left) {
+      return;
+    }
+    it->second->left = true;
+    stream = std::move(it->second->stream);
   }
+
+  // Outside the member lock: stopping joins the stream's workers, which is bounded
+  // by the pacer's 5 ms cancel check and the audio read's one packet.
+  if (stream) {
+    stream->stop();
+  }
+  logs::log(logs::info, "[session {}] the device left, stopping its stream and releasing its screen", device);
+
+  // The runner call goes to the screen worker: this runs on the control channel's
+  // single ENet thread, and a runner that is restarting would otherwise freeze
+  // every other device's pads for its timeout.
+  {
+    std::lock_guard lock(worker_mutex_);
+    const auto known = std::find(pending_releases_.begin(), pending_releases_.end(), device);
+    if (known == pending_releases_.end()) {
+      pending_releases_.push_back(device);
+    }
+  }
+  worker_cv_.notify_one();
 }
 
 bool SessionManager::streaming(const std::string &device) {
@@ -202,6 +255,8 @@ void SessionManager::announce(const std::string &device, const StreamConfig &con
       return;
     }
     launch->stream = stream;
+    // The device is streaming again: a later leave must release the screen again.
+    launch->left = false;
   }
 
   logs::log(logs::info,
@@ -248,22 +303,6 @@ std::optional<SessionManager::ControlTarget> SessionManager::control_target(std:
     }
   }
   return std::nullopt;
-}
-
-void SessionManager::stop_stream(const std::string &device) {
-  std::shared_ptr<Stream> stream;
-  {
-    std::lock_guard lock(mutex_);
-    const auto it = launches_.find(device);
-    if (it == launches_.end()) {
-      return;
-    }
-    stream = std::move(it->second->stream);
-  }
-  // Outside the lock: stopping joins the stream's workers.
-  if (stream) {
-    stream->stop();
-  }
 }
 
 std::shared_ptr<std::mutex> SessionManager::launch_lock(const std::string &device) {
@@ -341,6 +380,104 @@ StreamSettings SessionManager::stream_settings(const Launch &launch, const Strea
   settings.screen_node = settings_.screen_node;
   settings.render_node = settings_.render_node;
   return settings;
+}
+
+void SessionManager::release_screen(const std::string &device) {
+  try {
+    runner_.release_screen(device);
+  } catch (const std::exception &error) {
+    // The client is gone either way; an unreachable runner must not turn a cancel
+    // into a 500, and its own idle timer stops an unused screen later anyway.
+    logs::log(logs::warning, "[session {}] the runner did not release the screen: {}", device, error.what());
+  }
+}
+
+void SessionManager::screen_worker() {
+  const auto interval = settings_.screen_keepalive;
+  std::unique_lock lock(worker_mutex_);
+  const auto queued = [this] { return worker_stop_ || !pending_releases_.empty(); };
+  while (!worker_stop_) {
+    if (!pending_releases_.empty()) {
+      const auto device = pending_releases_.front();
+      pending_releases_.pop_front();
+      lock.unlock();
+      release_screen(device);
+      lock.lock();
+      continue;
+    }
+    if (interval.count() <= 0) {
+      // The keepalive is off: only a release wakes this thread.
+      worker_cv_.wait(lock, queued);
+      continue;
+    }
+    if (!worker_cv_.wait_for(lock, interval, queued) && !worker_stop_) {
+      lock.unlock();
+      keepalive_once();
+      lock.lock();
+    }
+  }
+}
+
+void SessionManager::keepalive_once() {
+  struct Running {
+    std::string device;
+    int width = 0;
+    int height = 0;
+    int fps = 0;
+  };
+
+  std::vector<Running> running;
+  {
+    std::lock_guard lock(mutex_);
+    for (const auto &[device, launch] : launches_) {
+      if (launch->stream && !launch->stream->failed()) {
+        running.push_back({device, launch->width, launch->height, launch->fps});
+      }
+    }
+  }
+
+  for (const auto &entry : running) {
+    // The same lock launch() and cancel() take: a keepalive must not re-open (and
+    // so clear the idle deadline of) a screen that a cancel or a disconnect just
+    // released, or the two race and the screen stays up with nobody watching.
+    const auto device_lock = launch_lock(entry.device);
+    std::lock_guard serial(*device_lock);
+
+    bool was_failing = false;
+    {
+      std::lock_guard lock(mutex_);
+      const auto it = launches_.find(entry.device);
+      if (it == launches_.end() || !it->second->stream || it->second->stream->failed()) {
+        continue; // cancelled or disconnected while this thread was waiting here
+      }
+      was_failing = it->second->keepalive_failed;
+    }
+
+    std::optional<std::string> failure;
+    try {
+      runner_.open_screen(entry.device, entry.width, entry.height, entry.fps);
+    } catch (const std::exception &error) {
+      // Never fatal: the stream keeps running on the screen it already captured.
+      failure = error.what();
+    }
+
+    {
+      std::lock_guard lock(mutex_);
+      const auto it = launches_.find(entry.device);
+      if (it != launches_.end()) {
+        it->second->keepalive_failed = failure.has_value();
+      }
+    }
+    // One line per failing streak, not one per attempt: a runner that is down for
+    // a rollout must not fill the log every five minutes.
+    if (failure && !was_failing) {
+      logs::log(logs::warning,
+                "[session {}] the screen keepalive failed, the stream keeps running: {}",
+                entry.device, *failure);
+    } else if (!failure && was_failing) {
+      logs::log(logs::info, "[session {}] the screen keepalive reaches the runner again", entry.device);
+    }
+  }
 }
 
 } // namespace couchdogs

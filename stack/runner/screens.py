@@ -124,6 +124,10 @@ class Screens:
             # Builds the per-screen runner (front recovery) once the shell
             # exists: it may exec into the screen, which is now running.
             self.runner(device)
+            # The screen is in use from here: /screens pops the idle deadline,
+            # also for a screen this runner found already running. The server
+            # re-asks while a stream runs, so a runner restart can no longer
+            # stop a screen under a player (Important I1).
             with self._lock:
                 self._idle_at.pop(device, None)
             if not self._wait_ready(device):
@@ -176,9 +180,12 @@ class Screens:
         with self._lock:
             for device in live:
                 if device not in self._seen:
-                    # A runner restart loses the in-memory deadline, and the
-                    # server does not release on a dropped connection: a
-                    # screen nobody here started still has to stop one day.
+                    # A runner restart loses the in-memory deadline, so every
+                    # screen found running is armed once. A screen in use is
+                    # not lost to it: the server asks for that screen again
+                    # every few minutes while its stream runs, and /screens
+                    # clears this deadline (Important I1). A screen nobody
+                    # comes back for still has to stop one day.
                     self._seen.add(device)
                     self._idle_at.setdefault(device, now + self.idle_seconds)
                     log(f"{device}: found running, stopping it after "

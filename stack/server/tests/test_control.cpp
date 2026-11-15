@@ -16,8 +16,10 @@
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -91,13 +93,34 @@ int free_port() {
   return socket.local_endpoint().port();
 }
 
-/// The runner without containers: the launch only needs a screen path.
+/// The runner without containers: the launch only needs a screen path, and the
+/// screen calls are recorded so a case can see a release (Critical C1).
 class FakeRunner final : public couchdogs::RunnerClient {
 public:
   couchdogs::ScreenInfo open_screen(const std::string &device, int, int, int) override {
+    std::lock_guard lock(mutex_);
+    opens_.push_back(device);
     return {device, std::filesystem::path("/run/couchdogs-screens") / device / "run/pipewire-0"};
   }
-  void release_screen(const std::string & /*device*/) override {}
+  void release_screen(const std::string &device) override {
+    std::lock_guard lock(mutex_);
+    released_.push_back(device);
+  }
+
+  std::vector<std::string> opens() const {
+    std::lock_guard lock(mutex_);
+    return opens_;
+  }
+
+  std::vector<std::string> released() const {
+    std::lock_guard lock(mutex_);
+    return released_;
+  }
+
+private:
+  mutable std::mutex mutex_;
+  std::vector<std::string> opens_;
+  std::vector<std::string> released_;
 };
 
 couchdogs::LaunchRequest launch_request(const std::string &device = "dtest") {
@@ -265,6 +288,10 @@ public:
     return pump(timeout, [this] { return disconnected_; });
   }
 
+  /// The client drops off the network the way a handheld that leaves Wi-Fi or
+  /// backs out of Moonlight does: no termination packet, a reset connection.
+  void disconnect_now() { enet_peer_disconnect_now(peer_, 0); }
+
   /// Encrypts a control packet with the launch's key and sends it, as Moonlight
   /// does (sequence numbers from 0).
   void send(const std::string &plaintext) {
@@ -360,6 +387,19 @@ struct Fixture {
   couchdogs::PaddClient padd;
   couchdogs::Control control;
 };
+
+/// Waits until `done()` holds, for work the server does on its own thread (a
+/// queued screen release).
+bool wait_until(const std::function<bool()> &done, std::chrono::milliseconds timeout = 5s) {
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
+  while (std::chrono::steady_clock::now() < deadline) {
+    if (done()) {
+      return true;
+    }
+    std::this_thread::sleep_for(5ms);
+  }
+  return done();
+}
 
 } // namespace
 
@@ -575,6 +615,55 @@ TEST_CASE("a client's termination ends the stream and releases its pads", "[cont
     std::this_thread::sleep_for(5ms);
   }
   CHECK_FALSE(fixture.sessions.streaming("dtest"));
+}
+
+TEST_CASE("an ENet disconnect releases the device's pads", "[control]") {
+  // A handheld that leaves Wi-Fi or backs out of Moonlight sends no termination
+  // packet, so the only notice is ENet's disconnect. Every pad it had must leave
+  // padd, or the app it was playing keeps a button held.
+  Fixture fixture;
+  FakePadd padd_socket(fixture.dir.path);
+  const auto target = fixture.launch();
+
+  FakeClient client(fixture.control.port(), target.connect_data, launch_request().aes_key);
+  REQUIRE(client.wait_connected(5s));
+  client.send(controller_multi(1, pkts::CONTROLLER_BTN::A, 0, 0, 0, 0, 0, 0, 1u << 1));
+  REQUIRE(padd_socket.receive(5s).has_value()); // arrive
+  REQUIRE(padd_socket.receive(5s).has_value()); // state
+
+  client.disconnect_now();
+
+  const auto leave = padd_socket.receive(5s);
+  REQUIRE(leave.has_value());
+  CHECK(json::parse(*leave) == json::parse(R"({"op":"leave","device":"dtest","pad":1})"));
+}
+
+TEST_CASE("a client that leaves without Quit releases its screen", "[control]") {
+  // Critical C1, the whole path: Moonlight's Android client ends a session with a
+  // plain ENet disconnect, not a termination packet, so the stream must stop and
+  // the screen must be released from here.
+  Fixture fixture;
+  FakePadd padd_socket(fixture.dir.path);
+  const auto target = fixture.launch();
+  fixture.sessions.announce("dtest", stream_config());
+  REQUIRE(fixture.sessions.streaming("dtest"));
+
+  FakeClient client(fixture.control.port(), target.connect_data, launch_request().aes_key);
+  REQUIRE(client.wait_connected(5s));
+  // One pad packet, and padd seeing it, is the sync point: it proves the channel
+  // registered this peer (ENet reports a client that resets within the handshake
+  // as a disconnect with no connect event, so a real client's first packet is
+  // what the server's peer state comes from).
+  client.send(controller_arrival(0));
+  REQUIRE(padd_socket.receive(5s).has_value());
+
+  client.disconnect_now();
+
+  REQUIRE(wait_until([&] { return !fixture.sessions.streaming("dtest"); }));
+  REQUIRE(wait_until([&] { return !fixture.runner.released().empty(); }));
+  CHECK(fixture.runner.released() == std::vector<std::string>{"dtest"});
+  // The launch stays for a quick /resume, which opens the same screen again.
+  CHECK(fixture.sessions.target_for_ip("127.0.0.1").has_value());
 }
 
 TEST_CASE("a connect no launch owns is disconnected", "[control]") {

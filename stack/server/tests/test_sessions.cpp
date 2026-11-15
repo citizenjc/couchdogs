@@ -14,6 +14,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <future>
 #include <iterator>
 #include <memory>
@@ -137,9 +138,14 @@ struct Manager {
   FakeRunner runner;
   couchdogs::SessionManager sessions;
 
-  Manager() : sessions(settings(), runner, parts.factory()) { sessions.start(); }
+  /// `keepalive` is the screen keepalive interval; the default is the server's
+  /// five minutes, far longer than a case runs.
+  explicit Manager(std::chrono::milliseconds keepalive = std::chrono::minutes(5))
+      : sessions(settings(keepalive), runner, parts.factory()) {
+    sessions.start();
+  }
 
-  static couchdogs::SessionManager::Settings settings() {
+  static couchdogs::SessionManager::Settings settings(std::chrono::milliseconds keepalive) {
     couchdogs::SessionManager::Settings settings;
     // Only the RTSP url uses the base port; the two UDP sockets get their own
     // ephemeral ports below, because a test must not need a fixed one.
@@ -147,9 +153,23 @@ struct Manager {
     settings.video_port = 0;
     settings.audio_port = 0;
     settings.render_node = "/dev/dri/renderD128";
+    settings.screen_keepalive = keepalive;
     return settings;
   }
 };
+
+/// Waits until `done()` holds, for the work the session layer does on its own
+/// thread (the screen keepalive and the releases it runs).
+bool wait_until(const std::function<bool()> &done, std::chrono::milliseconds timeout = 5s) {
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
+  while (std::chrono::steady_clock::now() < deadline) {
+    if (done()) {
+      return true;
+    }
+    std::this_thread::sleep_for(5ms);
+  }
+  return done();
+}
 
 couchdogs::LaunchRequest launch_request(const std::string &device = "dtest") {
   couchdogs::LaunchRequest request;
@@ -361,6 +381,117 @@ TEST_CASE("cancel stops the stream and releases the screen", "[sessions]") {
     (void)fake::receive_datagram(client.socket);
   }
   CHECK_FALSE(fake::readable(client.socket, 300ms));
+}
+
+TEST_CASE("a device that leaves stops its stream and releases its screen", "[sessions]") {
+  // Critical C1: a handheld that backs out of Moonlight (the default leave) or
+  // loses Wi-Fi sends no TERMINATION packet, and Moonlight never sends one: its
+  // control channel is simply disconnected. The stream must not keep encoding
+  // for nobody on the household's shared GPU, and the screen must start its idle
+  // timer.
+  Manager manager;
+  manager.sessions.launch(launch_request());
+  manager.sessions.announce("dtest", stream_config());
+  const auto target = manager.sessions.target_for_ip("127.0.0.1");
+  REQUIRE(target.has_value());
+  REQUIRE(manager.sessions.streaming("dtest"));
+
+  fake::ClientSocket client;
+  client.send_to(fake::payload_ping(target->ping_payload), manager.sessions.video_port());
+  REQUIRE(fake::readable(client.socket, 2s));
+  CHECK(fake::frame_type(fake::receive_datagram(client.socket)) == 2);
+
+  manager.sessions.disconnected("dtest", target->connect_data);
+
+  // Stopped before disconnected() returns: no more frames for a client nobody is
+  // looking at.
+  CHECK_FALSE(manager.sessions.streaming("dtest"));
+  while (fake::readable(client.socket, 50ms)) {
+    (void)fake::receive_datagram(client.socket);
+  }
+  CHECK_FALSE(fake::readable(client.socket, 300ms));
+  REQUIRE(wait_until([&] { return !manager.runner.released().empty(); }));
+
+  // The screen is released once, and the launch stays, so a /resume soon after
+  // brings back the same screen (the runner's open_screen reuses it).
+  CHECK(manager.sessions.target_for_ip("127.0.0.1").has_value());
+  std::this_thread::sleep_for(300ms);
+  CHECK(manager.runner.released() == std::vector<std::string>{"dtest"});
+
+  // ENet reports a disconnect once per peer, and the client's own termination
+  // packet may arrive too: neither releases the screen a second time.
+  manager.sessions.disconnected("dtest", target->connect_data);
+  std::this_thread::sleep_for(300ms);
+  CHECK(manager.runner.released() == std::vector<std::string>{"dtest"});
+
+  // The launch's screen comes back: a resume announces the same launch again.
+  manager.sessions.announce("dtest", stream_config());
+  REQUIRE(manager.sessions.streaming("dtest"));
+}
+
+TEST_CASE("the previous launch's disconnect releases nothing", "[sessions]") {
+  // A relaunch ends the old peer, and that peer's disconnect arrives after the
+  // new launch exists. Releasing then would stop the screen the new stream is
+  // about to show (review focus 1: the app keeps running).
+  Manager manager;
+  const auto request = launch_request();
+  manager.sessions.launch(request);
+  const auto first = manager.sessions.target_for_ip("127.0.0.1");
+  REQUIRE(first.has_value());
+  manager.sessions.announce("dtest", stream_config());
+
+  REQUIRE(manager.sessions.launch(request) == "rtsp://127.0.0.1:47021");
+  const auto second = manager.sessions.target_for_ip("127.0.0.1");
+  REQUIRE(second.has_value());
+  CHECK(second->connect_data != first->connect_data);
+  manager.sessions.announce("dtest", stream_config());
+
+  manager.sessions.disconnected("dtest", first->connect_data);
+
+  std::this_thread::sleep_for(300ms);
+  CHECK(manager.runner.released().empty());
+  CHECK(manager.sessions.streaming("dtest"));
+}
+
+TEST_CASE("a running stream keeps its screen alive", "[sessions]") {
+  // Important I1: a runner restart finds a device screen in use and arms its
+  // idle timer, and the device never calls /screens again because it is already
+  // streaming. Thirty minutes later the runner would stop the game under the
+  // player. The server re-asks for the screen while the stream runs, which pops
+  // that deadline; it never stops the stream when the runner is unreachable.
+  Manager manager(50ms);
+  manager.sessions.launch(launch_request());
+  manager.sessions.announce("dtest", stream_config());
+  REQUIRE(manager.sessions.streaming("dtest"));
+
+  REQUIRE(wait_until([&] { return manager.runner.opens().size() >= 3; }, 5s));
+  // The same screen, at the size the launch asked for.
+  const auto opens = manager.runner.opens();
+  CHECK(opens.back().device == "dtest");
+  CHECK(opens.back().width == 1280);
+  CHECK(opens.back().height == 720);
+  CHECK(opens.back().fps == 30);
+
+  // A cancel ends the launch: no keepalive for a device nobody streams from.
+  manager.sessions.cancel("dtest");
+  const auto after_cancel = manager.runner.opens().size();
+  std::this_thread::sleep_for(300ms);
+  CHECK(manager.runner.opens().size() == after_cancel);
+}
+
+TEST_CASE("the keepalive stops after the device left", "[sessions]") {
+  Manager manager(50ms);
+  manager.sessions.launch(launch_request());
+  manager.sessions.announce("dtest", stream_config());
+  const auto target = manager.sessions.target_for_ip("127.0.0.1");
+  REQUIRE(target.has_value());
+  REQUIRE(wait_until([&] { return manager.runner.opens().size() >= 2; }, 5s));
+
+  manager.sessions.disconnected("dtest", target->connect_data);
+  REQUIRE(wait_until([&] { return !manager.runner.released().empty(); }));
+  const auto after_leave = manager.runner.opens().size();
+  std::this_thread::sleep_for(300ms);
+  CHECK(manager.runner.opens().size() == after_leave);
 }
 
 TEST_CASE("min_fec_packets 256 is clamped before the packetizer", "[sessions]") {

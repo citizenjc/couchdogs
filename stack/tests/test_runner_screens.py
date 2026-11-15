@@ -369,8 +369,24 @@ def test_idle_armed_for_screens_found_at_start(env, screens, docker, clock):
     assert docker.containers[f"couchdogs-screen-{DEVICE}"]["state"] == "exited"
 
 
-def test_idle_armed_after_503(screens, docker, clock):
-    # The screen is left running when it never became ready; if the client
+def test_open_clears_the_idle_deadline_of_a_running_screen(env, screens, docker, clock):
+    # Important I1: a runner restart finds a device screen that a player is
+    # streaming from and arms its idle timer. The device never calls /screens
+    # again while it streams, so the server's keepalive is what keeps the
+    # screen: /screens on a screen that is already running clears the deadline.
+    screens.open(DEVICE, 1280, 720, 60)
+    fresh = screens_mod.Screens(env, docker, screens.padd, clock=clock, sleep=clock.sleep,
+                                spawn=lambda fn: fn())
+    fresh.reconcile()  # found running: the idle timer starts
+    clock.now += 25 * 60
+    fresh.open(DEVICE, 1280, 720, 60)  # the server's keepalive, mid-stream
+    clock.now += 10 * 60  # past the deadline the restart armed (35 min in)
+    fresh.reconcile()
+    assert docker.containers[f"couchdogs-screen-{DEVICE}"]["state"] == "running"
+    assert docker.named("stop") == []
+
+
+def test_idle_armed_after_503(screens, docker, clock):    # The screen is left running when it never became ready; if the client
     # gives up, nobody releases it, so the timer must be armed already.
     docker.exec_output = ""
     with pytest.raises(screens_mod.ScreenNotReady):

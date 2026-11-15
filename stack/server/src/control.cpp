@@ -316,15 +316,23 @@ struct Control::Impl {
     logs::log(logs::info, "[control {}] connected", state.device);
   }
 
-  /// An explicit disconnect or a timeout: either way the pads are released, so a
-  /// device that dropped off Wi-Fi does not leave a button held.
+  /// An explicit disconnect or a timeout: the pads are released, so a device that
+  /// dropped off Wi-Fi does not leave a button held, and the session layer stops
+  /// the stream and releases the screen. A Moonlight client leaves a session on a
+  /// plain disconnect (not a termination packet), so this is the usual end of a
+  /// stream.
   void on_disconnect(ENetPeer *peer) {
     const auto it = peers.find(peer);
     if (it == peers.end()) {
       return;
     }
-    logs::log(logs::info, "[control {}] disconnected", it->second.device);
+    const auto device = it->second.device;
+    const auto connect_data = it->second.connect_data;
+    logs::log(logs::info, "[control {}] disconnected", device);
     forget(peer);
+    // After the pads' leave, and with the peer already forgotten: whatever the
+    // session layer's release does, it cannot come back to this peer.
+    sessions.disconnected(device, connect_data);
   }
 
   void on_receive(ENetPeer *peer, const ENetPacket *packet) {
@@ -371,11 +379,13 @@ struct Control::Impl {
     }
     switch (inner->type) {
     case pkts::TERMINATION:
-      // The client left by itself (Moonlight quitting): its stream ends, the
-      // pads go, and the screen stays for the runner's idle timer.
+      // Moonlight's own goodbye (Quit app). The pads go, and the session layer
+      // does what a disconnect does: stops the stream and releases the screen, so
+      // the runner's idle timer starts. Moonlight's mobile clients do not send
+      // this packet, only some desktop clients do.
       logs::log(logs::info, "[control {}] the client ended the stream", state.device);
       release_pads(state);
-      sessions.stop_stream(state.device);
+      sessions.disconnected(state.device, state.connect_data);
       break;
     case pkts::INPUT_DATA:
       on_input(state, plaintext);
