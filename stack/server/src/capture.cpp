@@ -43,6 +43,11 @@ constexpr int kAudioRate = 48000;
 /// for everything, see the plan's memory caps).
 constexpr std::chrono::milliseconds kAudioRing{500};
 
+/// How often a stream that is falling behind reports the samples it dropped. A
+/// busy screen can drop for a while, and one line every few seconds is enough to
+/// see it without turning the log into the slow part.
+constexpr std::chrono::seconds kDropLogInterval{5};
+
 /// The longest position array the audio format offers (Moonlight's ceiling).
 constexpr int kMaxChannels = 8;
 
@@ -636,18 +641,15 @@ private:
   }
 
   void on_process() {
-    pw_buffer *newest = nullptr;
+    // Every dequeued buffer, in order, appended to the ring. Audio is a stream,
+    // not a picture: a buffer that arrived while the loop thread was late is
+    // still part of the sound, and skipping it (which the video capture does on
+    // purpose, because only the newest picture matters) is an audible click at
+    // exactly the moment the machine is busy.
     while (auto *buffer = pw_stream_dequeue_buffer(stream_)) {
-      if (newest != nullptr) {
-        pw_stream_queue_buffer(stream_, newest);
-      }
-      newest = buffer;
+      append_buffer(buffer);
+      pw_stream_queue_buffer(stream_, buffer);
     }
-    if (newest == nullptr) {
-      return;
-    }
-    append_buffer(newest);
-    pw_stream_queue_buffer(stream_, newest);
   }
 
   void append_buffer(const pw_buffer *buffer) {
@@ -691,9 +693,18 @@ private:
       const auto dropped = size_ + count - ring_.size();
       read_ = (read_ + dropped) % ring_.size();
       size_ -= dropped;
-      if (!logged_overflow_) {
-        logged_overflow_ = true;
-        logs::log(logs::warning, "capture: audio reader fell behind, dropping the oldest samples");
+      dropped_samples_ += dropped;
+      // The stream has to stay near real time, so the oldest samples go. The
+      // count is the only thing logged and at most once every few seconds, never
+      // the samples: a burst of warnings would cost more than the drop did.
+      const auto now = std::chrono::steady_clock::now();
+      if (now - last_drop_log_ >= kDropLogInterval) {
+        logs::log(logs::warning,
+                  "capture: audio reader fell behind, {} samples dropped ({} s since the last report)",
+                  dropped_samples_,
+                  std::chrono::duration_cast<std::chrono::seconds>(now - last_drop_log_).count());
+        dropped_samples_ = 0;
+        last_drop_log_ = now;
       }
     }
     const auto write = (read_ + size_) % ring_.size();
@@ -726,7 +737,9 @@ private:
   std::size_t size_ = 0;
   /// Whether the negotiated format is the S16 interleaved one the samples are read as.
   bool format_ok_ = false;
-  bool logged_overflow_ = false;
+  /// Samples dropped since the last drop report, and when that report was made.
+  std::size_t dropped_samples_ = 0;
+  std::chrono::steady_clock::time_point last_drop_log_ = std::chrono::steady_clock::now();
   std::string skipped_reason_;
   /// The process callback's own copy of a chunk, so a buffer costs no allocation.
   std::vector<int16_t> scratch_;
