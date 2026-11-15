@@ -219,6 +219,19 @@ def test_server_state_volume_has_fixed_name():
     assert volume_name("server-state") == "couchdogs-server"
 
 
+def test_pair_socket_only_in_server_and_shell():
+    # The shell is on the compose bridge and the server takes a PIN only from its
+    # own loopback, so the PIN path is a socket in a volume the two share. Every
+    # other container stays off it: the volume is what keeps the PIN off the LAN
+    # (M6b).
+    assert SERVICES["server"]["environment"]["PAIR_SOCKET_DIR"] == "/run/couchdogs-pair"
+    mounted = {name for name in SERVICES if "/run/couchdogs-pair" in volume_targets(name)}
+    assert mounted == {"server", "shell"}
+    for name in mounted:
+        assert volume_name(volume_targets(name)["/run/couchdogs-pair"]) == "couchdogs-pair"
+    assert volume_name("pair-sock") == "couchdogs-pair"
+
+
 def test_runner_internal_api_on_loopback_only():
     # The server runs on the host network, where the name `runner` does not
     # resolve, so the runner's internal API (no token) is published on the

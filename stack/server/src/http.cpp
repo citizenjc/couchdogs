@@ -17,14 +17,20 @@
 #include <charconv>
 #include <condition_variable>
 #include <crypto/crypto.hpp>
+#include <cstdint>
+#include <cstring>
+#include <format>
 #include <helpers/logger.hpp>
+#include <netdb.h>
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
+#include <random>
 #include <rtsp.hpp>
 #include <server_http.hpp>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
+#include <sys/socket.h>
 #include <thread>
 #include <utility>
 
@@ -229,6 +235,13 @@ bool parse_int(std::string_view text, int *out) {
   return error == std::errc() && end == text.data() + text.size();
 }
 
+/// Moonlight's PIN: exactly four digits. The shell's backend checks the same
+/// before it forwards one (M6b).
+bool is_pin(std::string_view pin) {
+  return pin.size() == 4 &&
+         std::all_of(pin.begin(), pin.end(), [](unsigned char c) { return c >= '0' && c <= '9'; });
+}
+
 /// A MAC address Moonlight can show and wake the host with. The server has no
 /// single interface to ask, so derive a stable locally administered one from the
 /// host's unique id: same host, same address.
@@ -303,13 +316,109 @@ bool is_loopback(const std::string &address) {
   return address == "127.0.0.1" || address == "::1" || address == "::ffff:127.0.0.1";
 }
 
+// --- device names ------------------------------------------------------------
+
+std::optional<std::string> reverse_dns(const std::string &address) {
+  sockaddr_storage storage{};
+  socklen_t length = 0;
+  if (address.find(':') != std::string::npos) {
+    sockaddr_in6 v6{};
+    v6.sin6_family = AF_INET6;
+    if (::inet_pton(AF_INET6, address.c_str(), &v6.sin6_addr) != 1) {
+      return std::nullopt;
+    }
+    std::memcpy(&storage, &v6, sizeof(v6));
+    length = sizeof(v6);
+  } else {
+    sockaddr_in v4{};
+    v4.sin_family = AF_INET;
+    if (::inet_pton(AF_INET, address.c_str(), &v4.sin_addr) != 1) {
+      return std::nullopt;
+    }
+    std::memcpy(&storage, &v4, sizeof(v4));
+    length = sizeof(v4);
+  }
+
+  std::array<char, NI_MAXHOST> host{};
+  // NI_NAMEREQD: with no PTR record this fails instead of handing the address
+  // back as if it were a name (the caller has a better fallback for that).
+  if (::getnameinfo(reinterpret_cast<const sockaddr *>(&storage),
+                    length,
+                    host.data(),
+                    static_cast<socklen_t>(host.size()),
+                    nullptr,
+                    0,
+                    NI_NAMEREQD) != 0) {
+    return std::nullopt;
+  }
+  return std::string(host.data());
+}
+
+std::string device_name(const std::string &address, const NameResolver &resolver) {
+  const auto fallback = address.empty() ? std::string("Device") : std::format("Device at {}", address);
+  if (address.empty() || !resolver) {
+    return fallback;
+  }
+
+  // The lookup runs on its own thread with a deadline: getnameinfo blocks until
+  // a DNS server answers or times out, which is minutes on an unreachable one,
+  // and the device's PIN card must not wait for it. The thread is left behind if
+  // it loses the race; it holds only its own shared state, and returns on its own.
+  struct Lookup {
+    std::mutex mutex;
+    std::condition_variable done;
+    std::optional<std::string> name;
+    bool answered = false;
+  };
+  auto lookup = std::make_shared<Lookup>();
+  std::thread([lookup, resolver = resolver, address] {
+    std::optional<std::string> name;
+    try {
+      name = resolver(address);
+    } catch (const std::exception &) {
+      name = std::nullopt; // a resolver never costs the pairing
+    }
+    {
+      std::lock_guard lock(lookup->mutex);
+      lookup->name = std::move(name);
+      lookup->answered = true;
+    }
+    lookup->done.notify_all();
+  }).detach();
+
+  std::optional<std::string> name;
+  {
+    std::unique_lock lock(lookup->mutex);
+    lookup->done.wait_for(lock, kNameLookupTimeout, [&lookup] { return lookup->answered; });
+    if (lookup->answered) {
+      name = lookup->name;
+    }
+  }
+  if (!name) {
+    return fallback;
+  }
+
+  // "handheld.lan" (or "handheld.lan.", as some resolvers answer) is the
+  // handheld; a name long enough to break a TV card is cut rather than shown.
+  auto label = name->substr(0, name->find('.'));
+  if (label.empty()) {
+    return fallback;
+  }
+  if (label.size() > 64) {
+    label.resize(64);
+  }
+  return label;
+}
+
 // --- pairing ----------------------------------------------------------------
 
 Pairing::Pairing(State &state,
                  std::filesystem::path state_dir,
                  std::mutex &clients_mutex,
-                 std::chrono::milliseconds pin_timeout)
-    : state_(state), state_dir_(std::move(state_dir)), clients_mutex_(clients_mutex), pin_timeout_(pin_timeout) {}
+                 std::chrono::milliseconds pin_timeout,
+                 NameResolver resolver)
+    : state_(state), state_dir_(std::move(state_dir)), clients_mutex_(clients_mutex), pin_timeout_(pin_timeout),
+      resolver_(std::move(resolver)) {}
 
 std::vector<Pairing::Pending> Pairing::take_expired() {
   std::vector<Pending> expired;
@@ -325,7 +434,30 @@ std::vector<Pairing::Pending> Pairing::take_expired() {
   return expired;
 }
 
+std::string Pairing::new_id() const {
+  static std::random_device random;
+  std::uniform_int_distribution<std::uint32_t> distribution;
+  for (int attempt = 0; attempt < 64; ++attempt) {
+    auto id = std::format("{:08x}", distribution(random));
+    const bool taken = std::any_of(pending_.begin(), pending_.end(), [&id](const Pending &other) {
+      return other.id == id;
+    });
+    if (!taken) {
+      return id;
+    }
+  }
+  // 32 random bits against a handful of waiting requests does not clash 64 times
+  // in a row; the clock is here so a broken random_device cannot hang a pairing.
+  return std::format("{:08x}",
+                     static_cast<std::uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count()));
+}
+
 void Pairing::begin(const Request &request, std::function<void(Result)> reply) {
+  // The name comes from reverse DNS, which may block for a while: it is resolved
+  // before the lock is taken, and a failure is the fallback name, never an error.
+  Request resolved = request;
+  resolved.name = device_name(request.client_ip, resolver_);
+
   std::vector<Pending> superseded;
   std::optional<Result> refused;
   {
@@ -348,7 +480,10 @@ void Pairing::begin(const Request &request, std::function<void(Result)> reply) {
         superseded.push_back(std::move(*it));
         it = pending_.erase(it);
       }
-      pending_.push_back(Pending{request, std::move(reply), std::chrono::steady_clock::now()});
+      pending_.push_back(Pending{.id = new_id(),
+                                 .request = std::move(resolved),
+                                 .reply = std::move(reply),
+                                 .started = std::chrono::steady_clock::now()});
     }
   }
 
@@ -366,9 +501,28 @@ void Pairing::begin(const Request &request, std::function<void(Result)> reply) {
   logs::log(logs::info, "pairing: waiting for the PIN for a device at {}", request.client_ip);
 }
 
-bool Pairing::enter_pin(const std::string &pin) {
-  if (pin.empty()) {
-    return false;
+std::vector<Pairing::Waiting> Pairing::list() const {
+  std::lock_guard lock(mutex_);
+  const auto now = std::chrono::steady_clock::now();
+  std::vector<Waiting> waiting;
+  waiting.reserve(pending_.size());
+  for (const auto &pending : pending_) {
+    const auto age = now - pending.started;
+    if (age >= pin_timeout_) {
+      continue; // expired: the next begin or enter_pin answers it
+    }
+    waiting.push_back(Waiting{.id = pending.id,
+                              .name = pending.request.name,
+                              .address = pending.request.client_ip,
+                              .waiting_s = static_cast<int>(
+                                  std::chrono::duration_cast<std::chrono::seconds>(age).count())});
+  }
+  return waiting;
+}
+
+PinResult Pairing::enter_pin(const std::string &id, const std::string &pin) {
+  if (!is_pin(pin)) {
+    return PinResult::bad_pin;
   }
 
   std::vector<Pending> expired;
@@ -377,9 +531,14 @@ bool Pairing::enter_pin(const std::string &pin) {
   {
     std::lock_guard lock(mutex_);
     expired = take_expired();
-    if (!pending_.empty()) {
-      next = std::move(pending_.front());
-      pending_.erase(pending_.begin());
+    const auto matching = std::find_if(pending_.begin(), pending_.end(), [&id](const Pending &pending) {
+      return pending.id == id;
+    });
+    if (matching != pending_.end()) {
+      next = std::move(*matching);
+      pending_.erase(matching);
+      // The answer it computed comes back with the request, so the reply below
+      // happens outside the lock.
       answer = finish_phase1(next->request, pin);
     }
   }
@@ -388,10 +547,10 @@ bool Pairing::enter_pin(const std::string &pin) {
     old.reply({Status::bad_request, fail_pair("No PIN was entered in time")});
   }
   if (!next || !answer) {
-    return false;
+    return PinResult::no_such_request;
   }
   next->reply(*answer);
-  return true;
+  return PinResult::ok;
 }
 
 std::size_t Pairing::waiting() const {
@@ -715,8 +874,9 @@ void Http::start() {
   };
 
   impl_->http->resource["^/pin$"]["POST"] = [impl](auto response, auto request) {
-    // Only the operator at this machine enters a PIN (M6b moves this into the
-    // shell); Moonlight never posts one, and the LAN must not be able to.
+    // Only this machine enters a PIN here (the TV shell uses the pair socket
+    // instead, pair_socket.hpp); Moonlight never posts one, and the LAN must not
+    // be able to.
     const auto peer = peer_address<SimpleWeb::HTTP>(request);
     if (!is_loopback(peer)) {
       logs::log(logs::warning, "POST /pin refused from {}", peer);
@@ -726,10 +886,15 @@ void Http::start() {
 
     std::string body{std::istreambuf_iterator<char>(request->content), {}};
     std::string pin;
+    std::string id;
     try {
       const auto parsed = boost::json::parse(body);
-      if (const auto *value = parsed.as_object().if_contains("pin"); value && value->is_string()) {
+      const auto &object = parsed.as_object();
+      if (const auto *value = object.if_contains("pin"); value && value->is_string()) {
         pin = value->as_string().c_str();
+      }
+      if (const auto *value = object.if_contains("id"); value && value->is_string()) {
+        id = value->as_string().c_str();
       }
     } catch (const std::exception &) {
       send<SimpleWeb::HTTP>(*response, Status::bad_request, "expected {\"pin\":\"1234\"}", "text/plain");
@@ -740,11 +905,36 @@ void Http::start() {
       send<SimpleWeb::HTTP>(*response, Status::bad_request, "expected {\"pin\":\"1234\"}", "text/plain");
       return;
     }
-    if (!impl->pairing.enter_pin(pin)) {
-      send<SimpleWeb::HTTP>(*response, Status::bad_request, "no pairing is waiting for a PIN", "text/plain");
+
+    // One waiting device needs no id, which is what the README's curl sends. With
+    // several, a PIN with no id is ambiguous: guessing is exactly the swap the ids
+    // were added to end, so it is refused instead.
+    if (id.empty()) {
+      const auto waiting = impl->pairing.list();
+      if (waiting.size() > 1) {
+        send<SimpleWeb::HTTP>(*response,
+                              Status::bad_request,
+                              "several devices are waiting: expected {\"id\":\"<id>\",\"pin\":\"1234\"}",
+                              "text/plain");
+        return;
+      }
+      if (waiting.size() == 1) {
+        id = waiting[0].id;
+      }
+    }
+
+    switch (impl->pairing.enter_pin(id, pin)) {
+    case PinResult::ok:
+      send<SimpleWeb::HTTP>(*response, Status::ok, "OK", "text/plain");
+      return;
+    case PinResult::bad_pin:
+      send<SimpleWeb::HTTP>(*response, Status::bad_request, "a PIN is four digits", "text/plain");
+      return;
+    case PinResult::no_such_request:
+      send<SimpleWeb::HTTP>(*response, Status::bad_request, "no pairing is waiting for a PIN with that id", "text/plain");
       return;
     }
-    send<SimpleWeb::HTTP>(*response, Status::ok, "OK", "text/plain");
+    send<SimpleWeb::HTTP>(*response, Status::bad_request, "no pairing is waiting for a PIN", "text/plain");
   };
 
   impl_->https = std::make_unique<SimpleWeb::Server<SimpleWeb::HTTPS>>((impl_->state_dir / "cert.pem").string(),
@@ -1017,6 +1207,8 @@ void Http::wait() {
 int Http::http_port() const { return impl_->http ? impl_->http->bound_port() : 0; }
 
 int Http::https_port() const { return impl_->https ? impl_->https->bound_port() : 0; }
+
+Pairing &Http::pairing() { return impl_->pairing; }
 
 void run_http(State &state, const std::filesystem::path &state_dir, Sessions &sessions, int base_port) {
   Http http(state, state_dir, sessions, base_port, base_port - 5);

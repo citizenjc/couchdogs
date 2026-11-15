@@ -6,7 +6,8 @@
 // ("Couchdogs", id 1) instead of Wolf's config, clients come from Task 2's state
 // directory, the client-certificate check is x509::is_paired (DER equality with
 // a stored pairing; see ORIGIN), the PIN arrives from POST /pin on the loopback
-// HTTP port instead of Wolf's HTML page plus event bus, and a launch returns the
+// HTTP port or from the pair socket the TV shell reads (pair_socket.hpp), instead
+// of Wolf's HTML page plus event bus, and a launch returns the
 // RTSP url the Sessions layer chose instead of building one from Wolf's config.
 
 #pragma once
@@ -34,8 +35,33 @@ enum class Status { ok = 200, bad_request = 400, unauthorized = 401, forbidden =
 
 /// Whether a peer address is this machine (127.0.0.1 or ::1). POST /pin is the
 /// only endpoint only the operator may reach: it is accepted from loopback and
-/// refused from anywhere else (M6b moves the PIN entry into the shell).
+/// refused from anywhere else. The TV shell enters its PIN over the pair socket
+/// instead (pair_socket.hpp, M6b Task 1), which is not on the network at all.
 bool is_loopback(const std::string &address);
+
+/// How long one reverse-DNS lookup may take before the device goes by its
+/// address. A resolver that hangs (an unreachable DNS server on the LAN) costs
+/// the name, never the pairing.
+constexpr std::chrono::milliseconds kNameLookupTimeout{500};
+
+/// A device's name, from its address: nullopt when there is no reverse name.
+using NameResolver = std::function<std::optional<std::string>(const std::string &address)>;
+
+/// The system's reverse lookup for `address` (blocking, no deadline of its own:
+/// device_name bounds it). Nullopt when the address has no PTR record.
+std::optional<std::string> reverse_dns(const std::string &address);
+
+/// The name the household sees for a device at `address`: the first label of its
+/// reverse name (the DHCP name a home router hands out), else
+/// `Device at <address>`. Every Moonlight client sends the same uniqueid and
+/// devicename, so those are no name at all (M6b, design notes). `resolver` is
+/// for tests; it runs with a kNameLookupTimeout deadline.
+std::string device_name(const std::string &address, const NameResolver &resolver = reverse_dns);
+
+/// What Pairing::enter_pin answers. `bad_pin` means the text is not Moonlight's
+/// four digits; `no_such_request` means nothing is waiting under that id (the
+/// device gave up, or the shell's card is stale).
+enum class PinResult { ok, no_such_request, bad_pin };
 
 /// Moonlight's pairing as Wolf kept it: four phases over plain HTTP, a fifth
 /// over HTTPS to confirm the client certificate, and one client per phase at a
@@ -58,7 +84,9 @@ public:
     /// Moonlight's uniqueid plus the peer address (Wolf's cache key): the same
     /// client reconnecting from another address is another pairing.
     std::string cache_key;
-    /// Moonlight's uniqueid, kept as the name the shell shows the device by.
+    /// The name the shell and the paired list show the device by. begin()
+    /// replaces whatever the caller set with device_name(client_ip): Moonlight's
+    /// uniqueid is the same on every client, so it names nothing.
     std::string name;
     std::string client_ip;
     /// The client certificate as Moonlight sends it: hex of the PEM.
@@ -67,14 +95,29 @@ public:
     std::string salt;
   };
 
+  /// One device waiting for its PIN, as the shell lists it.
+  struct Waiting {
+    /// 8 lowercase hex characters, random per request: the shell names this id
+    /// when it forwards the PIN, so two devices waiting at once cannot swap.
+    std::string id;
+    /// device_name() of the address: the household's name for the device.
+    std::string name;
+    /// The address the request came from.
+    std::string address;
+    /// Whole seconds since the device asked.
+    int waiting_s = 0;
+  };
+
   /// `clients_mutex` is the one lock around State::clients and add_client (the
   /// HTTP layer owns it): pairing adds a client while HTTPS requests read the
   /// list. `pin_timeout` bounds how long a device that asked to pair sits
-  /// waiting for a PIN nobody types.
+  /// waiting for a PIN nobody types. `resolver` is the reverse lookup behind
+  /// device_name; tests pass their own so no case waits on DNS.
   Pairing(State &state,
           std::filesystem::path state_dir,
           std::mutex &clients_mutex,
-          std::chrono::milliseconds pin_timeout = std::chrono::minutes(2));
+          std::chrono::milliseconds pin_timeout = std::chrono::minutes(2),
+          NameResolver resolver = reverse_dns);
 
   Pairing(const Pairing &) = delete;
   Pairing &operator=(const Pairing &) = delete;
@@ -84,9 +127,16 @@ public:
   /// the same client is refused and forgets the pairing, as Wolf does.
   void begin(const Request &request, std::function<void(Result)> reply);
 
-  /// POST /pin: enters `pin` for the oldest waiting request. False when nothing
-  /// is waiting (or the PIN is empty), so the caller can answer 400.
-  bool enter_pin(const std::string &pin);
+  /// POST /pin: enters `pin` for the request `id` names. `bad_pin` when the text
+  /// is not four digits, `no_such_request` when nothing waits under that id
+  /// (M6b Task 1: the PIN used to go to the oldest request, so two devices
+  /// waiting at once had their PINs swapped).
+  PinResult enter_pin(const std::string &id, const std::string &pin);
+
+  /// The requests waiting for a PIN, oldest first, with the ids the shell names
+  /// them by. Requests past `pin_timeout` are left out (the next begin or
+  /// enter_pin answers them).
+  std::vector<Waiting> list() const;
 
   /// How many requests are waiting for a PIN.
   std::size_t waiting() const;
@@ -100,6 +150,7 @@ public:
 
 private:
   struct Pending {
+    std::string id;
     Request request;
     std::function<void(Result)> reply;
     std::chrono::steady_clock::time_point started;
@@ -126,10 +177,14 @@ private:
   /// Requests whose PIN never came, removed from pending_. Requires mutex_.
   std::vector<Pending> take_expired();
 
+  /// A fresh id no waiting request has. Requires mutex_.
+  std::string new_id() const;
+
   State &state_;
   std::filesystem::path state_dir_;
   std::mutex &clients_mutex_;
   std::chrono::milliseconds pin_timeout_;
+  NameResolver resolver_;
 
   mutable std::mutex mutex_;
   std::vector<Pending> pending_;
@@ -159,6 +214,10 @@ public:
 
   int http_port() const;
   int https_port() const;
+
+  /// The pairing state these servers own: the pair socket (pair_socket.hpp) is
+  /// another way into it, and it holds no copy of its own.
+  Pairing &pairing();
 
 private:
   struct Impl;

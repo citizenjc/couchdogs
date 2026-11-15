@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <format>
 #include <memory>
+#include <optional>
 #include <pthread.h>
 #include <stdexcept>
 #include <string>
@@ -34,6 +35,7 @@
 #include <helpers/logger.hpp>
 #include <http.hpp>
 #include <padd_client.hpp>
+#include <pair_socket.hpp>
 #include <rtsp.hpp>
 #include <runner_client.hpp>
 #include <session_manager.hpp>
@@ -49,9 +51,9 @@ constexpr std::string_view kUsage =
     "serve runs the Moonlight server: HTTP(S), RTSP, the control channel on\n"
     "BASE_PORT + 10 and the streams whose screens come from the runner. It reads\n"
     "BASE_PORT (47989), STATE_DIR (/var/lib/couchdogs-server), RUNNER_URL\n"
-    "(http://127.0.0.1:8980), RENDER_NODE (/dev/dri/renderD128) and PADD_SOCKET_DIR\n"
-    "(/run/couchdogs-padd) from the environment, and stops every stream on SIGTERM\n"
-    "without stopping the screens.\n"
+    "(http://127.0.0.1:8980), RENDER_NODE (/dev/dri/renderD128), PADD_SOCKET_DIR\n"
+    "(/run/couchdogs-padd) and PAIR_SOCKET_DIR (/run/couchdogs-pair) from the\n"
+    "environment, and stops every stream on SIGTERM without stopping the screens.\n"
     "\n"
     "selftest-encode encodes synthetic frames at the given rate through the real\n"
     "VAAPI encoder (in its helper process, as a stream does) and prints the frame\n"
@@ -146,6 +148,18 @@ int serve() {
   couchdogs::Http http(state, state_dir, sessions, base_port, base_port - 5);
   http.start();
 
+  // The TV shell's PIN path (M6b, pair_socket.hpp): a socket in the volume the two
+  // containers share, because the shell is on the compose bridge and POST /pin is
+  // loopback-only. A socket that cannot be bound costs the PIN card, never the
+  // server: the TV still streams, and the PIN can still be typed from a shell on
+  // the host.
+  std::optional<couchdogs::PairSocket> pair_socket;
+  try {
+    pair_socket.emplace(http.pairing(), couchdogs::pair_socket_dir());
+  } catch (const std::exception &error) {
+    logs::log(logs::warning, "[http] no pair socket ({}): the TV cannot enter a PIN", error.what());
+  }
+
   std::atomic<bool> handled{false};
   std::thread watcher([&] {
     int signal = 0;
@@ -155,6 +169,11 @@ int serve() {
     handled.store(true, std::memory_order_release);
     logs::log(logs::info, "stopping every stream on signal {}", signal);
     sessions.stop_all();
+    // Before the HTTP servers: a PIN in flight would otherwise write its answer
+    // to a response whose server is stopping.
+    if (pair_socket) {
+      pair_socket->stop();
+    }
     // After stop_all: the terminations it queued for every client go out here,
     // and the channel's thread ends inside Docker's 10 s.
     control.stop();
@@ -175,6 +194,11 @@ int serve() {
   sessions.stop_all();
   control.stop();
   padd_sink.stop();
+  // Also in the watcher; calling it twice is defined and keeps the path quiet when
+  // something other than a signal ended the servers.
+  if (pair_socket) {
+    pair_socket->stop();
+  }
   logs::log(logs::info, "couchdogs-server stopped");
   return 0;
 }

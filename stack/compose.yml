@@ -137,6 +137,9 @@ services:
       # The runner's internal API, published on the host's loopback above.
       RUNNER_URL: http://127.0.0.1:${RUNNER_HOST_PORT:-8980}
       PADD_SOCKET_DIR: /run/couchdogs-padd
+      # The TV shell's PIN socket (M6b): the shell is on the compose bridge and
+      # this server takes a PIN only from its own loopback.
+      PAIR_SOCKET_DIR: /run/couchdogs-pair
     volumes:
       # Each device's screen: its PipeWire socket and Gamescope node, under
       # <device>/ (runner/screens.py).
@@ -144,6 +147,9 @@ services:
       # padd's remote pad sockets, one bound by each side, so either can
       # restart alone.
       - padd-sock:/run/couchdogs-padd
+      # The pair socket the TV shell reads and writes (M6b): the PIN path, kept
+      # off the LAN by this volume being the only way in.
+      - pair-sock:/run/couchdogs-pair
       # A former Wolf install's config dir, read-only: entry.sh imports its
       # cert, key and pairings on the first start, so devices paired with Wolf
       # need no new PIN, then never again. Absent on a new install.
@@ -212,6 +218,9 @@ services:
       - ./overlays/cont-init/40-couchdogs-udev.sh:/etc/cont-init.d/40-couchdogs-udev.sh:ro
       - tv-x11:/tmp/.X11-unix
       - tools:/opt/couchdogs-tools:ro
+      # A waiting device and its PIN cross to the server here (M6b), because the
+      # shell cannot reach the server's loopback port.
+      - pair-sock:/run/couchdogs-pair
 
   # Starts app containers from recipes/ within COUCHDOGS_MEM_BUDGET, sets the
   # app in front, and serves Home Assistant's control API on 8960 (off while
@@ -286,6 +295,10 @@ volumes:
   # The remote pad sockets padd and the server share.
   padd-sock:
     name: couchdogs-padd
+  # The pair socket the server binds and the TV shell asks for a PIN on (M6b).
+  # Mounted in those two containers only: the PIN never needs the network.
+  pair-sock:
+    name: couchdogs-pair
   # Our server's state: cert.pem, key.pem (0600), uniqueid, hostname and
   # clients.json. Losing it unpairs every device, so it is a volume and nothing
   # removes it.

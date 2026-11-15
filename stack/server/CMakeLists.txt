@@ -163,6 +163,7 @@ add_executable(server_tests
         tests/test_http.cpp
         tests/test_moonlight.cpp
         tests/test_pacer.cpp
+        tests/test_pair_socket.cpp
         tests/test_packetizer.cpp
         tests/test_rtsp.cpp
         tests/test_rtsp_parser.cpp

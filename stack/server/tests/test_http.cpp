@@ -402,6 +402,28 @@ void complete_pairing(couchdogs::Pairing &pairing,
   REQUIRE(phase4.xml.get<int>("root.paired") == 1);
 }
 
+/// A resolver that never answers, so a test's pairing names are the fallback and
+/// no case waits on a real reverse lookup.
+couchdogs::NameResolver no_dns() {
+  return [](const std::string &) -> std::optional<std::string> { return std::nullopt; };
+}
+
+/// A resolver that answers the same name for every address.
+couchdogs::NameResolver fixed_dns(std::string name) {
+  return [name = std::move(name)](const std::string &) -> std::optional<std::string> { return name; };
+}
+
+/// The id of the request that came from `address`: how a test names the device
+/// whose PIN it is about to type.
+std::string waiting_id(const couchdogs::Pairing &pairing, const std::string &address) {
+  for (const auto &waiting : pairing.list()) {
+    if (waiting.address == address) {
+      return waiting.id;
+    }
+  }
+  return {};
+}
+
 /// Begins a pairing and enters the PIN, returning the phase-1 answer.
 couchdogs::Pairing::Result begin_and_enter_pin(couchdogs::Pairing &pairing,
                                                const std::string &cache_key,
@@ -415,7 +437,9 @@ couchdogs::Pairing::Result begin_and_enter_pin(couchdogs::Pairing &pairing,
                  .client_cert = client_cert_hex,
                  .salt = salt},
                 [&answer](couchdogs::Pairing::Result result) { answer = std::move(result); });
-  REQUIRE(pairing.enter_pin(pin));
+  const auto id = waiting_id(pairing, "10.0.0.2");
+  REQUIRE_FALSE(id.empty());
+  REQUIRE(pairing.enter_pin(id, pin) == couchdogs::PinResult::ok);
   REQUIRE(answer.has_value());
   return *answer;
 }
@@ -740,7 +764,7 @@ TEST_CASE("pairing phases", "[HTTP]") {
   TempDir dir;
   auto state = wolf_fixture_state();
   std::mutex clients_mutex;
-  couchdogs::Pairing pairing(state, dir.path, clients_mutex);
+  couchdogs::Pairing pairing(state, dir.path, clients_mutex, std::chrono::minutes(2), no_dns());
   const auto cache_key = "1234@10.0.0.2";
   const auto client_cert_pem = crypto::hex_to_str(kClientCertHex, true);
 
@@ -760,7 +784,10 @@ TEST_CASE("pairing phases", "[HTTP]") {
     auto reloaded = couchdogs::load_state(dir.path);
     REQUIRE(reloaded.clients.size() == 1);
     REQUIRE(reloaded.clients[0].pem == client_cert_pem);
-    REQUIRE(reloaded.clients[0].name == "1234");
+    // The name is the reverse-DNS name of the client's address, not Moonlight's
+    // uniqueid (every client sends the same one). No resolver here, so it is the
+    // fallback (M6b Task 1).
+    REQUIRE(reloaded.clients[0].name == "Device at 10.0.0.2");
     REQUIRE(state.clients.size() == 1);
     REQUIRE(state.clients[0].pem == client_cert_pem);
   }
@@ -845,7 +872,8 @@ TEST_CASE("a PIN that nobody enters expires", "[HTTP]") {
   TempDir dir;
   auto state = wolf_fixture_state();
   std::mutex clients_mutex;
-  couchdogs::Pairing pairing(state, dir.path, clients_mutex, std::chrono::milliseconds(1));
+  couchdogs::Pairing pairing(
+      state, dir.path, clients_mutex, std::chrono::milliseconds(1), no_dns());
 
   std::optional<couchdogs::Pairing::Result> answer;
   pairing.begin({.cache_key = "1234@10.0.0.2",
@@ -859,18 +887,21 @@ TEST_CASE("a PIN that nobody enters expires", "[HTTP]") {
   std::this_thread::sleep_for(std::chrono::milliseconds(5));
 
   // The waiting connection is answered with a refusal instead of hanging, and a
-  // PIN entered later has nothing to go to.
-  REQUIRE_FALSE(pairing.enter_pin(kPin));
+  // PIN entered later has nothing to go to: the request is gone from the list
+  // the TV reads too.
+  const auto stale_id = waiting_id(pairing, "10.0.0.2");
+  REQUIRE(pairing.enter_pin(stale_id.empty() ? "deadbeef" : stale_id, kPin) == couchdogs::PinResult::no_such_request);
   REQUIRE(answer.has_value());
   REQUIRE(answer->status == Status::bad_request);
   REQUIRE(pairing.waiting() == 0);
+  REQUIRE(pairing.list().empty());
 }
 
 TEST_CASE("two concurrent pairings both end up in clients.json", "[HTTP]") {
   TempDir dir;
   auto state = wolf_fixture_state();
   std::mutex clients_mutex;
-  couchdogs::Pairing pairing(state, dir.path, clients_mutex);
+  couchdogs::Pairing pairing(state, dir.path, clients_mutex, std::chrono::minutes(2), no_dns());
 
   // Client A is Wolf's captured certificate; B is one this test generated, so
   // both pairings write a different entry.
@@ -895,9 +926,14 @@ TEST_CASE("two concurrent pairings both end up in clients.json", "[HTTP]") {
                  .salt = kSalt},
                 [&answer_b](couchdogs::Pairing::Result result) { answer_b = std::move(result); });
   REQUIRE(pairing.waiting() == 2);
-  // The PIN goes to the oldest request first: both clients type the same one.
-  REQUIRE(pairing.enter_pin(kPin));
-  REQUIRE(pairing.enter_pin(kPin));
+  // Each PIN names its own request (M6b Task 1): two devices typing the same PIN
+  // at once used to have them swapped.
+  const auto id_a = waiting_id(pairing, "10.0.0.2");
+  const auto id_b = waiting_id(pairing, "10.0.0.3");
+  REQUIRE_FALSE(id_a.empty());
+  REQUIRE_FALSE(id_b.empty());
+  REQUIRE(pairing.enter_pin(id_a, kPin) == couchdogs::PinResult::ok);
+  REQUIRE(pairing.enter_pin(id_b, kPin) == couchdogs::PinResult::ok);
   REQUIRE(answer_a.has_value());
   REQUIRE(answer_b.has_value());
 
@@ -912,6 +948,205 @@ TEST_CASE("two concurrent pairings both end up in clients.json", "[HTTP]") {
   auto reloaded = couchdogs::load_state(dir.path);
   REQUIRE(reloaded.clients.size() == 2);
   REQUIRE(state.clients.size() == 2);
+}
+
+TEST_CASE("two waiting devices each get their own PIN", "[HTTP]") {
+  TempDir dir;
+  auto state = wolf_fixture_state();
+  std::mutex clients_mutex;
+  couchdogs::Pairing pairing(state, dir.path, clients_mutex, std::chrono::minutes(2), no_dns());
+
+  std::optional<couchdogs::Pairing::Result> answer_a;
+  std::optional<couchdogs::Pairing::Result> answer_b;
+  pairing.begin({.cache_key = "1111@10.0.0.2",
+                 .name = "1111",
+                 .client_ip = "10.0.0.2",
+                 .client_cert = kClientCertHex,
+                 .salt = kSalt},
+                [&answer_a](couchdogs::Pairing::Result result) { answer_a = std::move(result); });
+  pairing.begin({.cache_key = "2222@10.0.0.3",
+                 .name = "2222",
+                 .client_ip = "10.0.0.3",
+                 .client_cert = kClientCertHex,
+                 .salt = kSalt},
+                [&answer_b](couchdogs::Pairing::Result result) { answer_b = std::move(result); });
+  REQUIRE(pairing.waiting() == 2);
+
+  const auto id_a = waiting_id(pairing, "10.0.0.2");
+  const auto id_b = waiting_id(pairing, "10.0.0.3");
+  REQUIRE(id_a != id_b);
+
+  // The PIN typed for the newer request answers that request only. Before ids,
+  // the PIN always went to the oldest one, so two devices waiting at once had
+  // their PINs swapped.
+  REQUIRE(pairing.enter_pin(id_b, kPin) == couchdogs::PinResult::ok);
+  REQUIRE(answer_b.has_value());
+  REQUIRE_FALSE(answer_a.has_value());
+
+  const auto left = pairing.list();
+  REQUIRE(left.size() == 1);
+  REQUIRE(left[0].id == id_a);
+
+  REQUIRE(pairing.enter_pin(id_a, kPin) == couchdogs::PinResult::ok);
+  REQUIRE(answer_a.has_value());
+  REQUIRE(pairing.waiting() == 0);
+}
+
+TEST_CASE("list shows id, name and address", "[HTTP]") {
+  TempDir dir;
+  auto state = wolf_fixture_state();
+  std::mutex clients_mutex;
+  couchdogs::Pairing pairing(state, dir.path, clients_mutex, std::chrono::minutes(2), fixed_dns("handheld.lan"));
+
+  std::optional<couchdogs::Pairing::Result> answer;
+  pairing.begin({.cache_key = "1111@10.0.0.2",
+                 .name = "1111",
+                 .client_ip = "10.0.0.2",
+                 .client_cert = kClientCertHex,
+                 .salt = kSalt},
+                [&answer](couchdogs::Pairing::Result result) { answer = std::move(result); });
+
+  const auto waiting = pairing.list();
+  REQUIRE(waiting.size() == 1);
+  // 8 lowercase hex characters, and never Moonlight's uniqueid ("1111") or the
+  // address: the id is the shell's handle, not something either side sent.
+  REQUIRE(waiting[0].id.size() == 8);
+  REQUIRE(waiting[0].id.find_first_not_of("0123456789abcdef") == std::string::npos);
+  REQUIRE(waiting[0].id != "1111");
+  REQUIRE(waiting[0].id != waiting[0].address);
+  REQUIRE(waiting[0].name == "handheld");
+  REQUIRE(waiting[0].address == "10.0.0.2");
+  REQUIRE(waiting[0].waiting_s >= 0);
+  REQUIRE(waiting[0].waiting_s < 5);
+}
+
+TEST_CASE("enter_pin refuses an unknown id and a PIN that is not four digits", "[HTTP]") {
+  TempDir dir;
+  auto state = wolf_fixture_state();
+  std::mutex clients_mutex;
+  couchdogs::Pairing pairing(state, dir.path, clients_mutex, std::chrono::minutes(2), no_dns());
+
+  std::optional<couchdogs::Pairing::Result> answer;
+  pairing.begin({.cache_key = "1111@10.0.0.2",
+                 .name = "1111",
+                 .client_ip = "10.0.0.2",
+                 .client_cert = kClientCertHex,
+                 .salt = kSalt},
+                [&answer](couchdogs::Pairing::Result result) { answer = std::move(result); });
+  const auto id = waiting_id(pairing, "10.0.0.2");
+  REQUIRE_FALSE(id.empty());
+
+  SECTION("an id nobody is waiting under") {
+    // The device gave up and the TV's card is stale: nothing is answered and the
+    // waiting device keeps waiting.
+    REQUIRE(pairing.enter_pin("deadbeef", kPin) == couchdogs::PinResult::no_such_request);
+    REQUIRE_FALSE(answer.has_value());
+    REQUIRE(pairing.waiting() == 1);
+  }
+
+  SECTION("a PIN Moonlight could not have shown") {
+    for (const std::string &pin : {std::string(""), std::string("123"), std::string("12345"), std::string("abcd"),
+                                   std::string("12a4"), std::string(" 123")}) {
+      INFO("pin: " << pin);
+      REQUIRE(pairing.enter_pin(id, pin) == couchdogs::PinResult::bad_pin);
+    }
+    REQUIRE_FALSE(answer.has_value());
+    REQUIRE(pairing.waiting() == 1);
+  }
+
+  SECTION("four digits are the PIN") {
+    REQUIRE(pairing.enter_pin(id, "0000") == couchdogs::PinResult::ok);
+    REQUIRE(answer.has_value());
+  }
+}
+
+TEST_CASE("device_name is the first label of the reverse name", "[HTTP]") {
+  using couchdogs::device_name;
+
+  // Every Moonlight client sends the same uniqueid and devicename, so the name
+  // the household reads has to come from the address: the DHCP name the home
+  // router hands out, as its reverse lookup reports it.
+  REQUIRE(device_name("10.0.0.2", fixed_dns("handheld.lan")) == "handheld");
+  REQUIRE(device_name("10.0.0.2", fixed_dns("handheld")) == "handheld");
+  REQUIRE(device_name("10.0.0.2", fixed_dns("handheld.lan.")) == "handheld");
+
+  // No answer, an empty answer, or an answer that is only a dot: the fallback,
+  // which says where the device is instead of naming it wrongly.
+  REQUIRE(device_name("10.0.0.2", no_dns()) == "Device at 10.0.0.2");
+  REQUIRE(device_name("10.0.0.2", fixed_dns("")) == "Device at 10.0.0.2");
+  REQUIRE(device_name("10.0.0.2", fixed_dns(".")) == "Device at 10.0.0.2");
+
+  SECTION("a resolver that hangs does not hold the pairing") {
+    // A broken or unresponsive resolver on the LAN must cost the name, never the
+    // PIN card: the lookup has a deadline of its own.
+    const auto started = std::chrono::steady_clock::now();
+    const auto name = device_name("10.0.0.2", [](const std::string &) -> std::optional<std::string> {
+      std::this_thread::sleep_for(3s);
+      return std::string("slow.lan");
+    });
+    const auto elapsed = std::chrono::steady_clock::now() - started;
+    REQUIRE(name == "Device at 10.0.0.2");
+    REQUIRE(elapsed < couchdogs::kNameLookupTimeout + 1500ms);
+  }
+}
+
+TEST_CASE("POST /pin without an id needs exactly one waiting device", "[HTTP]") {
+  TestServer server;
+  auto client = make_client(server.dir.path, nullptr, "phone");
+  server.start();
+  const auto port = server.http->http_port();
+
+  // One device asks to pair over HTTP and waits for its PIN.
+  Reply first_pair;
+  std::thread waiting([&] {
+    first_pair = http_get(
+        port, "/pair?uniqueid=1111&salt=" + std::string(kSalt) + "&clientcert=" + crypto::str_to_hex(client.pem));
+  });
+
+  // A second one from its own address. It is begun here rather than over HTTP
+  // because a repeat from one address is the same device re-asking to the pairing
+  // (Pairing::begin), and two household devices have two addresses anyway; this
+  // case is about the endpoint's rule, not about how a request arrives.
+  auto &pairing = server.http->pairing();
+  std::optional<couchdogs::Pairing::Result> second_answer;
+  pairing.begin({.cache_key = "2222@10.0.0.2",
+                 .name = "2222",
+                 .client_ip = "10.0.0.2",
+                 .client_cert = kClientCertHex,
+                 .salt = kSalt},
+                [&second_answer](couchdogs::Pairing::Result result) { second_answer = std::move(result); });
+
+  for (int attempt = 0; attempt < 200 && pairing.waiting() < 2; ++attempt) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  const auto both_waiting = pairing.waiting() == 2;
+
+  // With two devices waiting, a PIN with no id is ambiguous: it is refused and
+  // neither device is answered. Scripts get the same rule as the TV.
+  const auto ambiguous = http_post(port, "/pin", R"({"pin":"7284"})");
+
+  // Named, each PIN reaches its own device.
+  std::string id_lan;
+  std::string id_loopback;
+  for (const auto &pending : pairing.list()) {
+    if (pending.address == "10.0.0.2") {
+      id_lan = pending.id;
+    } else {
+      id_loopback = pending.id;
+    }
+  }
+  const auto named = http_post(port, "/pin", R"({"id":")" + id_lan + R"(","pin":"7284"})");
+  const auto named_again = http_post(port, "/pin", R"({"id":")" + id_loopback + R"(","pin":"7284"})");
+
+  waiting.join();
+
+  REQUIRE(both_waiting);
+  REQUIRE(ambiguous.status == 400);
+  REQUIRE(ambiguous.body.find("several devices are waiting") != std::string::npos);
+  REQUIRE(named.status == 200);
+  REQUIRE(named_again.status == 200);
+  REQUIRE(second_answer.has_value());
+  REQUIRE(first_pair.status == 200);
 }
 
 TEST_CASE("POST /pin accepts only the loopback address", "[HTTP]") {
