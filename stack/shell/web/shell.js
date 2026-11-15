@@ -23,6 +23,7 @@ const FAST_MS = 500; // while a start card waits or a stop runs
 const START_MS = 60000; // after the launch answer: no window by then is an error
 const ASK_MS = 15000; // no answer to "close ... to make room?" cancels
 const SAY_MS = 8000;
+const PAIR_GUARD_MS = 600; // see openPair: the A that opened a tile must not send 0000
 const AXIS = 0.6;
 const REPEAT_MS = [400, 120]; // first repeat, then every
 
@@ -227,6 +228,10 @@ function openPair(device) {
     kind: "pair", id: device.id, name: device.name,
     title: "Pair " + device.name + "?", text: "Type the PIN shown on the device",
     digits: [0, 0, 0, 0], sel: 0,
+    // When the card appeared. The same A press that opened an app behind it can
+    // arrive just after, and it would send the four zeros the card opens with
+    // (a PIN that is certainly wrong); pairInput ignores A for a moment.
+    openedAt: performance.now(),
   });
 }
 
@@ -242,6 +247,8 @@ function pairInput(action) {
       drawDigits();
     }
   } else if (action === "ok") {
+    // The press may have been meant for the tile under the card (see openPair).
+    if (performance.now() - card.openedAt < PAIR_GUARD_MS) return;
     sendPin();
   } else if (action === "back" || action === "menu") {
     ignorePair(card.id);
@@ -262,7 +269,13 @@ function sendPin() {
     // The server says the PIN reached the waiting device, not that pairing
     // worked: a wrong PIN fails on the device (Moonlight shows it there).
     say("PIN sent to " + name + ": check the device");
-  }, (e) => say(e.message));
+  }, (e) => {
+    // The PIN never reached it (a stale card, or the server refused): let the card
+    // come back while that device still waits, so the household can try again,
+    // instead of the device being hidden until it leaves the list.
+    ignoredPairs.delete(id);
+    say(e.message);
+  });
 }
 
 // The poll's pairing list is what keeps the card true: a device that gives up
