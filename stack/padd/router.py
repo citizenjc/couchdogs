@@ -265,8 +265,13 @@ class Router:
             real = self._reals.pop(path, None)
             if real is None:
                 return
-            for key in [k for k in self._latest if k[0] == real.player]:
-                self._latest[key] = PadState()  # a pad still being plugged starts released
+            # A pad still being plugged starts released. Only this screen's pads:
+            # player numbers repeat per screen (a remote pad 1 and the TV's pad 1),
+            # so a device leaving must not reset a press pending for the TV.
+            for key in [k for k in self._latest
+                        if k[0] == real.player
+                        and self._container_screens.get(k[1]) == real.screen]:
+                self._latest[key] = PadState()
             front = self._fronts.get(real.screen)
             pad = self._pads.get((real.player, front)) if front is not None else None
             if pad is not None:

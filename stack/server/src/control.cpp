@@ -1,3 +1,5 @@
+// Adapted from Wolf (games-on-whales/wolf, MIT) src/moonlight-server/control/control.cpp and src/moonlight-server/control/input_handler.cpp at dfbcda0; changes: matched on the connect data alone, pads handed to padd instead of to inputtino, launch endings told to the channel by the session layer instead of the event bus, every received size checked, mouse/keyboard/touch/pen dropped: see third_party/wolf/ORIGIN.
+//
 // Couchdogs' Moonlight control channel (M6a Task 9). See control.hpp for what it
 // is and how it differs from Wolf's.
 

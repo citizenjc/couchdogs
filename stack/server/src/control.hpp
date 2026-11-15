@@ -1,18 +1,8 @@
+// Adapted from Wolf (games-on-whales/wolf, MIT) src/moonlight-server/control/control.cpp and src/moonlight-server/control/input_handler.cpp at dfbcda0; changes: matched on the connect data alone, pads handed to padd instead of to inputtino, launch endings told to the channel by the session layer instead of the event bus, every received size checked, mouse/keyboard/touch/pen dropped: see third_party/wolf/ORIGIN.
+//
 // Couchdogs' Moonlight control channel (M6a Task 9): ENet on BASE_PORT + 10,
 // where SETUP sent the client, carrying its pads, its IDR requests and the
 // termination packet.
-//
-// Adapted from Wolf (games-on-whales/wolf, MIT) src/moonlight-server/control/
-// control.cpp and the controller parts of src/moonlight-server/control/
-// input_handler.cpp at dfbcda0; changes: a connection is matched on its connect
-// data only (Wolf fell back to the client's IP, which let one device take
-// another's session), a launch that ends is announced to this channel instead of
-// through Wolf's event bus, input is handed to padd as datagrams instead of to
-// inputtino inside the session (ADR 0013), rumble and terminations queue onto the
-// channel's own thread instead of being written from Wolf's threads, every
-// received size is checked before it is read (Wolf trusted the client's header),
-// and mouse, keyboard, touch, pen, motion and battery are dropped: M6a is a
-// pad-only console.
 
 #pragma once
 

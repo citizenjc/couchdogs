@@ -707,3 +707,19 @@ def test_forget_of_one_screen_keeps_the_other(rig):
     # The pad of the forgotten screen goes nowhere now.
     r.update("remote:dabc:0", PadState(buttons=X))
     assert all(p.container != "couchdogs-dabc-shell" or p.closed for p in rig.made)
+
+
+def test_remote_leave_keeps_tv_press(rig):
+    # Review fix: player numbers are per screen, so a remote pad (remote:dabc:0 is
+    # player 1) shares its number with the TV's first pad. A device leaving used to
+    # reset the TV's pending press, which then arrived released in the TV's app.
+    r = rig.router
+    r.set_front("dabc", "couchdogs-dabc-shell", "short")
+    rig.hold = True                        # plugs queued: the TV pad is still being made
+    r.real_added(PAD1)
+    r.update(PAD1, PadState(buttons=A))    # A goes down while the plug is pending
+    r.real_added("remote:dabc:0", screen="dabc", player=1)
+    r.real_removed("remote:dabc:0")        # the device left before the TV's plug finished
+    rig.run_plugs()
+
+    assert rig.pad("couchdogs-tv-shell").last == PadState(buttons=A)
