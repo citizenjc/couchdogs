@@ -9,13 +9,16 @@
 // (Wolf's sample declared 1308 bytes for a shorter body and rebuilt the message
 // from its own parser), Wolf's "Non valid payload" case is split into a refusal
 // for a client field that is missing or not a number and a documented fallback
-// for the rest, and the AV1 refusal, the device lookup and the malformed-input
-// cases are ours.
+// for the rest, the DESCRIBE expectation keeps Wolf's HEVC sprop line (ours always
+// advertises it, where Wolf made it conditional) and checks no AV1 line appears,
+// and the AV1 refusal, the device lookup, the launch secrets in SETUP and the
+// malformed-input cases are ours.
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::Equals;
 
 #include <array>
@@ -216,6 +219,12 @@ int free_base_port() {
 /// thread, hence the mutex.
 class TestRtsp {
 public:
+  /// The launch secrets every target carries. Printable ASCII, as Task 8
+  /// generates them and as Wolf does (ASCII 33 to 126): these bytes travel inside
+  /// an RTSP header value, so a CR or LF would break the reply.
+  static constexpr std::string_view kPingPayload = "0123456789abcdef";
+  static constexpr std::uint32_t kConnectData = 0xDEADBEEF;
+
   explicit TestRtsp(std::string device = "dev1")
       : base_(free_base_port()), device_(std::move(device)),
         rtsp_(base_, [this](const std::string &ip) { return device_for_ip(ip); },
@@ -247,13 +256,19 @@ public:
   }
 
 private:
-  std::optional<std::string> device_for_ip(const std::string &ip) {
+  std::optional<couchdogs::Rtsp::RtspTarget> device_for_ip(const std::string &ip) {
     const std::lock_guard lock(mutex_);
     lookups_.push_back(ip);
     if (device_.empty()) {
       return std::nullopt;
     }
-    return device_;
+    couchdogs::Rtsp::RtspTarget target;
+    target.device = device_;
+    for (std::size_t index = 0; index < target.ping_payload.size(); ++index) {
+      target.ping_payload[index] = static_cast<std::uint8_t>(kPingPayload[index]);
+    }
+    target.connect_data = kConnectData;
+    return target;
   }
 
   void on_announce(const std::string &device, StreamConfig config) {
@@ -437,13 +452,23 @@ TEST_CASE("rtsp commands from a known device", "[rtsp]") {
     REQUIRE(reply->response.status_code == 200);
     REQUIRE(reply->seq_number == 2);
 
-    // Wolf's expected strings (tests/testRTSP.cpp, "DESCRIBE"): channels,
-    // streams, coupled streams and the speaker mapping Moonlight decodes with.
-    REQUIRE(reply->payloads.size() == 4);
-    REQUIRE_THAT(reply->payloads[0].second, Equals("fmtp:97 surround-params=21101"));
-    REQUIRE_THAT(reply->payloads[1].second, Equals("fmtp:97 surround-params=642014235"));
-    REQUIRE_THAT(reply->payloads[2].second, Equals("fmtp:97 surround-params=85301467235"));
-    REQUIRE_THAT(reply->payloads[3].second, Equals("x-ss-general.featureFlags: 3"));
+    // Wolf's answer (tests/testRTSP.cpp, "DESCRIBE"): its HEVC line first, then the
+    // audio configurations Moonlight decodes Opus with (channels, streams, coupled
+    // streams and the speaker mapping), then the feature flags.
+    REQUIRE(reply->payloads.size() == 5);
+    // The line is written raw, as Wolf writes it (an empty key), so reading the
+    // reply back splits it into the same key and value Wolf's own test expects.
+    REQUIRE_THAT(reply->payloads[0].first, Equals("sprop-parameter-sets"));
+    REQUIRE_THAT(reply->payloads[0].second, Equals("AAAAAU"));
+    REQUIRE_THAT(reply->payloads[1].second, Equals("fmtp:97 surround-params=21101"));
+    REQUIRE_THAT(reply->payloads[2].second, Equals("fmtp:97 surround-params=642014235"));
+    REQUIRE_THAT(reply->payloads[3].second, Equals("fmtp:97 surround-params=85301467235"));
+    REQUIRE_THAT(reply->payloads[4].second, Equals("x-ss-general.featureFlags: 3"));
+
+    // AV1 is never advertised: the server encodes HEVC or H.264 (ADR 0015).
+    for (const auto &payload : reply->payloads) {
+      REQUIRE_THAT(payload.second, !ContainsSubstring("AV1/90000"));
+    }
   }
 
   SECTION("an unknown command") {
@@ -456,24 +481,47 @@ TEST_CASE("rtsp commands from a known device", "[rtsp]") {
   }
 }
 
-TEST_CASE("setup advertises the base port offsets", "[rtsp]") {
+TEST_CASE("setup advertises the base port offsets and the launch secrets", "[rtsp]") {
   TestRtsp server;
 
-  const auto check = [&](std::string_view type, int port, int seq) {
-    const auto reply = send_request(server.port(), setup_request(type, seq));
-    REQUIRE(reply.has_value());
-    REQUIRE(reply->response.status_code == 200);
-    REQUIRE(reply->seq_number == seq);
-    REQUIRE_THAT(reply->options.at("Session"), Equals("DEADBEEFCAFE;timeout = 90"));
-    REQUIRE_THAT(reply->options.at("Transport"), Equals("server_port=" + std::to_string(port)));
+  const auto setup_for = [&](std::string_view type, int seq) {
+    return send_request(server.port(), setup_request(type, seq));
   };
 
-  SECTION("video") { check("video", server.base() + 111, 3); }
-  SECTION("audio") { check("audio", server.base() + 211, 4); }
-  SECTION("control") { check("control", server.base() + 10, 5); }
+  SECTION("video") {
+    const auto reply = setup_for("video", 3);
+    REQUIRE(reply.has_value());
+    REQUIRE(reply->response.status_code == 200);
+    REQUIRE(reply->seq_number == 3);
+    REQUIRE_THAT(reply->options.at("Session"), Equals("DEADBEEFCAFE;timeout = 90"));
+    REQUIRE_THAT(reply->options.at("Transport"), Equals("server_port=" + std::to_string(server.base() + 111)));
+    // The payload Moonlight sends back in its UDP ping, and nothing about control.
+    REQUIRE_THAT(reply->options.at("X-SS-Ping-Payload"), Equals(std::string(TestRtsp::kPingPayload)));
+    REQUIRE(reply->options.find("X-SS-Connect-Data") == reply->options.end());
+  }
+
+  SECTION("audio") {
+    const auto reply = setup_for("audio", 4);
+    REQUIRE(reply.has_value());
+    REQUIRE(reply->response.status_code == 200);
+    REQUIRE(reply->seq_number == 4);
+    REQUIRE_THAT(reply->options.at("Transport"), Equals("server_port=" + std::to_string(server.base() + 211)));
+    REQUIRE_THAT(reply->options.at("X-SS-Ping-Payload"), Equals(std::string(TestRtsp::kPingPayload)));
+  }
+
+  SECTION("control") {
+    const auto reply = setup_for("control", 5);
+    REQUIRE(reply.has_value());
+    REQUIRE(reply->response.status_code == 200);
+    REQUIRE(reply->seq_number == 5);
+    REQUIRE_THAT(reply->options.at("Transport"), Equals("server_port=" + std::to_string(server.base() + 10)));
+    // What Moonlight puts in its ENet connect, as Wolf sends it: a decimal.
+    REQUIRE_THAT(reply->options.at("X-SS-Connect-Data"), Equals(std::to_string(TestRtsp::kConnectData)));
+    REQUIRE(reply->options.find("X-SS-Ping-Payload") == reply->options.end());
+  }
 
   SECTION("a stream Moonlight does not ask for") {
-    const auto reply = send_request(server.port(), setup_request("subtitle", 6));
+    const auto reply = setup_for("subtitle", 6);
     REQUIRE(reply.has_value());
     REQUIRE(reply->response.status_code == 404);
   }

@@ -213,11 +213,14 @@ rtsp::RTSP_PACKET ok(int sequence_number) {
   return response(200, "OK", sequence_number);
 }
 
-/// Wolf's DESCRIBE answer, minus the HEVC `sprop-parameter-sets` line: Wolf knew
-/// the codec from the session its launch created, and here the client only picks
-/// it in the ANNOUNCE that follows, so there is nothing to advertise yet.
+/// Wolf's DESCRIBE answer. The `sprop-parameter-sets` line is Wolf's server
+/// capability (its `display_mode.hevc_supported`, rtsp/commands.hpp:46-48 at
+/// dfbcda0), not the negotiated codec: this server always encodes HEVC when the
+/// client asks (ADR 0015), and Moonlight drops to H.264 when the line is missing.
+/// AV1 is never advertised.
 rtsp::RTSP_PACKET describe(int sequence_number) {
   auto packet = ok(sequence_number);
+  packet.payloads.emplace_back("", "sprop-parameter-sets=AAAAAU");
   for (const auto &config : kAudioConfigs) {
     packet.payloads.emplace_back("a", surround_params(config));
   }
@@ -234,7 +237,7 @@ struct Ports {
   int control;
 };
 
-rtsp::RTSP_PACKET setup(const rtsp::RTSP_PACKET &request, const Ports &ports) {
+rtsp::RTSP_PACKET setup(const rtsp::RTSP_PACKET &request, const Ports &ports, const Rtsp::RtspTarget &target) {
   // Moonlight names the stream it wants in the SETUP target: "streamid=video/0/0".
   const auto &type = request.request.stream.type;
   int port = 0;
@@ -251,11 +254,19 @@ rtsp::RTSP_PACKET setup(const rtsp::RTSP_PACKET &request, const Ports &ports) {
 
   auto packet = ok(request.seq_number);
   // Wolf's fixed session id: no per-stream RTSP state is kept here, and Moonlight
-  // only echoes it back. Its X-SS-Ping-Payload and X-SS-Connect-Data are not sent
-  // yet: those secrets belong to the stream Task 8 starts in ANNOUNCE, and this
-  // server has no way to ask for them (see the task report).
+  // only echoes it back.
   packet.options["Session"] = "DEADBEEFCAFE;timeout = 90";
   packet.options["Transport"] = std::format("server_port={}", port);
+  if (type == "control") {
+    // What Moonlight puts in its ENet connect, so the control channel is matched
+    // to this device without trusting the address (Wolf rtsp/commands.hpp:132).
+    packet.options["X-SS-Connect-Data"] = std::to_string(target.connect_data);
+  } else {
+    // The 16 bytes Moonlight echoes in its UDP ping on that port (Wolf
+    // rtsp/commands.hpp:122/127, rtp/udp-ping.cpp). Secrets: never logged.
+    packet.options["X-SS-Ping-Payload"] = std::string(
+        reinterpret_cast<const char *>(target.ping_payload.data()), target.ping_payload.size());
+  }
   return packet;
 }
 
@@ -435,8 +446,8 @@ private:
       logs::log(logs::error, "[RTSP] no device lookup is configured");
       return response(500, "INTERNAL SERVER ERROR", request->seq_number);
     }
-    const auto device = device_for_ip_(client_ip_);
-    if (!device) {
+    const auto target = device_for_ip_(client_ip_);
+    if (!target) {
       logs::log(logs::warning, "[RTSP] {} from {}, which has not launched anything", request->request.cmd,
                 client_ip_);
       return response(454, "SESSION NOT FOUND", request->seq_number);
@@ -450,10 +461,10 @@ private:
       return describe(request->seq_number);
     }
     if (command == "SETUP") {
-      return setup(*request, ports_);
+      return setup(*request, ports_, *target);
     }
     if (command == "ANNOUNCE") {
-      return announce(*request, *device);
+      return announce(*request, target->device);
     }
     logs::log(logs::warning, "[RTSP] command {} is not one we serve", command);
     return response(404, "NOT FOUND", request->seq_number);

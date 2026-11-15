@@ -8,12 +8,15 @@
 // session), every field the client sends is validated before use (Wolf threw
 // std::stoi and optional::value() on client input and died), a request this server
 // cannot serve is answered with an error status instead of ending the server,
-// SETUP answers ports derived from the base port the caller gives, and the
-// negotiated video and audio settings become one StreamConfig handed to the
-// session layer instead of two of Wolf's event-bus events.
+// SETUP answers ports derived from the base port the caller gives and hands the
+// client the launch's ping payload and connect data, and the negotiated video and
+// audio settings become one StreamConfig handed to the session layer instead of two
+// of Wolf's event-bus events.
 
 #pragma once
 
+#include <array>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -79,15 +82,32 @@ std::string normalize_peer_ip(std::string_view address);
 
 /// The RTSP server: one request per TCP connection, answered, then closed (which
 /// is what Moonlight expects; Wolf's server does the same). It never keeps state
-/// between requests: the device comes from the peer address on every one.
+/// between requests: the target comes from the peer address on every one.
 ///
 /// The callbacks run on the server's thread, so the session layer behind them has
 /// to be safe to call from it.
 class Rtsp {
 public:
-  /// The device that owns `client_ip`, or nothing when no device launched from
-  /// there (the request is then refused with 454 and nothing else happens).
-  using DeviceForIp = std::function<std::optional<std::string>(const std::string &client_ip)>;
+  /// The device that owns an address, and the two secrets its launch generated.
+  /// Moonlight learns both in the SETUP reply: it echoes `ping_payload` in its UDP
+  /// pings and `connect_data` in its control (ENet) connect, so the session layer
+  /// can recognise the stream even when the address is not enough (Wolf's
+  /// sessions/moonlight.cpp matches the same way).
+  struct RtspTarget {
+    std::string device;
+    /// The 16 bytes Moonlight sends back as the payload of its UDP ping (Wolf's
+    /// SS_PING). Task 8 generates them at launch, as Wolf does, printable ASCII
+    /// only: they travel inside an RTSP header value, so a CR, LF or NUL here
+    /// would break the reply.
+    std::array<std::uint8_t, 16> ping_payload{};
+    /// Moonlight's ENet connect data, sent as a decimal (X-SS-Connect-Data).
+    std::uint32_t connect_data = 0;
+  };
+
+  /// The target that owns `client_ip` (its device and the secrets of its launch),
+  /// or nothing when no device launched from there: the request is then refused
+  /// with 454 and nothing else happens.
+  using DeviceForIp = std::function<std::optional<RtspTarget>(const std::string &client_ip)>;
   /// A complete ANNOUNCE for `device`: start (or replace) that device's stream.
   /// An exception from it becomes a 500 reply; the server keeps serving.
   using OnAnnounce = std::function<void(const std::string &device, StreamConfig config)>;

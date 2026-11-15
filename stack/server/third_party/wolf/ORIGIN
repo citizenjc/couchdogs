@@ -46,8 +46,11 @@ Changes:
   certificate from an unknown issuer.
 - `rtsp/parser.hpp`: `parse()` and `to_string()` are marked `inline`. Wolf includes
   this header once per binary; our server and its tests include it from several
-  translation units, where the two definitions collided at link time. Nothing else
-  in the file changed.
+  translation units, where the two definitions collided at link time. Its parse
+  error log also names the message's length and a 64-character printable first
+  line instead of echoing the whole message: the message is a client's request
+  line plus a body of its choosing, and Wolf wrote all of it to the log for every
+  unparsable request. Nothing else in the file changed.
 - `cmake/TargetLinkLibrariesSystem.cmake`: Wolf's `target_link_libraries_system`
   helper, copied with only a header added. The function itself is a Stack Overflow
   answer (sebastian, https://stackoverflow.com/a/52136398, CC BY-SA 4.0); Wolf's

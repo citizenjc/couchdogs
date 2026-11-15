@@ -1,6 +1,8 @@
 // Copied from Wolf (games-on-whales/wolf, MIT) src/moonlight-protocol/rtsp/parser.hpp at dfbcda0;
 // changes: parse() and to_string() are marked inline (this header is now included by more than one
-// translation unit; Wolf only ever included it once per binary, so the definitions collided at link time).
+// translation unit; Wolf only ever included it once per binary, so the definitions collided at link time),
+// and the parse-error log names the message's length and a short printable first line instead of the
+// whole message, which is the client's (up to 64 KB of) body.
 
 #pragma once
 #include <helpers/logger.hpp>
@@ -170,7 +172,17 @@ inline std::optional<RTSP_PACKET> parse(std::string_view msg) {
   parser["PAYLOADVAL"] = [](const peg::SemanticValues &vs) { return vs.token_to_string(); };
 
   parser.set_logger([msg](size_t line, size_t col, const std::string &error_msg, const std::string &rule) {
-    logs::log(logs::warning, "RTSP - {}:{}: {}\n{}", line, col, error_msg, msg);
+    // Only the length and a short printable first line: the message is whatever a
+    // client sent (a request line, then a body of its choosing), and Wolf's whole
+    // message in the log let one client write 64 KB of its own text per request.
+    std::string first_line;
+    for (const char c : msg) {
+      if (c == '\r' || c == '\n' || first_line.size() >= 64)
+        break;
+      first_line.push_back((c >= 0x20 && c < 0x7f) ? c : '?');
+    }
+    logs::log(logs::warning, "RTSP - {}:{}: {} (message of {} bytes, first line: {})", line, col, error_msg,
+              msg.size(), first_line);
   });
 
   parser.enable_packrat_parsing();
