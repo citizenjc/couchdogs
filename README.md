@@ -63,6 +63,7 @@ Code copied or ported into this repo keeps its licence and says where it came fr
 | `fake-udev` (copied from the pinned Wolf image into `padd`) | [Wolf](https://github.com/games-on-whales/wolf), Games on Whales | MIT |
 | `stack/server/src/http.{hpp,cpp}` (Wolf's Moonlight HTTP(S) endpoints: the four-phase pairing, serverinfo, launch, resume, cancel, app icon) | [Wolf](https://github.com/games-on-whales/wolf) `src/moonlight-server/rest` `dfbcda0`, Games on Whales | MIT |
 | `stack/server/src/rtsp.{hpp,cpp}` (Wolf's RTSP server: OPTIONS, DESCRIBE, SETUP, ANNOUNCE, PLAY, and the StreamConfig an ANNOUNCE negotiates) | [Wolf](https://github.com/games-on-whales/wolf) `src/moonlight-server/rtsp` `dfbcda0`, Games on Whales | MIT |
+| `stack/server/src/packetizer.{hpp,cpp}` (Wolf's Moonlight packetizer: RTP packet layout, video frame splitting, Reed-Solomon FEC, AES-encrypted audio, without GStreamer) | [Wolf](https://github.com/games-on-whales/wolf) `src/moonlight-server/gst-plugin` `dfbcda0`, Games on Whales | MIT |
 | Virtual pads in `padd` (Python bindings built from source) | [inputtino](https://github.com/games-on-whales/inputtino) `d28ec79`, Games on Whales | MIT |
 | Reading real pads in `padd` | [python-evdev](https://github.com/gvalkov/python-evdev) | BSD |
 | Which button is which on each pad, in `padd` (`stack/padd/sdlmap.py` reads it, ADR 0014) | [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) `9d63598`, SDL community | zlib |

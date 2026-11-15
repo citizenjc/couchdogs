@@ -62,8 +62,12 @@ Ported rather than copied: Wolf's REST layer (`src/moonlight-server/rest/endpoin
 atoms, so it became our `stack/server/src/http.{hpp,cpp}`. The same is true of its
 RTSP server (`src/moonlight-server/rtsp/net.hpp`, `rtsp/commands.hpp`), which builds
 on its immer session atoms and event bus and became our
-`stack/server/src/rtsp.{hpp,cpp}`. Those files keep the same header format: upstream
-path, this commit, and what changed.
+`stack/server/src/rtsp.{hpp,cpp}`. So is its packetizer
+(`src/moonlight-server/gst-plugin/video.hpp`, `audio.hpp`, `utils.hpp`): two
+GStreamer elements that became our `stack/server/src/packetizer.{hpp,cpp}`, with
+`std::vector<uint8_t>` packets instead of GstBuffers and the element state as
+constructor arguments. Those files keep the same header format: upstream path, this
+commit, and what changed.
 
 Not copied, because it is not protocol code: Wolf's `src/core/.../helpers/logger.hpp`
 (boost-log and fmt) is the one Wolf header `rtsp/parser.hpp` includes. Our
