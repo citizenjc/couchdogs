@@ -1,29 +1,101 @@
 /* Brand colours and font from brand/ (generate.py); the web copies of the
-   icon and font live in web/brand/ because only stack/shell is mounted into
-   the shell app. Navy background, so the header uses the dark-screen mark
-   (light dogs) and the wordmark's "couch" turns warm white. */
+   mark and font live in web/brand/ because only stack/shell is mounted into
+   the shell app. The page is a neutral charcoal (a navy page looked bright
+   blue on the TV); the logo keeps its own colours on a warm white bar at the
+   bottom (the square logo's background), with the button hints. Tiles and
+   cards are the logo's navy.
+   Servo renders this page, so only widely supported CSS: flex, grid,
+   transforms, opacity, keyframes. No backdrop-filter, :has() or container
+   queries. Sizes are in vh so the page reads the same from the couch at any
+   TV resolution. */
 @font-face { font-family: Quicksand; src: url(brand/Quicksand-Bold.ttf); font-weight: 700; }
-:root { color-scheme: dark; --bg: #13203D; --tile: #1E2C4F; --focus: #FC7749; --text: #FAF7F2;
-        --dogs: #F46A3A; --dim: #9AA3BD; }
+:root { color-scheme: dark; --bg: #121318; --tile: #13203D; --focus: #FC7749; --text: #FAF7F2;
+        --dogs: #F46A3A; --dim: #A3A6B0; --band: #FAF7F2; --navy: #13203D;
+        /* Fixed heights of the top line and the bottom bar; cards centre in the
+           space above the bar. */
+        --top-h: 9vh; --bar-h: 10vh; }
 * { box-sizing: border-box; }
 body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
        font: 2.2vh/1.3 system-ui, sans-serif; cursor: none; display: flex; flex-direction: column; }
-header { display: flex; justify-content: space-between; align-items: center; padding: 4vh 6vw 2vh; }
-h1 { margin: 0; display: flex; align-items: center; gap: 1.6vh; font: 700 5vh/1 Quicksand, system-ui, sans-serif; }
-h1 img { height: 9vh; }
-h1 .dogs { color: var(--dogs); }
-#clock { margin: 0; font: 700 3vh Quicksand, system-ui, sans-serif; color: var(--dim); }
-main { display: grid; grid-template-columns: repeat(var(--cols, 5), 1fr); gap: 3vh; padding: 2vh 6vw; flex: 1; align-content: start; }
+
+header { display: flex; justify-content: flex-end; align-items: center; height: var(--top-h); padding: 0 6vw; }
+#clock { margin: 0; font: 700 3.4vh Quicksand, system-ui, sans-serif; color: var(--dim); }
+
+main { display: grid; grid-template-columns: repeat(var(--cols, 5), 1fr); gap: 3vh; padding: 1vh 6vw 2vh;
+       flex: 1; align-content: start; }
+/* A launcher tile: the app's own icon (square, any background) in the same
+   centred square on every tile, the name always underneath. */
 .tile { position: relative; aspect-ratio: 3 / 4; background: var(--tile); border-radius: 1.5vh; overflow: hidden;
-        display: flex; flex-direction: column; justify-content: flex-end; outline: .6vh solid transparent;
-        transition: transform .12s, outline-color .12s; }
-.tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.tile .name { position: relative; padding: 1.5vh; font: 700 2.6vh Quicksand, system-ui, sans-serif;
-              background: linear-gradient(transparent, rgba(19,32,61,.9)); }
-/* Icons in Wolf's catalogue are 3:4 posters with the app name drawn in. */
-.tile.has-icon .name { display: none; }
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3vh;
+        padding: 3vh 1.5vh; outline: .6vh solid transparent; transition: transform .12s, outline-color .12s; }
+.tile img { width: 60%; aspect-ratio: 1; object-fit: contain; transition: opacity .3s; }
+.tile .name { font: 700 2.6vh Quicksand, system-ui, sans-serif; text-align: center; transition: opacity .3s; }
 .tile.focus { outline-color: var(--focus); transform: scale(1.05); }
 .tile .badge { position: absolute; top: 1.2vh; right: 1.2vh; padding: .3vh 1vh; border-radius: 1vh;
                background: var(--focus); color: var(--bg); font-size: 1.8vh; font-weight: 700; }
-#status { min-height: 3vh; margin: 0; padding: 0 6vw; color: var(--focus); }
-footer { padding: 2vh 6vw 4vh; color: var(--dim); }
+/* Stopping: the tile fades and a ring spins over the icon until the app is gone. */
+.tile.stopping img, .tile.stopping .name { opacity: .3; }
+.tile.stopping .badge { background: var(--dim); }
+.tile .ring { position: absolute; top: 50%; left: 50%; width: 9vh; height: 9vh; margin: -7vh 0 0 -4.5vh;
+              border: .8vh solid rgba(250, 247, 242, .2); border-top-color: var(--focus); border-radius: 50%;
+              animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+#bottom { display: flex; flex-direction: column; gap: 1.5vh; }
+#errors, #status { margin-left: 6vw; margin-right: 6vw; }
+#errors { margin-top: 0; margin-bottom: 0; color: var(--dim); font-size: 1.8vh; }
+#errors:empty, #status:empty { display: none; }
+#status { margin-top: 0; margin-bottom: 0; align-self: flex-start; padding: 1vh 2vh; border-radius: 1vh; background: var(--tile);
+          color: var(--text); font-size: 2.4vh; border-left: .6vh solid var(--focus); }
+
+/* Button hints: one chip per action, the pad's button and the remote's key
+   together, so the same line works for both. */
+/* The bar sits above the card overlay, so the hints and the logo stay
+   readable in every state. */
+#bar { position: relative; z-index: 2; display: flex; justify-content: space-between; align-items: center;
+       height: var(--bar-h); padding: 0 6vw; background: var(--band); color: var(--navy); }
+#hints { display: flex; gap: 5vh; align-items: center; font: 700 2.6vh Quicksand, system-ui, sans-serif; }
+h1 { margin: 0; display: flex; align-items: center; gap: 1.4vh; font: 700 3.6vh/1 Quicksand, system-ui, sans-serif; }
+h1 img { height: 6vh; }
+h1 .dogs { color: var(--dogs); }
+.hint { display: flex; align-items: center; gap: 1.2vh; }
+.key { display: inline-flex; align-items: center; justify-content: center; gap: .8vh; min-width: 4.6vh; height: 4.6vh;
+       padding: 0 1.4vh; border-radius: 2.3vh; background: var(--navy); color: var(--band); font-size: 2.2vh; }
+.key .or { width: .25vh; height: 2.4vh; background: var(--dim); }
+/* The menu glyph drawn in CSS: the font may not have U+2630. */
+.key .menu { display: inline-block; width: 2.4vh; height: 2vh; border-top: .4vh solid; border-bottom: .4vh solid;
+             position: relative; }
+.key .menu::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; margin-top: -.2vh;
+                    border-top: .4vh solid; }
+
+/* Cards: the options menu, the start card, questions and errors. The page
+   behind is dimmed with a plain translucent layer; the card centres in the
+   space above the bottom bar. */
+#overlay { position: fixed; z-index: 1; top: 0; left: 0; right: 0; bottom: 0; display: none; align-items: center;
+           justify-content: center; background: rgba(0, 0, 0, .65);
+           padding: 0 0 var(--bar-h); }
+#overlay.open { display: flex; animation: fade .18s ease-out; }
+#card { min-width: 56vh; max-width: 80vw; padding: 5vh 6vh; border-radius: 3vh; background: var(--tile);
+        box-shadow: 0 2vh 6vh rgba(0, 0, 0, .5); display: flex; flex-direction: column; align-items: center;
+        gap: 2.5vh; animation: pop .2s ease-out; }
+@keyframes fade { from { opacity: 0; } }
+@keyframes pop { from { opacity: 0; transform: scale(.94); } }
+#card .icon { width: 18vh; height: 18vh; object-fit: contain; }
+#card .icon.small { width: 10vh; height: 10vh; }
+#card h2 { margin: 0; font: 700 4.4vh/1.15 Quicksand, system-ui, sans-serif; text-align: center; }
+#card .what { margin: 0; color: var(--dim); font: 700 2.6vh Quicksand, system-ui, sans-serif; }
+#card .text { margin: 0; max-width: 60vh; color: var(--dim); font-size: 2.6vh; text-align: center; }
+#card .items { display: flex; flex-direction: column; gap: 1.2vh; align-self: stretch; margin-top: 1vh; }
+#card .item { padding: 1.6vh 3vh; border-radius: 1.5vh; font: 700 3.4vh Quicksand, system-ui, sans-serif;
+              background: rgba(250, 247, 242, .06); }
+#card .item small { display: block; margin-top: .4vh; font-size: 2vh; color: var(--dim); }
+/* White text on orange: navy on orange read poorly on the TV. */
+#card .item.sel { background: var(--focus); color: var(--text); }
+#card .item.sel small { color: var(--text); opacity: .85; }
+/* The start card's bar: a segment sliding along a track, not a real
+   progress figure (the runner cannot know how far an app is). */
+#card .bar { position: relative; width: 40vh; height: 1vh; border-radius: .5vh; overflow: hidden;
+             background: rgba(250, 247, 242, .15); margin-top: 1vh; }
+#card .bar span { position: absolute; top: 0; bottom: 0; left: 0; width: 40%; border-radius: .5vh;
+                  background: var(--focus); animation: slide 1.4s ease-in-out infinite; }
+@keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }

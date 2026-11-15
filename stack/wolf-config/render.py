@@ -1,12 +1,14 @@
-"""Write Couchdogs' app entries into Wolf's config.toml.
+"""Write Couchdogs' ES-DE entry into Wolf's config.toml.
 
-Runs as a one-shot service before Wolf starts. Wolf's config has no includes
-or env substitution, and app mounts need absolute host paths (Wolf starts app
+Runs as a one-shot service before Wolf starts. Wolf only serves remote
+Moonlight devices now (the TV runs on Gamescope, ADR 0009) until our own
+server replaces it (ADR 0012). Wolf's config has no includes or env
+substitution, and app mounts need absolute host paths (Wolf starts app
 containers through the Docker socket), so values from .env are written in.
-Two apps are written: 'EmulationStation' in the profile with id 'user'
-and the Couchdogs shell ('Couchdogs') in Wolf's Moonlight profile, next to
-Wolf UI. Wolf UI itself only gets a memory cap. tomlkit keeps the rest of the
-file as Wolf wrote it.
+One app is written: 'EmulationStation' in the profile with id 'user'. Wolf UI
+in the Moonlight profile only gets a memory cap, and the Couchdogs shell entry
+older versions wrote there is removed. tomlkit keeps the rest of the file as
+Wolf wrote it.
 """
 import copy
 import json
@@ -25,10 +27,11 @@ from roms import list_folders, match_folders, parse_aliases
 
 HERE = Path(__file__).resolve().parent
 TEMPLATE = HERE / "apps/es-de.toml"
-SHELL_TEMPLATE = HERE / "apps/shell.toml"
 CONFIG_VERSION = 7  # the Wolf config format this was written against
 PROFILE_ID = "user"
 MOONLIGHT_PROFILE_ID = "moonlight-profile-id"  # what Moonlight clients see first
+# The shell as a Wolf app, written by versions before 2026-11-14 (ADR 0007).
+OLD_SHELL = ("Couchdogs", "CouchdogsShell")  # title, runner name
 
 
 class ConfigError(Exception):
@@ -71,40 +74,8 @@ def build_entry(env: Mapping[str, str], rom_mounts: dict[str, str]) -> Table:
     return _render(TEMPLATE, parse_size(env.get("APP_MEM_LIMIT") or "6g"), mounts)
 
 
-SHELL_IMAGES = {
-    # Our Servo embedder (ADR 0010), built by compose's shell-image service on the Firefox base.
-    "servo": "couchdogs-shell:local",
-    "firefox": None,  # the pinned image in apps/shell.toml
-}
-
-
-def build_shell_entry(env: Mapping[str, str]) -> Table:
-    """The Couchdogs shell app for the Moonlight profile (ADR 0010)."""
-    engine = env.get("SHELL_ENGINE") or "servo"
-    if engine not in SHELL_IMAGES:
-        raise ConfigError(f"SHELL_ENGINE: {engine!r} is not one of {', '.join(SHELL_IMAGES)}")
-    stack = env["COUCHDOGS_DIR"].rstrip("/")
-    mounts = [
-        # Wolf replaces any mount ending in wolf.sock with its API socket.
-        "/var/run/wolf/wolf.sock:/var/run/wolf/wolf.sock",
-        f"{stack}/shell:/couchdogs/shell:ro",
-        f"{stack}/overlays/shell/startup-app.sh:/opt/gow/startup-app.sh:ro",
-        # Wolf's socket is root-only, so the backend starts from cont-init (as root).
-        f"{stack}/overlays/shell/cont-init.sh:/etc/cont-init.d/60-couchdogs-shell.sh:ro",
-    ]
-    if engine == "firefox":
-        mounts.insert(3, f"{stack}/overlays/shell/policies.json:/etc/firefox/policies/policies.json:ro")
-    return _render(SHELL_TEMPLATE, parse_size(env.get("SHELL_MEM_LIMIT") or "2g"), mounts,
-                   image=SHELL_IMAGES[engine], extra_env=[f"COUCHDOGS_SHELL_ENGINE={engine}"])
-
-
-def _render(template: Path, mem: int, mounts: list[str],
-            image: str | None = None, extra_env: list[str] | None = None) -> Table:
+def _render(template: Path, mem: int, mounts: list[str]) -> Table:
     tpl = tomlkit.parse(template.read_text()).unwrap()
-    if image:
-        tpl["runner"]["image"] = image
-    if extra_env:
-        tpl["runner"]["env"] = tpl["runner"]["env"] + extra_env
     create = json.loads(tpl["runner"]["base_create_json"])
     # Equal Memory and MemorySwap: the app gets no swap on top of its cap.
     create["HostConfig"]["Memory"] = mem
@@ -182,6 +153,25 @@ def cap_memory(config_text: str, profile_id: str, title: str, mem: int) -> str:
     return tomlkit.dumps(doc)
 
 
+def remove_app(config_text: str, profile_id: str, title: str, runner_name: str) -> str:
+    """Remove an app Couchdogs wrote earlier and no longer wants in Wolf.
+
+    Only an entry with both this title and this runner name goes, so an app
+    the owner added under the same title stays.
+    """
+    doc = tomlkit.parse(config_text)
+    changed = False
+    for profile in doc.get("profiles", []):
+        if profile.get("id") != profile_id or "apps" not in profile:
+            continue
+        apps = profile["apps"]
+        for i in reversed(range(len(apps))):
+            if apps[i].get("title") == title and apps[i].get("runner", {}).get("name") == runner_name:
+                del apps[i]
+                changed = True
+    return tomlkit.dumps(doc) if changed else config_text
+
+
 def main(argv: list[str]) -> int:
     env = os.environ
     cfg = Path(env.get("CONFIG", "/etc/wolf/cfg/config.toml"))
@@ -202,7 +192,9 @@ def main(argv: list[str]) -> int:
     text = cfg.read_text()
     try:
         new = apply_entry(text, build_entry(env, rom_mounts))
-        new = apply_entry(new, build_shell_entry(env), MOONLIGHT_PROFILE_ID)
+        # The shell runs on the TV's Gamescope now; a remote device must not start
+        # the old Wolf app, whose mounts name files that are gone.
+        new = remove_app(new, MOONLIGHT_PROFILE_ID, *OLD_SHELL)
         # Wolf starts Wolf UI without a cap; every container on the shared host needs one.
         new = cap_memory(new, MOONLIGHT_PROFILE_ID, "Wolf UI", parse_size(env.get("WOLF_UI_MEM_LIMIT") or "1g"))
     except ConfigError as e:
@@ -219,7 +211,7 @@ def main(argv: list[str]) -> int:
     tmp.write_text(new)
     shutil.copymode(cfg, tmp)
     os.replace(tmp, cfg)
-    print(f"wolf-config: updated EmulationStation and the Couchdogs shell (backup {backup.name})")
+    print(f"wolf-config: updated EmulationStation (backup {backup.name})")
     # Wolf reads config.toml only at start, and compose does not restart a
     # running Wolf when this one-shot runs again.
     print("wolf-config: if Wolf was already running, load it with: docker compose stop wolf && docker compose up -d")

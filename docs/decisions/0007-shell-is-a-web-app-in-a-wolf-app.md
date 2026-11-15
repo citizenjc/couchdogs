@@ -1,6 +1,6 @@
 # 0007: The shell is a web app shown by Firefox inside a Wolf app
 
-- Status: Superseded by ADR 0010 (the browser only; backend, page and lobby model still hold)
+- Status: Superseded by 0009/0013 (owner, 2026-11-14): the shell runs on the TV's Gamescope and asks our runner for apps, so the Wolf app, the lobby model and Wolf's socket left the shell (0010 had already replaced Firefox).
 - Date: 2026-11-13
 
 ## Context
@@ -15,6 +15,6 @@ The shell is a small Python backend (standard library only) plus an HTML/JS page
 
 - The page can be developed and tested in any browser, and the backend with a fake Wolf socket. The real Gamepad API path under Gamescope can only be checked on the TV.
 - Firefox costs more memory than a Godot app (capped per container, `SHELL_MEM_LIMIT`).
-- A started app keeps running (and holding its memory cap) until it is stopped from the shell (X twice), or Wolf restarts.
+- A started app keeps running (and holding its memory cap) until it is stopped from the shell (Options, Stop), or Wolf restarts.
 - Store and pairing are later pages on the same backend. Generic fixes (Wolf API bugs, a catalogue index) still go upstream (docs/upstream.md).
 - Wolf UI stays installed, so going back is one `.env` line.

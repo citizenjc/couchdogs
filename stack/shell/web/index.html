@@ -6,10 +6,14 @@
 <link rel="stylesheet" href="shell.css">
 </head>
 <body>
-<header><h1><img src="brand/couchdogs-mark-dark.svg" alt=""><span>couch<span class="dogs">dogs</span></span></h1><p id="clock"></p></header>
+<header><p id="clock"></p></header>
 <main id="apps" aria-label="Apps"></main>
+<div id="bottom">
+<p id="errors"></p>
 <p id="status" role="status"></p>
-<footer>A or Enter: play &middot; X or Delete twice: stop</footer>
+<div id="bar"><footer id="hints"></footer><h1><img src="brand/couchdogs-mark.svg" alt=""><span>couch<span class="dogs">dogs</span></span></h1></div>
+</div>
+<div id="overlay"><div id="card" role="dialog"></div></div>
 <script src="shell.js"></script>
 </body>
 </html>

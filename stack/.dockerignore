@@ -1,0 +1,11 @@
+# Only the runner and padd builds use stack/ as their context. stack/ can hold
+# Wolf's data and saves (./data), so send only what their Dockerfiles copy.
+# The other images build from their own folders.
+*
+!runner/*.py
+!runner/Dockerfile
+!padd/*.py
+!padd/Dockerfile
+!wolf-config/render.py
+!wolf-config/roms.py
+!rom-aliases

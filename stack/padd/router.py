@@ -1,0 +1,401 @@
+"""padd's routing: every real pad feeds one virtual pad per player, and only
+the app in front gets them. Pure logic, no devices: padd's evdev readers
+call update() from one thread per real pad, the runner calls set_front() and
+forget() over HTTP, hence the lock.
+
+Why releases matter: an app that loses the front (Guide pressed while A or a
+stick is held, the runner switching apps) or a pad unplugged mid-game would
+otherwise keep the last state forever, a held button or a pushed stick in an
+app nobody is looking at. So every switch and every unplug first sends an
+all-released PadState to the pads left behind.
+
+Guide (HOME bit) belongs to Couchdogs, per the front app's gesture:
+- "short": Guide never reaches the app; any press goes Home on release, or
+  when a hold reaches 1 s.
+- "long" (apps that use Guide themselves): a hold reaching 1 s goes Home; a
+  shorter press is held back and passed through as a tap on release, so the
+  app never sees the start of a press that turns out to be Home. The tap
+  stays down for TAP_HOLD: apps that poll buttons once per frame miss a
+  press and release sent back to back.
+A hold is noticed on the next event of that pad or on tick(), whichever
+comes first, and the tap is let go by tick(); padd calls tick() every
+~20 ms so a still pad works.
+
+Guide is the escape hatch, so it must work exactly when the app in front is
+broken: the Home decision is taken on every event, whether or not the app's
+pad exists yet, and a pad that cannot be injected does not swallow it.
+
+Why pads are plugged off the reader thread: plugging a pad into an app is
+several docker execs (about 60 ms each on an idle host, far more while an
+app is starting and loading the CPU). update() runs on the pad's reader
+thread, and padd reads the pad's current state at each SYN_REPORT, so a
+reader blocked on Docker lost every press that began and ended meanwhile
+(TV check: Guide pressed during ES-DE's startup never went Home). So
+update() only marks the pad pending and spawn()s the plug; make_pad() and
+inject() run without the lock, and the finished pad gets the player's
+latest state if its app is still in front. Events for a pending pad go
+nowhere else.
+
+When pads are plugged: as soon as a container comes to the front (and when
+a pad connects while one is in front), every player's pad is plugged for
+it, so the pads are in before the first press instead of costing that press
+the plug's docker execs. The first event for a player with no pad yet
+still plugs it, as a fallback. The runner repeats /front every second, so
+a plug that failed (an app still starting) is tried again then, once
+may_plug allows; a repeat finds the pads made or pending and does nothing.
+A pad plugged this way starts at rest, not with the player's latest state:
+a button still held from the app left behind (A that launched the app, say)
+would otherwise arrive pressed in the new app, and its release would read
+as a press there. It gets real state from the player's next event; an
+event that arrives while the plug is pending makes the finished pad get
+the latest state, as a plug started by an event does.
+"""
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from typing import Protocol
+
+# PadState.buttons bits: inputtino's Joypad::CONTROLLER_BTN (input.hpp, and the
+# Python bindings' ControllerButton) at inputtino d28ec79, so padd passes
+# buttons to inputtino unchanged.
+DPAD_UP = 0x0001
+DPAD_DOWN = 0x0002
+DPAD_LEFT = 0x0004
+DPAD_RIGHT = 0x0008
+START = 0x0010
+BACK = 0x0020
+LEFT_STICK = 0x0040
+RIGHT_STICK = 0x0080
+LEFT_BUTTON = 0x0100
+RIGHT_BUTTON = 0x0200
+HOME = 0x0400
+A = 0x1000
+B = 0x2000
+X = 0x4000
+Y = 0x8000
+
+LONG_HOLD = 1.0    # s: a Guide hold this long goes Home with either gesture
+TAP_HOLD = 0.05    # s: gesture "long", how long a passed-through tap stays down
+
+
+@dataclass(frozen=True)
+class PadState:
+    buttons: int = 0
+    lt: int = 0
+    rt: int = 0
+    ls: tuple[int, int] = (0, 0)
+    rs: tuple[int, int] = (0, 0)
+
+
+class VirtualPad(Protocol):
+    def set(self, state: PadState) -> None: ...
+    def nodes(self) -> list[str]: ...
+    def close(self) -> None: ...
+
+
+@dataclass
+class _Real:
+    player: int
+    guide_since: float | None = None  # Guide went down at; None when up
+    guide_used: bool = False          # this press already went Home
+    tap_until: float | None = None    # a passed-through Guide tap is down until
+    sent: PadState = PadState()       # last state sent to the front app
+
+
+@dataclass(eq=False)
+class _Plug:
+    """A plug in flight; its identity is the token forget() invalidates."""
+    at_rest: bool  # finished pad starts released; False once an event came in
+
+
+class Router:
+    def __init__(self, make_pad: Callable[[str, int], VirtualPad],
+                 inject: Callable[[str, VirtualPad], None],
+                 remove: Callable[[str, VirtualPad], None],
+                 go_home: Callable[[str], None], clock=time.monotonic,
+                 spawn: Callable[[Callable[[], None]], None] | None = None,
+                 on_error: Callable[[str], None] = lambda message: None,
+                 may_plug: Callable[[str], bool] = lambda container: True,
+                 on_plugged: Callable[[int, str, float], None] = lambda player, container, took: None,
+                 on_guide: Callable[[int, str], None] = lambda player, message: None):
+        """spawn runs a plug job (default: a daemon thread). on_error gets a
+        failed plug's message. may_plug(container) False skips plugging for
+        now (padd's backoff after a failure); a later event or set_front
+        tries again.
+        on_plugged(player, container, seconds) after a plug that went in,
+        so the logs show how long plugging takes under a starting app.
+        on_guide(player, message) on every Guide press and release, with how
+        long it was held and what it did, to match "Home did nothing" reports
+        against what the pad sent. Called under the lock: keep it cheap."""
+        self.make_pad = make_pad
+        self.inject = inject
+        self.remove = remove
+        self.go_home = go_home
+        self.clock = clock
+        self.spawn = spawn or _thread
+        self.on_error = on_error
+        self.may_plug = may_plug
+        self.on_plugged = on_plugged
+        self.on_guide = on_guide
+        self._lock = threading.Lock()
+        self._reals: dict[str, _Real] = {}
+        self._pads: dict[tuple[int, str], VirtualPad] = {}
+        # (player, container) being plugged -> that plug's token. forget()
+        # drops the entry, so a plug that finishes later knows it is stale.
+        self._plugging: dict[tuple[int, str], _Plug] = {}
+        self._latest: dict[int, PadState] = {}  # per player, for a pad still being plugged
+        self._screen: str | None = None
+        self._front: str | None = None
+        self._gesture = "short"
+        self._closed = False  # shutdown() ran: no new pads
+
+    # -- runner side --
+
+    def set_front(self, screen: str, container: str, gesture: str):
+        with self._lock:
+            if container != self._front:
+                self._release(self._front)
+                for real in self._reals.values():
+                    real.tap_until = None  # a Guide tap belongs to the app left behind
+            self._screen, self._front, self._gesture = screen, container, gesture
+            jobs = [self._plug_job(player, container, at_rest=True)
+                    for player in sorted({r.player for r in self._reals.values()})]
+        self._spawn_all(jobs)
+
+    def forget(self, container: str):
+        """The container stopped: its virtual pads go. remove() and close()
+        run outside the lock (they touch devices and the container)."""
+        with self._lock:
+            gone = [(key, pad) for key, pad in self._pads.items() if key[1] == container]
+            for key, _ in gone:
+                del self._pads[key]
+            for key in [k for k in self._plugging if k[1] == container]:
+                del self._plugging[key]  # its plug job removes and closes the pad it made
+            if self._front == container:
+                self._front = None
+        # Every pad is closed even if one remove fails: they are already
+        # out of _pads, so a skipped one would leak its device.
+        first_error = None
+        for _, pad in gone:
+            try:
+                self.remove(container, pad)
+            except Exception as e:  # noqa: BLE001
+                first_error = first_error or e
+            try:
+                pad.close()
+            except Exception as e:  # noqa: BLE001
+                first_error = first_error or e
+        if first_error is not None:
+            raise first_error
+
+    def shutdown(self):
+        """padd is stopping: its virtual pads die with it, so every container
+        is told they are gone (forget). An app that never hears "remove"
+        keeps the dead pad, and gilrs then ignores the next pad that gets
+        the same node name. No pads are made after this."""
+        with self._lock:
+            self._closed = True
+            containers = sorted({c for _, c in self._pads} | {c for _, c in self._plugging})
+        first_error = None
+        for container in containers:
+            try:
+                self.forget(container)
+            except Exception as e:  # noqa: BLE001  the other containers still get theirs
+                first_error = first_error or e
+        if first_error is not None:
+            raise first_error
+
+    # -- device side --
+
+    def real_added(self, path: str) -> int:
+        with self._lock:
+            if path in self._reals:
+                return self._reals[path].player
+            taken = {r.player for r in self._reals.values()}
+            player = next(n for n in range(1, len(taken) + 2) if n not in taken)
+            self._reals[path] = _Real(player)
+            job = self._plug_job(player, self._front, at_rest=True) if self._front is not None else None
+        self._spawn_all([job])
+        return player
+
+    def real_removed(self, path: str):
+        with self._lock:
+            real = self._reals.pop(path, None)
+            if real is not None:
+                self._latest[real.player] = PadState()  # a pad still being plugged starts released
+            if real is not None and self._front is not None:
+                pad = self._pads.get((real.player, self._front))
+                if pad is not None:
+                    pad.set(PadState())
+
+    def update(self, path: str, state: PadState):
+        with self._lock:
+            real = self._reals.get(path)
+            if real is None:  # late event from an unplugged pad
+                return
+            home, plug = self._route(real, state)
+        if plug is not None:
+            self.spawn(plug)
+        if home is not None:
+            self.go_home(home)
+
+    def tick(self):
+        """Notices Guide held still for LONG_HOLD (no events while still) and
+        lets go of a passed-through Guide tap once TAP_HOLD is over."""
+        homes = []
+        with self._lock:
+            for real in self._reals.values():
+                if self._held_long(real):
+                    homes.append(self._screen)
+                if real.tap_until is not None and self.clock() >= real.tap_until:
+                    real.tap_until = None
+                    real.sent = _without_home(real.sent)
+                    self._latest[real.player] = real.sent
+                    # Only an existing pad: after a switch the old app was
+                    # already released, and the new one never saw the tap.
+                    pad = self._pads.get((real.player, self._front))
+                    if pad is not None:
+                        pad.set(real.sent)
+        for screen in homes:
+            self.go_home(screen)
+
+    # -- under the lock --
+
+    def _held_long(self, real: _Real) -> bool:
+        if (real.guide_since is not None and not real.guide_used
+                and self._screen is not None
+                and self.clock() - real.guide_since >= LONG_HOLD):
+            real.guide_used = True
+            self.on_guide(real.player, f"guide held {self._held_ms(real)} ms: home")
+            return True
+        return False
+
+    def _held_ms(self, real: _Real) -> int:
+        return round((self.clock() - real.guide_since) * 1000)
+
+    def _route(self, real: _Real, state: PadState) -> tuple[str | None, Callable[[], None] | None]:
+        """Sends state to the front app's pad. Returns the screen to send
+        Home (if this event completed a Home gesture) and the plug job to
+        spawn when the front app has no pad for this player yet."""
+        app_state = _without_home(state)
+        home = None
+        if state.buttons & HOME:
+            if real.guide_since is None:
+                real.guide_since, real.guide_used = self.clock(), False
+                self.on_guide(real.player, "guide down")
+            if self._held_long(real):
+                home = self._screen
+        elif real.guide_since is not None:
+            held = self.clock() - real.guide_since
+            outcome = "already went home"
+            if not real.guide_used:
+                if held >= LONG_HOLD or self._gesture == "short":
+                    home = self._screen
+                    outcome = "home" if home is not None else "no screen yet, nothing to go home to"
+                elif self._gesture == "long":
+                    real.tap_until = self.clock() + TAP_HOLD
+                    outcome = f"tap passed to {self._front}"
+            self.on_guide(real.player, f"guide up after {self._held_ms(real)} ms: {outcome}")
+            real.guide_since, real.guide_used = None, False
+        if real.tap_until is not None:
+            app_state = replace(app_state, buttons=app_state.buttons | HOME)
+        if self._front is None:
+            return home, None
+        real.sent = app_state
+        self._latest[real.player] = app_state
+        key = (real.player, self._front)
+        pad = self._pads.get(key)
+        if pad is not None:
+            pad.set(app_state)
+            return home, None
+        pending = self._plugging.get(key)
+        if pending is not None:
+            pending.at_rest = False  # this event is real state for the new app
+            return home, None
+        return home, self._plug_job(real.player, self._front, at_rest=False)
+
+    def _plug_job(self, player: int, container: str, at_rest: bool) -> Callable[[], None] | None:
+        """Marks (player, container) pending and returns the job that plugs
+        it, or None when its pad exists, is already being plugged, or
+        may_plug says not now. Cheap, so set_front can ask every second.
+        at_rest: the finished pad starts released instead of with the
+        player's latest state (plugs not started by an event)."""
+        key = (player, container)
+        if self._closed or key in self._pads or key in self._plugging or not self.may_plug(container):
+            return None
+        token = _Plug(at_rest)
+        self._plugging[key] = token
+        return lambda: self._plug(key, token)
+
+    def _spawn_all(self, jobs: list[Callable[[], None] | None]):
+        """Outside the lock: an inline spawn (tests) runs the job, which
+        takes the lock itself."""
+        for job in jobs:
+            if job is not None:
+                self.spawn(job)
+
+    # -- plug job, on its own thread --
+
+    def _plug(self, key: tuple[int, str], token: "_Plug"):
+        """Makes and injects the pad without the lock, then stores it, or
+        takes it out again if forget() ran meanwhile."""
+        player, container = key
+        started = self.clock()
+        try:
+            pad = self.make_pad(container, player)
+        except Exception as e:  # noqa: BLE001
+            self._plug_failed(key, token, f"player {player} into {container}: {e}")
+            return
+        try:
+            self.inject(container, pad)
+        except Exception as e:  # noqa: BLE001
+            _close_quietly(pad)
+            self._plug_failed(key, token, f"player {player} into {container}: {e}")
+            return
+        with self._lock:
+            current = self._plugging.get(key) is token
+            if current:
+                del self._plugging[key]
+                self._pads[key] = pad
+                # Only the app in front gets input: a pad plugged for an app
+                # that lost the front meanwhile stays at rest until it is back.
+                if container == self._front:
+                    pad.set(PadState() if token.at_rest
+                            else self._latest.get(player, PadState()))
+        if current:
+            self.on_plugged(player, container, self.clock() - started)
+        else:  # forgotten while plugging: the container is gone or going
+            try:
+                self.remove(container, pad)
+            except Exception as e:  # noqa: BLE001
+                self.on_error(f"player {player} out of {container}: {e}")
+            _close_quietly(pad)
+
+    def _plug_failed(self, key: tuple[int, str], token: "_Plug", message: str):
+        with self._lock:
+            if self._plugging.get(key) is token:
+                del self._plugging[key]  # a later event tries again
+        self.on_error(message)
+
+    def _release(self, container: str | None):
+        if container is None:
+            return
+        for (_, owner), pad in self._pads.items():
+            if owner == container:
+                pad.set(PadState())
+
+
+def _thread(job: Callable[[], None]):
+    threading.Thread(target=job, name="plug", daemon=True).start()
+
+
+def _close_quietly(pad: VirtualPad):
+    try:
+        pad.close()
+    except Exception:  # noqa: BLE001  the plug's own error is the one to report
+        pass
+
+
+def _without_home(state: PadState) -> PadState:
+    return replace(state, buttons=state.buttons & ~HOME)

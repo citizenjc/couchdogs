@@ -2,7 +2,7 @@
 
 - Status: Accepted (owner, 2026-11-14)
 - Date: 2026-11-14
-- Supersedes: ADR 0007 (the backend, the page and the lobby model stay as it says; only the browser changes)
+- Supersedes: ADR 0007's browser (the rest of 0007 is superseded by 0009/0013)
 
 ## Context
 
@@ -10,7 +10,7 @@ ADR 0007 shows the shell page with Firefox in kiosk mode: about 316 MB private m
 
 ## Decision
 
-The shell runs in `couchdogs-kiosk`, our own embedder (`stack/shell/kiosk/`, about 300 lines of Rust, MPL-2.0 like the Servo code it is built from): one borderless fullscreen window, no browser UI, only the gamepad forwarded (keyboard and mouse ignored), a reload when the backend is not up yet, and exit 2 when the page's content process crashes so the launch script starts it again. Compose builds it into `couchdogs-shell:local` on the pinned Firefox image, so `SHELL_ENGINE=firefox` brings back ADR 0007's Firefox with one line.
+The shell runs in `couchdogs-kiosk`, our own embedder (`stack/shell/kiosk/`, about 300 lines of Rust, MPL-2.0 like the Servo code it is built from): one borderless fullscreen window, no browser UI, only the gamepad forwarded (keyboard and mouse ignored), a reload when the backend is not up yet, and exit 2 when the page's content process crashes so the launch script starts it again. Compose builds it into `couchdogs-shell:local` on the pinned Firefox image, so it links against the libraries it runs with. Owner, 2026-11-14: the Firefox fallback (`SHELL_ENGINE=firefox`) left the stack with the shell as a Wolf app.
 
 ## Consequences
 

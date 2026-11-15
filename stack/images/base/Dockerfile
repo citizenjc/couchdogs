@@ -1,0 +1,43 @@
+# syntax=docker/dockerfile:1
+# Couchdogs base image (couchdogs-base:local): every app image and the screen
+# image are built on it (stack/images/README.md).
+#
+# Fedora 45: the release of the Wildlife Firefox image our shell runs on,
+# whose Gamescope passed on the TV. Pinned by digest (the multi-arch index of
+# registry.fedoraproject.org/fedora:45, same digest on quay.io/fedora/fedora);
+# updating it is a deliberate one-line change.
+#
+# The entrypoint model and the device-group hook follow Wildlife's base image
+# (Games on Whales, MIT, github.com/games-on-whales/gow images/base at
+# c6f3f3d), rewritten for Fedora without gosu.
+FROM registry.fedoraproject.org/fedora:45@sha256:ea6d638d83c7bf2f4dd082e804c4a125feee764ba82e3e7798148673e445a496
+
+# Graphics: Mesa for GL, EGL, Vulkan and VA (VA drivers are in
+# mesa-dri-drivers on Fedora 45) through the GLVND and Vulkan loaders. NVIDIA
+# userspace is not baked in: the NVIDIA container toolkit injects it at run
+# time, and these loaders are what it plugs into.
+# Sound: apps play through the screen's PipeWire as a PulseAudio client
+# (PULSE_SERVER from the runner); alsa-plugins-pulseaudio makes ALSA's default
+# device that server too.
+# util-linux gives setpriv (the drop to retro), shadow-utils the group tools
+# the device hook uses.
+RUN dnf -y install \
+        util-linux shadow-utils procps-ng findutils ca-certificates \
+        mesa-dri-drivers mesa-vulkan-drivers mesa-libGL mesa-libEGL mesa-libgbm \
+        libglvnd-glx libglvnd-egl vulkan-loader libva \
+        pipewire-libs pulseaudio-libs alsa-plugins-pulseaudio \
+        libX11 libXext libXrandr libXcursor libXi libXinerama libxkbcommon-x11 \
+        dejavu-sans-fonts \
+    && dnf clean all
+
+# The app user. Fixed ids: the runner and the profile folders on the host use
+# 1000, and setpriv needs the passwd entry for --init-groups.
+RUN groupadd -g 1000 retro \
+    && useradd -m -u 1000 -g 1000 -d /home/retro -s /bin/bash retro
+
+ENV HOME=/home/retro
+COPY --chmod=755 entrypoint.sh /usr/local/bin/couchdogs-entry
+COPY --chmod=644 20-couchdogs-devices.sh /etc/cont-init.d/20-couchdogs-devices.sh
+WORKDIR /home/retro
+ENTRYPOINT ["/usr/local/bin/couchdogs-entry"]
+CMD ["bash"]

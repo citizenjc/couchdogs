@@ -7,7 +7,7 @@ Everything here is MIT licensed. Snapshot as of 2026-11-12. Since ADR 0011 these
 | [wolf](https://github.com/games-on-whales/wolf) | Moonlight streaming server, runs apps in containers | ~2.3k stars, active. Lead maintainer ABeltramo (~812 commits; next contributor ~41). About 20 outside contributors merged PRs in the last 6 months, so contributions are accepted, but review capacity is mostly one person |
 | [gst-wayland-display](https://github.com/games-on-whales/gst-wayland-display) | Micro Wayland compositor as a GStreamer source (Smithay based) | Where direct HDMI output would live |
 | [inputtino](https://github.com/games-on-whales/inputtino) | Virtual mouse, keyboard, joypads | |
-| [gow](https://github.com/games-on-whales/gow) + [Wildlife docs](https://games-on-whales.github.io/wildlife/) | App images: Plex HTPC, Kodi, Emby, YouTube, Firefox, Steam, ES-DE, RetroArch, Lutris, Heroic, Pegasus, Prism Launcher, Xfce | We reuse these |
+| [gow](https://github.com/games-on-whales/gow) + [Wildlife docs](https://games-on-whales.github.io/wildlife/) | App images: Plex HTPC, Kodi, Emby, YouTube, Firefox, Steam, ES-DE, RetroArch, Lutris, Heroic, Pegasus, Prism Launcher, Xfce | Credited reference for how our own images install apps (`stack/images/`); not pulled |
 | wolf-ui | The current in-session launcher | What our shell replaces for the TV |
 | wolf-den | Web UI for managing Wolf | Check overlap with our store before building |
 | fenrir | Multi-instance Wolf on Kubernetes | Out of scope; also why the name Fenrir was not an option |
@@ -28,8 +28,8 @@ Everything here is MIT licensed. Snapshot as of 2026-11-12. Since ADR 0011 these
 | Upstream (after owner approval) | Couchdogs |
 |---|---|
 | Bug report + repro for the resume/pipeline memory runaway | Shell: home screen, store, pairing |
-| Gamescope as the recommended compositor for console apps (docs or defaults) | Unbreakable TV session (supervisor) |
-| A buffer ring for gst-wayland-display's DMA-BUF output (drafted) | TV client and its direct HDMI path (ADR 0008), Home Assistant hooks |
+| Gamescope as the recommended compositor for console apps (docs or defaults) | The TV: Gamescope on HDMI, runner, pad daemon (ADR 0009, 0013) |
+| A buffer ring for gst-wayland-display's DMA-BUF output (drafted) | Home Assistant hooks |
 | Small fixes found along the way (ES-DE launch script under Gamescope, drafted) | Product name, curation, defaults |
 
 Rule: no issue, PR or comment goes to any games-on-whales repo without the owner's explicit OK.

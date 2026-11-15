@@ -1,27 +1,51 @@
 "use strict";
-// Couchdogs home screen. Moves with the D-pad, left stick or arrow keys.
-// A / Enter starts or rejoins the focused app, X / Delete twice stops it.
+// Couchdogs home screen, for a game pad today and a TV remote later, so
+// every action has a pad button and a remote key (shown together in the
+// hints at the bottom):
+//   move      D-pad / left stick / arrows
+//   OK        A / Enter (remote OK)          play or resume the focused app
+//   Options   Start / ContextMenu (remote Menu, "m" for testing)
+//   Back      B / Escape / Backspace (remote Back)
+// Options opens a small menu over the focused app: Play or Resume, and Stop
+// when it runs. A stop is two deliberate steps (Options, then Stop), so it
+// needs no second confirmation. When the runner must close other apps to
+// make room (memory budget), it asks first in the same kind of card.
+// Starting shows a card until the runner says the app's window is really on
+// screen ("shown"), then the app covers the page.
 
 const COLS = 6;
 const POLL_MS = 3000;
+const FAST_MS = 500; // while a start card waits or a stop runs
+const START_MS = 60000; // after the launch answer: no window by then is an error
+const ASK_MS = 15000; // no answer to "close ... to make room?" cancels
+const SAY_MS = 8000;
 const AXIS = 0.6;
 const REPEAT_MS = [400, 120]; // first repeat, then every
-const CONFIRM_MS = 4000; // window for the second X that confirms a stop
 
 let apps = [];
 let focus = 0;
-let busy = false;
-let shown = ""; // what is on screen, so polling only redraws on a change
+let card = null; // the open card: {kind: "menu" | "start" | "message", ...}
+let launching = false; // a launch request is out (it can take minutes: pulls)
+const stopping = new Set(); // app ids with a stop request out
+let drawn = ""; // what the tiles show, so polling only redraws on a change
+let hinted = "";
 
 const $ = (id) => document.getElementById(id);
 document.documentElement.style.setProperty("--cols", COLS);
 
-// Messages stay long enough to read from the couch, then clear.
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+// Short notes (a failed poll, "no apps"), gone after a while.
 let sayTimer;
 function say(text, keep = false) {
   $("status").textContent = text;
   clearTimeout(sayTimer);
-  if (!keep) sayTimer = setTimeout(() => { $("status").textContent = ""; }, 8000);
+  if (!keep) sayTimer = setTimeout(() => { $("status").textContent = ""; }, SAY_MS);
 }
 
 async function api(path, body) {
@@ -34,84 +58,218 @@ async function api(path, body) {
   return data;
 }
 
+function byId(id) { return apps.find((a) => a.id === id); }
+
+// --- Tiles -----------------------------------------------------------------
+
 function render() {
-  const key = JSON.stringify([apps, focus]);
-  if (key === shown) return;
-  shown = key;
-  const main = $("apps");
-  main.replaceChildren(...apps.map((app, i) => {
-    const tile = document.createElement("div");
-    tile.className = "tile" + (i === focus ? " focus" : "");
-    if (app.icon) {
-      const img = document.createElement("img");
-      img.src = app.icon;
-      img.alt = "";
-      // The label stays for screen readers and for an icon that fails to load.
-      img.onerror = () => { img.remove(); tile.classList.remove("has-icon"); };
-      tile.classList.add("has-icon");
-      tile.append(img);
-    }
-    if (app.running) {
-      const badge = document.createElement("span");
-      badge.className = "badge";
-      badge.textContent = "Running";
-      tile.append(badge);
-    }
-    const name = document.createElement("span");
-    name.className = "name";
-    name.textContent = app.title;
-    tile.append(name);
-    tile.onclick = () => { focus = i; render(); launch(); };
-    return tile;
+  const key = JSON.stringify([apps, focus, [...stopping]]);
+  if (key !== drawn) {
+    drawn = key;
+    $("apps").replaceChildren(...apps.map((app, i) => {
+      const tile = el("div", "tile" + (i === focus ? " focus" : "") + (stopping.has(app.id) ? " stopping" : ""));
+      if (app.icon) {
+        const img = el("img");
+        img.src = app.icon;
+        img.alt = "";
+        img.onerror = () => img.remove(); // the name still shows
+        tile.append(img);
+      }
+      if (stopping.has(app.id)) {
+        tile.append(el("span", "badge", "Stopping"), el("span", "ring"));
+      } else if (app.running) {
+        tile.append(el("span", "badge", "Running"));
+      }
+      tile.append(el("span", "name", app.title));
+      tile.onclick = () => { focus = i; render(); play(app); };
+      return tile;
+    }));
+  }
+  hints();
+}
+
+// --- Hints -----------------------------------------------------------------
+
+// A key chip: pad button and remote key side by side ("menu" draws the
+// three-line glyph both carry).
+// While an app starts the pads already go to it (padd follows the front),
+// so on a pad only Guide reaches Home; B and Back work from a remote.
+const KEYS = { ok: ["A", "OK"], back: ["B", "Back"], menu: ["menu"], cancel: ["Guide", "Back"] };
+function hints() {
+  let list = [];
+  if (card && card.kind === "menu") list = [["ok", "Select"], ["back", "Close"]];
+  else if (card && card.kind === "start") list = [["cancel", "Cancel"]];
+  else if (card && card.kind === "message") list = [["ok", "OK"]];
+  else {
+    const app = apps[focus];
+    if (app && !stopping.has(app.id)) list = [["ok", app.running ? "Resume" : "Play"], ["menu", "Options"]];
+  }
+  const key = JSON.stringify(list);
+  if (key === hinted) return;
+  hinted = key;
+  $("hints").replaceChildren(...list.map(([k, label]) => {
+    const chip = el("span", "key");
+    KEYS[k].forEach((name, i) => {
+      if (i) chip.append(el("span", "or"));
+      chip.append(name === "menu" ? el("span", "menu") : document.createTextNode(name));
+    });
+    const hint = el("span", "hint");
+    hint.append(chip, el("span", "", label));
+    return hint;
   }));
 }
 
-async function refresh() {
-  try {
-    const home = await api("/api/home");
-    // Keep focus on the same app when the list changes.
-    const current = apps[focus] && apps[focus].id;
-    apps = home.apps;
-    const again = apps.findIndex((a) => a.id === current);
-    focus = again >= 0 ? again : Math.min(focus, Math.max(apps.length - 1, 0));
-    render();
-    if (!apps.length) say("No apps in this profile yet.", true);
-  } catch (e) {
-    say("Cannot reach Wolf: " + e.message);
-  }
-}
+// --- Cards -----------------------------------------------------------------
 
-async function act(kind) {
-  const app = apps[focus];
-  if (!app || busy) return;
-  busy = true;
-  say((kind === "launch" ? (app.running ? "Joining " : "Starting ") : "Stopping ") + app.title + "...", true);
-  try {
-    await api("/api/" + kind, { app_id: app.id });
-    say(app.title + (kind === "stop" ? " stopped." : " is starting."));
-  } catch (e) {
-    say(e.message);
-  } finally {
-    busy = false;
-    refresh();
-  }
-}
-const launch = () => act("launch");
-
-// Stopping ends the game for everyone in it, unsaved progress included, so
-// it takes a second press on the same app.
-let armed = null; // {id, until}
-function stop() {
-  const app = apps[focus];
-  if (!app || busy) return;
-  const now = Date.now();
-  if (armed && armed.id === app.id && now < armed.until) {
-    armed = null;
-    act("stop");
+function open(next) {
+  if (card && card.timer) clearTimeout(card.timer);
+  card = next;
+  const box = $("card");
+  if (!card) {
+    $("overlay").className = "";
+    box.replaceChildren();
+    hints();
     return;
   }
-  armed = { id: app.id, until: now + CONFIRM_MS };
-  say("Press X again to stop " + app.title + ".");
+  const parts = [];
+  if (card.app && card.app.icon) {
+    const img = el("img", "icon" + (card.kind === "start" ? "" : " small"));
+    img.src = card.app.icon;
+    img.alt = "";
+    img.onerror = () => img.remove();
+    parts.push(img);
+  }
+  if (card.what) parts.push(el("p", "what", card.what));
+  parts.push(el("h2", "", card.title));
+  if (card.text) parts.push(el("p", "text", card.text));
+  if (card.kind === "start") {
+    const bar = el("div", "bar");
+    bar.append(el("span"));
+    parts.push(bar);
+  }
+  if (card.items) {
+    const list = el("div", "items");
+    card.items.forEach((item, i) => {
+      const row = el("div", "item" + (i === card.sel ? " sel" : ""), item.label);
+      if (item.note) row.append(el("small", "", item.note));
+      row.onclick = () => { card.sel = i; pick(); };
+      list.append(row);
+    });
+    parts.push(list);
+  }
+  box.replaceChildren(...parts);
+  // Re-adding the class restarts the fade, also when one card replaces another.
+  $("overlay").className = "";
+  void $("overlay").offsetWidth;
+  $("overlay").className = "open";
+  hints();
+}
+function close() { open(null); }
+
+function message(title, text, app) {
+  open({ kind: "message", app, title, text, items: [{ label: "OK", run: () => {} }], sel: 0 });
+}
+
+function pick() {
+  const item = card.items[card.sel];
+  close();
+  item.run();
+}
+
+function cardInput(action) {
+  if (card.kind === "start") {
+    if (action === "back") cancelStart();
+    return;
+  }
+  if (action === "up" || action === "down") {
+    const sel = card.sel + (action === "up" ? -1 : 1);
+    if (sel >= 0 && sel < card.items.length) {
+      card.sel = sel;
+      // In place: redrawing the card would replay its opening animation.
+      document.querySelectorAll("#card .item").forEach((row, i) => { row.className = "item" + (i === sel ? " sel" : ""); });
+    }
+  } else if (action === "ok") {
+    pick();
+  } else if (action === "back" || action === "menu") {
+    close();
+  }
+}
+
+// --- Actions ---------------------------------------------------------------
+
+function options(app) {
+  if (!app || stopping.has(app.id)) return;
+  const items = [{ label: app.running ? "Resume" : "Play", run: () => play(app) }];
+  if (app.running) items.push({ label: "Stop", note: "Unsaved progress is lost", run: () => stop(app) });
+  open({ kind: "menu", app, title: app.title, items, sel: 0 });
+}
+
+// The start card waits for the runner's "shown": the window really in
+// front, which can take many seconds after the launch answer.
+let cancelled = null; // app id whose start card was cancelled while the launch was out
+function play(app, confirm = false) {
+  if (!app || launching || stopping.has(app.id)) return;
+  launching = true;
+  cancelled = null;
+  open({ kind: "start", app, what: app.running ? "Opening" : "Starting", title: app.title, since: null });
+  const body = { app_id: app.id };
+  if (confirm) body.confirm_stop = true;
+  api("/api/launch", body).then((r) => {
+    launching = false;
+    if (r.needs_stop && r.needs_stop.length) {
+      if (cancelled !== app.id) askRoom(app, r.needs_stop);
+      return;
+    }
+    // Back was pressed while the launch was out: the launch has just put
+    // the app in front, so send the shell back in front again.
+    if (cancelled === app.id) { home(); return; }
+    if (card && card.kind === "start" && card.app.id === app.id) {
+      card.since = Date.now();
+      refreshSoon();
+    }
+  }, (e) => {
+    launching = false;
+    if (card && card.kind === "start") message(app.title + " could not start", e.message, app);
+    else say(app.title + " could not start: " + e.message);
+  });
+}
+
+function cancelStart() {
+  cancelled = card.app.id;
+  close();
+  home();
+}
+function home() {
+  api("/api/home", {}).catch((e) => say("Cannot go Home: " + e.message));
+}
+
+function stop(app) {
+  if (stopping.has(app.id)) return;
+  stopping.add(app.id);
+  render();
+  refreshSoon();
+  api("/api/stop", { app_id: app.id }).then((home) => {
+    stopping.delete(app.id);
+    update(home);
+  }, (e) => {
+    stopping.delete(app.id);
+    render();
+    message(app.title + " did not stop", e.message, app);
+  });
+}
+
+// "Close X and Y to make room?" from the runner.
+function titles(ids) {
+  const names = ids.map((id) => (byId(id) || { title: id }).title);
+  return names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names[names.length - 1] : names[0];
+}
+function askRoom(app, ids) {
+  open({
+    kind: "menu", app, title: "Make room for " + app.title + "?",
+    text: titles(ids) + (ids.length > 1 ? " have" : " has") + " to close first. Unsaved progress there is lost.",
+    items: [{ label: "Close and play", run: () => play(app, true) }, { label: "Cancel", run: () => {} }],
+    sel: 0, timer: setTimeout(() => { if (card && card.kind === "menu") close(); }, ASK_MS),
+  });
 }
 
 function move(dx, dy) {
@@ -123,17 +281,91 @@ function move(dx, dy) {
   render();
 }
 
+// On the TV one A press on a running app reached the runner as two launches
+// about 30 ms apart (shell log), so the page saw it twice. Doubled, Options
+// would open and close at once: the same button within BOUNCE_MS is one press.
+const BOUNCE_MS = 150;
+let lastPress = { action: "", at: 0 };
+function input(action) {
+  const now = performance.now();
+  if (["ok", "back", "menu"].includes(action)) {
+    if (action === lastPress.action && now - lastPress.at < BOUNCE_MS) return;
+    lastPress = { action, at: now };
+  }
+  if (card) return cardInput(action);
+  const moves = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] };
+  if (moves[action]) move(...moves[action]);
+  else if (action === "ok") play(apps[focus]);
+  else if (action === "menu") options(apps[focus]);
+}
+
+// --- Polling ---------------------------------------------------------------
+
+function update(home) {
+  // Keep focus on the same app when the list changes.
+  const current = apps[focus] && apps[focus].id;
+  apps = home.apps;
+  const again = apps.findIndex((a) => a.id === current);
+  focus = again >= 0 ? again : Math.min(focus, Math.max(apps.length - 1, 0));
+  for (const id of stopping) if (!(byId(id) || {}).running) stopping.delete(id);
+  render();
+  // Broken recipes and similar: shown until fixed, other apps still work.
+  $("errors").textContent = (home.errors || []).join("; ");
+  if (!apps.length) say("No apps here yet.", true);
+  else if ($("status").textContent === "No apps here yet.") say("", true);
+  watchStart();
+}
+
+function watchStart() {
+  if (!card || card.kind !== "start" || card.since === null) return;
+  const app = byId(card.app.id);
+  if (!app || !app.running) {
+    message(card.app.title + " closed", "It stopped before it showed up.", card.app);
+  } else if (app.shown || !app.front) {
+    // Shown: the app covers the page now. Not in front: Home (Guide) or
+    // another app since, nothing left to wait for.
+    close();
+  } else if (Date.now() - card.since > START_MS) {
+    message(app.title + " did not show up", "It is still running. Try again, or stop it from Options.", app);
+  }
+}
+
+let pollTimer;
+let polling = false;
+async function refresh() {
+  clearTimeout(pollTimer);
+  if (polling) return;
+  polling = true;
+  try {
+    update(await api("/api/home"));
+  } catch (e) {
+    say("Cannot load the apps: " + e.message);
+  } finally {
+    polling = false;
+    const fast = (card && card.kind === "start") || stopping.size;
+    pollTimer = setTimeout(refresh, fast ? FAST_MS : POLL_MS);
+  }
+}
+function refreshSoon() {
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(refresh, 0);
+}
+
+// --- Input -----------------------------------------------------------------
+
 document.addEventListener("keydown", (e) => {
   const keys = {
-    ArrowLeft: () => move(-1, 0), ArrowRight: () => move(1, 0),
-    ArrowUp: () => move(0, -1), ArrowDown: () => move(0, 1),
-    Enter: launch, " ": launch, Delete: stop, x: stop,
+    ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down",
+    Enter: "ok", " ": "ok", Escape: "back", Backspace: "back", BrowserBack: "back", GoBack: "back",
+    ContextMenu: "menu", m: "menu",
   };
-  if (keys[e.key]) { e.preventDefault(); keys[e.key](); }
+  if (keys[e.key]) { e.preventDefault(); input(keys[e.key]); }
 });
 
-// Gamepad: standard mapping (0 A, 2 X, 12-15 D-pad). Inside Wolf the client's
-// pad shows up as a virtual Xbox pad.
+// Gamepad: standard mapping (0 A, 1 B, 9 Start, 12-15 D-pad). padd feeds
+// the shell a virtual Xbox pad, so this is the same for every real pad.
+// While an app is in front its pads go to the app, not here: Guide (Home)
+// is what gets back to this page then.
 const held = {};
 function pressed(name, down, now, onPress, repeat) {
   const h = held[name];
@@ -146,12 +378,13 @@ function poll(now) {
     if (!pad) continue;
     const b = (i) => pad.buttons[i] && pad.buttons[i].pressed;
     const ax = pad.axes[0] || 0, ay = pad.axes[1] || 0;
-    pressed(pad.index + "l", b(14) || ax < -AXIS, now, () => move(-1, 0), true);
-    pressed(pad.index + "r", b(15) || ax > AXIS, now, () => move(1, 0), true);
-    pressed(pad.index + "u", b(12) || ay < -AXIS, now, () => move(0, -1), true);
-    pressed(pad.index + "d", b(13) || ay > AXIS, now, () => move(0, 1), true);
-    pressed(pad.index + "a", b(0), now, launch, false);
-    pressed(pad.index + "x", b(2), now, stop, false);
+    pressed(pad.index + "l", b(14) || ax < -AXIS, now, () => input("left"), true);
+    pressed(pad.index + "r", b(15) || ax > AXIS, now, () => input("right"), true);
+    pressed(pad.index + "u", b(12) || ay < -AXIS, now, () => input("up"), true);
+    pressed(pad.index + "d", b(13) || ay > AXIS, now, () => input("down"), true);
+    pressed(pad.index + "a", b(0), now, () => input("ok"), false);
+    pressed(pad.index + "b", b(1), now, () => input("back"), false);
+    pressed(pad.index + "m", b(9), now, () => input("menu"), false);
   }
   requestAnimationFrame(poll);
 }
@@ -163,4 +396,3 @@ function tick() {
 tick();
 setInterval(tick, 10000);
 refresh();
-setInterval(refresh, POLL_MS);

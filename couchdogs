@@ -127,24 +127,20 @@ setup() {
     values=$(cat <<VALUES
 COUCHDOGS_DIR=$STACK
 COUCHDOGS_DATA=$(keep COUCHDOGS_DATA "$STACK/data/wolf")
-TV_DATA=$(keep TV_DATA "$STACK/data/tv")
 DRI_CARD=/dev/dri/$card
 RENDER_NODE=/dev/dri/$render
 SOUND_CARD=$sound
-TV_APP=$(keep TV_APP "Wolf UI")
 TV_RESOLUTION=$(keep TV_RESOLUTION "$mode")
 TV_FPS=$(keep TV_FPS 60)
-TV_MODE=$(keep TV_MODE moonlight)
-TV_CLIENT_ID=$(keep TV_CLIENT_ID "")
-TV_KMS_CONNECTOR=$(keep TV_KMS_CONNECTOR "")
-TV_VIDEO_SINK=$(keep TV_VIDEO_SINK "")
-TV_AUDIO_SINK=$(keep TV_AUDIO_SINK "")
+TV_KMS_CONNECTOR_NAME=$(keep TV_KMS_CONNECTOR_NAME "")
+SCREEN_AUDIO_SINK=$(keep SCREEN_AUDIO_SINK "")
 TV_CONTROL_TOKEN=$(keep TV_CONTROL_TOKEN "")
 TV_CONTROL_PORT=$(keep TV_CONTROL_PORT 8960)
 ROMS_DIR=$roms
 BIOS_DIR=$bios
+MEDIA_DIR=$(keep MEDIA_DIR "")
+COUCHDOGS_MEM_BUDGET=$(keep COUCHDOGS_MEM_BUDGET 8g)
 APP_MEM_LIMIT=$(keep APP_MEM_LIMIT 6g)
-SHELL_ENGINE=$(keep SHELL_ENGINE servo)
 SHELL_MEM_LIMIT=$(keep SHELL_MEM_LIMIT 2g)
 WOLF_UI_MEM_LIMIT=$(keep WOLF_UI_MEM_LIMIT 1g)
 ESDE_APPIMAGE=$(keep ESDE_APPIMAGE "")
@@ -187,7 +183,9 @@ VALUES
     )
     chmod 600 "$ENV_FILE"
     echo "wrote stack/.env"
-    echo "next: cd stack && docker compose up -d"
+    # `up` never builds (pull_policy: never); stack/images/README.md builds
+    # the images with a capped builder first.
+    echo "next: build the images (stack/images/README.md), then: cd stack && docker compose up -d"
 }
 
 case ${1:-} in

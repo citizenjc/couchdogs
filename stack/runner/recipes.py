@@ -1,0 +1,249 @@
+"""App recipes: what the runner needs to start one app on a screen.
+
+A recipe is a small YAML file in `stack/recipes/`. It never holds a host
+path: mounts name a household folder (`roms`, `bios`, `media`, ...) whose
+path comes from `.env` as `<NAME>_DIR`, so one recipe works for every
+household's storage layout ("set once and use everywhere").
+
+A broken recipe is skipped with an error line, never fatal: the shell still
+lists the other apps and shows why one is missing.
+"""
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Mapping
+
+import yaml
+
+from render import ConfigError, parse_size
+
+FOLDER_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+ID_RE = re.compile(r"^[a-z][a-z0-9-]*$")
+# A folder name under ${COUCHDOGS_DATA}/profile-data/user/, never a path.
+HOME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+# Our own builds (stack/images/<name>/); anything from a registry must be
+# pinned by digest so an upstream push cannot change what runs on the TV.
+LOCAL_IMAGE_RE = re.compile(r"^couchdogs-[a-z0-9][a-z0-9-]*:local$")
+DEVICES = ("gpu", "sound")  # render node, /dev/snd
+COPIES = ("one", "many")
+HOME_GESTURES = ("short", "long")
+KEYS = {"id", "title", "icon", "image", "command", "env", "mem_limit", "devices",
+        "mounts", "home", "copies", "home_gesture", "overlay", "security"}
+MOUNT_KEYS = {"folder", "target", "read_only", "systems", "optional"}
+SECURITY_KEYS = {"cap_add", "security_opt"}
+# Docker capability names without the CAP_ prefix; ALL is as good as privileged.
+CAP_RE = re.compile(r"^(?!CAP_)(?!ALL$)[A-Z][A-Z_]*$")
+# Only switching Docker's default profiles off: a custom seccomp or AppArmor
+# profile or an SELinux label would name something on the host.
+# systempaths=unconfined unmasks /proc and /sys paths, so a sandbox's own
+# /proc mount is allowed (unprivileged bwrap needs it).
+SECURITY_OPTS = ("seccomp=unconfined", "apparmor=unconfined", "systempaths=unconfined",
+                 "label=disable", "no-new-privileges")
+
+
+class RecipeError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Mount:
+    folder: str
+    target: str
+    read_only: bool = True
+    systems: bool = False  # map each subfolder to its ES-DE system name (rom-aliases)
+    optional: bool = False  # skipped when <FOLDER>_DIR is unset
+
+
+@dataclass(frozen=True)
+class Recipe:
+    id: str
+    title: str
+    icon: str
+    image: str
+    command: list[str]
+    env: dict[str, str]
+    mem_limit: int
+    devices: list[str]
+    mounts: list[Mount]
+    home: str | None
+    copies: str
+    home_gesture: str
+    overlay: bool
+    # Extra privileges the app needs (Docker CapAdd / SecurityOpt), e.g. a
+    # Flatpak sandbox. Empty for most apps.
+    cap_add: list[str] = field(default_factory=list)
+    security_opt: list[str] = field(default_factory=list)
+
+
+def _str(data: dict, key: str, default: str | None = None) -> str:
+    value = data.get(key, default)
+    if not isinstance(value, str) or (default is None and not value):
+        raise RecipeError(f"{key}: expected text, got {value!r}")
+    return value
+
+
+def _bool(data: dict, key: str, default: bool) -> bool:
+    value = data.get(key, default)
+    if not isinstance(value, bool):
+        raise RecipeError(f"{key}: expected true or false, got {value!r}")
+    return value
+
+
+def _choice(data: dict, key: str, choices: tuple[str, ...]) -> str:
+    value = data.get(key, choices[0])
+    if value not in choices:
+        raise RecipeError(f"{key}: expected one of {', '.join(choices)}, got {value!r}")
+    return value
+
+
+def _image(data: dict) -> str:
+    image = _str(data, "image")
+    if "@sha256:" not in image and not LOCAL_IMAGE_RE.match(image):
+        raise RecipeError(
+            f"image: {image!r} must be pinned by digest (name@sha256:...) "
+            "or be one of ours (couchdogs-<name>:local)"
+        )
+    return image
+
+
+def _mount(item) -> Mount:
+    if not isinstance(item, dict):
+        raise RecipeError(f"mounts: expected {{folder, target}}, got {item!r}")
+    unknown = set(item) - MOUNT_KEYS
+    if unknown:
+        raise RecipeError(f"mounts: unknown key(s) {', '.join(sorted(map(str, unknown)))}")
+    folder = item.get("folder")
+    if not isinstance(folder, str) or not FOLDER_RE.match(folder):
+        raise RecipeError(
+            f"mounts: {folder!r} is not a folder name like 'roms' "
+            "(recipes never hold host paths; the path comes from .env)"
+        )
+    target = item.get("target")
+    if not isinstance(target, str) or not target.startswith("/"):
+        raise RecipeError(f"mounts: target for {folder!r} must be an absolute path, got {target!r}")
+    return Mount(
+        folder=folder,
+        target=target,
+        read_only=_bool(item, "read_only", True),
+        systems=_bool(item, "systems", False),
+        optional=_bool(item, "optional", False),
+    )
+
+
+def _security(data: dict) -> tuple[list[str], list[str]]:
+    security = data.get("security", {})
+    if not isinstance(security, dict):
+        raise RecipeError(f"security: expected {{cap_add, security_opt}}, got {security!r}")
+    unknown = set(security) - SECURITY_KEYS
+    if unknown:
+        raise RecipeError(f"security: unknown key(s) {', '.join(sorted(map(str, unknown)))}")
+    caps = security.get("cap_add", [])
+    if not isinstance(caps, list) or not all(isinstance(c, str) and CAP_RE.match(c) for c in caps):
+        raise RecipeError(f"security: cap_add: expected capability names like SYS_ADMIN (not ALL), got {caps!r}")
+    opts = security.get("security_opt", [])
+    if not isinstance(opts, list) or any(o not in SECURITY_OPTS for o in opts):
+        raise RecipeError(f"security: security_opt: expected names from {', '.join(SECURITY_OPTS)}, got {opts!r}")
+    return list(caps), list(opts)
+
+
+def _parse(data) -> Recipe:
+    if not isinstance(data, dict):
+        raise RecipeError("expected a mapping of recipe keys")
+    unknown = set(data) - KEYS
+    if unknown:
+        raise RecipeError(f"unknown key(s) {', '.join(sorted(map(str, unknown)))}")
+
+    rid = _str(data, "id")
+    if not ID_RE.match(rid):
+        raise RecipeError(f"id: {rid!r} must be lowercase letters, digits and '-'")
+
+    command = data.get("command", [])
+    if not isinstance(command, list) or not all(isinstance(c, str) for c in command):
+        raise RecipeError(f"command: expected a list of text, got {command!r}")
+
+    env = data.get("env", {})
+    if not isinstance(env, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in env.items()
+    ):
+        raise RecipeError(f"env: expected text keys and text values (quote numbers), got {env!r}")
+
+    mem = data.get("mem_limit")
+    try:
+        mem_limit = parse_size(str(mem)) if mem is not None else None
+    except ConfigError:
+        mem_limit = None
+    if not mem_limit:
+        raise RecipeError(f"mem_limit: cannot read size {mem!r} (use e.g. 2g)")
+
+    devices = data.get("devices", [])
+    if not isinstance(devices, list) or any(d not in DEVICES for d in devices):
+        raise RecipeError(f"devices: expected names from {', '.join(DEVICES)}, got {devices!r}")
+
+    mounts = data.get("mounts", [])
+    if not isinstance(mounts, list):
+        raise RecipeError(f"mounts: expected a list, got {mounts!r}")
+
+    home = data.get("home")
+    if home is not None and (not isinstance(home, str) or not HOME_RE.match(home)):
+        raise RecipeError(f"home: {home!r} must be a profile folder name, not a path")
+
+    cap_add, security_opt = _security(data)
+
+    return Recipe(
+        id=rid,
+        title=_str(data, "title"),
+        icon=_str(data, "icon", ""),
+        image=_image(data),
+        command=list(command),
+        env=dict(env),
+        mem_limit=mem_limit,
+        devices=list(devices),
+        mounts=[_mount(m) for m in mounts],
+        home=home,
+        copies=_choice(data, "copies", COPIES),
+        home_gesture=_choice(data, "home_gesture", HOME_GESTURES),
+        overlay=_bool(data, "overlay", False),
+        cap_add=cap_add,
+        security_opt=security_opt,
+    )
+
+
+def parse_recipe(text: str, source: str) -> Recipe:
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as e:
+        raise RecipeError(f"{source}: not valid YAML ({e})") from None
+    try:
+        return _parse(data)
+    except RecipeError as e:
+        raise RecipeError(f"{source}: {e}") from None
+
+
+def load_recipes(directory: Path) -> tuple[dict[str, Recipe], list[str]]:
+    """Recipes by id, and one error line per skipped file."""
+    recipes: dict[str, Recipe] = {}
+    errors: list[str] = []
+    for path in sorted(Path(directory).glob("*.yaml")):
+        try:
+            recipe = parse_recipe(path.read_text(), path.name)
+        # Any failure in one file only skips that file: the shell must still
+        # list the other apps.
+        except Exception as e:  # noqa: BLE001
+            errors.append(str(e) if isinstance(e, RecipeError) else f"{path.name}: {e!r}")
+            continue
+        if recipe.id in recipes:
+            errors.append(f"{path.name}: id {recipe.id!r} is already used by another recipe")
+            continue
+        recipes[recipe.id] = recipe
+    return recipes, errors
+
+
+def folder_path(folder: str, env: Mapping[str, str]) -> str:
+    """Host path of a household folder: `roms` -> $ROMS_DIR."""
+    if not FOLDER_RE.match(folder):
+        raise RecipeError(f"{folder!r} is not a household folder name")
+    key = f"{folder.upper()}_DIR"
+    path = env.get(key, "").rstrip("/")
+    if not path:
+        raise RecipeError(f"folder {folder!r}: set {key} in .env")
+    return path

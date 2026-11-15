@@ -1,30 +1,26 @@
 # Architecture
 
-Couchdogs is built from good parts (ADR 0011). Today it runs on Wolf with our own shell and TV path; the own core in the [design](superpowers/specs/2026-11-14-own-core-design.md) replaces Wolf step by step (see Target). Closest comparison: LibreELEC (Kodi plus a minimal system, built to be a TV box). It ships as a Docker Compose stack the user runs; fixes are applied inside our containers, never by editing the host (ADR 0004).
+Couchdogs is built from good parts (ADR 0011). Gamescope drives the TV, our runner starts the apps and our pad daemon owns the pads; Wolf still streams to remote Moonlight devices until our own server replaces it (ADR 0012, see Target and the [design](superpowers/specs/2026-11-14-own-core-design.md)). Closest comparison: LibreELEC (Kodi plus a minimal system, built to be a TV box). It ships as a Docker Compose stack the user runs; fixes are applied inside our containers, never by editing the host (ADR 0004).
 
 ## Layers
 
 | Layer | What | Owner |
 |---|---|---|
-| Streaming engine | Wolf: Moonlight protocol, sessions, GStreamer encode pipelines, virtual inputs (inputtino), per-session Wayland compositor (gst-wayland-display) | Games on Whales, pulled from upstream releases |
-| Apps | Wildlife images: Plex HTPC, Kodi, YouTube, Firefox, Steam, ES-DE, RetroArch, ... | Games on Whales, pulled from upstream; our config overlays |
-| Shell | Couchdogs home screen, store, pairing screen; runs as a Wolf app (like Wolf UI today) so every Moonlight client sees it | **Couchdogs** |
-| TV output | Today: a Moonlight client container on the same host driving HDMI. Target: direct HDMI output from the compositor | **Couchdogs** (direct output proposed upstream) |
-| Host integration | Session supervisor (keeps the TV session alive), Bluetooth pairing backend, Home Assistant hooks, memory limits | **Couchdogs** |
+| TV | Gamescope as DRM master on HDMI; the shell and one container per app run inside it as X11 clients; the runner puts one in front; padd feeds the pads into the app in front (ADR 0009, 0013) | **Couchdogs** (Gamescope from Valve, pads with inputtino) |
+| Remote streaming | Wolf: Moonlight protocol, sessions, GStreamer encode pipelines, virtual inputs (inputtino), per-session Wayland compositor (gst-wayland-display). Remote devices only; our own server replaces it in M6 (ADR 0012) | Games on Whales, pulled from upstream releases |
+| Apps | Our own images on our own base (`stack/images/`): ES-DE with emulators, Plex HTPC | Ours, install methods credited to Wildlife (Games on Whales); our config overlays |
+| Shell | Couchdogs home screen, store, pairing screen; on the TV's Gamescope in our Servo kiosk. Remote devices see Wolf UI until our own server shows them the shell (M6) | **Couchdogs** |
+| Host integration | Restart policies (the TV comes back by itself), Bluetooth pairing backend, Home Assistant hooks (the runner's control API), memory limits | **Couchdogs** |
 
-## How a frame reaches the TV today
+## How a frame reaches the TV
 
 ```
-App (e.g. Dolphin, X11)
-  -> Gamescope + XWayland inside the ES-DE container (ADR 0003; other apps keep upstream's sway)
-  -> gst-wayland-display (Wolf's per-session Wayland compositor)
-  -> Wolf GStreamer pipeline: encode H.264/HEVC on the GPU
-  -> network (loopback)
-  -> moonlight-qt container on the same host: decode on the same GPU
+App (e.g. Dolphin) or the shell, X11 client in its own container
+  -> Gamescope in screen-tv (shared /tmp/.X11-unix volume)
   -> KMS/DRM on the GPU's HDMI -> TV
 ```
 
-Encode then decode on one GPU costs picture quality and GPU time (shared with the host's other services), and loses HDR and audio passthrough. Remote clients (phone, handheld) use the same path minus the last two steps on their own hardware.
+No encode, one compositor. Remote clients (phone, handheld) still go through Wolf: the app runs in Wolf's own compositor, Wolf encodes, the device decodes. They do not see the TV's screen until M6.
 
 ## Target
 
@@ -35,33 +31,38 @@ Pads:    one daemon grabs every pad and feeds a virtual pad into the app in fron
 Apps:    recipes started by our runner, with memory caps (ADR 0013)
 ```
 
-No encode for the TV, one compositor per screen, one app ("Couchdogs") in every Moonlight client. Wolf, `wolf-config` and the TV container stay until each replacement has passed on the TV. Design and open questions: [own-core design](superpowers/specs/2026-11-14-own-core-design.md).
+No encode for the TV, one compositor per screen, one app ("Couchdogs") in every Moonlight client. The TV part is built (M5); Wolf and `wolf-config` stay for remote devices until M6. Design and open questions: [own-core design](superpowers/specs/2026-11-14-own-core-design.md).
 
 ## The stack (`stack/`)
 
 | Piece | What |
 |---|---|
-| `compose.yml` | Three services: `wolf-config`, `wolf` (upstream, pinned by digest, 4 GB cap), `tv` |
-| `wolf-config/` | One-shot run before Wolf: writes two entries into Wolf's `config.toml`, ES-DE in profile `user` (memory cap, ROM, BIOS and overlay mounts) and the shell in the Moonlight profile next to Wolf UI, and adds a memory cap to Wolf UI itself (`WOLF_UI_MEM_LIMIT`); everything else stays as Wolf wrote it. Needed because Wolf's config has no includes and app mounts need host paths |
+| `compose.yml` | `docker compose up -d` starts the TV (`screen-tv`, `shell`, `runner`, `padd`) and, for remote devices, `wolf-config` and `wolf` (upstream, pinned by digest, 4 GB cap). Profile `build`: the image builds (`*-image`), never started by `up`; runtime services use `pull_policy: never`, so a missing image fails instead of building on the host ([stack/images/README.md](../stack/images/README.md)) |
+| `wolf-config/` | One-shot run before Wolf, for remote devices: writes ES-DE into profile `user` of Wolf's `config.toml` (memory cap, ROM, BIOS and overlay mounts), adds a memory cap to Wolf UI (`WOLF_UI_MEM_LIMIT`), and removes the shell entry older versions wrote into the Moonlight profile; everything else stays as Wolf wrote it. Needed because Wolf's config has no includes and app mounts need host paths |
 | `rom-aliases` | Maps ROM folder names from other schemes (RomM, Batocera, full names) to ES-DE system names; each folder is mounted read-only under its ES-DE name, never renamed |
-| `overlays/` | `cont-init/50-couchdogs.sh` runs as root inside the app container before the app starts (upstream images source `/etc/cont-init.d/*.sh`) and sets only our keys in Dolphin's config, plus per-game files in `GameSettings/`. `es-de/startup-app.sh` replaces the image's launch script (ADR 0005). `shell/` holds the shell's launch script (kiosk or Firefox, `SHELL_ENGINE`), its root start hook and Firefox policies |
-| `shell/` | The home screen (ADR 0007, 0010): `kiosk/` is our Servo browser (Rust), built by compose's `shell-image` service into `couchdogs-shell:local` on the Firefox image so `SHELL_ENGINE=firefox` falls back to Firefox. `server.py` (Python standard library) serves `web/` on 127.0.0.1 inside the shell's app container and is the only part that talks to Wolf's API socket. It starts apps the way Wolf UI does: a lobby per app, shared and kept when everyone leaves, joined by this Moonlight session |
-| `tv/` | Moonlight embedded build on KMS. `supervisor.py` keeps a stream on the TV: quit the old Wolf session, stream, start again when the stream ends or Moonlight sits on an error dialog; optional HTTP control for Home Assistant (ADR 0006). `TV_MODE=direct` (ADR 0008, on the owner's TV since 2026-11-14; Gamescope replaces it in M5) replaces Moonlight: `direct.py` opens a Wolf session through the API (socket shared in the `wolf-run` volume), `gst-launch` draws its raw frames with `kmssink` and plays audio on ALSA, `padbridge.py` sends the pads to Wolf. Only Bluetooth input devices get nodes inside |
-| `../couchdogs setup` | Detects the TV's GPU, render node, HDMI sound card and resolution from `/sys`; writes `stack/.env`. A rewrite keeps the data folders and TV choices from the old `.env` |
+| `overlays/` | `cont-init/50-couchdogs.sh` runs as root inside the app container before the app starts (upstream images source `/etc/cont-init.d/*.sh`) and sets only our keys in Dolphin's config, plus per-game files in `GameSettings/`. `es-de/startup-app.sh` replaces the image's launch script (ADR 0005). `cont-init/40-couchdogs-udev.sh` prepares `/run/udev` for padd (below) |
+| `shell/` | The home screen (ADR 0010): `kiosk/` is our Servo browser (Rust), built by compose's `shell-image` service into `couchdogs-shell:local`. `server.py` (Python standard library) serves `web/` on 127.0.0.1 inside the `shell` container and passes the page's calls to the runner (`POST /api/home` puts the shell back in front without stopping anything). The page works with a pad or a TV remote, and its bottom line shows the pad button and remote key for each action: arrows move, A / OK plays or resumes, Start / Menu opens Options (Play or Resume, Stop when running), B / Back closes a card. Starting shows a card (icon, name, sliding bar) until the runner says the app is `shown`, polling every 500 ms, with an error card after 60 s; Back on it goes Home and leaves the app running. While an app is in front the pads go to that app, so on a pad the Home button (Guide) is the way back. A stopping tile fades with a spinning ring until the app is gone. A launch that needs room asks in the same kind of card. `screen-entry.sh` starts both and restarts the kiosk when it exits |
+| `screen/entry.sh` | The `screen-tv` service (image `couchdogs-screen:local`): starts PipeWire, WirePlumber and pipewire-pulse as root in `/run/couchdogs` (volume `couchdogs-tv-run`, open to uid 1000 in the app containers), sets the default sink to `SOUND_CARD`'s HDMI (or `SCREEN_AUDIO_SINK`), then runs Gamescope as DRM master on the connected output of `DRI_CARD` (or `TV_KMS_CONNECTOR_NAME`). The shell and the apps are X11 clients in their own containers through the `couchdogs-tv-x11` volume; Gamescope's Xwayland admits only root, so its child runs `xhost +si:localuser:#1000` for the apps (refused, SDL falls back to an offscreen window: sound, no picture) |
+| `runner/` | The runner (ADR 0013): starts one container per app from `recipes/*.yaml` (own images, memory cap, household folders from `<NAME>_DIR` in `.env`, extra privileges only through a recipe's `security` block), keeps every app it starts within `COUCHDOGS_MEM_BUDGET` (a launch that does not fit offers to stop the oldest app), and puts the shell or an app in front through Gamescope's X11 root properties. Its API is below |
+| `padd/` | The pad daemon (ADR 0013, M5). Grabs every real pad (Bluetooth LE pads sit on uhid and count; uinput devices and Wolf's "Wolf ..." pads for remote clients do not), reads it with python-evdev with the pad's layout from SDL_GameControllerDB (`sdlmap.py`, ADR 0014; a pad not in it is read as xpad) and feeds one inputtino virtual Xbox pad per player into the app container in front (`router.py`; Guide goes Home through the runner). The virtual pad keeps Wolf's name and ids, so emulator mappings made for Wolf keep working. Pads appear in the app the way Wolf does it (`hotplug.py`, ported from Wolf): `mknod` the node, write the udev hwdb file and send the uevent with Wolf's `fake-udev`, which padd copies into the `couchdogs-tools` volume. Plugging runs on its own thread, never on a pad's reader: it is several `docker exec` calls, slow while an app starts, and a blocked reader lost whole presses (Guide included); padd logs how long each plug took, and every Guide press: the raw key down/up and any events the kernel dropped, then what the router made of it (held time and outcome: home, tap passed to the app, or already home), so a "Home did nothing" report can be matched against `docker logs -t`. Every player's pad is plugged as soon as a container comes to the front, and a newly connected pad's at once, so pads are in before the first press; such a pad starts at rest (a button held from the app left behind must not arrive pressed) and the first event still plugs a missing one. Pads die with padd, so on stop (SIGTERM) padd sends every container the "remove" for its pads, and before reusing a node name still in a container it sends that name's "remove" first: gilrs (the shell) ignores an "add" for a name whose dead pad it never saw go, which left the shell without a pad after a padd restart. Sending the uevent needs `NET_ADMIN` in the receiving container, so the shell and every app get it (each in its own bridge network namespace, as Wolf does). `overlays/cont-init/40-couchdogs-udev.sh` prepares `/run/udev` in every app so libudev listens. The runner tells padd which container is in front (`POST /front`, `/forget` on port 8990) at start, on every switch and again every second, so a restarted padd routes again within a second; when that name now belongs to a recreated or restarted container (Docker Id or start time changed), padd forgets its old pads and plugs them in again |
+| `../couchdogs setup` | Detects the TV's GPU, render node, HDMI sound card and resolution from `/sys`; writes `stack/.env`. A rewrite keeps the data folders and choices from the old `.env` (only the settings `.env.example` lists) |
+
+### Runner API
+
+Internal, for the shell and padd on the compose network (port 8980, not published, no token): `GET /home` (apps for the page: each with `running`, `front` (the runner put it in front) and `shown` (also focused by Gamescope, as of the last 1 s pass: its window is really on screen)), `POST /home` (shell in front), `POST /launch {app_id, confirm_stop?}` (answers `started`, `front`, or `needs_stop` with the apps that would have to stop for memory), `POST /stop {app_id}`. Control, for Home Assistant (port 8960 inside, published on `TV_CONTROL_PORT`, only when `TV_CONTROL_TOKEN` has at least 16 characters, `Authorization: Bearer <token>`): `GET /status`, `POST /restart` (restarts `screen-tv`), `POST /home`, `POST /stop-front`. It took over the old TV supervisor's control (ADR 0006); the URL and token stayed the same.
 
 Things that are easy to get wrong:
 
 - **Config reload.** Wolf reads `config.toml` only at start, and a second `up` does not restart a running Wolf. After `wolf-config` changes the file (new ROM folder, new `.env`), run `docker compose stop wolf && docker compose up -d`. On a fresh install Wolf writes its default config on first start, so the ES-DE entry appears after the second `up`.
 - **Why a start hook for app fixes.** Mounting our config files read-only would stop the app saving its own settings (Dolphin writes its config on exit), and derived images would need rebuilding on every upstream release. The hook runs before the app starts, so it never races the app's own writes, and it sets only our keys.
-- **Stopping the TV client is a disconnect.** Moonlight exits and the Wolf session keeps running; the next start quits that session before streaming (resuming triggered Wolf's memory runaway). Side effect: starting the TV ends a game the handheld is playing. The M2 supervisor owns that.
-- **Shell and Wolf's socket.** The socket is root-only and has no authentication, so the backend runs as root (started from the image's root start hook) and passes on only titles, icons and running state; Wolf's session list holds the stream keys.
-- **Moving an existing Wolf install.** Point `COUCHDOGS_DATA` and `TV_DATA` at the existing folders so pairing and saves stay. `wolf-config` backs up `config.toml` as `config.toml.before-couchdogs-<date>` before its first change.
+- **Restarting one TV service.** Name it (`docker compose restart screen-tv`): a plain `docker compose stop` or `restart` also stops Wolf, which drops every remote device mid-game.
+- **Moving an existing Wolf install.** Point `COUCHDOGS_DATA` at the existing folder so pairing and saves stay. `wolf-config` backs up `config.toml` as `config.toml.before-couchdogs-<date>` before its first change.
 
 ## Components we own (planned)
 
-1. **Shell app**: controller-driven home screen + store + pairing UI (ADR 0007, shown by our Servo kiosk, ADR 0010). Home screen built in M3 (`stack/shell/`); store and pairing to come.
-2. **Store catalogue**: a list of available app definitions (mostly Wildlife images) with our config overlays (memory limits, compositor choice, controller mappings).
-3. **Session supervisor**: inside the TV container (ADR 0006); keeps the TV session alive, quits sessions cleanly before each new stream (never resume), and restarts the stream when it ends. Shows the game straight on HDMI from a Wolf session of its own (ADR 0008, M4). Its Home Assistant control moves to the runner with the own core (ADR 0013).
+1. **Shell app**: controller-driven home screen + store + pairing UI (shown by our Servo kiosk, ADR 0010). Home screen built in M3 (`stack/shell/`); store and pairing to come.
+2. **Store catalogue**: a list of available app definitions (our own images, see `stack/images/`) with our config overlays (memory limits, compositor choice, controller mappings).
+3. **Unbreakable TV**: Gamescope, the shell, the runner and padd restart by themselves (`restart: unless-stopped`); the runner brings the shell back when the app in front exits and serves the Home Assistant control (ADR 0013). This replaced the TV supervisor of M2 (ADR 0006).
 4. **App config overlays**: per-app defaults (Dolphin, pad mappings). Applied before the app starts, because these apps rewrite their config on exit. Built for ES-DE in M0 (`stack/overlays/`).
 5. **Host profile**: memory limits (in the stack), OOM policy and VM startup (documented in `docs/host-setup.md`, not applied).
 
@@ -69,5 +70,4 @@ Things that are easy to get wrong:
 
 - One AMD GPU on the host, shared with other services that use it for video decode and transcoding (details in `AGENTS.local.md`).
 - Wolf containers must be able to reach `/dev/dri`, `/dev/input`, `/dev/uinput`; controllers connect over Bluetooth to the host.
-- SDL's HIDAPI backend cannot open `/dev/hidraw` inside our TV client container; it must be disabled (`SDL_JOYSTICK_HIDAPI=0`) or controllers drop when connected mid-stream.
-- Wolf has a known runaway-memory path when a client resumes into a session with torn-down pipelines; every Wolf-related container gets a memory cap.
+- Wolf has a known runaway-memory path when a client resumes into a session with torn-down pipelines; every container gets a memory cap.

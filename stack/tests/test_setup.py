@@ -166,13 +166,12 @@ def test_usage(repo):
 def test_rewrite_keeps_data_folders_and_backups(repo, tmp_path):
     sysroot = make_sys(tmp_path / "sys")
     (repo / "stack/.env").write_text(
-        "COUCHDOGS_DATA=/srv/wolf\nTV_DATA=/srv/tv\nTV_RESOLUTION=1920x1080\nDRI_CARD=/dev/dri/card9\n"
+        "COUCHDOGS_DATA=/srv/wolf\nTV_RESOLUTION=1920x1080\nDRI_CARD=/dev/dri/card9\n"
     )
     original = (repo / "stack/.env").read_text()
     assert run(repo, sysroot, stdin="rewrite\ny\n").returncode == 0
     env = read_env(repo)
     assert env["COUCHDOGS_DATA"] == "/srv/wolf"
-    assert env["TV_DATA"] == "/srv/tv"
     assert env["TV_RESOLUTION"] == "1920x1080"
     assert env["DRI_CARD"] == "/dev/dri/card1"
     assert run(repo, sysroot, stdin="rewrite\ny\n").returncode == 0
@@ -218,3 +217,31 @@ def test_writes_every_setting_in_env_example(repo, tmp_path):
     assert r.returncode == 0, r.stderr
     example = (REPO / "stack/.env.example").read_text()
     assert set(re.findall(r"^([A-Z_]+)=", example, re.M)) <= set(read_env(repo)), "setup misses a setting"
+
+
+def test_new_install_defaults(repo, tmp_path):
+    r = run(repo, make_sys(tmp_path / "sys"), ASSUME_YES="1")
+    assert r.returncode == 0, r.stderr
+    env = read_env(repo)
+    assert env["COUCHDOGS_MEM_BUDGET"] == "8g"
+    assert env["MEDIA_DIR"] == ""
+
+
+# Settings of the old Wolf-driven TV path (removed 2026-11-14): one TV path,
+# nothing to pick.
+OLD_TV_PATH = ("COMPOSE_PROFILES", "TV_DATA", "TV_APP", "TV_MODE", "TV_CLIENT_ID", "TV_KMS_CONNECTOR",
+               "TV_VIDEO_SINK", "TV_AUDIO_SINK", "SHELL_ENGINE")
+
+
+def test_rewrite_drops_the_old_tv_path(repo, tmp_path):
+    (repo / "stack/.env").write_text(
+        "COMPOSE_PROFILES=screen\nTV_MODE=direct\nTV_APP=Couchdogs\nTV_CLIENT_ID=123\nTV_KMS_CONNECTOR=94\n"
+        "TV_DATA=/srv/tv\nSHELL_ENGINE=servo\nTV_KMS_CONNECTOR_NAME=HDMI-A-1\n"
+        "COUCHDOGS_MEM_BUDGET=12g\nMEDIA_DIR=/srv/media\n")
+    assert run(repo, make_sys(tmp_path / "sys"), stdin="rewrite\ny\n").returncode == 0
+    env = read_env(repo)
+    for key in OLD_TV_PATH:
+        assert key not in env, key
+    assert env["TV_KMS_CONNECTOR_NAME"] == "HDMI-A-1"
+    assert env["COUCHDOGS_MEM_BUDGET"] == "12g"
+    assert env["MEDIA_DIR"] == "/srv/media"

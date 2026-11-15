@@ -1,0 +1,172 @@
+import pytest
+
+import recipes as recipes_mod
+from conftest import STACK
+
+BASE = """\
+id: demo
+title: Demo
+image: couchdogs-demo:local
+mem_limit: 1g
+"""
+
+
+def with_key(line: str) -> str:
+    """BASE with one top-level key replaced (or added) by `line`."""
+    key = line.split(":", 1)[0]
+    kept = [l for l in BASE.splitlines() if not l.startswith(key + ":")]
+    return "\n".join(kept + [line]) + "\n"
+
+
+def test_es_de_recipe_loads():
+    recipes, errors = recipes_mod.load_recipes(STACK / "recipes")
+    assert errors == []
+    es = recipes["es-de"]
+    assert es.image == "couchdogs-es-de:local" and es.copies == "one" and es.home == "WolfES-DE"
+    assert es.mem_limit == 6 * 1024**3 and "gpu" in es.devices
+    assert any(m.folder == "roms" and m.systems for m in es.mounts)
+    assert es.overlay is True
+
+
+def test_plex_recipe_loads():
+    recipes, _ = recipes_mod.load_recipes(STACK / "recipes")
+    plex = recipes["plex"]
+    assert plex.image == "couchdogs-plex:local" and plex.copies == "one"
+    assert plex.home == "CouchdogsPlex" and plex.mem_limit == 2 * 1024**3
+    assert plex.mounts == [recipes_mod.Mount("media", "/media", optional=True)]
+
+
+def test_defaults():
+    r = recipes_mod.parse_recipe(BASE, "demo.yaml")
+    assert r == recipes_mod.Recipe(
+        id="demo", title="Demo", icon="", image="couchdogs-demo:local", command=[],
+        env={}, mem_limit=1024**3, devices=[], mounts=[], home=None, copies="one",
+        home_gesture="short", overlay=False,
+    )
+
+
+def test_digest_image_accepted():
+    image = "ghcr.io/x/y@sha256:" + "a" * 64
+    assert recipes_mod.parse_recipe(with_key(f"image: {image}"), "x").image == image
+
+
+def test_folder_path_from_env():
+    assert recipes_mod.folder_path("roms", {"ROMS_DIR": "/x/roms/"}) == "/x/roms"
+    with pytest.raises(recipes_mod.RecipeError, match="MEDIA_DIR"):
+        recipes_mod.folder_path("media", {})
+    with pytest.raises(recipes_mod.RecipeError, match="MEDIA_DIR"):
+        recipes_mod.folder_path("media", {"MEDIA_DIR": ""})
+
+
+@pytest.mark.parametrize("bad, msg", [
+    ("image: ghcr.io/x/y:edge", "digest"),
+    ("image: ghcr.io/games-on-whales/kodi:edge", "digest"),
+    ("image: couchdogs-x:latest", "digest"),
+    ("mounts: [{folder: /mnt/roms, target: /ROMs}]", "folder name"),
+    ("mounts: [{folder: roms, target: ROMs}]", "target"),
+    ("mounts: [{folder: roms}]", "target"),
+    ("mounts: [{folder: roms, target: /x, 1: a, b: c}]", "unknown key"),
+    ("copies: two", "copies"),
+    ("home_gesture: double", "home_gesture"),
+    ("mem_limit: lots", "mem_limit"),
+    ("devices: [/dev/dri/renderD128]", "devices"),
+    ("home: ../etc", "home"),
+    ("id: Bad Id", "id"),
+    ("command: echo hi", "command"),
+    ("env: {A: 1}", "env"),
+    ("overlay: yes please", "overlay"),
+    ("colour: red", "colour"),
+])
+def test_rejects(bad, msg):
+    with pytest.raises(recipes_mod.RecipeError, match=msg):
+        recipes_mod.parse_recipe(with_key(bad), "demo.yaml")
+
+
+@pytest.mark.parametrize("text", ["", "- a\n- b\n", "id: [unclosed\n"])
+def test_rejects_not_a_mapping(text):
+    with pytest.raises(recipes_mod.RecipeError):
+        recipes_mod.parse_recipe(text, "demo.yaml")
+
+
+def test_missing_title():
+    with pytest.raises(recipes_mod.RecipeError, match="title"):
+        recipes_mod.parse_recipe(BASE.replace("title: Demo\n", ""), "demo.yaml")
+
+
+def test_bad_recipe_is_skipped(tmp_path):
+    (tmp_path / "good.yaml").write_text(BASE)
+    (tmp_path / "bad.yaml").write_text(with_key("image: ghcr.io/x/y:edge").replace("demo", "bad"))
+    (tmp_path / "notes.txt").write_text("not a recipe")
+    recipes, errors = recipes_mod.load_recipes(tmp_path)
+    assert list(recipes) == ["demo"]
+    assert len(errors) == 1 and "bad.yaml" in errors[0] and "digest" in errors[0]
+
+
+def test_duplicate_id_is_skipped(tmp_path):
+    (tmp_path / "a.yaml").write_text(BASE)
+    (tmp_path / "b.yaml").write_text(BASE.replace("Demo", "Other"))
+    recipes, errors = recipes_mod.load_recipes(tmp_path)
+    assert recipes["demo"].title == "Demo"
+    assert len(errors) == 1 and "b.yaml" in errors[0] and "demo" in errors[0]
+
+
+def test_unexpected_failure_skips_only_that_file(tmp_path, monkeypatch):
+    (tmp_path / "a.yaml").write_text(BASE)
+    (tmp_path / "b.yaml").write_text(BASE.replace("demo", "boom"))
+    real = recipes_mod.parse_recipe
+
+    def flaky(text, source):
+        if source == "b.yaml":
+            raise TypeError("unexpected")
+        return real(text, source)
+
+    monkeypatch.setattr(recipes_mod, "parse_recipe", flaky)
+    recipes, errors = recipes_mod.load_recipes(tmp_path)
+    assert list(recipes) == ["demo"]
+    assert len(errors) == 1 and "b.yaml" in errors[0] and "unexpected" in errors[0]
+
+
+def test_security_field():
+    r = recipes_mod.parse_recipe(
+        with_key("security: {cap_add: [SYS_ADMIN], security_opt: [seccomp=unconfined, apparmor=unconfined]}"),
+        "demo.yaml")
+    assert r.cap_add == ["SYS_ADMIN"]
+    assert r.security_opt == ["seccomp=unconfined", "apparmor=unconfined"]
+    r = recipes_mod.parse_recipe(BASE, "demo.yaml")
+    assert r.cap_add == [] and r.security_opt == []
+    r = recipes_mod.parse_recipe(with_key("security: {security_opt: [systempaths=unconfined]}"), "demo.yaml")
+    assert r.security_opt == ["systempaths=unconfined"]
+
+
+@pytest.mark.parametrize("bad, msg", [
+    ("security: [SYS_ADMIN]", "security"),
+    ("security: {privileged: true}", "unknown key"),
+    ("security: {cap_add: SYS_ADMIN}", "cap_add"),
+    ("security: {cap_add: [ALL]}", "ALL"),
+    ("security: {cap_add: [sys_admin]}", "cap_add"),
+    ("security: {cap_add: [CAP_SYS_ADMIN]}", "cap_add"),
+    # A seccomp or AppArmor profile would be a host file: only 'unconfined'.
+    ("security: {security_opt: [seccomp=/etc/profile.json]}", "security_opt"),
+    ("security: {security_opt: [label=user:x]}", "security_opt"),
+])
+def test_security_rejects(bad, msg):
+    with pytest.raises(recipes_mod.RecipeError, match=msg):
+        recipes_mod.parse_recipe(with_key(bad), "demo.yaml")
+
+
+def test_plex_sandbox_needs_namespaces():
+    # Flatpak's unprivileged bwrap (Fedora's refuses setuid): user namespaces
+    # and its own /proc mount; tried on the host, SYS_ADMIN is not needed.
+    plex = recipes_mod.load_recipes(STACK / "recipes")[0]["plex"]
+    assert plex.cap_add == []
+    assert plex.security_opt == ["seccomp=unconfined", "apparmor=unconfined", "systempaths=unconfined"]
+
+
+def test_every_shipped_recipe_has_an_icon_the_shell_serves():
+    # Tiles without an icon show the title only; the icons ship with the
+    # shell (stack/shell/web), so the home screen needs no internet.
+    web = STACK / "shell" / "web"
+    for path in sorted((STACK / "recipes").glob("*.yaml")):
+        r = recipes_mod.parse_recipe(path.read_text(), path.name)
+        assert r.icon.startswith("/icons/"), path.name
+        assert (web / r.icon.lstrip("/")).is_file(), path.name

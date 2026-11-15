@@ -6,9 +6,9 @@ Plug it into the TV over HDMI and it is the box under your TV: a home screen, yo
 
 The name says both halves: the **couch** (it is a TV box first) and the **dogs** (a pack: many apps, many screens, one home).
 
-Couchdogs is built from good parts, each credited: [Gamescope](https://github.com/ValveSoftware/gamescope) drives the TV, [Servo](https://servo.org/) shows the home screen, and the [Games on Whales](https://games-on-whales.github.io/) project gives the Moonlight protocol code from [Wolf](https://github.com/games-on-whales/wolf), the virtual pads ([inputtino](https://github.com/games-on-whales/inputtino)) and the app images. Today the stack still runs Wolf for streaming; the own core replaces it step by step ([design](docs/superpowers/specs/2026-11-14-own-core-design.md), ADR 0011).
+Couchdogs is built from good parts, each credited: [Gamescope](https://github.com/ValveSoftware/gamescope) drives the TV, [Servo](https://servo.org/) shows the home screen, and the [Games on Whales](https://games-on-whales.github.io/) project gives the Moonlight protocol code from [Wolf](https://github.com/games-on-whales/wolf), the virtual pads ([inputtino](https://github.com/games-on-whales/inputtino)) and, through its Wildlife images, the recipes for installing each app on our own base image ([stack/images/](stack/images/README.md)). Today the stack still runs Wolf for streaming to remote devices; our own server replaces it in M6 ([design](docs/superpowers/specs/2026-11-14-own-core-design.md), ADR 0011).
 
-> Status: private, early. The owner's TV runs from the Compose stack in `stack/`: our home screen in our own Servo browser, games on Wolf with the picture sent straight to HDMI. Next: Gamescope drives the TV (M5), then our own Moonlight server (M6). See [docs/roadmap.md](docs/roadmap.md).
+> Status: private, early. The owner's TV runs from the Compose stack in `stack/` (M5): Gamescope drives HDMI, our home screen runs in our own Servo browser, and our runner and pad daemon start apps (ES-DE, Plex) and own the pads. Remote devices still go through Wolf until our own Moonlight server (M6). See [docs/roadmap.md](docs/roadmap.md).
 
 ## Who it is for
 
@@ -20,13 +20,13 @@ First user: the owner, on a home server with an AMD GPU wired to the TV, shared 
 2. **Same session everywhere.** Any Moonlight client sees the same home screen and can join or resume the running session.
 3. **Your apps, not every app.** The home screen shows only what you installed. A store lists what is available (Plex, Jellyfin, YouTube, Steam, ES-DE, ...); pick once to install, then it lives on the home screen.
 4. **Controller-first.** A pairing screen for Bluetooth controllers; controllers that connect mid-session just work.
-5. **Unbreakable session.** No button on the TV leaves the box in a dead state (today, quitting Wolf UI on the TV leaves HDMI dead).
+5. **Unbreakable session.** No button on the TV leaves the box in a dead state (in the prototype, quitting Wolf UI on the TV left HDMI dead).
 6. **Console defaults.** One app full screen at a time; memory limits so one runaway app cannot freeze the host.
 7. **Direct HDMI output.** When the GPU has the TV attached, show frames directly instead of encode then decode on the same machine (better picture, less GPU load, a path to HDR and audio passthrough).
 
 ## Non-goals
 
-- Writing our own video encoder or the apps' own code; we use GStreamer, upstream apps and the Wildlife images.
+- Writing our own video encoder or the apps' own code; we use GStreamer and upstream apps, installed the way the Wildlife images do.
 - Multi-host or Kubernetes deployments (Games on Whales' Fenrir covers that).
 - A general desktop. Couchdogs is a console.
 
@@ -34,7 +34,7 @@ First user: the owner, on a home server with an AMD GPU wired to the TV, shared 
 
 - A pile of host hacks only the author can maintain. Everything must be reproducible from this repo.
 - Code copied without credit or against its licence.
-- A rewrite that never reaches the TV: the old path stays until its replacement has passed on the TV.
+- A rewrite that never reaches the TV: each replacement is checked on the TV before it ships (rollback is the host's backup, not a second path kept in the stack).
 - Needing SSH to recover from a normal TV action (quitting an app, a controller disconnecting).
 - Freezing the host's other services because a game misbehaved.
 
@@ -44,10 +44,28 @@ Needs a Linux host with Docker Compose and a GPU wired to the TV over HDMI or Di
 
 1. `git clone` this repo on the host.
 2. `./couchdogs setup` (finds the GPU, its HDMI sound and the TV's resolution; asks for your ROM and BIOS folders; writes `stack/.env`).
-3. `cd stack && docker compose up -d`. Wolf creates its config on the first start, so run `docker compose stop wolf && docker compose up -d` once more to add the ES-DE entry. Do the same after adding ROM folders or changing `.env`. After updating Couchdogs itself, add `--build` (`docker compose up -d --build`): `wolf-config` and `tv` are built locally.
-4. Pair a Moonlight client: open Wolf's pairing page (see the Wolf docs).
+3. Build the images with a capped buildx builder ([stack/images/README.md](stack/images/README.md)). `up` never builds: a missing image stops it with an error. After updating Couchdogs, rebuild the images whose folders changed.
+4. `cd stack && docker compose up -d`. Wolf creates its config on the first start, so run `docker compose stop wolf && docker compose up -d` once more to add the ES-DE entry. Do the same after adding ROM folders or changing `.env`. Gamescope takes the TV, the home screen comes up on it, and Wolf serves remote devices ([docs/architecture.md](docs/architecture.md)).
+5. Pair a remote Moonlight device (phone, handheld): open Wolf's pairing page (see the Wolf docs).
+
+Updating: rebuild the images whose folders changed, then `cd stack && docker compose up -d --remove-orphans`. `--remove-orphans` stops containers of services that no longer exist; an install from before the one TV path still has `couchdogs-tv-1`, which would keep the TV output and stop Gamescope from taking it.
 
 Recommended host settings are in [docs/host-setup.md](docs/host-setup.md).
+
+## Credits
+
+Code copied or ported into this repo keeps its licence and says where it came from in its header:
+
+| Part | From | Licence |
+|---|---|---|
+| `stack/padd/hotplug.py` (udev events, hwdb entry, plug and unplug commands) | [Wolf](https://github.com/games-on-whales/wolf) `dfbcda0`, Games on Whales | MIT |
+| `fake-udev` (copied from the pinned Wolf image into `padd`) | [Wolf](https://github.com/games-on-whales/wolf), Games on Whales | MIT |
+| Virtual pads in `padd` (Python bindings built from source) | [inputtino](https://github.com/games-on-whales/inputtino) `d28ec79`, Games on Whales | MIT |
+| Reading real pads in `padd` | [python-evdev](https://github.com/gvalkov/python-evdev) | BSD |
+| Which button is which on each pad, in `padd` (`stack/padd/sdlmap.py` reads it, ADR 0014) | [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) `9d63598`, SDL community | zlib |
+| Base image entrypoint and device groups (`stack/images/base/`) | Wildlife base image ([gow](https://github.com/games-on-whales/gow) `c6f3f3d`), Games on Whales | MIT |
+| App icons on the home screen (`stack/shell/web/icons/`) | Each app's own icon: ES-DE's from its AppImage ([ES-DE](https://es-de.org), MIT), Plex's from the Plex HTPC Flatpak (Plex trademark, shown only to open Plex) | as the app |
+| How the ES-DE, emulator and Plex HTPC images install their apps (`stack/images/es-de/`, `stack/images/plex/`) | Wildlife app images ([gow](https://github.com/games-on-whales/gow) `c6f3f3d`), Games on Whales | MIT |
 
 ## Docs
 

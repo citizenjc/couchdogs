@@ -15,6 +15,6 @@ The TV runs one Gamescope with `--backend drm` on HDMI; the shell and apps run i
 
 - Spike on the host (2026-11-14), Gamescope from the pinned ES-DE image in a throwaway container, root, `LIBSEAT_BACKEND=noop`, `SYS_NICE`: took the TV connector at 1920x1080@60, `glxgears` vsynced at 60.0 fps, ES-DE 3.5.0 ran with ALSA audio. With ES-DE on screen the whole container used about 12% of one core (direct mode today: Wolf alone about 53%).
 - Gamescope spins one core for its first 15 to 20 s, even with no client; cause unknown. The GPU's Vulkan driver has no DRM format modifiers, so check that frames still flip directly.
-- Supersedes ADR 0008 for the TV once built; direct mode stays the fallback.
+- Supersedes ADR 0008 for the TV. Owner, 2026-11-14: the old Wolf-driven TV path (Moonlight or direct mode) left the stack with M5 instead of staying a fallback.
 - TV and handheld in one game depends on the PipeWire path; until then the handheld uses Wolf as today.
 - Pads go straight to the apps (no virtual pad through Wolf), so the per-emulator pad mappings made for Wolf's virtual Xbox pad need checking.

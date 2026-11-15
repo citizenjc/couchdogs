@@ -1,0 +1,22 @@
+# Plex HTPC, the media app, on our own base image (stack/images/plex/).
+id: plex
+title: Plex
+# From the Plex HTPC Flatpak, shipped with the shell: stack/shell/web/icons/.
+icon: /icons/plex.png
+image: couchdogs-plex:local
+mem_limit: 2g
+devices: [gpu, sound]
+home: CouchdogsPlex
+# One copy until two Plex HTPC copies on one profile folder are tested.
+copies: one
+mounts:
+  # Local media is optional: Plex streams from the server; skipped when
+  # MEDIA_DIR is not set in .env.
+  - {folder: media, target: /media, optional: true}
+# Flatpak sandboxes Plex with bwrap. Fedora's bwrap no longer runs setuid,
+# so it needs unprivileged user namespaces and its own /proc mount: Docker's
+# default seccomp and AppArmor profiles deny the first, its masked /proc
+# paths the second. Tried on the host: all three off runs the sandbox, any
+# one left on fails; SYS_ADMIN is not needed.
+security:
+  security_opt: [seccomp=unconfined, apparmor=unconfined, systempaths=unconfined]
