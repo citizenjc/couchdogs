@@ -148,3 +148,77 @@ def test_main_reads_env(tmp_path, client_pems):
 
     assert (state / "cert.pem").is_file()
     assert "clients.json" in result.stdout
+
+
+@pytest.mark.parametrize("missing", ["cert.pem", "key.pem"])
+def test_import_refuses_half_an_identity(tmp_path, client_pems, missing):
+    """A cert without its key cannot stream; importing the cert would also mark
+    the failed import as done, so nothing may be written."""
+    wolf = _wolf_dir(tmp_path, client_pems[:1])
+    (wolf / missing).unlink()
+    state = tmp_path / "state"
+
+    with pytest.raises(import_wolf.WolfImportError) as error:
+        import_wolf.import_wolf(wolf, state)
+
+    assert missing in str(error.value)
+    assert not state.exists()
+
+
+def test_import_interrupted_is_retried_and_completes(
+    tmp_path, client_pems, monkeypatch
+):
+    wolf = _wolf_dir(tmp_path, client_pems)
+    state = tmp_path / "state"
+
+    real_write = import_wolf._write
+    calls = {"count": 0}
+
+    def flaky_write(path, data, mode):
+        calls["count"] += 1
+        if calls["count"] == 3:  # after cert.pem and key.pem, before the move
+            raise OSError("disk full")
+        real_write(path, data, mode)
+
+    monkeypatch.setattr(import_wolf, "_write", flaky_write)
+    with pytest.raises(OSError):
+        import_wolf.import_wolf(wolf, state)
+    monkeypatch.setattr(import_wolf, "_write", real_write)
+
+    # No marker: the next run must try again, and then finish.
+    assert not (state / "cert.pem").exists()
+    written = import_wolf.import_wolf(wolf, state)
+
+    assert {"cert.pem", "key.pem", "uniqueid", "hostname", "clients.json"} <= set(
+        written
+    )
+    assert (state / "cert.pem").read_text() == (wolf / "cert.pem").read_text()
+    assert (state / "key.pem").stat().st_mode & 0o777 == 0o600
+    assert len(json.loads((state / "clients.json").read_text())) == 2
+    # The staging directory is gone, not left behind for the operator to clean.
+    assert sorted(entry.name for entry in state.iterdir()) == [
+        "cert.pem",
+        "clients.json",
+        "hostname",
+        "key.pem",
+        "uniqueid",
+    ]
+
+
+def test_main_fails_on_half_an_identity(tmp_path, client_pems):
+    wolf = _wolf_dir(tmp_path, client_pems[:1])
+    (wolf / "key.pem").unlink()
+    state = tmp_path / "state"
+    env = {**os.environ, "WOLF_CFG_DIR": str(wolf), "STATE_DIR": str(state)}
+
+    result = subprocess.run(
+        [sys.executable, str(STACK / "server" / "import_wolf.py")],
+        check=False,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode != 0
+    assert "key.pem" in result.stderr
+    assert not state.exists()
