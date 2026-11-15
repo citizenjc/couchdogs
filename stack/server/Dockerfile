@@ -14,11 +14,12 @@ ARG BASE=debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b33
 
 FROM ${BASE} AS build
 # build-essential brings gcc 14, make and binutils; catch2 is Debian's 3.x, so
-# CMake finds it instead of fetching the upstream tag (both are supported).
+# CMake finds it instead of fetching the upstream tag (both are supported);
+# libpipewire-0.3-dev carries the spa headers the capture needs.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         build-essential cmake ninja-build git ca-certificates pkg-config \
-        libssl-dev libboost-dev catch2 \
+        libssl-dev libboost-dev libpipewire-0.3-dev catch2 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 # Wolf's pinned dependencies (immer, nanors, range-v3, cpp-peglib) are fetched at
@@ -41,11 +42,12 @@ RUN --network=none ctest --test-dir build --output-on-failure
 
 FROM ${BASE} AS runtime
 # Runtime libraries only: OpenSSL for the crypto code, Mesa's VA drivers for the
-# encoder (Task 7), python3 for the Wolf import that runs beside the server
-# (Task 2). libavcodec and libpipewire join this list with Tasks 6 to 8.
+# encoder (Task 7), libpipewire for the capture (Task 6), python3 for the Wolf
+# import that runs beside the server (Task 2). libavcodec joins this list with
+# Task 7.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        libssl3t64 mesa-va-drivers python3 ca-certificates \
+        libssl3t64 libpipewire-0.3-0 mesa-va-drivers python3 ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/build/couchdogs-server /usr/local/bin/couchdogs-server
 ENTRYPOINT ["/usr/local/bin/couchdogs-server"]

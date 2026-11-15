@@ -51,6 +51,13 @@ if(NOT Boost_INCLUDE_DIRS)
 endif()
 include_directories(SYSTEM ${Boost_INCLUDE_DIRS})
 
+# PipeWire: the capture of a screen's node and its sink monitor (Task 6). The
+# daemon runs beside the server in the screen container, so only the client
+# library is needed; Debian's libpipewire-0.3-dev describes itself through
+# pkg-config.
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(PipeWire REQUIRED IMPORTED_TARGET libpipewire-0.3)
+
 add_subdirectory(third_party/wolf/moonlight-protocol)
 
 # Wolf's RTSP parser logs through <helpers/logger.hpp>, which upstream is
@@ -96,7 +103,7 @@ list(REMOVE_ITEM CORE_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 # tasks include their own headers the same way.
 if(CORE_SOURCES)
     add_library(couchdogs_core STATIC ${CORE_SOURCES})
-    target_link_libraries(couchdogs_core PUBLIC wolf::moonlight simple-web-server)
+    target_link_libraries(couchdogs_core PUBLIC wolf::moonlight simple-web-server PkgConfig::PipeWire)
     target_include_directories(couchdogs_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
     # src/http.cpp includes the generated icon header (brand/icon.include.hpp).
     target_include_directories(couchdogs_core PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
@@ -104,7 +111,7 @@ else()
     # Nothing but main.cpp yet: Task 2 adds the first real source. An INTERFACE
     # library keeps the promised target without a placeholder file.
     add_library(couchdogs_core INTERFACE)
-    target_link_libraries(couchdogs_core INTERFACE wolf::moonlight)
+    target_link_libraries(couchdogs_core INTERFACE wolf::moonlight PkgConfig::PipeWire)
     # INTERFACE targets reject PUBLIC, and a library with no sources has no
     # include path of its own anyway.
     target_include_directories(couchdogs_core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -132,6 +139,7 @@ add_executable(server_tests
         tests/test_crypto.cpp
         tests/test_http.cpp
         tests/test_moonlight.cpp
+        tests/test_pacer.cpp
         tests/test_packetizer.cpp
         tests/test_rtsp.cpp
         tests/test_rtsp_parser.cpp
