@@ -1,0 +1,56 @@
+Wolf's Moonlight protocol library, copied into Couchdogs.
+
+Upstream: https://github.com/games-on-whales/wolf
+Commit:   dfbcda0
+Licence:  MIT (see LICENSE beside this file)
+
+Copied paths (all from the tree above, byte for byte unless listed under
+"Changes"):
+
+  src/moonlight-protocol/CMakeLists.txt
+  src/moonlight-protocol/crypto/CMakeLists.txt
+  src/moonlight-protocol/crypto/crypto/crypto.hpp
+  src/moonlight-protocol/crypto/crypto/utils.hpp
+  src/moonlight-protocol/crypto/src/aes.hpp
+  src/moonlight-protocol/crypto/src/crypto.cpp
+  src/moonlight-protocol/crypto/src/sign.hpp
+  src/moonlight-protocol/crypto/src/utils.cpp
+  src/moonlight-protocol/crypto/src/x509.cpp
+  src/moonlight-protocol/moonlight.cpp
+  src/moonlight-protocol/moonlight/control.hpp
+  src/moonlight-protocol/moonlight/data-structures.hpp
+  src/moonlight-protocol/moonlight/fec.hpp
+  src/moonlight-protocol/moonlight/protocol.hpp
+  src/moonlight-protocol/nanors/rswrapper.c
+  src/moonlight-protocol/nanors/rswrapper.h
+  src/moonlight-protocol/rtsp/parser.hpp
+  LICENSE
+
+Every copied file starts with a header naming its upstream path and what we
+changed; `changes: none` means the bytes below the header are Wolf's.
+
+Changes:
+
+- `crypto/src/x509.cpp`, `crypto/crypto/crypto.hpp`: Wolf's client-certificate
+  check (`openssl_verify_cb`, `openssl_verify_unknown_issuer_cb`,
+  `verification_error`) is adapted from Sunshine, which is GPL-3, so it is not
+  copied. `x509::is_paired(X509*, const std::vector<std::string>&)` replaces it,
+  written from scratch against OpenSSL: a client counts as paired when its DER
+  encoding equals a stored paired certificate's, nothing else. Wolf's version
+  built a chain and had a moonlight-embedded workaround that accepted any
+  certificate from an unknown issuer.
+- Everything else is unmodified.
+
+Not copied, because it is not protocol code: Wolf's `src/core/.../helpers/logger.hpp`
+(boost-log and fmt) is the one Wolf header `rtsp/parser.hpp` includes. Our
+`stack/server/compat/helpers/logger.hpp` provides that same interface on
+`std::format`, so the vendored library builds without boost-log.
+
+Kept from Wolf and used by the vendored CMakeLists: the FetchContent pins for immer
+(e02cbd79), nanors (19f07b51), range-v3 (0.12.0) and cpp-peglib (v1.8.5).
+Boost comes from the distribution instead of Wolf's fetch fallback, and
+Catch2 (test only) is the distribution package with an upstream fetch as a
+fallback.
+
+Tests ported from Wolf's `tests/` live in `stack/server/tests/`, each with its
+upstream path in its header.

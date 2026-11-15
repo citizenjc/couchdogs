@@ -50,7 +50,7 @@ def test_shell_image_built_by_compose():
 SERVICES = COMPOSE["services"]
 RUNTIME_SERVICES = {"screen-tv", "shell", "runner", "padd", "wolf", "wolf-config"}
 BUILD_SERVICES = {"shell-image", "base-image", "screen-image", "es-de-image", "plex-image",
-                  "runner-image", "padd-image", "wolf-config-image"}
+                  "runner-image", "padd-image", "wolf-config-image", "server-image"}
 
 
 def profiles(name: str) -> list[str]:

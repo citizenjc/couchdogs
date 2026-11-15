@@ -131,6 +131,18 @@ services:
     mem_limit: 64m
     memswap_limit: 64m
 
+  # Our own Moonlight server (M6a, ADR 0012): one C++ binary built from Wolf's
+  # protocol library. Its Dockerfile also holds the `test` stage that
+  # server/test.sh runs; compose only needs the runtime image.
+  server-image:
+    build: ./server
+    image: couchdogs-server:local
+    profiles: [build]
+    restart: "no"
+    entrypoint: ["true"]
+    mem_limit: 64m
+    memswap_limit: 64m
+
   # --- Remote devices (until our own Moonlight server, ADR 0012) -------------
 
   wolf:

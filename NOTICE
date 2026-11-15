@@ -1,0 +1,38 @@
+Couchdogs
+=========
+
+Couchdogs is built from good parts, each kept under its own licence. This file
+lists the third-party code that ships in this repository (copied sources and
+vendored libraries); the README's Credits table says where each came from and
+what it does. The apps Couchdogs installs stay under their own licences.
+
+Games on Whales (Wolf)
+----------------------
+
+  stack/server/third_party/wolf/          MIT
+  stack/server/compat/ (interface only)   MIT
+
+  Copyright (c) 2022 Games on Whales
+
+  Wolf's Moonlight protocol library, copied at commit dfbcda0 from
+  https://github.com/games-on-whales/wolf. The full MIT text is in
+  stack/server/third_party/wolf/LICENSE and the copied paths, the changes and
+  the dependencies it pulls in are in stack/server/third_party/wolf/ORIGIN.
+
+  Wolf's own client-certificate check is adapted from Sunshine (GPL-3) and is
+  deliberately not copied: x509::is_paired is ours (see ORIGIN).
+
+  stack/padd/hotplug.py (udev events, hwdb entry, plug and unplug commands) and
+  the base image's entrypoint model are ported from the same project; their
+  headers say so.
+
+Dependencies built or fetched at build time (not in this repository)
+--------------------------------------------------------------------
+
+  immer            MIT             https://github.com/arximboldi/immer, pinned e02cbd79
+  nanors           MIT             https://github.com/sleepybishop/nanors, pinned 19f07b51
+  range-v3         BSL-1.0         https://github.com/ericniebler/range-v3, 0.12.0
+  cpp-peglib       MIT             https://github.com/yhirose/cpp-peglib, v1.8.5
+  Catch2           BSL-1.0         https://github.com/catchorg/Catch2, v3.8.0 (test only)
+  Boost            BSL-1.0         Debian's libboost-dev
+  OpenSSL          Apache-2.0      Debian's libssl-dev

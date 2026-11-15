@@ -54,11 +54,12 @@ Recommended host settings are in [docs/host-setup.md](docs/host-setup.md).
 
 ## Credits
 
-Code copied or ported into this repo keeps its licence and says where it came from in its header:
+Code copied or ported into this repo keeps its licence and says where it came from in its header. [NOTICE](NOTICE) lists every third-party part that ships here.
 
 | Part | From | Licence |
 |---|---|---|
 | `stack/padd/hotplug.py` (udev events, hwdb entry, plug and unplug commands) | [Wolf](https://github.com/games-on-whales/wolf) `dfbcda0`, Games on Whales | MIT |
+| `stack/server/third_party/wolf/` (the Moonlight protocol library our own server is built on: crypto, protocol, RTSP parser, `nanors` FEC wrapper) | [Wolf](https://github.com/games-on-whales/wolf) `src/moonlight-protocol` `dfbcda0`, Games on Whales | MIT |
 | `fake-udev` (copied from the pinned Wolf image into `padd`) | [Wolf](https://github.com/games-on-whales/wolf), Games on Whales | MIT |
 | Virtual pads in `padd` (Python bindings built from source) | [inputtino](https://github.com/games-on-whales/inputtino) `d28ec79`, Games on Whales | MIT |
 | Reading real pads in `padd` | [python-evdev](https://github.com/gvalkov/python-evdev) | BSD |
