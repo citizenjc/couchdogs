@@ -147,9 +147,11 @@ TEST_CASE("video options for HEVC have no B-frames and infinite GOP") {
 
   // No B-frames: they would add a frame of delay.
   CHECK(context->max_b_frames == 0);
-  // Infinite GOP: the largest gop_size libavcodec takes, so only a requested
-  // force_idr starts a new keyframe (periodic IDRs waste the client's bitrate).
-  CHECK(context->gop_size == INT32_MAX);
+  // Infinite GOP: a key frame interval far past any stream, so only a requested
+  // force_idr starts a new one (periodic IDRs waste the client's bitrate). It is
+  // INT16_MAX, not INT_MAX: libavcodec passes gop_size to the driver as
+  // intra_period/intra_idr_period and Mesa overflows on a huge value there.
+  CHECK(context->gop_size >= INT16_MAX);
   // CBR at the negotiated bitrate, with a VBV buffer of one frame's worth for
   // low latency.
   CHECK(context->bit_rate == 20000 * 1000);
@@ -184,6 +186,52 @@ TEST_CASE("H264 asked gives h264_vaapi") {
   CHECK(settings.encoder == "h264_vaapi");
   // Present in the libavcodec the server links, so the name is not just a string.
   CHECK(avcodec_find_encoder_by_name(settings.encoder.c_str()) != nullptr);
+}
+
+TEST_CASE("the filter graph converts with the client's colour matrix and range") {
+  // A BT.601 limited-range client: the video processor must convert to SMPTE 170M
+  // in the limited range, not leave the driver's default while the VUI says 601.
+  auto bt601 = hevc_1080p60();
+  bt601.colorspace = 0;
+  bt601.full_range = false;
+  auto settings = couchdogs::video_settings(bt601, bgrx_frame(1920, 1080));
+  CHECK(settings.filter.find("out_color_matrix=smpte170m") != std::string::npos);
+  CHECK(settings.filter.find("out_range=limited") != std::string::npos);
+  CHECK(settings.filter.find("out_color_primaries=smpte170m") != std::string::npos);
+  CHECK(settings.filter.find("out_color_transfer=smpte170m") != std::string::npos);
+
+  // A full-range BT.709 client: both the full-range conversion and the matrix the
+  // encoder's VUI then signals.
+  auto bt709 = hevc_1080p60();
+  bt709.colorspace = 1;
+  bt709.full_range = true;
+  settings = couchdogs::video_settings(bt709, bgrx_frame(1920, 1080));
+  CHECK(settings.filter.find("out_color_matrix=bt709") != std::string::npos);
+  CHECK(settings.filter.find("out_range=full") != std::string::npos);
+  CHECK(settings.filter.find("out_color_primaries=bt709") != std::string::npos);
+  CHECK(settings.filter.find("out_color_transfer=bt709") != std::string::npos);
+}
+
+TEST_CASE("a refused slice count retries with one slice") {
+  auto config = hevc_1080p60();
+  config.slices = 4;
+  const auto settings = couchdogs::video_settings(config, bgrx_frame(1920, 1080));
+
+  // The retry keeps everything else and only lowers the slice count.
+  const auto retry = couchdogs::retry_without_slices(settings);
+  REQUIRE(retry.has_value());
+  const auto *codec = avcodec_find_encoder_by_name(retry->encoder.c_str());
+  REQUIRE(codec != nullptr);
+  AVCodecContext *context = avcodec_alloc_context3(codec);
+  REQUIRE(context != nullptr);
+  couchdogs::apply(*retry, context);
+  CHECK(context->slices == 1);
+  CHECK(context->bit_rate == 20000 * 1000);
+  CHECK(retry->filter == settings.filter);
+  avcodec_free_context(&context);
+
+  // One slice is the end of the line: a second failure is a real failure.
+  CHECK_FALSE(couchdogs::retry_without_slices(*retry).has_value());
 }
 
 TEST_CASE("the filter graph converts the captured format at the stream size") {

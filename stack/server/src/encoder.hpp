@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -44,9 +45,13 @@ struct VideoSettings {
   /// offered (ADR 0015).
   std::string encoder;
   /// The middle of the libavfilter graph:
-  /// `hwupload,scale_vaapi=w=<width>:h=<height>:format=nv12`, which converts and
-  /// scales on the GPU. The two ends are created by name instead of being parsed
-  /// from here, because the buffer source's arguments are not filter options.
+  /// `hwupload,scale_vaapi=w=<width>:h=<height>:format=nv12:out_color_matrix=..:`
+  /// `out_range=..:out_color_primaries=..:out_color_transfer=..`, which converts
+  /// and scales on the GPU with the client's own colour matrix and range (without
+  /// the out_* settings the video processor would use the driver's default while
+  /// the encoder signals the client's). The two ends are created by name instead
+  /// of being parsed from here, because the buffer source's arguments are not
+  /// filter options.
   std::string filter;
   /// The buffer source's arguments: the captured frame's size, pixel format and
   /// time base.
@@ -68,6 +73,14 @@ VideoSettings video_settings(const StreamConfig &config, const Frame &frame);
 /// std::runtime_error naming the option libavcodec refused. Public so the tests
 /// can inspect a real context without a GPU.
 void apply(const VideoSettings &settings, AVCodecContext *context);
+
+/// The settings to retry a refused open with: the client's slice count lowered to
+/// one, since a driver may support fewer slices than the client asked for, and a
+/// stream with one slice beats no stream at all (vaapi_encode.c fails the open
+/// otherwise). Nothing when there is no slice count left to lower, which is how
+/// the caller knows the open failed for another reason. Pure, so the decision is
+/// tested without a GPU.
+std::optional<VideoSettings> retry_without_slices(const VideoSettings &settings);
 
 /// Encodes the screen's frames with the GPU's H.264 or HEVC encoder.
 ///
@@ -108,8 +121,12 @@ private:
 /// Wolf streamed opusenc inside GStreamer with the channel configurations its
 /// DESCRIBE advertises (src/moonlight-server/state/data-structures.hpp
 /// AUDIO_CONFIGURATIONS at dfbcda0: 96, 256 and 450 kbit/s for 2, 6 and 8
-/// channels). libavcodec's libopus wrapper uses mapping family 1 for surround and
-/// builds the same OpusHead, which the tests check against those numbers.
+/// channels). libavcodec's libopus wrapper builds an OpusHead with mapping family
+/// 1 for surround, which the tests check against those numbers, and encodes the
+/// samples through its own channel map rather than Wolf's multistream setup: that
+/// map is what Moonlight reads after un-rotating the advertisement for 5.1, while
+/// 7.1 still has to be listened to on a real client (see the comment at the
+/// mapping_family setup in encoder.cpp).
 ///
 /// One thread calls encode() at a time (the stream's).
 class OpusEncoder {

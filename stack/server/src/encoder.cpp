@@ -8,13 +8,17 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <climits>
 #include <cstring>
 #include <format>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
+
+#include <helpers/logger.hpp>
 
 // FFmpeg's public headers are C: they carry no extern "C" guards, so a C++
 // translation unit has to wrap them or every symbol comes out mangled.
@@ -61,7 +65,9 @@ int64_t opus_bitrate(int channels) {
 /// `colorimetry=bt601|bt709|bt2020` to its GStreamer caps (its
 /// streaming/streaming.cpp:76-92 at dfbcda0, from the client's SDP colorspace
 /// field); GStreamer's bt601 is SMPTE 170M, and each standard carries its own
-/// primaries and transfer, which libavcodec wants named separately.
+/// primaries and transfer, which libavcodec wants named separately. The names are
+/// also what av_color_space_from_name and friends accept, so scale_vaapi takes
+/// them unchanged (it parses them by name, vf_scale_vaapi.c).
 struct ColourDescription {
   std::string_view colorspace;
   std::string_view primaries;
@@ -103,6 +109,24 @@ void release_shared(void *opaque, uint8_t * /*data*/) {
   delete static_cast<std::shared_ptr<std::vector<uint8_t>> *>(opaque);
 }
 
+/// The slice count `settings` asks for, or 0 when it does not say (libavcodec's
+/// "let the encoder choose").
+int slices_of(const VideoSettings &settings) {
+  for (const auto &option : settings.options) {
+    if (option.key != "slices") {
+      continue;
+    }
+    int slices = 0;
+    const auto [end, error] =
+        std::from_chars(option.value.data(), option.value.data() + option.value.size(), slices);
+    if (error != std::errc{} || end != option.value.data() + option.value.size()) {
+      return 0;
+    }
+    return slices;
+  }
+  return 0;
+}
+
 } // namespace
 
 VideoSettings video_settings(const StreamConfig &config, const Frame &frame) {
@@ -129,9 +153,20 @@ VideoSettings video_settings(const StreamConfig &config, const Frame &frame) {
   }
   settings.buffer_args = std::format("video_size={}x{}:pix_fmt={}:time_base=1/{}:pixel_aspect=1/1", frame.width,
                                      frame.height, settings.pixel_format, config.fps);
-  settings.filter = std::format("hwupload,scale_vaapi=w={}:h={}:format=nv12", config.width, config.height);
-
+  // The RGB to YUV conversion happens in the GPU's video processor, so it has to
+  // be told which matrix and range to use: scale_vaapi only overrides the output
+  // frame's colour properties when these are set, and its conversion follows
+  // them (vf_scale_vaapi.c). Without them the VPP uses the driver's default and
+  // the pixels disagree with the VUI the encoder signals below: a BT.709 client
+  // would decode BT.601 pixels, and a full-range client limited-range ones. This
+  // is what Wolf's `colorimetry=` caps after vapostproc did.
   const auto colour = colour_description(config.colorspace);
+  settings.filter = std::format(
+      "hwupload,scale_vaapi=w={}:h={}:format=nv12:out_color_matrix={}:out_range={}:out_color_primaries={}:"
+      "out_color_transfer={}",
+      config.width, config.height, colour.colorspace, config.full_range ? "full" : "limited",
+      colour.primaries, colour.trc);
+
   const int64_t bit_rate = static_cast<int64_t>(config.bitrate_kbps) * 1000;
   // One frame of VBV is the smallest buffer that still lets the encoder hold the
   // bitrate: a large one would build a queue of frames, which is latency.
@@ -139,12 +174,19 @@ VideoSettings video_settings(const StreamConfig &config, const Frame &frame) {
   const int slices = std::max(1, config.slices);
 
   settings.options = {
-      // No B-frames (the client would wait a frame for every picture), and the
-      // largest GOP libavcodec takes: only a requested IDR starts a new one, as
-      // ADR 0015 says. gop_size is an int, so INT_MAX is as close to never as
-      // this API gets.
+      // No B-frames (the client would wait a frame for every picture), and a GOP
+      // as long as the encoders like: 32767 frames is over nine minutes at 60
+      // fps, and only a requested IDR starts a new one, as ADR 0015 says.
+      //
+      // INT16_MAX rather than INT_MAX: libavcodec hands gop_size to the driver as
+      // intra_period and intra_idr_period, and Mesa does arithmetic on those that
+      // overflows a huge value. Sunshine, the VAAPI-to-Moonlight server that has
+      // shipped longest, caps its VAAPI encoders this way for the same reason
+      // (src/video.cpp: the LIMITED_GOP_SIZE flag, "Some encoders don't like it
+      // when you have an infinite GOP_SIZE. e.g. VAAPI", which sets gop_size to
+      // std::numeric_limits<std::int16_t>::max()).
       {"bf", "0"},
-      {"g", std::to_string(INT_MAX)},
+      {"g", std::to_string(INT16_MAX)},
       // CBR at the negotiated bitrate: target and maximum the same, since the
       // packetizer's FEC and the client's buffer are sized from it.
       {"b", std::to_string(bit_rate)},
@@ -159,13 +201,32 @@ VideoSettings video_settings(const StreamConfig &config, const Frame &frame) {
       {"color_trc", std::string(colour.trc)},
       // The VAAPI encoder's own options: CBR rate control, one frame in flight
       // (async_depth 2 would delay output by a frame), and an IDR interval that
-      // never comes round. INT_MAX - 1 because libavcodec stores it as
+      // never comes round: the GOP end at 32767 frames becomes a plain I frame,
+      // never an IDR. INT_MAX - 1 because libavcodec stores it as
       // idr_interval + 1 in an int.
       {"rc_mode", "CBR"},
       {"async_depth", "1"},
       {"idr_interval", std::to_string(INT_MAX - 1)},
   };
   return settings;
+}
+
+std::optional<VideoSettings> retry_without_slices(const VideoSettings &settings) {
+  // A client may ask for several slices as a decoder hint (Moonlight asks for more
+  // on software decoders). The driver may refuse the count: vaapi_encode.c fails
+  // the open when it supports no multi-slice mode or fewer slices than asked.
+  // One slice is always allowed, and a picture with one slice is far better for
+  // that client than no picture at all, so that is what an open retries with.
+  if (slices_of(settings) <= 1) {
+    return std::nullopt;
+  }
+  VideoSettings retry = settings;
+  for (auto &option : retry.options) {
+    if (option.key == "slices") {
+      option.value = "1";
+    }
+  }
+  return retry;
 }
 
 void apply(const VideoSettings &settings, AVCodecContext *context) {
@@ -272,6 +333,42 @@ struct VideoEncoder::Impl {
       throw std::runtime_error(std::format("encoder: filter graph failed to configure: {}", av_error(error)));
     }
 
+    // The encoder takes its frames in the format the graph produces.
+    AVBufferRef *frames = av_buffersink_get_hw_frames_ctx(sink);
+    if (frames == nullptr) {
+      throw std::runtime_error("encoder: the filter graph produced no VAAPI frames context");
+    }
+
+    // One retry at most: a driver that refuses the client's slice count still gets
+    // the stream started with one slice (retry_without_slices returns nothing
+    // once there is nothing left to lower). The line carries the count only, never
+    // a frame.
+    for (VideoSettings attempt = settings;;) {
+      const int opened = open_encoder(frames, attempt);
+      if (opened >= 0) {
+        break;
+      }
+      const auto retry = retry_without_slices(attempt);
+      if (!retry) {
+        throw std::runtime_error(
+            std::format("encoder: {} failed to open: {}", attempt.encoder, av_error(opened)));
+      }
+      logs::log(logs::warning, "encoder: the driver refused {} slices, retrying with 1",
+                slices_of(attempt));
+      avcodec_free_context(&encoder);
+      attempt = *retry;
+    }
+
+    built_for.width = frame.width;
+    built_for.height = frame.height;
+    built_for.stride = frame.stride;
+    built_for.drm_format = frame.drm_format;
+    pixel_format = settings.pixel_format;
+  }
+
+  /// Opens `encoder` with `settings` against the graph's frames context. Returns
+  /// libavcodec's error instead of throwing, so the caller can retry.
+  int open_encoder(AVBufferRef *frames, const VideoSettings &settings) {
     const AVCodec *codec = avcodec_find_encoder_by_name(settings.encoder.c_str());
     if (codec == nullptr) {
       throw std::runtime_error(std::format("encoder: this libavcodec has no {} encoder", settings.encoder));
@@ -288,23 +385,8 @@ struct VideoEncoder::Impl {
     // Parameter sets travel in band with every IDR (no AV_CODEC_FLAG_GLOBAL_HEADER),
     // which is what Moonlight's decoder needs from the stream itself.
     encoder->flags &= ~AV_CODEC_FLAG_GLOBAL_HEADER;
-
-    // The encoder takes its frames in the format the graph produces.
-    AVBufferRef *frames = av_buffersink_get_hw_frames_ctx(sink);
-    if (frames == nullptr) {
-      throw std::runtime_error("encoder: the filter graph produced no VAAPI frames context");
-    }
     encoder->hw_frames_ctx = av_buffer_ref(frames);
-    error = avcodec_open2(encoder, codec, nullptr);
-    if (error < 0) {
-      throw std::runtime_error(std::format("encoder: {} failed to open: {}", settings.encoder, av_error(error)));
-    }
-
-    built_for.width = frame.width;
-    built_for.height = frame.height;
-    built_for.stride = frame.stride;
-    built_for.drm_format = frame.drm_format;
-    pixel_format = settings.pixel_format;
+    return avcodec_open2(encoder, codec, nullptr);
   }
 };
 
@@ -348,6 +430,11 @@ std::vector<uint8_t> VideoEncoder::encode(const Frame &frame, bool force_idr) {
   input->width = frame.width;
   input->height = frame.height;
   input->sample_aspect_ratio = AVRational{1, 1};
+  // The capture's pixels are RGB in the screen's full range; saying so lets the
+  // VPP pick the right conversion into the matrix and range the filter was
+  // configured with.
+  input->color_range = AVCOL_RANGE_JPEG;
+  input->colorspace = AVCOL_SPC_RGB;
   input->pts = impl_->pts++;
   if (force_idr) {
     // libavcodec's VAAPI encoder turns an I picture into an IDR, parameter sets
@@ -448,6 +535,17 @@ OpusEncoder::OpusEncoder(int channels, int frame_ms) : impl_(std::make_unique<Im
   // must be the same size. Low delay matches a stream that is being played as it
   // arrives, and 5 ms is Wolf's frame length and the one Moonlight's client
   // expects (its audio path has no jitter buffer beyond it).
+  //
+  // mapping_family stays at libavcodec's default (-1) on purpose, which is not
+  // the family-1 multistream encoder Wolf's opusenc used. libopusenc.c's default
+  // path encodes through opus_multistream_encoder_create with
+  // libavcodec_libopus_channel_map (0,1,4,5,2,3 for 5.1) and writes family 1 into
+  // OpusHead, so 5.1 lands as FL FR on coded 0,1, FC LFE on 2,3 and BL BR on 4,5:
+  // the same slots Moonlight reads after it un-rotates the advertisement
+  // rtsp.cpp's surround_params sends (Wolf's own remapping, kept verbatim). 7.1 is
+  // the open question: the same map puts FC LFE on coded 6,7 and BL BR on 4,5,
+  // while the advertisement points FC LFE at 4,5, so the positions may be
+  // swapped. That is checked on a real 7.1 client on the TV, not here.
   const std::string duration = std::to_string(frame_ms);
   const std::array<std::pair<const char *, const char *>, 3> options{{
       {"vbr", "off"},
