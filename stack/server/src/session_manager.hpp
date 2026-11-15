@@ -31,10 +31,10 @@ namespace couchdogs {
 /// The serving side of Sessions: a launch asks the runner for the device's
 /// screen, the ANNOUNCE builds the stream, and the client's pings start it.
 ///
-/// Thread-safe: the HTTP, HTTPS, RTSP and ping threads all call in. A launch is
-/// serialised against another launch (the runner can take 30 s to start a cold
-/// screen, and two streams for one device must never exist); everything else
-/// holds the member lock only for map work.
+/// Thread-safe: the HTTP, HTTPS, RTSP and ping threads all call in. Launches are
+/// serialised per device (the runner can take 30 s to start a cold screen, and two
+/// streams for one device must never exist) and one device's launch never waits for
+/// another's; everything else holds the member lock only for map work.
 class SessionManager final : public Sessions {
 public:
   struct Settings {
@@ -108,6 +108,15 @@ private:
   /// without holding the lock.
   std::shared_ptr<Launch> take(const std::string &device);
 
+  /// The lock that serialises launches for one device. One device's cold screen
+  /// start must not hold up another device's launch (or the whole house waits for
+  /// a 30 s runner call), while two launches for the same device must not overlap:
+  /// the second one has to see the first one's stream stopped before it starts its
+  /// own. Locks are kept per device for the process's life: a household has a
+  /// handful of devices, and throwing one away while a launch still holds it would
+  /// make two launches for one device overlap again.
+  std::shared_ptr<std::mutex> launch_lock(const std::string &device);
+
   /// Matches a ping to a launch and hands it to that stream. Requires no lock
   /// when called (it takes the member lock itself).
   void on_ping(RtpChannel channel,
@@ -121,10 +130,9 @@ private:
   StreamFactory factory_;
   RtpPorts ports_;
 
-  /// Serialises launches: two launches for one device must not both open a
-  /// screen, and a relaunch must have ended the old stream before the new one
-  /// starts.
-  std::mutex launch_mutex_;
+  /// Serialises launches per device (see launch_lock).
+  std::mutex launch_locks_mutex_;
+  std::map<std::string, std::shared_ptr<std::mutex>> launch_locks_;
   mutable std::mutex mutex_;
   std::map<std::string, std::shared_ptr<Launch>> launches_;
 };

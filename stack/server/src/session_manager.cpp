@@ -75,9 +75,11 @@ void SessionManager::stop_all() {
 }
 
 std::string SessionManager::launch(const LaunchRequest &request) {
-  // One launch at a time: the runner can take 30 s to start a cold screen, and
-  // two launches for one device must never both open a screen and start streams.
-  std::lock_guard serial(launch_mutex_);
+  // One launch at a time for this device, and only this device: a second launch for
+  // the same device waits for the first (its old stream is stopped before the new
+  // one starts), while another device launches in parallel.
+  const auto device_lock = launch_lock(request.device);
+  std::lock_guard serial(*device_lock);
 
   // The device's old stream ends first, but its screen stays: this is the
   // handheld that dropped Wi-Fi and launched again, and the app in the screen
@@ -202,6 +204,15 @@ std::shared_ptr<SessionManager::Launch> SessionManager::take(const std::string &
   auto launch = it->second;
   launches_.erase(it);
   return launch;
+}
+
+std::shared_ptr<std::mutex> SessionManager::launch_lock(const std::string &device) {
+  std::lock_guard lock(launch_locks_mutex_);
+  auto &entry = launch_locks_[device];
+  if (!entry) {
+    entry = std::make_shared<std::mutex>();
+  }
+  return entry;
 }
 
 void SessionManager::on_ping(RtpChannel channel, const udp::endpoint &sender, std::span<const std::uint8_t> payload) {

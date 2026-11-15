@@ -549,6 +549,23 @@ Pairing::Result Pairing::phase4(const std::string &cache_key, const std::string 
 
 // --- the servers ------------------------------------------------------------
 
+/// io threads per server. A handler can block for the runner's whole timeout: a
+/// cold screen start sits in SessionManager::launch inside open_screen for up to
+/// 35 s. With one io thread that stalls every other device's serverinfo poll,
+/// applist, launch and cancel, so Moonlight elsewhere in the house shows the host
+/// offline. Several run() callers on one io_context is exactly what
+/// Simple-Web-Server does for `config.thread_pool_size > 1` (we bind in the caller
+/// and run the loops ourselves); four leaves room for a few cold starts next to
+/// the polls, which take microseconds.
+constexpr int kIoThreads = 4;
+
+/// How long stop() waits for the io threads to finish their handlers. A handler
+/// inside a runner call cannot be interrupted, and Docker SIGKILLs a container 10 s
+/// after SIGTERM, so we give the handlers this long, then leave them: the process
+/// exits 0, the screens and their apps stay up, and the launches that were still
+/// waiting are lost with it (their screens idle out in the runner).
+constexpr std::chrono::milliseconds kShutdownGrace{2000};
+
 struct Http::Impl {
   // `dir` and the member are separate names on purpose: pairing holds a
   // reference to the member, and the parameter is moved from.
@@ -599,8 +616,15 @@ struct Http::Impl {
 
   std::unique_ptr<HttpServer> http;
   std::unique_ptr<SimpleWeb::Server<SimpleWeb::HTTPS>> https;
-  std::thread http_thread;
-  std::thread https_thread;
+  /// The threads running the two servers' io loops (kIoThreads each). They hold a
+  /// shared_ptr to this Impl, so a thread stop() had to leave behind keeps it
+  /// alive until it returns.
+  std::vector<std::thread> http_threads;
+  std::vector<std::thread> https_threads;
+  /// The io threads still running, for the bounded join in stop().
+  std::mutex io_mutex;
+  std::condition_variable io_done;
+  int io_running = 0;
 
   std::mutex lifecycle; // start() and stop() never overlap
   std::mutex wait_mutex; // wait()'s condition
@@ -610,7 +634,7 @@ struct Http::Impl {
 };
 
 Http::Http(State &state, std::filesystem::path state_dir, Sessions &sessions, int http_port, int https_port)
-    : impl_(std::make_unique<Impl>(state, std::move(state_dir), sessions, http_port, https_port)) {}
+    : impl_(std::make_shared<Impl>(state, std::move(state_dir), sessions, http_port, https_port)) {}
 
 Http::~Http() { stop(); }
 
@@ -897,7 +921,7 @@ void Http::start() {
   // Bind both ports here, in the calling thread, so a taken port is an
   // exception from start() and not a crash inside a server thread. With
   // thread_pool_size 0, Simple-Web-Server binds and accepts but does not run its
-  // io loop: the two threads below do, one per server, until stop().
+  // io loop: the threads below do, kIoThreads per server.
   impl_->http->config.thread_pool_size = 0;
   impl_->https->config.thread_pool_size = 0;
   impl_->http->start();
@@ -905,8 +929,22 @@ void Http::start() {
   logs::log(logs::info, "HTTP server listening on port {}", impl_->http->bound_port());
   logs::log(logs::info, "HTTPS server listening on port {}", impl_->https->bound_port());
 
-  impl_->http_thread = std::thread([impl] { impl->http->io_service->run(); });
-  impl_->https_thread = std::thread([impl] { impl->https->io_service->run(); });
+  // Each thread holds a shared_ptr to the Impl: if stop() has to leave a handler
+  // behind (see kShutdownGrace), the Impl it is using has to stay alive.
+  const auto shared = impl_;
+  auto run_loop = [shared](const std::shared_ptr<boost::asio::io_context> &io) {
+    io->run();
+    {
+      std::lock_guard lock(shared->io_mutex);
+      --shared->io_running;
+    }
+    shared->io_done.notify_all();
+  };
+  impl_->io_running = 2 * kIoThreads;
+  for (int index = 0; index < kIoThreads; ++index) {
+    impl_->http_threads.emplace_back(run_loop, impl_->http->io_service);
+    impl_->https_threads.emplace_back(run_loop, impl_->https->io_service);
+  }
   impl_->started = true;
 }
 
@@ -929,12 +967,42 @@ void Http::stop() {
   if (impl_->https) {
     impl_->https->stop();
   }
-  if (impl_->http_thread.joinable()) {
-    impl_->http_thread.join();
+
+  // Bounded join (kShutdownGrace): a handler may be inside Sessions::launch, which
+  // is inside the runner for up to the runner client's 35 s, and it cannot be
+  // interrupted. Waiting for it would make SIGTERM miss Docker's 10 s and turn a
+  // clean exit 0 into a SIGKILL; leaving it behind means it finishes against an Impl
+  // its own shared_ptr keeps alive, and the process exit ends it.
+  std::size_t running = 0;
+  bool finished = false;
+  {
+    std::unique_lock lock(impl_->io_mutex);
+    finished = impl_->io_done.wait_for(lock, kShutdownGrace, [this] { return impl_->io_running == 0; });
+    running = static_cast<std::size_t>(std::max(0, impl_->io_running));
   }
-  if (impl_->https_thread.joinable()) {
-    impl_->https_thread.join();
+  if (!finished) {
+    logs::log(logs::warning,
+              "{} request handler(s) still running {} ms after stop (a launch waiting on the runner); "
+              "leaving them to the exit",
+              running,
+              kShutdownGrace.count());
   }
+
+  auto finish = [finished](std::vector<std::thread> &threads) {
+    for (auto &thread : threads) {
+      if (!thread.joinable()) {
+        continue;
+      }
+      if (finished) {
+        thread.join();
+      } else {
+        thread.detach();
+      }
+    }
+    threads.clear();
+  };
+  finish(impl_->http_threads);
+  finish(impl_->https_threads);
   impl_->finished.notify_all();
 }
 

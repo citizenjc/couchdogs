@@ -18,9 +18,11 @@
 #include <chrono>
 #include <client_http.hpp>
 #include <client_https.hpp>
+#include <condition_variable>
 #include <crypto/crypto.hpp>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <http.hpp>
 #include <memory>
 #include <moonlight/protocol.hpp>
@@ -37,6 +39,7 @@
 #include <vector>
 
 using Catch::Matchers::ContainsSubstring;
+using namespace std::chrono_literals;
 using couchdogs::Status;
 
 namespace {
@@ -146,20 +149,57 @@ struct TempDir {
 };
 
 /// The fake stream layer: records what the endpoints asked for and answers with
-/// a fixed RTSP url, so no screen, encoder or runner is involved.
+/// a fixed RTSP url, so no screen, encoder or runner is involved. A case can hold
+/// one device's launch inside it, the way a cold screen holds the handler inside
+/// the runner for up to 30 s.
 class FakeSessions : public couchdogs::Sessions {
 public:
   std::string launch(const couchdogs::LaunchRequest &request) override {
+    std::unique_lock lock(gate_mutex);
+    if (!gate_open && request.device == held_device) {
+      held = true;
+      gate_cv.notify_all();
+      gate_cv.wait(lock, [this] { return gate_open; });
+    }
     requests.push_back(request);
     return "rtsp://127.0.0.1:" + std::to_string(rtsp_port);
   }
   void cancel(const std::string &device) override { cancelled.push_back(device); }
   bool streaming(const std::string &device) override { return device == streaming_device; }
 
+  /// Holds launch() for `device` until release().
+  void hold_launch_of(const std::string &device) {
+    std::lock_guard lock(gate_mutex);
+    held_device = device;
+    held = false;
+    gate_open = false;
+  }
+
+  /// Whether a held launch has started, waiting up to `timeout`.
+  bool wait_until_held(std::chrono::milliseconds timeout) {
+    std::unique_lock lock(gate_mutex);
+    return gate_cv.wait_for(lock, timeout, [this] { return held; });
+  }
+
+  void release_launch() {
+    {
+      std::lock_guard lock(gate_mutex);
+      gate_open = true;
+    }
+    gate_cv.notify_all();
+  }
+
   int rtsp_port = 48010;
   std::string streaming_device;
   std::vector<couchdogs::LaunchRequest> requests;
   std::vector<std::string> cancelled;
+
+private:
+  std::mutex gate_mutex;
+  std::condition_variable gate_cv;
+  std::string held_device;
+  bool held = false;
+  bool gate_open = true;
 };
 
 struct Reply {
@@ -510,6 +550,78 @@ TEST_CASE("launch passes mode and rikey", "[HTTP]") {
   // The url comes from the Sessions layer, which is what opens the screen.
   REQUIRE(reply.body.find("<sessionUrl0>rtsp://127.0.0.1:48010</sessionUrl0>") != std::string::npos);
   REQUIRE_THAT(reply.body, ContainsSubstring("<gamesession>1</gamesession>"));
+}
+
+TEST_CASE("one device's launch does not block another device's request", "[HTTP]") {
+  TestServer server;
+  auto slow = server.pair("slow");
+  auto other = server.pair("other");
+  server.start();
+  server.sessions.hold_launch_of(slow.device);
+
+  // Device A's launch is stuck inside Sessions::launch, as a cold screen start is
+  // inside the runner for up to 30 s.
+  std::promise<Reply> slow_reply;
+  std::thread launching([&] {
+    slow_reply.set_value(https_get(server.http->https_port(),
+                                   "/launch?appid=1&mode=1280x720x30"
+                                   "&rikey=00112233445566778899aabbccddeeff&rikeyid=1",
+                                   slow));
+  });
+  REQUIRE(server.sessions.wait_until_held(5s));
+
+  // Device B's serverinfo has to be answered meanwhile. On one io thread this
+  // queues behind A, and Moonlight on every other device shows the host offline.
+  std::promise<Reply> other_reply;
+  std::thread polling(
+      [&] { other_reply.set_value(https_get(server.http->https_port(), "/serverinfo", other)); });
+  auto other_answer = other_reply.get_future();
+  const bool answered = other_answer.wait_for(5s) == std::future_status::ready;
+
+  // Release A whatever happened, so a failing run still joins both threads.
+  server.sessions.release_launch();
+  launching.join();
+  polling.join();
+
+  REQUIRE(answered);
+  CHECK(other_answer.get().status == 200);
+  CHECK(slow_reply.get_future().get().status == 200);
+}
+
+TEST_CASE("stopping the servers does not wait for a launch stuck in the runner", "[HTTP]") {
+  TestServer server;
+  auto client = server.pair("slow");
+  server.start();
+  server.sessions.hold_launch_of(client.device);
+
+  std::thread launching([&] {
+    try {
+      (void)https_get(server.http->https_port(),
+                      "/launch?appid=1&mode=1280x720x30"
+                      "&rikey=00112233445566778899aabbccddeeff&rikeyid=1",
+                      client);
+    } catch (const std::exception &) {
+      // The server closes the connection under this request; the case is about
+      // stop() returning, not about what the abandoned client sees.
+    }
+  });
+  REQUIRE(server.sessions.wait_until_held(5s));
+
+  // SIGTERM during a cold launch: stop() must return well inside Docker's 10 s, so
+  // the process exits 0 instead of being killed. Its bound is kShutdownGrace.
+  std::promise<void> stopped;
+  std::thread stopping([&] {
+    server.http->stop();
+    stopped.set_value();
+  });
+  auto stopped_future = stopped.get_future();
+  const bool bounded = stopped_future.wait_for(5s) == std::future_status::ready;
+
+  server.sessions.release_launch();
+  stopping.join();
+  launching.join();
+
+  REQUIRE(bounded);
 }
 
 TEST_CASE("rikeyid accepts Moonlight's signed 32-bit values", "[HTTP]") {

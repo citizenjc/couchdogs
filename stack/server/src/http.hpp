@@ -159,7 +159,9 @@ public:
 
 private:
   struct Impl;
-  std::unique_ptr<Impl> impl_;
+  /// Shared, not unique: an io thread left behind by stop() (see kShutdownGrace in
+  /// http.cpp) holds a reference so the Impl it is still using stays alive.
+  std::shared_ptr<Impl> impl_;
 };
 
 /// Serves until the process ends: HTTP on `base_port`, HTTPS on `base_port - 5`

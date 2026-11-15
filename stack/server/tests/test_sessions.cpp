@@ -11,6 +11,7 @@
 
 #include <array>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <filesystem>
 #include <future>
@@ -37,7 +38,8 @@ using namespace std::chrono_literals;
 namespace {
 
 /// The runner without containers: it answers the screen the stream's fake capture
-/// would connect to and records every call.
+/// would connect to and records every call. A case can hold open_screen for one
+/// device, the way a cold screen holds a launch inside the runner for up to 30 s.
 class FakeRunner final : public couchdogs::RunnerClient {
 public:
   struct Open {
@@ -48,14 +50,69 @@ public:
   };
 
   couchdogs::ScreenInfo open_screen(const std::string &device, int width, int height, int fps) override {
-    opens.push_back({device, width, height, fps});
+    {
+      std::lock_guard lock(mutex_);
+      opens_.push_back({device, width, height, fps});
+    }
+    block_if_held(device);
     return {device, std::filesystem::path("/run/couchdogs-screens") / device / "run/pipewire-0"};
   }
 
-  void release_screen(const std::string &device) override { released.push_back(device); }
+  void release_screen(const std::string &device) override {
+    std::lock_guard lock(mutex_);
+    released_.push_back(device);
+  }
 
-  std::vector<Open> opens;
-  std::vector<std::string> released;
+  std::vector<Open> opens() const {
+    std::lock_guard lock(mutex_);
+    return opens_;
+  }
+
+  std::vector<std::string> released() const {
+    std::lock_guard lock(mutex_);
+    return released_;
+  }
+
+  /// Holds the next open_screen for `device` until release().
+  void hold_open_of(const std::string &device) {
+    std::lock_guard lock(mutex_);
+    held_device_ = device;
+    gate_open_ = false;
+    blocked_ = false;
+  }
+
+  /// Whether a held open_screen has started, waiting up to `timeout`.
+  bool wait_until_held(std::chrono::milliseconds timeout) {
+    std::unique_lock lock(mutex_);
+    return blocked_cv_.wait_for(lock, timeout, [&] { return blocked_; });
+  }
+
+  void release() {
+    {
+      std::lock_guard lock(mutex_);
+      gate_open_ = true;
+    }
+    blocked_cv_.notify_all();
+  }
+
+private:
+  void block_if_held(const std::string &device) {
+    std::unique_lock lock(mutex_);
+    if (device != held_device_ || gate_open_) {
+      return;
+    }
+    blocked_ = true;
+    blocked_cv_.notify_all();
+    blocked_cv_.wait(lock, [&] { return gate_open_; });
+  }
+
+  mutable std::mutex mutex_;
+  std::condition_variable blocked_cv_;
+  std::vector<Open> opens_;
+  std::vector<std::string> released_;
+  std::string held_device_;
+  bool blocked_ = false;
+  bool gate_open_ = true;
 };
 
 /// A session layer with everything faked, on ephemeral UDP ports so the cases
@@ -115,11 +172,11 @@ TEST_CASE("stream starts only after the ping", "[sessions]") {
   REQUIRE(manager.sessions.launch(launch_request()) == "rtsp://127.0.0.1:47021");
   // A launch alone opens the screen; the stream waits for the ANNOUNCE.
   CHECK_FALSE(manager.sessions.streaming("dtest"));
-  REQUIRE(manager.runner.opens.size() == 1);
-  CHECK(manager.runner.opens[0].device == "dtest");
-  CHECK(manager.runner.opens[0].width == 1280);
-  CHECK(manager.runner.opens[0].height == 720);
-  CHECK(manager.runner.opens[0].fps == 30);
+  REQUIRE(manager.runner.opens().size() == 1);
+  CHECK(manager.runner.opens()[0].device == "dtest");
+  CHECK(manager.runner.opens()[0].width == 1280);
+  CHECK(manager.runner.opens()[0].height == 720);
+  CHECK(manager.runner.opens()[0].fps == 30);
 
   manager.sessions.announce("dtest", stream_config());
   REQUIRE(manager.sessions.streaming("dtest"));
@@ -134,6 +191,35 @@ TEST_CASE("stream starts only after the ping", "[sessions]") {
 
   REQUIRE(fake::readable(client.socket, 2s));
   CHECK(fake::frame_type(fake::receive_datagram(client.socket)) == 2);
+}
+
+TEST_CASE("a launch for one device does not wait for another device's", "[sessions]") {
+  Manager manager;
+  manager.runner.hold_open_of("dslow");
+
+  // Device A's launch sits inside the runner, as a cold screen start does for up
+  // to 30 s.
+  std::optional<std::string> slow_url;
+  std::thread slow([&] { slow_url = manager.sessions.launch(launch_request("dslow")); });
+  REQUIRE(manager.runner.wait_until_held(5s));
+
+  // Device B launches meanwhile. A single lock for all launches would make this
+  // wait for A, which is what one device's cold start must not do.
+  std::promise<std::optional<std::string>> fast_done;
+  std::thread fast([&] { fast_done.set_value(manager.sessions.launch(launch_request("dfast"))); });
+  auto fast_url = fast_done.get_future();
+  const bool launched = fast_url.wait_for(5s) == std::future_status::ready;
+
+  // Release A whatever happened, so a failing case still joins both threads, then
+  // report what B got.
+  manager.runner.release();
+  slow.join();
+  fast.join();
+
+  REQUIRE(launched);
+  CHECK(fast_url.get() == "rtsp://127.0.0.1:47021");
+  REQUIRE(slow_url.has_value());
+  CHECK(*slow_url == "rtsp://127.0.0.1:47021");
 }
 
 TEST_CASE("a ping with the wrong payload starts nothing", "[sessions]") {
@@ -189,8 +275,8 @@ TEST_CASE("relaunch replaces the stream and keeps the screen", "[sessions]") {
   // The screen stayed open: the runner was asked for it again (and reuses the
   // running one, Task 10) and was not told to release it.
   CHECK_FALSE(manager.sessions.streaming("dtest"));
-  REQUIRE(manager.runner.opens.size() == 2);
-  CHECK(manager.runner.released.empty());
+  REQUIRE(manager.runner.opens().size() == 2);
+  CHECK(manager.runner.released().empty());
 
   // A new launch gets a fresh ping payload, so an old client's ping cannot start
   // the new stream.
@@ -224,7 +310,7 @@ TEST_CASE("cancel stops the stream and releases the screen", "[sessions]") {
 
   manager.sessions.cancel("dtest");
 
-  REQUIRE(manager.runner.released == std::vector<std::string>{"dtest"});
+  REQUIRE(manager.runner.released() == std::vector<std::string>{"dtest"});
   CHECK_FALSE(manager.sessions.streaming("dtest"));
   CHECK_FALSE(manager.sessions.target_for_ip("127.0.0.1").has_value());
   while (fake::readable(client.socket, 50ms)) {
