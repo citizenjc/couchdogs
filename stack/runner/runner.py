@@ -94,7 +94,8 @@ def _int(value, default: int = 0) -> int:
 
 class Runner:
     def __init__(self, env: Mapping[str, str], docker: Docker, screen: Screen,
-                 padd: PaddClient, clock=time.time, screen_id: str = SCREEN):
+                 padd: PaddClient, clock=time.time, screen_id: str = SCREEN,
+                 budget_lock: threading.Lock | None = None):
         self.env = env
         self.docker = docker
         self.screen = screen
@@ -113,6 +114,11 @@ class Runner:
         # One launch or stop at a time, so two presses cannot start two copies.
         # Held through a pull (minutes): Home and reconcile do not wait for it.
         self._launch_lock = threading.Lock()
+        # The memory budget covers every screen, so the budget check, the appid
+        # choice, stopping for room and the create are one step across screens.
+        # Shared by the TV runner and every device screen's runner; never held
+        # through a pull (a cold pull must not block another screen's launch).
+        self._budget_lock = budget_lock or threading.Lock()
         # Guards the front and _launched; held across baselayer writes so a
         # Home press and reconcile cannot undo each other (X calls are bounded).
         self._lock = threading.Lock()
@@ -311,38 +317,45 @@ class Runner:
         if recipe.mem_limit > self.budget:
             raise RunnerError(f"{recipe.title} needs {_gb(recipe.mem_limit)} GB, "
                               f"budget is {_gb(self.budget)} GB (COUCHDOGS_MEM_BUDGET)")
-        all_running = self._running(apps, all_screens=True)
-        stop = self._to_stop(recipe.mem_limit, all_running, recipes)
-        if stop and not confirm_stop:
-            return {"needs_stop": stop}
-
-        # Next free appid among the apps that stay running.
-        used = {_int(c["Labels"]["couchdogs.appid"]) for a, c in all_running.items() if a not in stop}
-        appid = next(i for i in range(FIRST_APPID, FIRST_APPID + len(used) + 1) if i not in used)
-        try:
-            # Before stopping anything: a missing .env value must not cost a running app.
-            name, body = container_spec(recipe, self.screen_id, appid, self.env)
-        except RecipeError as e:
-            raise RunnerError(f"{recipe.title}: {e}") from None
+        # The image is per app, not per appid: get it before the budget lock,
+        # because a cold pull can take minutes.
         if self.docker.image_inspect(recipe.image) is None:
             log(f"pulling {recipe.image}")
             self.docker.pull(recipe.image)
 
-        for other_id in stop:
-            log(f"stopping {other_id} to make room for {app_id}")
-            self._stop_locked(_name(all_running[other_id]), other_id)
+        with self._budget_lock:
+            # Read again under the lock: another screen may have started or
+            # stopped an app since the list above.
+            all_running = self._running(self._apps(), all_screens=True)
+            stop = self._to_stop(recipe.mem_limit, all_running, recipes)
+            if stop and not confirm_stop:
+                return {"needs_stop": stop}
 
-        if self.docker.inspect(name) is not None:  # exited, not cleaned up yet
-            self.docker.remove(name)
-        self.docker.create(name, body)
-        try:
-            self.docker.start(name)
-        except DockerError:
-            self.docker.remove(name)
-            raise
-        log(f"started {app_id} as {name}, appid {appid}")
-        with self._lock:
-            self._launched = (appid, self.clock())
+            # Next free appid among the apps that stay running.
+            used = {_int(c["Labels"]["couchdogs.appid"]) for a, c in all_running.items()
+                    if a not in stop}
+            appid = next(i for i in range(FIRST_APPID, FIRST_APPID + len(used) + 1) if i not in used)
+            try:
+                # Before stopping anything: a missing .env value must not cost a running app.
+                name, body = container_spec(recipe, self.screen_id, appid, self.env)
+            except RecipeError as e:
+                raise RunnerError(f"{recipe.title}: {e}") from None
+
+            for other_id in stop:
+                log(f"stopping {other_id} to make room for {app_id}")
+                self._stop_locked(_name(all_running[other_id]), other_id)
+
+            if self.docker.inspect(name) is not None:  # exited, not cleaned up yet
+                self.docker.remove(name)
+            self.docker.create(name, body)
+            try:
+                self.docker.start(name)
+            except DockerError:
+                self.docker.remove(name)
+                raise
+            log(f"started {app_id} as {name}, appid {appid}")
+            with self._lock:
+                self._launched = (appid, self.clock())
         self._show(app_id, name, appid, recipe.home_gesture)
         return {"started": app_id}
 

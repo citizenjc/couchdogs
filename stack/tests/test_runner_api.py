@@ -309,3 +309,32 @@ def test_negative_content_length_is_400(internal, fake):
             reply += chunk
     assert reply.startswith(b"HTTP/1.0 400") and b"app_id" in reply
     assert fake.calls == []
+
+
+def test_screens_loop_does_not_hold_the_tv_tick(fake):
+    # Device screens' reconcile (and their 15 s idle stops) must not run on
+    # the TV's tick: a blocked device pass would stop dead apps going Home and
+    # the front refresh reaching padd.
+    class Blocking:
+        def __init__(self):
+            self.entered, self.gate = threading.Event(), threading.Event()
+
+        def reconcile(self):
+            self.entered.set()
+            self.gate.wait(5)
+
+    devices, tv_stop, devices_stop = Blocking(), threading.Event(), threading.Event()
+    tv = threading.Thread(target=api.reconcile_forever, args=(fake, tv_stop, 0.01), daemon=True)
+    loop = threading.Thread(target=api.screens_forever, args=(devices, devices_stop, 0.01), daemon=True)
+    tv.start()
+    loop.start()
+    try:
+        assert devices.entered.wait(5)
+        n = fake.calls.count(("reconcile",))
+        wait_until(lambda: fake.calls.count(("reconcile",)) > n + 2)
+    finally:
+        devices.gate.set()
+        devices_stop.set()
+        tv_stop.set()
+        tv.join(2)
+        loop.join(2)

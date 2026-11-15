@@ -63,24 +63,33 @@ MAX_FPS = 240
 SCREEN_PATH = re.compile(r"^/screens/([^/]+)(?:/(release|home|launch|stop))?$")
 
 
-def reconcile_forever(runner: Runner, stop: threading.Event, every: float = RECONCILE_EVERY,
-                      screens: Screens | None = None):
-    """Call runner.reconcile() every `every` s until `stop` is set; with
-    `screens`, also stop idle device screens and give each one its pass.
+def reconcile_forever(runner: Runner, stop: threading.Event, every: float = RECONCILE_EVERY):
+    """Call runner.reconcile() every `every` s until `stop` is set.
 
     This loop brings the TV back to the shell when an app dies, so no error
-    may end it: log and try again on the next tick.
+    may end it: log and try again on the next tick. Device screens have their
+    own loop (`screens_forever`): their idle stops wait 15 s per container, and
+    the TV must not wait for them.
     """
     while not stop.wait(every):
         try:
             runner.reconcile()
         except Exception:  # noqa: BLE001
             log("reconcile failed, retrying in 1 s:\n" + traceback.format_exc().rstrip())
-        if screens is not None:
-            try:
-                screens.reconcile()
-            except Exception:  # noqa: BLE001  same: the TV must keep its loop
-                log("device screens failed, retrying in 1 s:\n" + traceback.format_exc().rstrip())
+
+
+def screens_forever(screens: Screens, stop: threading.Event, every: float = RECONCILE_EVERY):
+    """Call screens.reconcile() every `every` s until `stop` is set.
+
+    Apart from the TV's loop: one device's idle stop (up to 15 s per container)
+    or a slow `docker exec` in one screen must not delay the TV's Home and
+    front refresh, and the reverse.
+    """
+    while not stop.wait(every):
+        try:
+            screens.reconcile()
+        except Exception:  # noqa: BLE001  same: the TV must keep its loop
+            log("device screens failed, retrying in 1 s:\n" + traceback.format_exc().rstrip())
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -282,17 +291,19 @@ def main():
     env = dict(os.environ)
     docker = Docker()
     padd = PaddClient(env.get("PADD_URL") or "http://padd:8990")
+    budget_lock = threading.Lock()
     try:
-        runner = Runner(env, docker, Screen(env.get("DISPLAY") or ":0"), padd)
-        screens = Screens(env, docker, padd)
+        runner = Runner(env, docker, Screen(env.get("DISPLAY") or ":0"), padd,
+                        budget_lock=budget_lock)
+        screens = Screens(env, docker, padd, budget_lock=budget_lock)
     except RunnerError as e:
         log(f"cannot start: {e}")
         sys.exit(2)
     control = make_control(runner, docker, env)
     if control is not None:
         threading.Thread(target=control.serve_forever, daemon=True).start()
-    threading.Thread(target=reconcile_forever, args=(runner, threading.Event()),
-                     kwargs={"screens": screens}, daemon=True).start()
+    threading.Thread(target=reconcile_forever, args=(runner, threading.Event()), daemon=True).start()
+    threading.Thread(target=screens_forever, args=(screens, threading.Event()), daemon=True).start()
     port = int(env.get("RUNNER_PORT", "8980"))
     log(f"api: listening on 0.0.0.0:{port}")
     make_api(runner, "0.0.0.0", port, screens).serve_forever()

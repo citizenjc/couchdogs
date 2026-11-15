@@ -7,6 +7,7 @@ happens, because the runner has no X11 socket of a device screen mounted.
 """
 import json
 import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -46,6 +47,13 @@ class Docker(BaseDocker):
         self.root = root
         self.exec_output = 'node.name = "gamescope"\n'
         self.execs = []
+        self.networks = {}  # container name -> NetworkSettings.Networks
+
+    def inspect(self, name):
+        info = super().inspect(name)
+        if info is not None and name in self.networks:
+            info["NetworkSettings"] = {"Networks": self.networks[name]}
+        return info
 
     def exec(self, name, cmd, user="root", timeout=30):
         self.execs.append((name, list(cmd)))
@@ -76,6 +84,9 @@ def env(tmp_path: Path):
         "SHELL_MEM_LIMIT": "2g",
         "SCREEN_IDLE_MINUTES": "30",
         "SCREENS_DIR": str(tmp_path / "screens"),
+        # The compose network a device shell's page reaches the runner on.
+        # In compose it is found on the runner's own container (see below).
+        "COUCHDOGS_NETWORK": "couchdogs_default",
     }
 
 
@@ -96,7 +107,10 @@ def padd():
 
 @pytest.fixture
 def screens(env, docker, padd, clock):
-    return screens_mod.Screens(env, docker, padd, clock=clock, sleep=clock.sleep)
+    # Stops run inline here, so a test can assert the result of a reconcile;
+    # production runs each idle stop on its own thread (screens.reconcile).
+    return screens_mod.Screens(env, docker, padd, clock=clock, sleep=clock.sleep,
+                               spawn=lambda fn: fn())
 
 
 def created(docker):
@@ -312,3 +326,148 @@ def test_not_ready_screen_is_503_over_http(server, docker):
     status, body = request(server + "/screens", "POST",
                            {"device": DEVICE, "width": 1280, "height": 720, "fps": 60})
     assert status == 503 and "not" in body["error"]
+
+
+# --- Fix round 1 -------------------------------------------------------------
+
+def test_shell_uses_the_runners_compose_network(screens, docker, env):
+    # The shell's page calls RUNNER_URL=http://runner:8980, a compose service
+    # name: it resolves only on the compose network, not on Docker's default
+    # bridge. The screen itself never calls the runner.
+    screens.open(DEVICE, 1280, 720, 60)
+    shell = created(docker)[f"couchdogs-{DEVICE}-shell"]
+    assert shell["HostConfig"]["NetworkMode"] == env["COUCHDOGS_NETWORK"]
+    screen = created(docker)[f"couchdogs-screen-{DEVICE}"]
+    assert screen["HostConfig"]["NetworkMode"] == "bridge"
+
+
+def test_network_found_on_the_runners_own_container(env, docker, padd, clock, monkeypatch):
+    # No COUCHDOGS_NETWORK: the runner asks Docker which network its own
+    # container is on (Docker sets the hostname to the container id), so no
+    # host-specific network name is written down.
+    del env["COUCHDOGS_NETWORK"]
+    monkeypatch.setattr(screens_mod.socket, "gethostname", lambda: "abc123abc123")
+    docker.add("abc123abc123", {})
+    docker.networks["abc123abc123"] = {
+        "other_net": {"Aliases": ["abc123abc123"]},
+        "couchdogs_default": {"Aliases": ["runner", "abc123abc123"]},
+    }
+    s = screens_mod.Screens(env, docker, padd, clock=clock, sleep=clock.sleep,
+                            spawn=lambda fn: fn())
+    assert s.network() == "couchdogs_default"
+
+
+def test_idle_armed_for_screens_found_at_start(env, screens, docker, clock):
+    # The idle timer lives in memory, so a runner restart must re-arm it for
+    # every running device screen (the server does not release on a crash).
+    screens.open(DEVICE, 1280, 720, 60)
+    fresh = screens_mod.Screens(env, docker, screens.padd, clock=clock, sleep=clock.sleep,
+                                spawn=lambda fn: fn())
+    fresh.reconcile()
+    clock.now += 31 * 60
+    fresh.reconcile()
+    assert docker.containers[f"couchdogs-screen-{DEVICE}"]["state"] == "exited"
+
+
+def test_idle_armed_after_503(screens, docker, clock):
+    # The screen is left running when it never became ready; if the client
+    # gives up, nobody releases it, so the timer must be armed already.
+    docker.exec_output = ""
+    with pytest.raises(screens_mod.ScreenNotReady):
+        screens.open(DEVICE, 1280, 720, 60)
+    docker.exec_output = 'node.name = "gamescope"\n'
+    clock.now += 31 * 60
+    screens.reconcile()
+    assert docker.containers[f"couchdogs-screen-{DEVICE}"]["state"] == "exited"
+
+
+def test_open_during_idle_stop_ends_with_a_running_screen(screens, docker, clock):
+    # The stop takes up to 15 s per container: a reconnect in that window
+    # must wait for it and then start the screen again, not get a screen
+    # that is stopped underneath it.
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.release(DEVICE)
+    clock.now += 31 * 60
+    entered, gate = threading.Event(), threading.Event()
+    real_stop = docker.stop
+
+    def slow_stop(name, timeout=15):
+        if name == f"couchdogs-{DEVICE}-shell":
+            entered.set()
+            gate.wait(5)
+        return real_stop(name, timeout)
+    docker.stop = slow_stop
+    stopper = threading.Thread(target=screens.reconcile)
+    stopper.start()
+    assert entered.wait(5)
+    result = {}
+    opener = threading.Thread(target=lambda: result.setdefault(
+        "screen", screens.open(DEVICE, 1280, 720, 60)))
+    opener.start()
+    opener.join(0.3)
+    assert opener.is_alive()  # waiting on the stop, not answering 200 yet
+    gate.set()
+    stopper.join(5)
+    opener.join(5)
+    assert result["screen"]["screen"] == DEVICE
+    assert docker.containers[f"couchdogs-screen-{DEVICE}"]["state"] == "running"
+    assert docker.containers[f"couchdogs-{DEVICE}-shell"]["state"] == "running"
+
+
+def test_tv_reconcile_does_not_wait_for_a_device_stop(tv, screens, docker, clock):
+    # An idle stop waits 15 s per container. On the TV's tick that would be
+    # 45 s without Home/resending the front; device screens get their own loop.
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.release(DEVICE)
+    clock.now += 31 * 60
+    entered, gate = threading.Event(), threading.Event()
+    real_stop = docker.stop
+
+    def slow_stop(name, timeout=15):
+        if name == f"couchdogs-screen-{DEVICE}":
+            entered.set()
+            gate.wait(5)
+        return real_stop(name, timeout)
+    docker.stop = slow_stop
+    stop = threading.Event()
+    loop = threading.Thread(target=api.screens_forever, args=(screens, stop, 0.01), daemon=True)
+    loop.start()
+    try:
+        assert entered.wait(5)
+        started = time.monotonic()
+        tv.reconcile()
+        assert time.monotonic() - started < 1
+    finally:
+        gate.set()
+        stop.set()
+        loop.join(5)
+
+
+def test_launches_over_budget_on_two_screens_start_one(env, screens, docker, padd, clock):
+    # The budget is the host's safety net and covers every screen: a TV launch
+    # and a device launch must not both pass it.
+    tv = runner_mod.Runner(env, docker, FakeScreen(), padd, clock=clock,
+                           budget_lock=screens.budget_lock)
+    screens.open(DEVICE, 1280, 720, 60)
+    entered, gate = threading.Event(), threading.Event()
+    real_create = docker.create
+
+    def slow_create(name, body):
+        if name == f"couchdogs-{DEVICE}-es-de":
+            entered.set()
+            gate.wait(5)
+        return real_create(name, body)
+    docker.create = slow_create
+    started = {}
+    device = threading.Thread(target=lambda: started.setdefault(
+        "device", screens.runner(DEVICE).launch("es-de")))
+    device.start()
+    assert entered.wait(5)  # the device launch holds the budget while it creates
+    try:
+        # 6 GB of es-de is committed: Plex (4 GB) no longer fits the 8 GB budget.
+        assert tv.launch("plex") == {"needs_stop": ["es-de"]}
+    finally:
+        gate.set()
+        device.join(5)
+    assert started["device"] == {"started": "es-de"}
+    assert "couchdogs-tv-plex" not in docker.containers

@@ -14,10 +14,13 @@ import socket
 import struct
 from urllib.parse import quote, urlencode
 
-# 1.45: VolumeOptions.Subpath (a device screen's socket dir inside the one
-# shared volume) needs Docker Engine 26+. An older daemon silently ignores
-# the field and would mount the whole volume into every screen.
-API = "/v1.45"
+API = "/v1.43"
+# Engine 26+ (API 1.45) is the first that understands a volume subpath: a
+# device screen's socket dir inside the one shared volume. Sent with an older
+# API version the field would be dropped and the whole volume mounted into
+# every screen, so only creates that carry a subpath ask for 1.45. Everything
+# else stays on 1.43, or an older host would lose the TV's apps too.
+API_SUBPATH = "/v1.45"
 TIMEOUT = 30
 LONG_TIMEOUT = 600  # create and pull: a first pull or a slow disk can take minutes
 STOP_GRACE = 15  # apps write their config on exit
@@ -71,12 +74,13 @@ class Docker:
         self.socket = socket
 
     def _request(self, method: str, path: str, body=None, timeout: float = TIMEOUT,
-                 ok: tuple[int, ...] = (200, 201, 204)) -> tuple[int, bytes]:
+                 ok: tuple[int, ...] = (200, 201, 204),
+                 api: str = API) -> tuple[int, bytes]:
         conn = _UnixConnection(self.socket, timeout)
         try:
             data = json.dumps(body).encode() if body is not None else None
             headers = {"Content-Type": "application/json"} if data is not None else {}
-            conn.request(method, API + path, body=data, headers=headers)
+            conn.request(method, api + path, body=data, headers=headers)
             resp = conn.getresponse()
             raw = resp.read()
         except OSError as e:
@@ -118,9 +122,15 @@ class Docker:
                 return None
             raise
 
+    @staticmethod
+    def _needs_subpath_api(body: dict) -> bool:
+        mounts = (body.get("HostConfig") or {}).get("Mounts") or []
+        return any((m.get("VolumeOptions") or {}).get("Subpath") for m in mounts)
+
     def create(self, name: str, body: dict) -> str:
+        api = API_SUBPATH if self._needs_subpath_api(body) else API
         reply = self._json("POST", "/containers/create?" + urlencode({"name": name}), body,
-                           timeout=LONG_TIMEOUT)
+                           timeout=LONG_TIMEOUT, api=api)
         return reply["Id"]
 
     def start(self, name: str):

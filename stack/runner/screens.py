@@ -20,6 +20,7 @@ kept (never removed, so no volume data can go with them). The next launch
 starts them again.
 """
 import re
+import socket
 import subprocess
 import threading
 import time
@@ -74,14 +75,24 @@ def _device(path: str) -> dict:
     return {"PathOnHost": path, "PathInContainer": path, "CgroupPermissions": "rwm"}
 
 
+def _thread(fn):
+    threading.Thread(target=fn, daemon=True).start()
+
+
 class Screens:
     def __init__(self, env: Mapping[str, str], docker: Docker, padd,
-                 clock=time.time, sleep=time.sleep):
+                 clock=time.time, sleep=time.sleep, spawn=_thread,
+                 budget_lock: threading.Lock | None = None):
         self.env = env
         self.docker = docker
         self.padd = padd
         self.clock = clock
         self.sleep = sleep
+        # Each idle stop runs on its own thread: its 15 s-per-container grace
+        # must not hold up the other screens (or the TV, in api.py).
+        self.spawn = spawn
+        # Shared by every Runner (see Runner.__init__).
+        self.budget_lock = budget_lock or threading.Lock()
         self.root = Path(env.get("SCREENS_DIR") or SCREENS_DIR)
         minutes = env.get("SCREEN_IDLE_MINUTES") or DEFAULT_IDLE_MINUTES
         try:
@@ -91,7 +102,11 @@ class Screens:
         self._lock = threading.Lock()
         self._runners: dict[str, Runner] = {}
         self._opening: dict[str, threading.Lock] = {}
-        self._idle_at: dict[str, float] = {}  # device -> monotonic stop time
+        self._idle_at: dict[str, float] = {}  # device -> stop time
+        # Screens whose idle deadline has been decided: one opened here (its
+        # stream owns it) or one found running at start (armed once).
+        self._seen: set[str] = set()
+        self._network_name: str | None = None
 
     # --- The API behind /screens -----------------------------------------
 
@@ -99,6 +114,8 @@ class Screens:
         """Start (or reuse) the device's screen and shell; wait until streaming."""
         _check(device)
         with self._open_lock(device):
+            with self._lock:
+                self._seen.add(device)
             # Docker refuses a volume subpath that does not exist.
             (self.root / device / "x11").mkdir(parents=True, exist_ok=True)
             (self.root / device / "run").mkdir(parents=True, exist_ok=True)
@@ -110,6 +127,10 @@ class Screens:
             with self._lock:
                 self._idle_at.pop(device, None)
             if not self._wait_ready(device):
+                # Left running for a retry, but if the client gives up nobody
+                # releases it: no screen may stay up forever.
+                with self._lock:
+                    self._idle_at[device] = self.clock() + self.idle_seconds
                 raise ScreenNotReady(
                     f"screen {device} is not streaming yet (Gamescope's node is not up); "
                     "it is left running, try again")
@@ -134,7 +155,7 @@ class Screens:
         if found is not None:
             return found
         runner = Runner(self.env, self.docker, self._screen(device), self.padd,
-                        clock=self.clock, screen_id=device)
+                        clock=self.clock, screen_id=device, budget_lock=self.budget_lock)
         with self._lock:
             # Two opens at once may both build one: they read the same Docker
             # state, and the first one stays the one padd hears from.
@@ -143,18 +164,32 @@ class Screens:
     # --- The 1 s loop ----------------------------------------------------
 
     def reconcile(self):
-        """Stops idle screens, and gives every live device screen its
-        reconcile pass (front gone, baselayer, window tags)."""
+        """Arms idle timers for screens found running, stops the due ones, and
+        gives every live device screen its pass (front gone, baselayer, tags).
+
+        The TV never calls this on its own tick (api.screens_forever does): an
+        idle stop waits up to 15 s per container, and the TV's pass is what
+        brings the shell back and keeps padd's front fresh.
+        """
+        live = self._live()
+        now = self.clock()
         with self._lock:
-            due = [d for d, at in self._idle_at.items() if self.clock() >= at]
-            for device in due:
-                del self._idle_at[device]
-        for device in due:
-            try:
-                self._stop(device)
-            except DockerError as e:  # one stuck screen must not keep the others up
-                log(f"{device}: stopping the idle screen failed: {e}")
-        for device in self._live():
+            for device in live:
+                if device not in self._seen:
+                    # A runner restart loses the in-memory deadline, and the
+                    # server does not release on a dropped connection: a
+                    # screen nobody here started still has to stop one day.
+                    self._seen.add(device)
+                    self._idle_at.setdefault(device, now + self.idle_seconds)
+                    log(f"{device}: found running, stopping it after "
+                        f"{self.idle_seconds / 60:g} min unused")
+            due = [(d, at) for d, at in self._idle_at.items() if now >= at]
+        for device, at in due:
+            self.spawn(lambda d=device, a=at: self._stop_if_still_idle(d, a))
+        stopping = {device for device, _ in due}
+        for device in live:
+            if device in stopping:
+                continue  # its runner goes with the stop
             try:
                 self.runner(device).reconcile()
             except DockerError as e:
@@ -193,6 +228,37 @@ class Screens:
         except ConfigError:
             raise RunnerError(f"SHELL_MEM_LIMIT: cannot read size {raw!r} (use e.g. 2g)") from None
 
+    def network(self) -> str:
+        """The compose network a device shell must be on.
+
+        Its page calls the runner by its compose service name (`runner`),
+        which resolves only on the compose network, not on Docker's default
+        bridge. Found on the runner's own container (Docker sets a container's
+        hostname to its id), so no install-specific network name is written
+        down; COUCHDOGS_NETWORK overrides it.
+        """
+        with self._lock:
+            if self._network_name is not None:
+                return self._network_name
+        name = (self.env.get("COUCHDOGS_NETWORK") or "").strip()
+        if not name:
+            info = self.docker.inspect(socket.gethostname())
+            networks = ((info or {}).get("NetworkSettings") or {}).get("Networks") or {}
+            # The compose network is the one that knows this container as
+            # `runner` (its service name).
+            named = [net for net, cfg in networks.items()
+                     if "runner" in ((cfg or {}).get("Aliases") or [])]
+            if len(named) == 1:
+                name = named[0]
+            elif len(networks) == 1:
+                name = next(iter(networks))
+        if not name:
+            raise RunnerError("cannot find the runner's compose network: "
+                              "set COUCHDOGS_NETWORK to it")
+        with self._lock:
+            self._network_name = name
+        return name
+
     def _screen_spec(self, device: str, width: int, height: int, fps: int) -> tuple[str, dict]:
         name = f"couchdogs-screen-{device}"
         stack = self._stack()
@@ -226,6 +292,7 @@ class Screens:
                           "/run/udev:/run/udev:ro"],
                 "Mounts": self._mounts(device),
                 "Init": True,
+                # The screen never calls the runner: the default bridge is fine.
                 "NetworkMode": "bridge",
             },
         }
@@ -256,7 +323,9 @@ class Screens:
                           f"{stack}/{SHELL_HOOK}:/etc/cont-init.d/40-couchdogs-udev.sh:ro"],
                 "Mounts": self._mounts(device, tools=True),
                 "Init": True,
-                "NetworkMode": "bridge",
+                # The shell's page calls the runner: it must be on the compose
+                # network, where `runner` resolves (not the default bridge).
+                "NetworkMode": self.network(),
             },
         }
 
@@ -282,6 +351,23 @@ class Screens:
             self.docker.start(name)
             log(f"started {name} again")
 
+    def _stop_if_still_idle(self, device: str, deadline: float):
+        """The idle stop, under the device's open lock.
+
+        open() takes the same lock, so a reconnect either finishes first (and
+        cancels the deadline, so this stop does not run) or waits and then
+        starts the screen again instead of getting one that stops underneath.
+        """
+        with self._open_lock(device):
+            with self._lock:
+                if self._idle_at.get(device) != deadline or self.clock() < deadline:
+                    return  # a launch since: it owns the screen now
+                del self._idle_at[device]
+            try:
+                self._stop(device)
+            except DockerError as e:  # one stuck screen must not stop the others
+                log(f"{device}: stopping the idle screen failed: {e}")
+
     def _stop(self, device: str):
         """Apps first (their 15 s grace), then the shell and the screen.
 
@@ -303,6 +389,7 @@ class Screens:
                 self.docker.stop(name, 15)
         with self._lock:
             self._runners.pop(device, None)
+            self._seen.discard(device)
         log(f"{device}: idle screen stopped")
 
     # --- Readiness and focus ---------------------------------------------
