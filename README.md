@@ -68,7 +68,7 @@ docker compose up -d
 
 The server image is built like the stack's other images ([stack/images/README.md](stack/images/README.md)); `up` never builds it.
 
-Updating: rebuild the images whose folders changed, then `cd stack && docker compose up -d --remove-orphans`. `--remove-orphans` stops containers of services that no longer exist; an install from before the one TV path still has `couchdogs-tv-1`, which would keep the TV output and stop Gamescope from taking it.
+Updating: rebuild the images whose folders changed, then `cd stack && docker compose up -d --remove-orphans`. `--remove-orphans` stops containers of services that no longer exist; an install from before the one TV path still has `couchdogs-tv-1`, which would keep the TV output and stop Gamescope from taking it. Once you have switched to our own server, update with `docker compose --profile server up -d --remove-orphans` and keep `wolf` stopped: a plain `up -d` would start Wolf beside the server and the two fight over the ports.
 
 Recommended host settings are in [docs/host-setup.md](docs/host-setup.md).
 
