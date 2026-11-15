@@ -16,6 +16,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <functional>
 #include <span>
 #include <string>
 
@@ -82,6 +83,32 @@ public:
   /// when the device has no launch, which RTSP answers with 500.
   void announce(const std::string &device, const StreamConfig &config);
 
+  /// What Task 9's control channel needs about a launched device: the key its
+  /// client encrypted its input with, and the stream to ask for an IDR. `stream`
+  /// is empty until the client's ANNOUNCE builds it.
+  struct ControlTarget {
+    std::string device;
+    std::array<std::uint8_t, 16> aes_key{};
+    std::shared_ptr<Stream> stream;
+  };
+
+  /// The launch whose Moonlight connect data is `connect_data`, or nothing. That
+  /// data is generated per launch, so after a relaunch only the new launch
+  /// matches.
+  std::optional<ControlTarget> control_target(std::uint32_t connect_data) const;
+
+  /// Ends the device's stream but keeps its launch and screen: the client said
+  /// goodbye on the control channel, and a later ANNOUNCE of the same launch may
+  /// start a new stream.
+  void stop_stream(const std::string &device);
+
+  /// Runs when a launch leaves the session layer (relaunch, cancel, stop_all) and
+  /// its stream has stopped: the control channel ends that launch's client and
+  /// releases the pads padd was given for it. Called without the member lock.
+  /// Replaces the previous handler; nothing detaches it.
+  using OnLaunchEnded = std::function<void(const std::string &device, std::uint32_t connect_data)>;
+  void on_launch_ended(OnLaunchEnded handler);
+
   int video_port() const { return ports_.video_port(); }
   int audio_port() const { return ports_.audio_port(); }
 
@@ -125,6 +152,10 @@ private:
 
   StreamSettings stream_settings(const Launch &launch, const StreamConfig &config) const;
 
+  /// Tells the launch-ended handler that `launch` is over. Called after its stream
+  /// has stopped, and without the member lock (the handler ends a control peer).
+  void ended(const std::shared_ptr<Launch> &launch);
+
   Settings settings_;
   RunnerClient &runner_;
   StreamFactory factory_;
@@ -135,6 +166,10 @@ private:
   std::map<std::string, std::shared_ptr<std::mutex>> launch_locks_;
   mutable std::mutex mutex_;
   std::map<std::string, std::shared_ptr<Launch>> launches_;
+  /// Guards only the handler: it is copied out before it runs, so a handler that
+  /// calls back into the session layer cannot deadlock.
+  std::mutex handler_mutex_;
+  OnLaunchEnded on_launch_ended_;
 };
 
 } // namespace couchdogs

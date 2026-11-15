@@ -44,6 +44,16 @@ Games on Whales (Wolf)
   GStreamer. `session_manager.{hpp,cpp}` and `runner_client.{hpp,cpp}` beside it
   are ours: Wolf's launch and session flow lived in its event bus.
 
+  stack/server/src/control.{hpp,cpp} ports Wolf's ENet control channel (its
+  src/moonlight-server/control/control.cpp and the controller parts of
+  input_handler.cpp at the same commit): the same Moonlight control stream, matched
+  on the client's connect data alone, with the pads handed to padd instead of to
+  inputtino in the session process. `src/padd_client.{hpp,cpp}` beside it is ours.
+
+  stack/server/compat/ is ours, not Wolf's: three small headers that provide the
+  names Wolf's copied sources include from its own core (`helpers/logger.hpp`,
+  `helpers/utils.hpp`, `core/input.hpp`), without boost-log, range-v3 or inputtino.
+
 Stack Overflow
 --------------
 
@@ -64,5 +74,6 @@ Dependencies built or fetched at build time (not in this repository)
   cpp-peglib       MIT             https://github.com/yhirose/cpp-peglib, v1.8.5
   Catch2           BSL-1.0         https://github.com/catchorg/Catch2, 3.x (v3.8.0 when fetched, Debian's package when installed; test only)
   Simple-Web-Server MIT            https://gitlab.com/ReenigneArcher/Simple-Web-Server, pinned 546895a9 (Wolf's fork; header-only HTTP(S) server)
+  ENet             MIT             https://github.com/cgutman/enet, pinned 44c85e16 (Moonlight's control channel; Wolf's fork and commit)
   Boost            BSL-1.0         Debian's libboost-dev
   OpenSSL          Apache-2.0      Debian's libssl-dev

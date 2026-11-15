@@ -57,6 +57,17 @@ Changes:
   "Taken from" line is kept and `NOTICE` carries the attribution.
 - Everything else is unmodified.
 
+Ported rather than copied: Wolf's `src/moonlight-server/control/control.cpp` and the
+controller parts of its `src/moonlight-server/control/input_handler.cpp` became our
+`stack/server/src/control.{hpp,cpp}` (M6a Task 9): the ENet control channel stays,
+but it matches a client on its connect data alone (Wolf also fell back to its IP),
+takes a launch ending as a notification instead of through the event bus, hands
+pads to padd as datagrams instead of to inputtino in the session process (ADR
+0013), queues its outgoing packets onto its own thread, checks every received size
+before reading it, and drops mouse, keyboard, touch and pen (a pad-only console).
+The datagram link itself (`stack/server/src/padd_client.{hpp,cpp}`) has no upstream:
+Wolf's pads lived inside the session process.
+
 Ported rather than copied: Wolf's REST layer (`src/moonlight-server/rest/endpoints.hpp`,
 `servers.cpp`, `custom-https.cpp`) is tied to its config, event bus and session
 atoms, so it became our `stack/server/src/http.{hpp,cpp}`. The same is true of its
@@ -78,13 +89,21 @@ lived in its event bus, and it had no runner screen API.
 Not copied, because it is not protocol code: Wolf's `src/core/.../helpers/logger.hpp`
 (boost-log and fmt) is the one Wolf header `rtsp/parser.hpp` includes. Our
 `stack/server/compat/helpers/logger.hpp` provides that same interface on
-`std::format`, so the vendored library builds without boost-log.
+`std::format`, so the vendored library builds without boost-log. Its
+`moonlight/control.hpp` (Task 9) includes two more of Wolf's core headers, replaced
+the same way: `compat/core/input.hpp` stands in for Wolf's core input header, which
+exists to build inputtino devices in the session process (the server links no
+inputtino, ADR 0013, and needs only the adaptive-trigger field's type), and
+`compat/helpers/utils.hpp` provides the one `utils::netfloat` type that header uses
+out of Wolf's platform helpers.
 
 Kept from Wolf and used by the vendored CMakeLists: the FetchContent pins for immer
 (e02cbd79), nanors (19f07b51), range-v3 (0.12.0) and cpp-peglib (v1.8.5).
 Boost comes from the distribution instead of Wolf's fetch fallback, and
 Catch2 (test only) is the distribution package with an upstream fetch as a
-fallback.
+fallback. ENet (cgutman/enet at 44c85e16, Wolf's control-channel pin) is fetched by
+our own CMakeLists rather than vendored here: it is a third-party library, not Wolf
+code.
 
 Tests ported from Wolf's `tests/` live in `stack/server/tests/`, each with its
 upstream path in its header.

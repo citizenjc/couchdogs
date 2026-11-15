@@ -75,7 +75,31 @@ struct EncodeLog {
     return calls() >= count;
   }
 
+  /// Waits until an encode call at or after `call` was asked for an IDR: how the
+  /// control channel's IDR request (Task 9) shows up in the stream. False when
+  /// the deadline passed.
+  bool wait_for_idr_after(int call, std::chrono::milliseconds timeout) const {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (std::chrono::steady_clock::now() < deadline) {
+      if (idr_after(call)) {
+        return true;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return idr_after(call);
+  }
+
 private:
+  bool idr_after(int call) const {
+    std::lock_guard lock(mutex_);
+    for (int index = call; index < static_cast<int>(idr_flags_.size()); ++index) {
+      if (idr_flags_[static_cast<std::size_t>(index)]) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   mutable std::mutex mutex_;
   std::vector<bool> idr_flags_;
 };

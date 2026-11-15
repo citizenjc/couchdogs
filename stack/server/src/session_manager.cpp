@@ -57,20 +57,25 @@ void SessionManager::start() {
 }
 
 void SessionManager::stop_all() {
-  std::vector<std::shared_ptr<Stream>> streams;
+  std::vector<std::shared_ptr<Launch>> launches;
   {
     std::lock_guard lock(mutex_);
     for (auto &[device, launch] : launches_) {
-      if (launch->stream) {
-        streams.push_back(std::move(launch->stream));
-      }
+      launches.push_back(std::move(launch));
     }
     launches_.clear();
   }
   // No release_screen here: the screens and the apps in them outlive a server
   // restart, and Task 10 stops an unused screen on its own timer.
-  for (auto &stream : streams) {
-    stream->stop();
+  for (auto &launch : launches) {
+    if (launch->stream) {
+      launch->stream->stop();
+    }
+  }
+  // After the streams stopped, so a client hears the termination while nothing
+  // is still sending it frames.
+  for (const auto &launch : launches) {
+    ended(launch);
   }
 }
 
@@ -88,6 +93,10 @@ std::string SessionManager::launch(const LaunchRequest &request) {
     if (previous->stream) {
       previous->stream->stop();
     }
+    // The old launch's control peer gets Moonlight's termination packet and
+    // padd releases its pads, so a relaunch never leaves the old peer's pads held
+    // in the app the new stream is about to show.
+    ended(previous);
   }
 
   // Outside the member lock: up to 30 s on a cold screen, and pings for other
@@ -129,6 +138,7 @@ void SessionManager::cancel(const std::string &device) {
   if (launch->stream) {
     launch->stream->stop();
   }
+  ended(launch);
   try {
     runner_.release_screen(device);
   } catch (const std::exception &error) {
@@ -212,6 +222,48 @@ std::shared_ptr<SessionManager::Launch> SessionManager::take(const std::string &
   auto launch = it->second;
   launches_.erase(it);
   return launch;
+}
+
+void SessionManager::on_launch_ended(OnLaunchEnded handler) {
+  std::lock_guard lock(handler_mutex_);
+  on_launch_ended_ = std::move(handler);
+}
+
+void SessionManager::ended(const std::shared_ptr<Launch> &launch) {
+  OnLaunchEnded handler;
+  {
+    std::lock_guard lock(handler_mutex_);
+    handler = on_launch_ended_;
+  }
+  if (handler) {
+    handler(launch->device, launch->connect_data);
+  }
+}
+
+std::optional<SessionManager::ControlTarget> SessionManager::control_target(std::uint32_t connect_data) const {
+  std::lock_guard lock(mutex_);
+  for (const auto &[device, launch] : launches_) {
+    if (launch->connect_data == connect_data) {
+      return ControlTarget{launch->device, launch->aes_key, launch->stream};
+    }
+  }
+  return std::nullopt;
+}
+
+void SessionManager::stop_stream(const std::string &device) {
+  std::shared_ptr<Stream> stream;
+  {
+    std::lock_guard lock(mutex_);
+    const auto it = launches_.find(device);
+    if (it == launches_.end()) {
+      return;
+    }
+    stream = std::move(it->second->stream);
+  }
+  // Outside the lock: stopping joins the stream's workers.
+  if (stream) {
+    stream->stop();
+  }
 }
 
 std::shared_ptr<std::mutex> SessionManager::launch_lock(const std::string &device) {

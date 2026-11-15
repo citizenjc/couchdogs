@@ -2,10 +2,10 @@
 // MIT protocol library (third_party/wolf/ORIGIN, ADR 0011) with GStreamer
 // dropped and libavcodec encoding instead (ADR 0015).
 //
-// `serve` is the server: the Moonlight HTTP(S) endpoints, RTSP, and the streams
-// whose screens come from the runner (Tasks 3 to 8). The control channel (remote
-// pads, encrypted input, IDR requests) arrives in Task 9. `selftest-encode` is the
-// one command that can be checked on a machine with a GPU.
+// `serve` is the server: the Moonlight HTTP(S) endpoints, RTSP, the control
+// channel (remote pads, encrypted input, IDR requests, Task 9) and the streams
+// whose screens come from the runner (Tasks 3 to 8). `selftest-encode` is the one
+// command that can be checked on a machine with a GPU.
 
 #include <algorithm>
 #include <atomic>
@@ -29,8 +29,10 @@
 #include <charconv>
 
 #include <encoder.hpp>
+#include <control.hpp>
 #include <helpers/logger.hpp>
 #include <http.hpp>
+#include <padd_client.hpp>
 #include <rtsp.hpp>
 #include <runner_client.hpp>
 #include <session_manager.hpp>
@@ -43,10 +45,12 @@ constexpr std::string_view kUsage =
     "usage: couchdogs-server serve\n"
     "       couchdogs-server selftest-encode <hevc|h264> <WxH> <fps> <seconds> [render_node]\n"
     "\n"
-    "serve runs the Moonlight server. It reads BASE_PORT (47989), STATE_DIR\n"
-    "(/var/lib/couchdogs-server), RUNNER_URL (http://127.0.0.1:8980) and\n"
-    "RENDER_NODE (/dev/dri/renderD128) from the environment, and stops every stream\n"
-    "on SIGTERM without stopping the screens.\n"
+    "serve runs the Moonlight server: HTTP(S), RTSP, the control channel on\n"
+    "BASE_PORT + 10 and the streams whose screens come from the runner. It reads\n"
+    "BASE_PORT (47989), STATE_DIR (/var/lib/couchdogs-server), RUNNER_URL\n"
+    "(http://127.0.0.1:8980), RENDER_NODE (/dev/dri/renderD128) and PADD_SOCKET_DIR\n"
+    "(/run/couchdogs-padd) from the environment, and stops every stream on SIGTERM\n"
+    "without stopping the screens.\n"
     "\n"
     "selftest-encode encodes synthetic frames at the given rate through the real\n"
     "VAAPI encoder and prints the frame rate it measured. render_node defaults to\n"
@@ -125,6 +129,19 @@ int serve() {
                        });
   rtsp.start();
 
+  // The control channel (Task 9): Moonlight's remote pads and IDR requests on
+  // BASE_PORT + 10, the port SETUP advertises. padd's socket lives in the volume
+  // the two containers share; a socket that cannot be bound costs remote pads,
+  // never the server, because the TV's own pads are padd's business either way.
+  couchdogs::PaddClient padd_sink(couchdogs::padd_socket_dir());
+  try {
+    padd_sink.start();
+  } catch (const std::exception &error) {
+    logs::log(logs::warning, "[control] no padd socket ({}): remote pads will not reach padd", error.what());
+  }
+  couchdogs::Control control(base_port + couchdogs::Control::kPortOffset, sessions, padd_sink);
+  control.start();
+
   couchdogs::Http http(state, state_dir, sessions, base_port, base_port - 5);
   http.start();
 
@@ -137,6 +154,9 @@ int serve() {
     handled.store(true, std::memory_order_release);
     logs::log(logs::info, "stopping every stream on signal {}", signal);
     sessions.stop_all();
+    // After stop_all: the terminations it queued for every client go out here,
+    // and the channel's thread ends inside Docker's 10 s.
+    control.stop();
     rtsp.stop();
     http.stop();
   });
@@ -152,6 +172,8 @@ int serve() {
   watcher.join();
 
   sessions.stop_all();
+  control.stop();
+  padd_sink.stop();
   logs::log(logs::info, "couchdogs-server stopped");
   return 0;
 }

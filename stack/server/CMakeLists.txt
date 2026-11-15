@@ -64,6 +64,20 @@ pkg_check_modules(PipeWire REQUIRED IMPORTED_TARGET libpipewire-0.3)
 # separate libraries with their own pkg-config files.
 pkg_check_modules(LibAV REQUIRED IMPORTED_TARGET libavcodec libavfilter libavutil)
 
+# ENet carries Moonlight's control channel on BASE_PORT + 10 (Task 9): the pads
+# of a remote client, the IDR requests and the termination packet. Wolf pins the
+# cgutman fork at this commit, which is plain C with its own CMakeLists; it is
+# fetched rather than vendored in third_party/wolf (it is not Wolf's code).
+# ENet's project() call has no version, which the policy check would warn about:
+# Wolf's trick is to include a file that sets CMP0048 in the fetched project.
+set(CMAKE_PROJECT_INCLUDE_BEFORE "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EnableCMP0048.cmake")
+FetchContent_Declare(
+        enet
+        GIT_REPOSITORY https://github.com/cgutman/enet
+        GIT_TAG 44c85e16279553d9c052e572bcbfcd745fb74abf)
+FetchContent_MakeAvailable(enet)
+unset(CMAKE_PROJECT_INCLUDE_BEFORE)
+
 add_subdirectory(third_party/wolf/moonlight-protocol)
 
 # Wolf's RTSP parser logs through <helpers/logger.hpp>, which upstream is
@@ -109,7 +123,7 @@ list(REMOVE_ITEM CORE_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 # tasks include their own headers the same way.
 if(CORE_SOURCES)
     add_library(couchdogs_core STATIC ${CORE_SOURCES})
-    target_link_libraries(couchdogs_core PUBLIC wolf::moonlight simple-web-server PkgConfig::PipeWire PkgConfig::LibAV)
+    target_link_libraries(couchdogs_core PUBLIC wolf::moonlight simple-web-server enet PkgConfig::PipeWire PkgConfig::LibAV)
     target_include_directories(couchdogs_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
     # src/http.cpp includes the generated icon header (brand/icon.include.hpp).
     target_include_directories(couchdogs_core PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
@@ -142,6 +156,7 @@ endif()
 
 add_executable(server_tests
         tests/main.cpp
+        tests/test_control.cpp
         tests/test_crypto.cpp
         tests/test_encoder.cpp
         tests/test_http.cpp

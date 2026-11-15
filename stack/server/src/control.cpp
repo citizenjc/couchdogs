@@ -1,0 +1,587 @@
+// Couchdogs' Moonlight control channel (M6a Task 9). See control.hpp for what it
+// is and how it differs from Wolf's.
+
+#include <control.hpp>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstring>
+#include <format>
+#include <future>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include <boost/endian/conversion.hpp>
+#include <crypto/crypto/crypto.hpp>
+#include <enet/enet.h>
+#include <helpers/logger.hpp>
+
+namespace couchdogs {
+
+// Moonlight's control packets, named once so the code below reads as the protocol
+// does.
+using moonlight::control::ControlEncryptedPacket;
+using moonlight::control::ControlPacket;
+using moonlight::control::ControlRumblePacket;
+using moonlight::control::ControlTerminatePacket;
+using moonlight::control::GCM_TAG_SIZE;
+using moonlight::control::MAX_PAYLOAD_SIZE;
+namespace pkts = moonlight::control::pkts;
+
+namespace {
+
+/// ENet connects for a household's devices and their pads; Wolf used 20.
+constexpr std::size_t kMaxPeers = 20;
+/// Moonlight's channels per peer (it uses two).
+constexpr std::size_t kChannels = 2;
+/// Moonlight numbers its controllers 0 to 3; padd's router only knows those.
+constexpr int kMaxPad = 3;
+/// Wolf's GCM IV is a 16-byte buffer with the sequence number's low byte first:
+/// moonlight-common-c truncates its sequence into the first byte on purpose
+/// ("it's what Nvidia does"), so this matches what a real client sends.
+constexpr int kIvSize = 16;
+
+/// The control packet a received buffer starts with, or nothing when it is too
+/// short to hold one. Reading through a copy keeps a short packet from reaching
+/// the struct's own fields.
+std::optional<ControlPacket> packet_header(const void *data, std::size_t size) {
+  if (size < sizeof(ControlPacket)) {
+    return std::nullopt;
+  }
+  ControlPacket header{};
+  std::memcpy(&header, data, sizeof(header));
+  return header;
+}
+
+void init_enet() {
+  static std::once_flag once;
+  std::call_once(once, [] {
+    if (enet_initialize() != 0) {
+      throw std::runtime_error("ENet could not start");
+    }
+  });
+}
+
+/// Disconnects every peer and destroys the host (Wolf's free_host).
+void free_host(ENetHost *host) {
+  for (ENetPeer *peer = host->peers; peer != host->peers + host->peerCount; ++peer) {
+    if (peer->state != ENET_PEER_STATE_DISCONNECTED) {
+      enet_peer_disconnect_now(peer, 0);
+    }
+  }
+  enet_host_destroy(host);
+}
+
+/// What the channel knows about one connected client. Only the service thread
+/// touches it, so it needs no lock.
+struct Peer {
+  std::string device;
+  std::array<std::uint8_t, 16> aes_key{};
+  /// The launch this peer connected with (Moonlight's connect data, which is
+  /// also what a launch-ended notification names).
+  std::uint32_t connect_data = 0;
+  /// Our own outgoing sequence number (rumble, termination): Moonlight reads it
+  /// as the packet's IV.
+  std::uint32_t sequence = 0;
+  /// Pads padd has been told about, one bit per Moonlight pad number: what a
+  /// leave must release.
+  std::uint8_t known = 0;
+  /// Input types already reported for this session, so a mouse or a keyboard
+  /// costs one log line rather than one per event.
+  std::set<int> reported_types;
+  bool reported_unencrypted = false;
+};
+
+/// Work for the service thread, queued by threads that must not touch ENet: a
+/// launch that ended (any HTTP or signal thread) and a rumble (padd's reader).
+struct Command {
+  enum class Kind { terminate, rumble } kind = Kind::terminate;
+  std::string device;
+  /// terminate: the launch that ended, so a newer peer for the same device is
+  /// left alone after a relaunch.
+  std::uint32_t connect_data = 0;
+  int pad = 0;
+  std::uint16_t low = 0;
+  std::uint16_t high = 0;
+};
+
+} // namespace
+
+std::string encrypt_control_packet(const std::array<std::uint8_t, 16> &aes_key, std::uint32_t sequence,
+                                   std::string_view payload) {
+  std::array<std::uint8_t, kIvSize> iv{};
+  iv[0] = static_cast<std::uint8_t>(sequence & 0xFF);
+  if (payload.size() + sizeof(sequence) + GCM_TAG_SIZE > MAX_PAYLOAD_SIZE) {
+    throw std::runtime_error("a control packet this large is not one Moonlight sends");
+  }
+  const auto key = std::string_view(reinterpret_cast<const char *>(aes_key.data()), aes_key.size());
+  const auto iv_bytes = std::string_view(reinterpret_cast<const char *>(iv.data()), iv.size());
+  auto [encrypted, tag] = crypto::aes_encrypt_gcm(payload, key, iv_bytes, kIvSize);
+
+  ControlEncryptedPacket packet{};
+  packet.header.type = pkts::ENCRYPTED;
+  packet.header.length = boost::endian::native_to_little(
+      static_cast<std::uint16_t>(sizeof(sequence) + GCM_TAG_SIZE + encrypted.size()));
+  packet.seq = boost::endian::native_to_little(sequence);
+  std::memcpy(packet.gcm_tag, tag.data(), GCM_TAG_SIZE);
+  std::memcpy(packet.payload, encrypted.data(), encrypted.size());
+  return {reinterpret_cast<const char *>(&packet), packet.full_size()};
+}
+
+std::string decrypt_control_packet(const ControlEncryptedPacket &packet,
+                                   const std::array<std::uint8_t, 16> &aes_key) {
+  std::array<std::uint8_t, kIvSize> iv{};
+  iv[0] = static_cast<std::uint8_t>(boost::endian::little_to_native(packet.seq) & 0xFF);
+  const auto key = std::string_view(reinterpret_cast<const char *>(aes_key.data()), aes_key.size());
+  return crypto::aes_decrypt_gcm(packet.encrypted_msg(), key,
+                                 std::string_view(packet.gcm_tag, GCM_TAG_SIZE),
+                                 std::string_view(reinterpret_cast<const char *>(iv.data()), iv.size()), kIvSize);
+}
+
+struct Control::Impl {
+  int port;
+  SessionManager &sessions;
+  PaddClient &padd;
+  std::chrono::milliseconds poll;
+  ENetHost *host = nullptr;
+  std::thread thread;
+  std::atomic<bool> stopping{false};
+  std::mutex stop_mutex;
+
+  /// Connected clients, by ENet peer and by device (one connection per device).
+  std::map<ENetPeer *, Peer> peers;
+  std::map<std::string, ENetPeer *> by_device;
+
+  std::mutex commands_mutex;
+  std::vector<Command> commands;
+
+  Impl(int port, SessionManager &sessions, PaddClient &padd, std::chrono::milliseconds poll)
+      : port(port), sessions(sessions), padd(padd), poll(poll) {}
+
+  void queue(Command command) {
+    std::lock_guard lock(commands_mutex);
+    commands.push_back(std::move(command));
+  }
+
+  /// The datagrams and terminations queued by other threads, on this one: ENet is
+  /// not thread-safe, so nothing else may write to a peer.
+  void flush_commands() {
+    std::vector<Command> pending;
+    {
+      std::lock_guard lock(commands_mutex);
+      pending.swap(commands);
+    }
+    for (const auto &command : pending) {
+      if (command.kind == Command::Kind::terminate) {
+        end_launch(command.device, command.connect_data);
+      } else {
+        send_rumble(command);
+      }
+    }
+  }
+
+  void send_encrypted(ENetPeer *peer, Peer &state, std::string_view plaintext) {
+    std::string bytes;
+    try {
+      bytes = encrypt_control_packet(state.aes_key, state.sequence, plaintext);
+    } catch (const std::exception &error) {
+      // Never the payload: it is a pad state or a termination, and the reason
+      // (an OpenSSL error) is all that matters.
+      logs::log(logs::warning, "[control {}] cannot encrypt an outgoing packet: {}", state.device, error.what());
+      return;
+    }
+    ++state.sequence;
+    auto *packet = enet_packet_create(bytes.data(), bytes.size(), ENET_PACKET_FLAG_RELIABLE);
+    if (packet == nullptr) {
+      return;
+    }
+    if (enet_peer_send(peer, 0, packet) < 0) {
+      enet_packet_destroy(packet); // the peer is gone; its disconnect follows
+    }
+  }
+
+  /// Tells padd every pad this peer had is gone: a held button must not stay held
+  /// in the app nobody is looking at.
+  void release_pads(Peer &state) {
+    for (int pad = 0; pad <= kMaxPad; ++pad) {
+      if ((state.known & (1u << pad)) != 0) {
+        padd.leave(state.device, pad);
+        state.known &= static_cast<std::uint8_t>(~(1u << pad));
+      }
+    }
+  }
+
+  void forget(ENetPeer *peer) {
+    const auto it = peers.find(peer);
+    if (it == peers.end()) {
+      return;
+    }
+    release_pads(it->second);
+    const auto device = it->second.device;
+    peers.erase(it);
+    const auto at = by_device.find(device);
+    if (at != by_device.end() && at->second == peer) {
+      by_device.erase(at);
+    }
+  }
+
+  void drop_peer(ENetPeer *peer, std::string_view reason) {
+    const auto it = peers.find(peer);
+    if (it == peers.end()) {
+      enet_peer_disconnect_now(peer, 0);
+      return;
+    }
+    logs::log(logs::info, "[control {}] {}", it->second.device, reason);
+    forget(peer);
+    enet_peer_disconnect_now(peer, 0);
+  }
+
+  /// A launch left the session layer (relaunch, cancel, stop_all): Moonlight's
+  /// termination packet back to that launch's client, then the peer goes and its
+  /// pads are released. A newer peer for the same device has different connect
+  /// data and is not touched.
+  void end_launch(const std::string &device, std::uint32_t connect_data) {
+    const auto at = by_device.find(device);
+    if (at == by_device.end()) {
+      return;
+    }
+    ENetPeer *peer = at->second;
+    const auto it = peers.find(peer);
+    if (it == peers.end() || it->second.connect_data != connect_data) {
+      return;
+    }
+    logs::log(logs::info, "[control {}] the launch ended, terminating its client", device);
+    const ControlTerminatePacket packet{};
+    send_encrypted(peer, it->second, std::string_view(reinterpret_cast<const char *>(&packet), sizeof(packet)));
+    // The termination has to arrive before the connection ends: a plain
+    // disconnect_now() resets the peer and throws away what is still queued for
+    // it, which lost the packet when the client read both in one wake-up. Asking
+    // ENet to disconnect later sends the disconnect once the packet is acked.
+    // The peer is forgotten here either way, so nothing more reaches padd for it.
+    enet_host_flush(host);
+    forget(peer);
+    enet_peer_disconnect_later(peer, 0);
+  }
+
+  void send_rumble(const Command &command) {
+    const auto at = by_device.find(command.device);
+    if (at == by_device.end()) {
+      return; // the device left: nothing to rumble
+    }
+    const auto it = peers.find(at->second);
+    if (it == peers.end()) {
+      return;
+    }
+    ControlRumblePacket packet{};
+    packet.header.type = pkts::RUMBLE_DATA;
+    packet.header.length = boost::endian::native_to_little(
+        static_cast<std::uint16_t>(sizeof(ControlRumblePacket) - sizeof(ControlPacket)));
+    packet.controller_number = boost::endian::native_to_little(static_cast<std::uint16_t>(command.pad));
+    packet.low_freq = boost::endian::native_to_little(command.low);
+    packet.high_freq = boost::endian::native_to_little(command.high);
+    send_encrypted(at->second, it->second, std::string_view(reinterpret_cast<const char *>(&packet), sizeof(packet)));
+  }
+
+  void on_connect(const ENetEvent &event) {
+    const auto target = sessions.control_target(event.data);
+    if (!target) {
+      // The connect data is the session match, so it is never logged, and the
+      // client gets no reason either.
+      logs::log(logs::warning, "[control] a client connected with data no launch owns: disconnecting it");
+      enet_peer_disconnect_now(event.peer, 0);
+      return;
+    }
+    // One connection per device: a client that reconnected before its old peer
+    // timed out replaces it, or two peers would drive one device's pads.
+    const auto at = by_device.find(target->device);
+    if (at != by_device.end() && at->second != event.peer) {
+      drop_peer(at->second, "replaced by a new connection");
+    }
+    Peer state;
+    state.device = target->device;
+    state.aes_key = target->aes_key;
+    state.connect_data = event.data;
+    peers[event.peer] = state;
+    by_device[state.device] = event.peer;
+    logs::log(logs::info, "[control {}] connected", state.device);
+  }
+
+  /// An explicit disconnect or a timeout: either way the pads are released, so a
+  /// device that dropped off Wi-Fi does not leave a button held.
+  void on_disconnect(ENetPeer *peer) {
+    const auto it = peers.find(peer);
+    if (it == peers.end()) {
+      return;
+    }
+    logs::log(logs::info, "[control {}] disconnected", it->second.device);
+    forget(peer);
+  }
+
+  void on_receive(ENetPeer *peer, const ENetPacket *packet) {
+    const auto it = peers.find(peer);
+    if (it == peers.end()) {
+      return; // an unrecognised peer is being disconnected
+    }
+    Peer &state = it->second;
+    const auto header = packet_header(packet->data, packet->dataLength);
+    if (!header) {
+      logs::log(logs::warning, "[control {}] dropped a {} byte packet, too short for a header", state.device,
+                packet->dataLength);
+      return;
+    }
+    if (header->type != pkts::ENCRYPTED) {
+      // Moonlight encrypts its control stream for a server that has a key; an
+      // unencrypted packet cannot be trusted to be from this launch.
+      if (!state.reported_unencrypted) {
+        state.reported_unencrypted = true;
+        logs::log(logs::warning, "[control {}] dropping unencrypted control packets (this client was not asked for a key)",
+                  state.device);
+      }
+      return;
+    }
+
+    const auto &encrypted = *reinterpret_cast<const ControlEncryptedPacket *>(packet->data);
+    if (!encrypted.fits_in(packet->dataLength)) {
+      logs::log(logs::warning, "[control {}] dropped a {} byte encrypted packet whose header claims {} bytes",
+                state.device, packet->dataLength, encrypted.full_size());
+      return;
+    }
+    std::string plaintext;
+    try {
+      plaintext = decrypt_control_packet(encrypted, state.aes_key);
+    } catch (const std::exception &) {
+      // A wrong key or a tampered tag. Never the contents: this is a client's
+      // encrypted input.
+      logs::log(logs::warning, "[control {}] dropped a control packet that would not decrypt", state.device);
+      return;
+    }
+    const auto inner = packet_header(plaintext.data(), plaintext.size());
+    if (!inner) {
+      return;
+    }
+    switch (inner->type) {
+    case pkts::TERMINATION:
+      // The client left by itself (Moonlight quitting): its stream ends, the
+      // pads go, and the screen stays for the runner's idle timer.
+      logs::log(logs::info, "[control {}] the client ended the stream", state.device);
+      release_pads(state);
+      sessions.stop_stream(state.device);
+      break;
+    case pkts::INPUT_DATA:
+      on_input(state, plaintext);
+      break;
+    case pkts::IDR_FRAME: {
+      // Asked for live: the ANNOUNCE may still have been on its way when the
+      // client connected, so this cannot be cached at connect time.
+      auto target = sessions.control_target(state.connect_data);
+      if (target && target->stream) {
+        target->stream->request_idr();
+      }
+      break;
+    }
+    default:
+      break;
+    }
+  }
+
+  void on_input(Peer &state, std::string_view plaintext) {
+    if (plaintext.size() < sizeof(pkts::INPUT_PKT)) {
+      return;
+    }
+    pkts::INPUT_PKT input{};
+    std::memcpy(&input, plaintext.data(), sizeof(input));
+    switch (input.type) {
+    case pkts::CONTROLLER_ARRIVAL: {
+      if (plaintext.size() < sizeof(pkts::CONTROLLER_ARRIVAL_PACKET)) {
+        return;
+      }
+      pkts::CONTROLLER_ARRIVAL_PACKET arrival{};
+      std::memcpy(&arrival, plaintext.data(), sizeof(arrival));
+      const int pad = arrival.controller_number;
+      if (pad > kMaxPad) {
+        return;
+      }
+      if ((state.known & (1u << pad)) == 0) {
+        padd.arrive(state.device, pad);
+        state.known |= static_cast<std::uint8_t>(1u << pad);
+      }
+      break;
+    }
+    case pkts::CONTROLLER_MULTI: {
+      if (plaintext.size() < sizeof(pkts::CONTROLLER_MULTI_PACKET)) {
+        return;
+      }
+      pkts::CONTROLLER_MULTI_PACKET multi{};
+      std::memcpy(&multi, plaintext.data(), sizeof(multi));
+      // controller_number is a short on the wire; Moonlight only sends 0 to 3.
+      const int pad = multi.controller_number;
+      if (pad < 0 || pad > kMaxPad) {
+        return;
+      }
+      const auto bit = static_cast<std::uint8_t>(1u << pad);
+      if ((multi.active_gamepad_mask & bit) == 0) {
+        // Moonlight's final packet for this pad (Wolf unplugged the device): the
+        // pad is gone, so its held buttons are released now.
+        if ((state.known & bit) != 0) {
+          padd.leave(state.device, pad);
+          state.known &= static_cast<std::uint8_t>(~bit);
+        }
+        return;
+      }
+      // Older clients send no arrival: the first state of a pad padd has not seen
+      // announces it.
+      if ((state.known & bit) == 0) {
+        padd.arrive(state.device, pad);
+        state.known |= bit;
+      }
+      padd.state(state.device, pad, multi);
+      break;
+    }
+    default:
+      // Mouse, keyboard, touch, pen, motion and battery: a pad-only console (M6a
+      // ruling). One line per kind per session, never the payload.
+      if (state.reported_types.insert(input.type).second) {
+        logs::log(logs::info, "[control {}] ignoring input type 0x{:x}: this console is pads only", state.device,
+                  static_cast<unsigned>(input.type));
+      }
+      break;
+    }
+  }
+
+  void handle(ENetEvent &event) {
+    switch (event.type) {
+    case ENET_EVENT_TYPE_CONNECT:
+      on_connect(event);
+      break;
+    case ENET_EVENT_TYPE_DISCONNECT: // a client that left, or timed out
+      on_disconnect(event.peer);
+      break;
+    case ENET_EVENT_TYPE_RECEIVE:
+      on_receive(event.peer, event.packet);
+      enet_packet_destroy(event.packet);
+      break;
+    case ENET_EVENT_TYPE_NONE:
+      break;
+    }
+  }
+
+  bool every_peer_gone() const {
+    for (ENetPeer *peer = host->peers; peer != host->peers + host->peerCount; ++peer) {
+      if (peer->state != ENET_PEER_STATE_DISCONNECTED) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  void run() {
+    while (!stopping.load(std::memory_order_acquire)) {
+      ENetEvent event{};
+      const int ready = enet_host_service(host, &event, static_cast<enet_uint32>(poll.count()));
+      if (ready < 0) {
+        logs::log(logs::warning, "[control] ENet failed to serve the host");
+      } else if (ready > 0) {
+        handle(event);
+      }
+      flush_commands();
+    }
+    // A stop_all that queued its terminations just before stop() reached us still
+    // gets them out, and then the hosts get a moment to finish the disconnects:
+    // a client that reads the termination and the disconnect in one wake-up loses
+    // the packet (ENet drops a peer's pending event when it resets it), so the
+    // acks need to arrive first. Bounded well inside Docker's 10 s.
+    flush_commands();
+    enet_host_flush(host);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+    while (std::chrono::steady_clock::now() < deadline && !every_peer_gone()) {
+      ENetEvent event{};
+      if (enet_host_service(host, &event, 10) > 0) {
+        handle(event);
+      }
+    }
+  }
+};
+
+Control::Control(int port, SessionManager &sessions, PaddClient &padd, std::chrono::milliseconds poll)
+    : impl_(std::make_unique<Impl>(port, sessions, padd, poll)) {}
+
+Control::~Control() {
+  stop();
+}
+
+void Control::start() {
+  init_enet();
+
+  // A launch ending ends this launch's peer and pads. The handler queues onto
+  // this channel's thread: whoever ends a launch must not touch ENet.
+  impl_->sessions.on_launch_ended([this](const std::string &device, std::uint32_t connect_data) {
+    Command command;
+    command.kind = Command::Kind::terminate;
+    command.device = device;
+    command.connect_data = connect_data;
+    impl_->queue(std::move(command));
+  });
+  impl_->padd.on_rumble([this](const std::string &device, int pad, std::uint16_t low, std::uint16_t high) {
+    Command command;
+    command.kind = Command::Kind::rumble;
+    command.device = device;
+    command.pad = pad;
+    command.low = low;
+    command.high = high;
+    impl_->queue(std::move(command));
+  });
+
+  // The Moonlight fork takes the socket family first and keeps its address as a
+  // sockaddr, so the bind is 0.0.0.0 (Wolf calls it the same way).
+  ENetAddress address{};
+  enet_address_set_host(&address, "0.0.0.0");
+  enet_address_set_port(&address, static_cast<enet_uint16>(impl_->port));
+  impl_->host = enet_host_create(AF_INET, &address, kMaxPeers, kChannels, 0, 0);
+  if (impl_->host == nullptr) {
+    impl_->sessions.on_launch_ended(nullptr);
+    throw std::runtime_error(std::format("cannot listen for Moonlight's control channel on port {}", impl_->port));
+  }
+  logs::log(logs::info, "[control] listening on port {}", impl_->port);
+  impl_->thread = std::thread([this] { impl_->run(); });
+}
+
+void Control::stop() {
+  // Two callers can reach this (the signal watcher and the exit path), and both
+  // must not join the same thread.
+  std::lock_guard serial(impl_->stop_mutex);
+  impl_->stopping.store(true, std::memory_order_release);
+  if (impl_->thread.joinable()) {
+    impl_->thread.join();
+  }
+  // The sessions must not call into a channel that is going away, and padd must
+  // not call a handler that belongs to it.
+  impl_->sessions.on_launch_ended(nullptr);
+  impl_->padd.on_rumble(nullptr);
+  if (impl_->host != nullptr) {
+    free_host(impl_->host);
+    impl_->host = nullptr;
+  }
+}
+
+int Control::port() const {
+  return impl_->port;
+}
+
+void run_control(int port, SessionManager &sessions, PaddClient &padd) {
+  Control control(port, sessions, padd);
+  control.start();
+  // The channel runs on its own thread and only a signal ends it, so waiting for
+  // a promise that is never set is the whole of running in this thread.
+  std::promise<void> forever;
+  forever.get_future().wait();
+}
+
+} // namespace couchdogs
