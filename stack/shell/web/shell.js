@@ -12,6 +12,10 @@
 // make room (memory budget), it asks first in the same kind of card.
 // Starting shows a card until the runner says the app's window is really on
 // screen ("shown"), then the app covers the page.
+// A device that asks the server to pair gets a PIN card: the four digits are
+// typed with the pad (Up/Down wheel a digit, Left/Right move, A sends), because
+// the TV has no keyboard. The card never covers another card: the PIN is asked
+// on the home screen, and an app in front is not interrupted.
 
 const COLS = 6;
 const POLL_MS = 3000;
@@ -24,9 +28,10 @@ const REPEAT_MS = [400, 120]; // first repeat, then every
 
 let apps = [];
 let focus = 0;
-let card = null; // the open card: {kind: "menu" | "start" | "message", ...}
+let card = null; // the open card: {kind: "menu" | "start" | "message" | "pair", ...}
 let launching = false; // a launch request is out (it can take minutes: pulls)
 const stopping = new Set(); // app ids with a stop request out
+const ignoredPairs = new Set(); // pair ids the player closed (Back), until they leave the list
 let drawn = ""; // what the tiles show, so polling only redraws on a change
 let hinted = "";
 
@@ -100,6 +105,7 @@ function hints() {
   if (card && card.kind === "menu") list = [["ok", "Select"], ["back", "Close"]];
   else if (card && card.kind === "start") list = [["cancel", "Cancel"]];
   else if (card && card.kind === "message") list = [["ok", "OK"]];
+  else if (card && card.kind === "pair") list = [["ok", "Send"], ["back", "Close"]];
   else {
     const app = apps[focus];
     if (app && !stopping.has(app.id)) list = [["ok", app.running ? "Resume" : "Play"], ["menu", "Options"]];
@@ -147,6 +153,15 @@ function open(next) {
     bar.append(el("span"));
     parts.push(bar);
   }
+  if (card.kind === "pair") {
+    const digits = el("div", "digits");
+    card.digits.forEach((digit, i) => {
+      const box = el("span", "digit" + (i === card.sel ? " sel" : ""), String(digit));
+      box.onclick = () => { card.sel = i; drawDigits(); };
+      digits.append(box);
+    });
+    parts.push(digits);
+  }
   if (card.items) {
     const list = el("div", "items");
     card.items.forEach((item, i) => {
@@ -181,6 +196,7 @@ function cardInput(action) {
     if (action === "back") cancelStart();
     return;
   }
+  if (card.kind === "pair") return pairInput(action);
   if (action === "up" || action === "down") {
     const sel = card.sel + (action === "up" ? -1 : 1);
     if (sel >= 0 && sel < card.items.length) {
@@ -193,6 +209,73 @@ function cardInput(action) {
   } else if (action === "back" || action === "menu") {
     close();
   }
+}
+
+// --- The PIN card ----------------------------------------------------------
+
+// In place, like the menu's selection: redrawing the card replays its opening
+// animation on every press.
+function drawDigits() {
+  document.querySelectorAll("#card .digit").forEach((box, i) => {
+    box.textContent = String(card.digits[i]);
+    box.className = "digit" + (i === card.sel ? " sel" : "");
+  });
+}
+
+function openPair(device) {
+  open({
+    kind: "pair", id: device.id, name: device.name,
+    title: "Pair " + device.name + "?", text: "Type the PIN shown on the device",
+    digits: [0, 0, 0, 0], sel: 0,
+  });
+}
+
+function pairInput(action) {
+  if (action === "up" || action === "down") {
+    // A wheel: up adds one, down takes one, both wrap around 0 to 9.
+    card.digits[card.sel] = (card.digits[card.sel] + (action === "up" ? 1 : 9)) % 10;
+    drawDigits();
+  } else if (action === "left" || action === "right") {
+    const sel = card.sel + (action === "left" ? -1 : 1);
+    if (sel >= 0 && sel < card.digits.length) {
+      card.sel = sel;
+      drawDigits();
+    }
+  } else if (action === "ok") {
+    sendPin();
+  } else if (action === "back" || action === "menu") {
+    ignorePair(card.id);
+    close();
+  }
+}
+
+// Back hides the card for that device until it stops waiting (a device that
+// asks again is shown again): the household may be busy with the TV.
+function ignorePair(id) { ignoredPairs.add(id); }
+
+function sendPin() {
+  const { id, name } = card;
+  const pin = card.digits.join("");
+  ignorePair(id);
+  close();
+  api("/api/pair", { id, pin }).then(() => {
+    // The server says the PIN reached the waiting device, not that pairing
+    // worked: a wrong PIN fails on the device (Moonlight shows it there).
+    say("PIN sent to " + name + ": check the device");
+  }, (e) => say(e.message));
+}
+
+// The poll's pairing list is what keeps the card true: a device that gives up
+// (Moonlight cancel) leaves it, and then its card closes.
+function syncPairing(pending) {
+  const ids = new Set(pending.map((p) => p.id));
+  for (const id of ignoredPairs) if (!ids.has(id)) ignoredPairs.delete(id);
+  if (card) {
+    if (card.kind === "pair" && !ids.has(card.id)) close();
+    return; // another card is open (a start, a question): not interrupted
+  }
+  const next = pending.find((p) => !ignoredPairs.has(p.id));
+  if (next) openPair(next);
 }
 
 // --- Actions ---------------------------------------------------------------
@@ -313,6 +396,8 @@ function update(home) {
   $("errors").textContent = (home.errors || []).join("; ");
   if (!apps.length) say("No apps here yet.", true);
   else if ($("status").textContent === "No apps here yet.") say("", true);
+  // Only /api/home GET carries the list; the runner's own answers have none.
+  if (home.pairing) syncPairing(home.pairing);
   watchStart();
 }
 

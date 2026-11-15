@@ -4,16 +4,26 @@
 Serves the home screen page to the kiosk on 127.0.0.1 and passes the page's
 calls to the runner's internal API at RUNNER_URL:
 
-  GET  /api/home                            {"apps": [{id, title, icon, running, front, shown}], "errors"?: [...]}
+  GET  /api/home                            {"apps": [{id, title, icon, running, front, shown}],
+                                            "errors"?: [...],
+                                            "pairing"?: [{id, name, address}]}
   POST /api/launch {app_id, confirm_stop?}  {"started"} | {"front"} | {"needs_stop": [ids]}
                                             (ask, then send again with confirm_stop: true)
   POST /api/stop   {app_id}                 the runner's answer
   POST /api/home                            shell in front, apps keep running (the
                                             start card's Back); the runner's state
+  POST /api/pair   {id, pin}                {"ok": true} | 409 {"error": text}
+
+A device that asks the server to pair waits there for a PIN; the server lists it
+on a Unix socket it shares with this container (M6b), because the shell cannot
+reach the server's loopback port. PAIR_SOCKET names that socket (default
+/run/couchdogs-pair/pair.sock); the page draws a PIN card from its list.
 """
 import json
 import mimetypes
 import os
+import re
+import socket
 import sys
 import traceback
 import urllib.error
@@ -25,6 +35,12 @@ from pathlib import Path
 RUNNER_TIMEOUT = 10
 # A launch may stop older apps (15 s grace each) and pull an image first.
 RUNNER_ACTION_TIMEOUT = 900
+# The pair socket answers from memory; a slow one costs the PIN card only, so
+# the home poll waits no longer than this.
+PAIR_TIMEOUT = 2
+PAIR_SOCKET_DEFAULT = "/run/couchdogs-pair/pair.sock"
+# Moonlight's PIN is four digits; the server checks it again.
+PIN = re.compile(r"[0-9]{4}")
 # Python's table has no font types; the brand font is .ttf.
 mimetypes.add_type("font/ttf", ".ttf")
 
@@ -38,6 +54,7 @@ class RunnerShell:
 
     def __init__(self, env: dict):
         self.url = (env.get("RUNNER_URL") or "http://runner:8980").rstrip("/")
+        self.pair = PairSocket(env)
 
     def _runner(self, method: str, path: str, body: dict | None = None,
                 timeout: float = RUNNER_TIMEOUT) -> dict:
@@ -58,7 +75,14 @@ class RunnerShell:
             raise ShellError(f"runner is not reachable ({e.__class__.__name__})") from None
 
     def home(self) -> dict:
-        return self._runner("GET", "/home")
+        home = self._runner("GET", "/home")
+        try:
+            home["pairing"] = self.pair.pending()
+        except ShellError:
+            # No socket means the server is not running (or restarting). That
+            # costs the PIN card, not the home screen, so the field is left out.
+            pass
+        return home
 
     def launch(self, app_id: str, confirm_stop: bool = False) -> dict:
         return self._runner("POST", "/launch", {"app_id": app_id, "confirm_stop": confirm_stop},
@@ -69,6 +93,60 @@ class RunnerShell:
 
     def go_home(self) -> dict:
         return self._runner("POST", "/home", {})
+
+
+class PairSocket:
+    """The page's PIN, passed to the server's pair socket (see pair_socket.hpp).
+
+    One JSON line each way per connection; the server answers and closes.
+    """
+
+    def __init__(self, env: dict, timeout: float = PAIR_TIMEOUT):
+        self.path = env.get("PAIR_SOCKET") or PAIR_SOCKET_DEFAULT
+        self.timeout = timeout
+
+    def _ask(self, request: dict) -> dict:
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.settimeout(self.timeout)
+                sock.connect(self.path)
+                sock.sendall(json.dumps(request).encode() + b"\n")
+                line = b""
+                while b"\n" not in line:
+                    chunk = sock.recv(4096)
+                    if not chunk:  # closed without a newline: take what came
+                        break
+                    line += chunk
+        except FileNotFoundError:
+            raise ShellError("the server is not running") from None
+        except OSError as e:
+            raise ShellError(f"the server is not reachable ({e.__class__.__name__})") from None
+        try:
+            answer = json.loads(line)
+        except ValueError:
+            answer = None
+        if not isinstance(answer, dict):
+            raise ShellError("the server answered something unexpected")
+        return answer
+
+    def pending(self) -> list[dict]:
+        """Who waits for a PIN. Their PIN is never logged; neither is anything here."""
+        answer = self._ask({"op": "list"})
+        if answer.get("error"):
+            raise ShellError(str(answer["error"]))
+        pending = answer.get("pending")
+        if not isinstance(pending, list):
+            raise ShellError("the server answered something unexpected")
+        # Only what the card draws; waiting_s is the server's business.
+        return [{"id": str(p.get("id", "")), "name": str(p.get("name", "")),
+                 "address": str(p.get("address", ""))}
+                for p in pending if isinstance(p, dict)]
+
+    def pin(self, id: str, pin: str) -> dict:
+        answer = self._ask({"op": "pin", "id": id, "pin": pin})
+        if answer.get("error"):
+            raise ShellError(str(answer["error"]))
+        return {"ok": True}
 
 
 def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> ThreadingHTTPServer:
@@ -86,11 +164,11 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
         def reply(self, code: int, body: dict) -> None:
             self.send(code, json.dumps(body).encode(), "application/json")
 
-        def api(self, call) -> None:
+        def api(self, call, error_code: int = 400) -> None:
             try:
                 self.reply(200, call())
             except ShellError as e:
-                self.reply(400, {"error": str(e)})
+                self.reply(error_code, {"error": str(e)})
             except Exception as e:  # an unexpected reply; the page must still hear about it
                 traceback.print_exc()
                 self.reply(500, {"error": f"internal error ({e.__class__.__name__}), see the shell log"})
@@ -114,12 +192,24 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
         def do_POST(self):
             if self.path == "/api/home":  # no body needed
                 return self.api(shell.go_home)
-            if self.path not in ("/api/launch", "/api/stop"):
+            if self.path not in ("/api/launch", "/api/stop", "/api/pair"):
                 return self.reply(404, {"error": "not found"})
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+            except ValueError:
+                body = None
+            if self.path == "/api/pair":
+                id = body.get("id") if isinstance(body, dict) else None
+                pin = body.get("pin") if isinstance(body, dict) else None
+                # Checked before the socket is opened: a PIN the server would
+                # refuse never leaves this container.
+                if not isinstance(id, str) or not id or not isinstance(pin, str) or not PIN.fullmatch(pin):
+                    return self.reply(400, {"error": 'expected {"id": "<id>", "pin": "1234"}'})
+                # 409: the socket answered with an error the card shows as is.
+                return self.api(lambda: shell.pair.pin(id, pin), error_code=409)
+            try:
                 app_id = str(body["app_id"])
-            except (ValueError, TypeError, KeyError):
+            except (TypeError, KeyError):
                 return self.reply(400, {"error": "expected {\"app_id\": ...}"})
             if self.path == "/api/stop":
                 return self.api(lambda: shell.stop(app_id))

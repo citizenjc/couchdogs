@@ -1,4 +1,5 @@
 import json
+import socket
 import sys
 import threading
 import urllib.error
@@ -209,3 +210,135 @@ def test_page_home_over_http(http, runner_api):
     runner_api["replies"][("POST", "/home")] = (200, {"apps": [], "errors": []})
     assert post(http + "/api/home", {}) == (200, {"apps": [], "errors": []})
     assert runner_api["posts"] == [("/home", {})]
+
+
+# --- the pair socket behind the shell ----------------------------------------
+
+@pytest.fixture
+def pair_socket(tmp_path):
+    """A fake pair socket: one JSON line in, one out, then the server closes."""
+    path = tmp_path / "pair.sock"
+    state = {"requests": [], "reply": lambda request: {"pending": []}, "stop": threading.Event()}
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.bind(str(path))
+    sock.listen()
+    sock.settimeout(0.1)  # so the thread sees the stop flag
+
+    def serve():
+        while not state["stop"].is_set():
+            try:
+                conn, _ = sock.accept()
+            except OSError:  # including the accept timeout
+                continue
+            with conn:
+                try:
+                    state["requests"].append(json.loads(conn.makefile("rb").readline()))
+                    conn.sendall(json.dumps(state["reply"](state["requests"][-1])).encode() + b"\n")
+                except (OSError, ValueError):  # the test does not care about this one
+                    pass
+
+    threading.Thread(target=serve, daemon=True).start()
+    yield state, str(path)
+    state["stop"].set()
+    sock.close()
+
+
+def pair_shell(runner_api, path: str) -> "server.RunnerShell":
+    return server.RunnerShell({"RUNNER_URL": runner_api["url"], "PAIR_SOCKET": path})
+
+
+@pytest.fixture
+def pair_http(runner_api, pair_socket, tmp_path):
+    web = tmp_path / "web"
+    web.mkdir()
+    state, path = pair_socket
+    srv = server.make_server(pair_shell(runner_api, path), web, "127.0.0.1", 0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}", state
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_pair_socket_default_path():
+    assert server.PairSocket({}).path == "/run/couchdogs-pair/pair.sock"
+
+
+def test_home_carries_the_waiting_devices(runner_api, pair_socket):
+    state, path = pair_socket
+    state["reply"] = lambda request: {"pending": [
+        {"id": "a1b2c3d4", "name": "roth", "address": "192.168.1.5", "waiting_s": 3}]}
+    home = pair_shell(runner_api, path).home()
+    # The page draws a card from these three; waiting_s is the server's business.
+    assert home["pairing"] == [{"id": "a1b2c3d4", "name": "roth", "address": "192.168.1.5"}]
+    assert home["apps"][0]["id"] == "es-de"
+    assert state["requests"] == [{"op": "list"}]
+
+
+def test_home_without_the_socket_has_no_pairing(runner_api, tmp_path):
+    # The server not running (or restarted) costs the PIN card, never the home screen.
+    home = pair_shell(runner_api, str(tmp_path / "gone.sock")).home()
+    assert "pairing" not in home and home["apps"][0]["id"] == "es-de"
+
+
+def test_home_does_not_wait_for_a_silent_socket(tmp_path):
+    # A socket that accepts and never answers: the poll has to keep moving.
+    path = tmp_path / "silent.sock"
+    silent = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    silent.bind(str(path))
+    silent.listen()
+    try:
+        with pytest.raises(server.ShellError, match="not reachable"):
+            server.PairSocket({"PAIR_SOCKET": str(path)}, timeout=0.05).pending()
+    finally:
+        silent.close()
+
+
+def test_api_home_includes_pairing(pair_http):
+    url, state = pair_http
+    state["reply"] = lambda request: {"pending": [
+        {"id": "a1b2c3d4", "name": "roth", "address": "192.168.1.5", "waiting_s": 1}]}
+    status, _, body = get(url + "/api/home")
+    assert status == 200 and json.loads(body)["pairing"][0]["id"] == "a1b2c3d4"
+
+
+@pytest.mark.parametrize("body", [
+    {"id": "a1b2c3d4", "pin": "12a4"},
+    {"id": "a1b2c3d4", "pin": "123"},
+    {"id": "a1b2c3d4", "pin": "12345"},
+    {"id": "a1b2c3d4", "pin": 1234},
+    {"id": "a1b2c3d4"},
+    {"pin": "1234"},
+    {"id": "", "pin": "1234"},
+])
+def test_pair_refuses_a_pin_that_is_not_four_digits(pair_http, body):
+    url, state = pair_http
+    status, answer = post(url + "/api/pair", body)
+    assert status == 400 and "pin" in answer["error"]
+    # Refused before the socket: the PIN never leaves the shell.
+    assert state["requests"] == []
+
+
+def test_pair_forwards_the_pin(pair_http):
+    url, state = pair_http
+    assert post(url + "/api/pair", {"id": "a1b2c3d4", "pin": "1234"}) == (200, {"ok": True})
+    assert state["requests"] == [{"op": "pin", "id": "a1b2c3d4", "pin": "1234"}]
+
+
+def test_pair_shows_the_servers_error_answer(pair_http):
+    # The device gave up while the card was open: the text is for the couch.
+    url, state = pair_http
+    state["reply"] = lambda request: {"error": "no longer waiting"}
+    assert post(url + "/api/pair", {"id": "a1b2c3d4", "pin": "1234"}) == (409, {"error": "no longer waiting"})
+
+
+def test_pair_without_the_socket_is_an_error_for_the_card(pair_http, tmp_path):
+    url, _ = pair_http
+    srv = server.make_server(pair_shell({"url": url}, str(tmp_path / "gone.sock")), tmp_path, "127.0.0.1", 0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        status, answer = post(f"http://127.0.0.1:{srv.server_address[1]}/api/pair",
+                              {"id": "a1b2c3d4", "pin": "1234"})
+        assert status == 409 and "not running" in answer["error"]
+    finally:
+        srv.shutdown()
+        srv.server_close()

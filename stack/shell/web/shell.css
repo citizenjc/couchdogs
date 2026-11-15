@@ -99,3 +99,10 @@ h1 .dogs { color: var(--dogs); }
 #card .bar span { position: absolute; top: 0; bottom: 0; left: 0; width: 40%; border-radius: .5vh;
                   background: var(--focus); animation: slide 1.4s ease-in-out infinite; }
 @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+/* The PIN card's four digits: big enough to read from the couch, the focused
+   box in the launcher's orange (the pad wheels it with Up/Down). */
+#card .digits { display: flex; gap: 1.6vh; margin-top: .5vh; }
+#card .digit { display: flex; align-items: center; justify-content: center; width: 9vh; height: 11vh;
+               border-radius: 1.2vh; background: rgba(250, 247, 242, .06); border-bottom: .6vh solid var(--dim);
+               font: 700 6.4vh/1 Quicksand, system-ui, sans-serif; }
+#card .digit.sel { background: var(--focus); border-bottom-color: var(--text); color: var(--text); }
