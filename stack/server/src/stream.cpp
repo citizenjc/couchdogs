@@ -9,6 +9,8 @@
 
 #include <stream.hpp>
 
+#include <encode_process.hpp>
+
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
@@ -176,7 +178,9 @@ StreamFactory real_stream_factory() {
     return std::unique_ptr<AudioSource>(std::make_unique<AudioCapture>(pipewire_socket, channels));
   };
   factory.video_encoder = [](const StreamConfig &config, const std::string &render_node) {
-    return std::unique_ptr<VideoCodec>(std::make_unique<VideoEncoder>(config, render_node));
+    // In a helper process (ADR 0016): a GPU reset aborts the process holding a
+    // VA context, and that must not be the server.
+    return std::unique_ptr<VideoCodec>(std::make_unique<ProcessVideoEncoder>(config, render_node));
   };
   factory.audio_encoder = [](int channels, int frame_ms) {
     return std::unique_ptr<AudioCodec>(std::make_unique<OpusEncoder>(channels, frame_ms));
@@ -222,6 +226,15 @@ void Stream::stop() {
   }
   if (audio_thread_.joinable()) {
     audio_thread_.join();
+  }
+  {
+    // Under the lock, so a recovery that is between its stopped() check and its
+    // wait cannot miss the notification.
+    std::lock_guard lock(recovery_mutex_);
+    recovery_cv_.notify_all();
+  }
+  if (recovery_thread_.joinable()) {
+    recovery_thread_.join();
   }
 }
 
@@ -271,28 +284,82 @@ void Stream::run_video() {
                                settings_.config.fec_percentage,
                                std::clamp(settings_.config.min_fec_packets, 0, 255));
     std::unique_ptr<VideoCodec> encoder;
-    bool sent_any = false;
+    bool need_idr = true;
+    int encoder_failures = 0;
+    auto encoder_retry_at = std::chrono::steady_clock::time_point{};
+    // An encoder that fails is dropped and built again a little later (ADR 0016:
+    // on a GPU reset Mesa aborts the encoder's helper process, and the GPU needs
+    // a moment before a new one opens). Only failures in a row count, so a stream
+    // that recovered starts with a clean slate.
+    const auto encoder_failed = [&](const std::exception &error) {
+      encoder.reset();
+      ++encoder_failures;
+      if (encoder_failures >= settings_.recovery.max_encoder_failures) {
+        throw std::runtime_error(
+            std::format("the encoder failed {} times in a row, last: {}", encoder_failures, error.what()));
+      }
+      logs::log(logs::warning,
+                "[stream {}] encoder failed ({} of {}), building it again: {}",
+                settings_.device,
+                encoder_failures,
+                settings_.recovery.max_encoder_failures,
+                error.what());
+      encoder_retry_at = std::chrono::steady_clock::now() + settings_.recovery.retry_delay;
+    };
+
     while (!stopped()) {
+      if (take_video_source()) {
+        // A restarted Gamescope may come back at another size or format; an IDR
+        // costs one frame and gives the client's decoder a clean start either way.
+        need_idr = true;
+      }
+      if (video_source_->lost()) {
+        // The pacer keeps repeating the last picture from the lost capture, so
+        // the client sees a still frame instead of nothing while the screen
+        // comes back.
+        start_recovery();
+      }
       const auto frame = pacer_->next(*video_source_);
       if (!frame) {
         return; // the pacer was cancelled
       }
       if (!encoder) {
-        // Built on the first frame: the encoder's filter graph depends on the
-        // captured frame's size and pixel format, not only on the negotiation.
-        encoder = factory_.video_encoder(settings_.config, settings_.render_node);
+        if (std::chrono::steady_clock::now() < encoder_retry_at) {
+          continue;
+        }
+        try {
+          // Built on the first frame: the encoder's filter graph depends on the
+          // captured frame's size and pixel format, not only on the negotiation.
+          encoder = factory_.video_encoder(settings_.config, settings_.render_node);
+        } catch (const std::exception &error) {
+          encoder_failed(error);
+          continue;
+        }
+        // A new encoder starts a new picture chain: the client's decoder can only
+        // take it from an IDR.
+        need_idr = true;
       }
       // Moonlight's decoder needs an IDR to start, and another whenever it asks
       // for one (Task 9's control channel calls request_idr).
-      const bool idr = idr_requested_.exchange(false, std::memory_order_acq_rel) || !sent_any;
-      const auto unit = encoder->encode(*frame, idr);
+      const bool idr = idr_requested_.exchange(false, std::memory_order_acq_rel) || need_idr;
+      std::vector<std::uint8_t> unit;
+      try {
+        unit = encoder->encode(*frame, idr);
+      } catch (const std::exception &error) {
+        encoder_failed(error); // the next encoder starts with an IDR anyway
+        continue;
+      }
       if (unit.empty()) {
         // The encoder held this frame (a driver that lags); the next tick sends
         // the next one rather than blocking the pacer.
         continue;
       }
+      if (encoder_failures > 0) {
+        logs::log(logs::info, "[stream {}] encoder back after {} failure(s)", settings_.device, encoder_failures);
+        encoder_failures = 0;
+      }
       send_video_frame(packetizer.packetize(unit, idr), *destination);
-      sent_any = true;
+      need_idr = false;
     }
   } catch (const std::exception &error) {
     // A video failure ends the stream: there is nothing left to show, so
@@ -300,6 +367,76 @@ void Stream::run_video() {
     // costs the sound, because the picture keeps going.
     failed_.store(true, std::memory_order_release);
     logs::log(logs::error, "[stream {}] video stopped: {}", settings_.device, error.what());
+  }
+}
+
+void Stream::start_recovery() {
+  std::lock_guard lock(recovery_mutex_);
+  if (recovering_ || pending_video_ || pending_audio_ || stopped()) {
+    return;
+  }
+  if (recovery_thread_.joinable()) {
+    recovery_thread_.join(); // the previous recovery, already finished
+  }
+  recovering_ = true;
+  recovery_thread_ = std::thread([this] { recover(); });
+}
+
+void Stream::recover() {
+  logs::log(logs::warning, "[stream {}] lost the screen, asking the runner for it again", settings_.device);
+  const auto give_up_at = std::chrono::steady_clock::now() + settings_.recovery.screen_give_up;
+  std::string last_error = "no attempt finished";
+  while (!stopped()) {
+    try {
+      if (settings_.reopen_screen) {
+        // The runner starts a screen whose container exited (Gamescope ends on a
+        // GPU reset and takes the container with it) and answers at once for one
+        // that is still up.
+        settings_.reopen_screen();
+      }
+      // Both captures, always: they share the screen's daemon, so when one lost
+      // it the other did too, or will within a moment.
+      auto video = factory_.video(settings_.pipewire_socket, settings_.screen_node);
+      auto audio = factory_.audio(settings_.pipewire_socket, settings_.config.audio_channels);
+      std::lock_guard lock(recovery_mutex_);
+      pending_video_ = std::move(video);
+      pending_audio_ = std::move(audio);
+      recovering_ = false;
+      logs::log(logs::info, "[stream {}] screen reached again", settings_.device);
+      return;
+    } catch (const std::exception &error) {
+      last_error = error.what();
+    }
+    std::unique_lock lock(recovery_mutex_);
+    if (std::chrono::steady_clock::now() + settings_.recovery.retry_delay >= give_up_at) {
+      break;
+    }
+    recovery_cv_.wait_for(lock, settings_.recovery.retry_delay, [this] { return stopped(); });
+  }
+  std::lock_guard lock(recovery_mutex_);
+  recovering_ = false;
+  if (!stopped()) {
+    // Nothing left to show: fail like any other video failure, so the session
+    // layer stops calling the device busy, and end the video worker.
+    failed_.store(true, std::memory_order_release);
+    logs::log(logs::error, "[stream {}] the screen did not come back: {}", settings_.device, last_error);
+    pacer_->cancel();
+  }
+}
+
+bool Stream::take_video_source() {
+  std::lock_guard lock(recovery_mutex_);
+  if (!pending_video_) {
+    return false;
+  }
+  video_source_ = std::move(pending_video_);
+  return true;
+}
+
+void Stream::take_audio_source() {
+  std::lock_guard lock(recovery_mutex_);
+  if (pending_audio_) {
+    audio_source_ = std::move(pending_audio_);
   }
 }
 
@@ -319,6 +456,10 @@ void Stream::run_audio() {
                                                settings_.config.audio_packet_ms));
     const auto timeout = std::chrono::milliseconds(std::max(1, settings_.config.audio_packet_ms));
     while (!stopped()) {
+      take_audio_source();
+      if (audio_source_->lost()) {
+        start_recovery();
+      }
       if (!audio_source_->read(pcm, timeout)) {
         continue; // no audio yet; the capture kept what it had
       }

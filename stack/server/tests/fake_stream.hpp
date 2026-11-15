@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <stdexcept>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -104,46 +105,69 @@ private:
   std::vector<bool> idr_flags_;
 };
 
-/// A capture with no PipeWire daemon: the newest published frame, forever.
+/// A capture with no PipeWire daemon: the newest published frame, forever, until
+/// a case says its screen went away (`lost`).
 class FakeFrameSource final : public couchdogs::FrameSource {
 public:
-  FakeFrameSource(std::shared_ptr<std::atomic<int>> latest_calls, std::uint8_t mark)
-      : latest_calls_(std::move(latest_calls)), frame_(frame(mark)) {}
+  FakeFrameSource(std::shared_ptr<std::atomic<int>> latest_calls,
+                  std::uint8_t mark,
+                  std::shared_ptr<std::atomic<bool>> lost = std::make_shared<std::atomic<bool>>(false))
+      : latest_calls_(std::move(latest_calls)), frame_(frame(mark)), lost_(std::move(lost)) {}
 
   std::optional<couchdogs::Frame> latest() override {
     latest_calls_->fetch_add(1);
     return frame_;
   }
 
+  bool lost() const override { return lost_->load(); }
+
 private:
   std::shared_ptr<std::atomic<int>> latest_calls_;
   couchdogs::Frame frame_;
+  std::shared_ptr<std::atomic<bool>> lost_;
 };
 
 /// Silence per read, with the 5 ms a real capture waits for a chunk:
 /// chunk: the audio worker must not spin when a case pings it.
 class FakeAudioSource final : public couchdogs::AudioSource {
 public:
+  explicit FakeAudioSource(std::shared_ptr<std::atomic<bool>> lost = std::make_shared<std::atomic<bool>>(false))
+      : lost_(std::move(lost)) {}
+
+  bool lost() const override { return lost_->load(); }
+
   bool read(std::span<std::int16_t> out, std::chrono::milliseconds /*timeout*/) override {
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
     std::fill(out.begin(), out.end(), std::int16_t{0});
     return true;
   }
+
+private:
+  std::shared_ptr<std::atomic<bool>> lost_;
 };
 
 /// An encoder that answers with a fixed access unit and records what it was
 /// asked, so no GPU is involved.
 class FakeVideoCodec final : public couchdogs::VideoCodec {
 public:
-  FakeVideoCodec(std::shared_ptr<EncodeLog> log) : log_(std::move(log)) {}
+  FakeVideoCodec(std::shared_ptr<EncodeLog> log,
+                 std::shared_ptr<std::atomic<int>> fail = std::make_shared<std::atomic<int>>(0))
+      : log_(std::move(log)), fail_(std::move(fail)) {}
 
+  /// Throws while `fail` is above zero, counting it down: an encoder helper that
+  /// died on a GPU reset.
   std::vector<std::uint8_t> encode(const couchdogs::Frame & /*frame*/, bool force_idr) override {
+    if (fail_->load() > 0) {
+      fail_->fetch_sub(1);
+      throw std::runtime_error("the encoder helper exited");
+    }
     log_->add(force_idr);
     return std::vector<std::uint8_t>(64, 0x42);
   }
 
 private:
   std::shared_ptr<EncodeLog> log_;
+  std::shared_ptr<std::atomic<int>> fail_;
 };
 
 class FakeAudioCodec final : public couchdogs::AudioCodec {
@@ -167,19 +191,53 @@ struct Parts {
   std::shared_ptr<EncodeLog> audio = std::make_shared<EncodeLog>();
   std::shared_ptr<std::atomic<int>> sources = std::make_shared<std::atomic<int>>(0);
   std::shared_ptr<std::atomic<int>> latest = std::make_shared<std::atomic<int>>(0);
+  /// Encoders built so far, and how many of the next encode() calls and encoder
+  /// builds fail (ADR 0016's recovery cases).
+  std::shared_ptr<std::atomic<int>> encoders = std::make_shared<std::atomic<int>>(0);
+  std::shared_ptr<std::atomic<int>> failing_encodes = std::make_shared<std::atomic<int>>(0);
+  std::shared_ptr<std::atomic<int>> failing_encoder_builds = std::make_shared<std::atomic<int>>(0);
+  /// How many of the next video captures fail to open (the screen's daemon is
+  /// not back yet).
+  std::shared_ptr<std::atomic<int>> refused_sources = std::make_shared<std::atomic<int>>(0);
+  /// The lost flag of the newest captures: lose_screen() sets them.
+  std::mutex lost_mutex;
+  std::vector<std::shared_ptr<std::atomic<bool>>> lost_flags;
+
+  /// The screen's daemon went away: every capture built so far is lost.
+  void lose_screen() {
+    std::lock_guard lock(lost_mutex);
+    for (auto &flag : lost_flags) {
+      flag->store(true);
+    }
+  }
+
+  std::shared_ptr<std::atomic<bool>> new_lost_flag() {
+    std::lock_guard lock(lost_mutex);
+    lost_flags.push_back(std::make_shared<std::atomic<bool>>(false));
+    return lost_flags.back();
+  }
 
   couchdogs::StreamFactory factory() {
     couchdogs::StreamFactory factory;
     factory.video = [this](const std::filesystem::path & /*socket*/, const std::string & /*node*/) {
+      if (refused_sources->load() > 0) {
+        refused_sources->fetch_sub(1);
+        throw std::runtime_error("pipewire: cannot connect");
+      }
       sources->fetch_add(1);
-      return std::unique_ptr<couchdogs::FrameSource>(std::make_unique<FakeFrameSource>(latest, 0x20));
+      return std::unique_ptr<couchdogs::FrameSource>(std::make_unique<FakeFrameSource>(latest, 0x20, new_lost_flag()));
     };
     factory.audio = [this](const std::filesystem::path & /*socket*/, int /*channels*/) {
       sources->fetch_add(1);
-      return std::unique_ptr<couchdogs::AudioSource>(std::make_unique<FakeAudioSource>());
+      return std::unique_ptr<couchdogs::AudioSource>(std::make_unique<FakeAudioSource>(new_lost_flag()));
     };
     factory.video_encoder = [this](const couchdogs::StreamConfig & /*config*/, const std::string & /*node*/) {
-      return std::unique_ptr<couchdogs::VideoCodec>(std::make_unique<FakeVideoCodec>(video));
+      if (failing_encoder_builds->load() > 0) {
+        failing_encoder_builds->fetch_sub(1);
+        throw std::runtime_error("vaInitialize failed");
+      }
+      encoders->fetch_add(1);
+      return std::unique_ptr<couchdogs::VideoCodec>(std::make_unique<FakeVideoCodec>(video, failing_encodes));
     };
     factory.audio_encoder = [this](int /*channels*/, int /*frame_ms*/) {
       return std::unique_ptr<couchdogs::AudioCodec>(std::make_unique<FakeAudioCodec>(audio));

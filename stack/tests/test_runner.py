@@ -658,3 +658,100 @@ def test_screen_down_is_not_shown(r):
     r.screen.up = False
     r.reconcile()
     assert shown(r)["es-de"] is False
+
+
+# --- A screen restart (ADR 0016) -------------------------------------------
+# A GPU reset ends Gamescope, and every app on that screen loses its display
+# with it. The app in front comes back at its own start (ES-DE's menu, never
+# the game that was running), once per REOPEN_EVERY per app, so an app that
+# resets the GPU on every start cannot loop.
+
+def sync_reopen(r):
+    r._start = lambda fn: fn()  # the reopen runs inline, not on a thread
+
+
+def gpu_reset(r, app="es-de"):
+    """Gamescope dies, its app with it; a pass sees both gone."""
+    r.screen.up = False
+    r.docker.containers[f"couchdogs-tv-{app}"]["state"] = "exited"
+    r.reconcile()
+
+
+def screen_back(r):
+    """A fresh Gamescope: up, with no baselayer set yet."""
+    r.screen.up = True
+    r.screen.base = None
+    r.reconcile()
+
+
+def test_front_app_comes_back_after_a_screen_restart(r, capsys):
+    sync_reopen(r)
+    r.launch("es-de")
+    gpu_reset(r)
+    assert r.front() is None
+    screen_back(r)
+    assert r.front() == "es-de" and r.screen.base == 1000
+    assert len(r.docker.named("create")) == 2
+    assert "opening es-de again after a screen restart" in capsys.readouterr().err
+
+
+def test_screen_back_before_the_app_was_seen_gone(r):
+    # Gamescope restarted between two passes (screen never seen down); the app
+    # died with the old one and is noticed a pass later.
+    sync_reopen(r)
+    r.launch("es-de")
+    r.screen.base = None
+    r.reconcile()
+    r.docker.containers["couchdogs-tv-es-de"]["state"] = "exited"
+    r.reconcile()
+    r.reconcile()
+    assert r.front() == "es-de"
+
+
+def test_an_app_that_quits_on_its_own_stays_closed(r):
+    sync_reopen(r)
+    r.launch("es-de")
+    r.docker.containers["couchdogs-tv-es-de"]["state"] = "exited"
+    r.reconcile()
+    r.reconcile()
+    assert r.front() is None and len(r.docker.named("create")) == 1
+
+
+def test_reopen_once_per_app_per_window(r, capsys):
+    sync_reopen(r)
+    r.launch("es-de")
+    gpu_reset(r)
+    screen_back(r)
+    r.clock.now += 60
+    gpu_reset(r)
+    screen_back(r)
+    assert r.front() is None and len(r.docker.named("create")) == 2
+    assert "not opening es-de again" in capsys.readouterr().err
+    r.launch("es-de")
+    r.clock.now += runner_mod.REOPEN_EVERY
+    gpu_reset(r)
+    screen_back(r)
+    assert r.front() == "es-de"
+
+
+def test_a_choice_made_while_the_screen_was_down_wins(r):
+    sync_reopen(r)
+    r.launch("es-de")
+    gpu_reset(r)
+    r.screen.up = True
+    r.screen.base = None
+    r.launch("plex")
+    r.reconcile()
+    assert r.front() == "plex"
+    assert [c[1] for c in r.docker.named("create")] == ["couchdogs-tv-es-de", "couchdogs-tv-plex"]
+
+
+def test_a_failed_reopen_is_logged_not_raised(r, capsys):
+    sync_reopen(r)
+    r.launch("es-de")
+    gpu_reset(r)
+    r.docker.images.discard("couchdogs-es-de:local")
+    r.docker.pull = lambda image: (_ for _ in ()).throw(runner_mod.DockerError(500, "no network"))
+    screen_back(r)
+    assert r.front() is None
+    assert "could not open es-de again" in capsys.readouterr().err

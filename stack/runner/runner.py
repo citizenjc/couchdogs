@@ -41,6 +41,13 @@ DEFAULT_BUDGET = "8g"
 DEFAULT_RECIPES = "/couchdogs/recipes"
 PADD_TIMEOUT = 2
 GB = 1024**3
+# A screen restart (ADR 0016: a GPU reset ends Gamescope and every app on it)
+# reopens the app that was in front: an app gone within this many seconds of
+# the screen coming back went with it.
+SCREEN_RESTART_WINDOW = 30
+# At most one reopen per app per this many seconds, so an app that resets the
+# GPU at every start cannot loop; the next one waits for the player.
+REOPEN_EVERY = 600
 
 
 def log(message: str):
@@ -134,6 +141,14 @@ class Runner:
         # fine for "is the app's window up yet".
         self._focused: int | None = None
         self._screen_up: bool | None = None
+        # When this screen last came up without a baselayer (a fresh Gamescope),
+        # the app to reopen once it is back, and when each app was last reopened.
+        self._screen_fresh_at: float | None = None
+        self._reopen: str | None = None
+        self._reopened: dict[str, float] = {}
+        # How a reopen runs: on its own thread, since a launch may pull for
+        # minutes and the 1 s loop must not wait (tests run it inline).
+        self._start = lambda fn: threading.Thread(target=fn, daemon=True).start()
         self._recover()
 
     # --- Reading state ---------------------------------------------------
@@ -426,8 +441,17 @@ class Runner:
         with self._lock:
             if self._front != front:  # Home or another app since
                 return
-        log(f"{front} in front is gone, back to the shell")
+        # Gone with its screen: the screen is down or fresh now, or came back
+        # a moment ago (an app can take a while to notice its display went).
+        fresh = self._screen_fresh_at
+        restarted = (self.screen.baselayer() is None
+                     or (fresh is not None and self.clock() - fresh < SCREEN_RESTART_WINDOW))
+        log(f"{front} in front is gone, back to the shell"
+            + (" (its screen restarted)" if restarted else ""))
         self.go_home()
+        if restarted:
+            with self._lock:
+                self._reopen = front
 
     def _sync_screen(self, running: dict[str, dict]):
         up = self.screen.ready()
@@ -457,9 +481,37 @@ class Runner:
         # otherwise be undone.
         with self._lock:
             base = self.screen.baselayer()
+            if base is None:  # a Gamescope that never had one set: just started
+                self._screen_fresh_at = self.clock()
             if base != self._front_appid:
                 log(f"baselayer is {base}, setting {self._front_appid}")
                 self._set_baselayer(self._front_appid)
             # Read after tagging, under the lock: a front switch since would
             # otherwise get the old app's focus.
             self._focused = self.screen.focused()
+        self._reopen_if_due()
+
+    def _reopen_if_due(self):
+        """Opens the app a screen restart took away, at its own start (a
+        recipe starts ES-DE's menu, never the game that was running)."""
+        with self._lock:
+            app_id, self._reopen = self._reopen, None
+            if app_id is None:
+                return
+            if self._front is not None:  # the player picked something meanwhile
+                return
+            last = self._reopened.get(app_id)
+            now = self.clock()
+            if last is not None and now - last < REOPEN_EVERY:
+                log(f"not opening {app_id} again: it was reopened after a screen restart "
+                    f"{int(now - last)} s ago")
+                return
+            self._reopened[app_id] = now
+        log(f"opening {app_id} again after a screen restart")
+
+        def reopen():
+            try:
+                self.launch(app_id)
+            except RunnerError as e:
+                log(f"could not open {app_id} again: {e}")
+        self._start(reopen)

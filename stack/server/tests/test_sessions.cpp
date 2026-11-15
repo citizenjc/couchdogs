@@ -479,6 +479,30 @@ TEST_CASE("a running stream keeps its screen alive", "[sessions]") {
   CHECK(manager.runner.opens().size() == after_cancel);
 }
 
+TEST_CASE("a stream that lost its screen asks the runner for it again", "[sessions]") {
+  // ADR 0016: a GPU reset kills the device's Gamescope. The stream asks the
+  // runner to open the screen again, which starts it again, instead of ending.
+  Manager manager;
+  manager.sessions.launch(launch_request());
+  manager.sessions.announce("dtest", stream_config());
+  const auto target = manager.sessions.target_for_ip("127.0.0.1");
+  REQUIRE(target.has_value());
+  fake::ClientSocket client;
+  client.send_to(fake::payload_ping(target->ping_payload), manager.sessions.video_port());
+  REQUIRE(fake::readable(client.socket, 2s));
+  const auto opens = manager.runner.opens().size();
+
+  manager.parts.lose_screen();
+  REQUIRE(wait_until([&] { return manager.runner.opens().size() > opens; }));
+  const auto again = manager.runner.opens().back();
+  CHECK(again.device == "dtest");
+  CHECK(again.width == 1280);
+  CHECK(again.height == 720);
+  CHECK(again.fps == 30);
+  CHECK(manager.sessions.streaming("dtest"));
+  manager.sessions.cancel("dtest");
+}
+
 TEST_CASE("the keepalive stops after the device left", "[sessions]") {
   Manager manager(50ms);
   manager.sessions.launch(launch_request());

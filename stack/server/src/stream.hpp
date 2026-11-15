@@ -101,6 +101,23 @@ struct StreamSettings {
   std::string screen_node = "gamescope";
   /// The GPU's DRM render node the video encoder runs on.
   std::string render_node;
+  /// Asks the runner for this device's screen again. The stream calls it when the
+  /// screen's PipeWire daemon went away (its Gamescope exited, say on a GPU
+  /// reset), so the runner starts the screen again while the client stays
+  /// connected. May block (an HTTP call) and may throw; empty in tests that do
+  /// not care.
+  std::function<void()> reopen_screen;
+  /// How hard a stream tries to get its encoder and its screen back (ADR 0016).
+  struct Recovery {
+    /// Between two attempts to build an encoder or to reach the screen again.
+    std::chrono::milliseconds retry_delay{1000};
+    /// Encoder failures in a row (no frame sent in between) before the stream
+    /// gives up. With retry_delay that is about ten seconds, longer than a GPU
+    /// reset takes.
+    int max_encoder_failures = 10;
+    /// How long the screen may stay unreachable before the stream gives up.
+    std::chrono::milliseconds screen_give_up{60000};
+  } recovery;
 };
 
 /// Creates the machine-backed parts of a stream. Four functions rather than a
@@ -126,6 +143,14 @@ StreamFactory real_stream_factory();
 /// worker waits for its own ping; video sends its first frame as an IDR. stop()
 /// cancels the pacer and joins both workers, which is bounded by the pacer's
 /// cancel check (5 ms) and the audio read's timeout.
+///
+/// A stream outlives its encoder and its screen (ADR 0016): an encoder that fails
+/// (the helper process died on a GPU reset) is built again after
+/// `recovery.retry_delay` and the next frame is an IDR; a capture that lost the
+/// screen's daemon makes a third thread ask the runner for the screen again and
+/// reconnect both captures, while the video worker keeps sending the last
+/// picture. Only when that does not work within the recovery limits does the
+/// stream fail.
 class Stream {
 public:
   Stream(StreamSettings settings, RtpPorts &ports, StreamFactory factory);
@@ -170,6 +195,16 @@ private:
 
   bool stopped() const { return stop_.load(std::memory_order_acquire); }
 
+  /// Starts the recovery thread unless one is already running or its sources
+  /// are waiting to be taken. Called by either worker when its capture is lost.
+  void start_recovery();
+  /// The recovery thread: asks for the screen again and opens new captures, until
+  /// it has them, the stream stops, or `recovery.screen_give_up` passes.
+  void recover();
+  /// Takes the new capture the recovery thread left for this worker, if any.
+  bool take_video_source();
+  void take_audio_source();
+
   /// Sends one frame's packets the way Wolf's video sink did: in batches of at
   /// most 16, spread over the frame's send window.
   void send_video_frame(const std::vector<Packet> &packets, const boost::asio::ip::udp::endpoint &to);
@@ -200,6 +235,13 @@ private:
 
   std::thread video_thread_;
   std::thread audio_thread_;
+
+  std::mutex recovery_mutex_;
+  std::condition_variable recovery_cv_;
+  bool recovering_ = false;
+  std::unique_ptr<FrameSource> pending_video_;
+  std::unique_ptr<AudioSource> pending_audio_;
+  std::thread recovery_thread_;
 };
 
 } // namespace couchdogs

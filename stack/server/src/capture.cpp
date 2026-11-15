@@ -11,6 +11,7 @@
 #include <capture.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <cerrno>
 #include <chrono>
@@ -278,10 +279,14 @@ private:
     switch (state) {
     case PW_STREAM_STATE_ERROR:
       logs::log(logs::warning, "capture: video stream error: {}", error != nullptr ? error : "unknown");
+      lost_.store(true, std::memory_order_release);
       break;
     case PW_STREAM_STATE_UNCONNECTED:
       if (old != PW_STREAM_STATE_CONNECTING) {
         logs::log(logs::info, "capture: video stream disconnected from node {}", node_);
+        // The daemon went away (the screen's Gamescope exited): this stream never
+        // reconnects by itself, so the stream builds a new capture.
+        lost_.store(true, std::memory_order_release);
       }
       break;
     case PW_STREAM_STATE_PAUSED:
@@ -429,6 +434,11 @@ private:
     logs::log(logs::warning, "capture: video buffer skipped: {}", reason);
   }
 
+public:
+  bool lost() const { return lost_.load(std::memory_order_acquire); }
+
+private:
+
   Daemon daemon;
   std::string node_;
   pw_stream *stream_ = nullptr;
@@ -437,6 +447,7 @@ private:
 
   std::mutex mutex_;
   std::optional<Frame> latest_;
+  std::atomic<bool> lost_{false};
   bool format_known_ = false;
   int width_ = 0;
   int height_ = 0;
@@ -450,6 +461,8 @@ VideoCapture::VideoCapture(std::filesystem::path pipewire_socket, std::string no
 VideoCapture::~VideoCapture() = default;
 
 std::optional<Frame> VideoCapture::latest() { return impl_->latest(); }
+
+bool VideoCapture::lost() const { return impl_->lost(); }
 
 // --- Audio -------------------------------------------------------------------
 
@@ -593,10 +606,12 @@ private:
     switch (state) {
     case PW_STREAM_STATE_ERROR:
       logs::log(logs::warning, "capture: audio stream error: {}", error != nullptr ? error : "unknown");
+      lost_.store(true, std::memory_order_release);
       break;
     case PW_STREAM_STATE_UNCONNECTED:
       if (old != PW_STREAM_STATE_CONNECTING) {
         logs::log(logs::info, "capture: audio stream disconnected from the default sink");
+        lost_.store(true, std::memory_order_release);
       }
       break;
     case PW_STREAM_STATE_PAUSED:
@@ -723,6 +738,11 @@ private:
     logs::log(logs::warning, "capture: audio buffer skipped: {}", reason);
   }
 
+public:
+  bool lost() const { return lost_.load(std::memory_order_acquire); }
+
+private:
+
   Daemon daemon;
   int channels_ = 0;
   pw_stream *stream_ = nullptr;
@@ -731,6 +751,7 @@ private:
 
   std::mutex mutex_;
   std::condition_variable ready_;
+  std::atomic<bool> lost_{false};
   /// Interleaved samples, written at (read_ + size_) % ring_.size().
   std::vector<int16_t> ring_;
   std::size_t read_ = 0;
@@ -749,6 +770,8 @@ AudioCapture::AudioCapture(std::filesystem::path pipewire_socket, int channels)
     : impl_(std::make_unique<Impl>(std::move(pipewire_socket), channels)) {}
 
 AudioCapture::~AudioCapture() = default;
+
+bool AudioCapture::lost() const { return impl_->lost(); }
 
 bool AudioCapture::read(std::span<int16_t> out, std::chrono::milliseconds timeout) {
   return impl_->read(out, timeout);

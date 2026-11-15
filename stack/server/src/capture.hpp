@@ -57,6 +57,11 @@ struct FrameSource {
   /// picture and a backlog would only add latency. Returns the same frame again
   /// until a new one arrives; the caller decides to repeat it.
   virtual std::optional<Frame> latest() = 0;
+
+  /// True once the source lost its screen for good (the PipeWire daemon went
+  /// away) and will never deliver another frame; `latest()` keeps answering the
+  /// last one. The stream then builds a new source.
+  virtual bool lost() const { return false; }
 };
 
 /// The screen's video node as a source of frames.
@@ -83,6 +88,10 @@ public:
   /// delivers buffers on the capture's loop thread.
   std::optional<Frame> latest() override;
 
+  /// The stream disconnected or failed after it had connected (the daemon is
+  /// gone). Thread-safe.
+  bool lost() const override;
+
 private:
   struct Impl;
   std::unique_ptr<Impl> impl_;
@@ -104,6 +113,9 @@ struct AudioSource {
 
   /// The contract is AudioCapture::read's below.
   virtual bool read(std::span<int16_t> out, std::chrono::milliseconds timeout) = 0;
+
+  /// As FrameSource::lost.
+  virtual bool lost() const { return false; }
 };
 
 class AudioCapture final : public AudioSource {
@@ -122,6 +134,9 @@ public:
   /// the ring (half a second of audio); anything longer throws
   /// std::invalid_argument, since it could never be filled.
   bool read(std::span<int16_t> out, std::chrono::milliseconds timeout) override;
+
+  /// As VideoCapture::lost.
+  bool lost() const override;
 
 private:
   struct Impl;

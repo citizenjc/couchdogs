@@ -158,6 +158,7 @@ add_executable(server_tests
         tests/main.cpp
         tests/test_control.cpp
         tests/test_crypto.cpp
+        tests/test_encode_process.cpp
         tests/test_encoder.cpp
         tests/test_http.cpp
         tests/test_moonlight.cpp

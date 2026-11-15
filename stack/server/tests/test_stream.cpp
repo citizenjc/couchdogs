@@ -9,6 +9,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <atomic>
+#include <chrono>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -125,4 +128,143 @@ TEST_CASE("request_idr makes the next frame an IDR", "[stream]") {
   CHECK(saw_idr);
   CHECK(parts.video->calls() > before);
   stream.stop();
+}
+
+// GPU reset survival (ADR 0016): a lost encoder or screen costs the client some
+// picture, not its stream.
+
+namespace {
+
+couchdogs::StreamSettings recovering_settings(std::shared_ptr<std::atomic<int>> reopens) {
+  auto s = settings();
+  s.recovery.retry_delay = 20ms;
+  s.recovery.max_encoder_failures = 3;
+  s.recovery.screen_give_up = 500ms;
+  s.reopen_screen = [reopens = std::move(reopens)] { reopens->fetch_add(1); };
+  return s;
+}
+
+bool wait_until(const std::function<bool()> &done, std::chrono::milliseconds timeout) {
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
+  while (std::chrono::steady_clock::now() < deadline) {
+    if (done()) {
+      return true;
+    }
+    std::this_thread::sleep_for(5ms);
+  }
+  return done();
+}
+
+} // namespace
+
+TEST_CASE("a failed encoder is built again and the next frame is an IDR", "[stream][recovery]") {
+  couchdogs::RtpPorts ports(0, 0);
+  fake::Parts parts;
+  auto reopens = std::make_shared<std::atomic<int>>(0);
+  couchdogs::Stream stream(recovering_settings(reopens), ports, parts.factory());
+  fake::ClientSocket client;
+
+  stream.start();
+  stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
+  require_first_idr(client);
+  REQUIRE(parts.video->wait_for_calls(3, 2s));
+
+  // Two encodes fail in a row (the helper died on a GPU reset, then again while
+  // the GPU was still coming back): under the limit of three.
+  const auto before = parts.video->calls();
+  parts.failing_encodes->store(2);
+  REQUIRE(wait_until([&] { return parts.encoders->load() >= 3; }, 2s));
+  REQUIRE(parts.video->wait_for_idr_after(before, 2s));
+  REQUIRE(parts.video->wait_for_calls(before + 3, 2s));
+  CHECK_FALSE(stream.failed());
+  // An encoder problem is not a screen problem.
+  CHECK(reopens->load() == 0);
+  stream.stop();
+}
+
+TEST_CASE("an encoder that keeps failing ends the stream", "[stream][recovery]") {
+  couchdogs::RtpPorts ports(0, 0);
+  fake::Parts parts;
+  auto reopens = std::make_shared<std::atomic<int>>(0);
+  couchdogs::Stream stream(recovering_settings(reopens), ports, parts.factory());
+  fake::ClientSocket client;
+
+  stream.start();
+  stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
+  require_first_idr(client);
+
+  parts.failing_encodes->store(1);
+  parts.failing_encoder_builds->store(100);
+  CHECK(wait_until([&] { return stream.failed(); }, 2s));
+  stream.stop();
+}
+
+TEST_CASE("a lost screen is opened again and the stream goes on", "[stream][recovery]") {
+  couchdogs::RtpPorts ports(0, 0);
+  fake::Parts parts;
+  auto reopens = std::make_shared<std::atomic<int>>(0);
+  couchdogs::Stream stream(recovering_settings(reopens), ports, parts.factory());
+  fake::ClientSocket client;
+
+  stream.start();
+  stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
+  require_first_idr(client);
+  REQUIRE(parts.video->wait_for_calls(2, 2s));
+  const auto sources = parts.sources->load();
+  const auto before = parts.video->calls();
+
+  // Gamescope died with the GPU: its PipeWire daemon went away, the first two
+  // tries to reach the new one find nothing yet.
+  parts.refused_sources->store(2);
+  parts.lose_screen();
+
+  REQUIRE(wait_until([&] { return parts.sources->load() >= sources + 2; }, 2s));
+  CHECK(reopens->load() >= 3);
+  // The new capture starts with an IDR: a restarted screen may come back at
+  // another size.
+  REQUIRE(parts.video->wait_for_idr_after(before, 2s));
+  const auto calls = parts.video->calls();
+  REQUIRE(parts.video->wait_for_calls(calls + 3, 2s));
+  CHECK_FALSE(stream.failed());
+  stream.stop();
+}
+
+TEST_CASE("a screen that never comes back ends the stream", "[stream][recovery]") {
+  couchdogs::RtpPorts ports(0, 0);
+  fake::Parts parts;
+  auto reopens = std::make_shared<std::atomic<int>>(0);
+  couchdogs::Stream stream(recovering_settings(reopens), ports, parts.factory());
+  fake::ClientSocket client;
+
+  stream.start();
+  stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
+  require_first_idr(client);
+
+  parts.refused_sources->store(1000);
+  parts.lose_screen();
+  CHECK(wait_until([&] { return stream.failed(); }, 2s));
+  stream.stop();
+}
+
+TEST_CASE("stop does not wait for a screen that is coming back", "[stream][recovery]") {
+  couchdogs::RtpPorts ports(0, 0);
+  fake::Parts parts;
+  auto reopens = std::make_shared<std::atomic<int>>(0);
+  auto s = recovering_settings(reopens);
+  s.recovery.retry_delay = 5s;
+  s.recovery.screen_give_up = 60s;
+  couchdogs::Stream stream(s, ports, parts.factory());
+  fake::ClientSocket client;
+
+  stream.start();
+  stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
+  require_first_idr(client);
+
+  parts.refused_sources->store(1000);
+  parts.lose_screen();
+  REQUIRE(wait_until([&] { return reopens->load() >= 1; }, 2s));
+
+  const auto started = std::chrono::steady_clock::now();
+  stream.stop();
+  CHECK(std::chrono::steady_clock::now() - started < 1s);
 }

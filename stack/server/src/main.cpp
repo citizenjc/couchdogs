@@ -28,6 +28,7 @@
 
 #include <charconv>
 
+#include <encode_process.hpp>
 #include <encoder.hpp>
 #include <control.hpp>
 #include <helpers/logger.hpp>
@@ -53,8 +54,8 @@ constexpr std::string_view kUsage =
     "without stopping the screens.\n"
     "\n"
     "selftest-encode encodes synthetic frames at the given rate through the real\n"
-    "VAAPI encoder and prints the frame rate it measured. render_node defaults to\n"
-    "/dev/dri/renderD128.\n";
+    "VAAPI encoder (in its helper process, as a stream does) and prints the frame\n"
+    "rate it measured. render_node defaults to /dev/dri/renderD128.\n";
 
 bool parse_int(std::string_view text, int &value) {
   const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
@@ -208,7 +209,7 @@ void paint_bar(std::vector<uint8_t> &pixels, int stride, int height, int width, 
   }
 }
 
-/// `selftest-encode`: the same VideoEncoder a stream uses, fed synthetic BGRx
+/// `selftest-encode`: the same encoder a stream uses, fed synthetic BGRx
 /// frames paced at `fps`, so a slow GPU shows up as a low printed fps instead of
 /// as a stutter the owner sees on the TV.
 int selftest_encode(const std::vector<std::string_view> &args) {
@@ -258,7 +259,9 @@ int selftest_encode(const std::vector<std::string_view> &args) {
   const auto period = std::chrono::duration<double>(1.0 / static_cast<double>(config.fps));
   const auto frames = static_cast<long long>(seconds) * config.fps;
 
-  couchdogs::VideoEncoder encoder(config, render_node);
+  // Through the helper process, as a stream encodes (ADR 0016), so the measured
+  // rate includes the frame's trip over the socket.
+  couchdogs::ProcessVideoEncoder encoder(config, render_node);
   std::size_t bytes = 0;
   int previous_bar = -kBarWidth;
   std::size_t units = 0;
@@ -297,6 +300,15 @@ int main(int argc, char **argv) {
       std::fprintf(stderr, "couchdogs-server serve: %s\n", error.what());
       return 1;
     }
+  }
+  if (args.size() == 2 && args[1] == "encode-helper") {
+    // The child a stream's ProcessVideoEncoder starts (ADR 0016): the real VAAPI
+    // encoder, on the socket the parent left on fd 3. Not for people.
+    return couchdogs::run_encode_helper(couchdogs::kEncodeHelperFd,
+                                        [](const couchdogs::StreamConfig &config, const std::string &node) {
+                                          return std::unique_ptr<couchdogs::VideoCodec>(
+                                              std::make_unique<couchdogs::VideoEncoder>(config, node));
+                                        });
   }
   if (args.size() >= 2 && args[1] == "selftest-encode") {
     try {
