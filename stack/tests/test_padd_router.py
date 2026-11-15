@@ -1,5 +1,5 @@
 import pytest
-from router import HOME, A, B, PadState, Router
+from router import HOME, A, B, X, PadState, Router
 
 PAD1 = "/dev/input/event20"
 PAD2 = "/dev/input/event21"
@@ -661,3 +661,49 @@ def test_guide_without_a_screen_is_logged():
     bare.clock.now += 0.1
     r.update(PAD1, PadState())
     assert said[-1] == "guide up after 100 ms: no screen yet, nothing to go home to"
+
+
+# -- one front per screen (M6a Task 9) --
+
+def test_fronts_are_per_screen(rig):
+    # A device's screen switching apps must not release the TV's pads: the
+    # runner serves one screen per device, and each has its own front.
+    r = rig.router
+    r.set_front("dabc", "couchdogs-dabc-shell", "short")
+    r.real_added(PAD1)
+    r.update(PAD1, PadState(buttons=A))
+    r.set_front("dabc", f"couchdogs-dabc-app", "short")
+    assert rig.pad("couchdogs-tv-shell").last == PadState(buttons=A)
+
+
+def test_remote_real_belongs_to_its_screen(rig):
+    # real_added with a screen and Moonlight's pad number: the pad is plugged
+    # into that screen only, and a Guide press goes Home on that screen.
+    r = rig.router
+    r.set_front("dabc", "couchdogs-dabc-shell", "short")
+    assert r.real_added("remote:dabc:0", screen="dabc", player=1) == 1
+    r.update("remote:dabc:0", PadState(buttons=A))
+    assert rig.pad("couchdogs-dabc-shell").last == PadState(buttons=A)
+    r.update("remote:dabc:0", PadState(buttons=HOME))
+    rig.clock.now += 0.2
+    r.update("remote:dabc:0", PadState())
+    assert rig.home == ["dabc"]
+    assert all(p.container != "couchdogs-tv-shell" for p in rig.made)
+
+
+def test_forget_of_one_screen_keeps_the_other(rig):
+    r = rig.router
+    r.set_front("dabc", "couchdogs-dabc-shell", "short")
+    r.real_added("remote:dabc:0", screen="dabc", player=1)
+    r.update("remote:dabc:0", PadState(buttons=A))
+    r.real_added(PAD1)
+    r.update(PAD1, PadState(buttons=B))
+
+    r.forget("couchdogs-dabc-shell")
+
+    assert rig.pad("couchdogs-tv-shell").last == PadState(buttons=B)
+    assert r.screen_for("couchdogs-dabc-shell") is None
+    assert r.screen_for("couchdogs-tv-shell") == "tv"
+    # The pad of the forgotten screen goes nowhere now.
+    r.update("remote:dabc:0", PadState(buttons=X))
+    assert all(p.container != "couchdogs-dabc-shell" or p.closed for p in rig.made)

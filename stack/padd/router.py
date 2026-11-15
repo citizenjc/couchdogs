@@ -36,6 +36,13 @@ inject() run without the lock, and the finished pad gets the player's
 latest state if its app is still in front. Events for a pending pad go
 nowhere else.
 
+One front per screen: the runner serves a screen per device (the TV, and one
+for every remote Moonlight device), so set_front() keeps a front for each
+screen name and a pad only ever reaches its own screen's front. A physical pad
+belongs to screen "tv"; a remote pad (a real keyed remote:<device>:<pad>) to
+that device's screen. Guide goes Home on the pad's screen, and a screen whose
+front has not been named yet holds its pads' state, as the TV's did.
+
 When pads are plugged: as soon as a container comes to the front (and when
 a pad connects while one is in front), every player's pad is plugged for
 it, so the pads are in before the first press instead of costing that press
@@ -55,6 +62,8 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Protocol
+
+SCREEN_TV = "tv"  # the screen the TV's physical pads belong to
 
 # PadState.buttons bits: inputtino's Joypad::CONTROLLER_BTN (input.hpp, and the
 # Python bindings' ControllerButton) at inputtino d28ec79, so padd passes
@@ -97,6 +106,7 @@ class VirtualPad(Protocol):
 @dataclass
 class _Real:
     player: int
+    screen: str                       # the screen this pad belongs to
     guide_since: float | None = None  # Guide went down at; None when up
     guide_used: bool = False          # this press already went Home
     tap_until: float | None = None    # a passed-through Guide tap is down until
@@ -144,24 +154,43 @@ class Router:
         # (player, container) being plugged -> that plug's token. forget()
         # drops the entry, so a plug that finishes later knows it is stale.
         self._plugging: dict[tuple[int, str], _Plug] = {}
-        self._latest: dict[int, PadState] = {}  # per player, for a pad still being plugged
-        self._screen: str | None = None
-        self._front: str | None = None
-        self._gesture = "short"
+        self._latest: dict[tuple[int, str], PadState] = {}  # per (player, container), for a pad still being plugged
+        # One front per screen (the TV and one per remote device), the gesture
+        # that screen's runner asked for, and the screens ever named. A screen
+        # stays known once its front goes, so a Guide press after an app exits
+        # still goes Home there, as the TV's did before the fronts split.
+        self._fronts: dict[str, str] = {}
+        self._gestures: dict[str, str] = {}
+        self._screens: set[str] = set()
+        # container -> its screen, kept after the front moves so a plug that
+        # finishes late still knows where its pad belongs (see screen_for).
+        self._container_screens: dict[str, str] = {}
         self._closed = False  # shutdown() ran: no new pads
 
     # -- runner side --
 
     def set_front(self, screen: str, container: str, gesture: str):
         with self._lock:
-            if container != self._front:
-                self._release(self._front)
+            if self._fronts.get(screen) != container:
+                self._release(self._fronts.get(screen))
                 for real in self._reals.values():
-                    real.tap_until = None  # a Guide tap belongs to the app left behind
-            self._screen, self._front, self._gesture = screen, container, gesture
+                    if real.screen == screen:
+                        real.tap_until = None  # a Guide tap belongs to the app left behind
+            self._fronts[screen] = container
+            self._gestures[screen] = gesture
+            self._screens.add(screen)
+            self._container_screens[container] = screen
             jobs = [self._plug_job(player, container, at_rest=True)
-                    for player in sorted({r.player for r in self._reals.values()})]
+                    for player in self._players_on(screen)]
         self._spawn_all(jobs)
+
+    def screen_for(self, container: str) -> str | None:
+        """The screen whose front is (or was, until it was forgotten)
+        `container`, or None. padd asks when a virtual pad rumbles: a remote
+        pad's rumble goes back to its device, not to a local pad that happens to
+        have the same player number."""
+        with self._lock:
+            return self._container_screens.get(container)
 
     def forget(self, container: str):
         """The container stopped: its virtual pads go. remove() and close()
@@ -172,8 +201,13 @@ class Router:
                 del self._pads[key]
             for key in [k for k in self._plugging if k[1] == container]:
                 del self._plugging[key]  # its plug job removes and closes the pad it made
-            if self._front == container:
-                self._front = None
+            # The screen keeps its gesture (and stays known), but has no front: a
+            # Guide press still goes Home there, and the pads that come back are
+            # plugged when the runner names the next front.
+            for screen, front in list(self._fronts.items()):
+                if front == container:
+                    del self._fronts[screen]
+            self._container_screens.pop(container, None)
         # Every pad is closed even if one remove fails: they are already
         # out of _pads, so a skipped one would leak its device.
         first_error = None
@@ -208,26 +242,35 @@ class Router:
 
     # -- device side --
 
-    def real_added(self, path: str) -> int:
+    def real_added(self, path: str, screen: str = SCREEN_TV, player: int | None = None) -> int:
+        """Registers a real pad and returns its player number. A physical pad
+        gets the lowest number free on its screen; a remote pad arrives with
+        Moonlight's own number (its pad index + 1), so a client's players keep
+        the pads its Moonlight gave them."""
         with self._lock:
-            if path in self._reals:
-                return self._reals[path].player
-            taken = {r.player for r in self._reals.values()}
-            player = next(n for n in range(1, len(taken) + 2) if n not in taken)
-            self._reals[path] = _Real(player)
-            job = self._plug_job(player, self._front, at_rest=True) if self._front is not None else None
+            known = self._reals.get(path)
+            if known is not None:
+                return known.player
+            if player is None:
+                taken = {r.player for r in self._reals.values() if r.screen == screen}
+                player = next(n for n in range(1, len(taken) + 2) if n not in taken)
+            self._reals[path] = _Real(player, screen)
+            front = self._fronts.get(screen)
+            job = self._plug_job(player, front, at_rest=True) if front is not None else None
         self._spawn_all([job])
         return player
 
     def real_removed(self, path: str):
         with self._lock:
             real = self._reals.pop(path, None)
-            if real is not None:
-                self._latest[real.player] = PadState()  # a pad still being plugged starts released
-            if real is not None and self._front is not None:
-                pad = self._pads.get((real.player, self._front))
-                if pad is not None:
-                    pad.set(PadState())
+            if real is None:
+                return
+            for key in [k for k in self._latest if k[0] == real.player]:
+                self._latest[key] = PadState()  # a pad still being plugged starts released
+            front = self._fronts.get(real.screen)
+            pad = self._pads.get((real.player, front)) if front is not None else None
+            if pad is not None:
+                pad.set(PadState())
 
     def update(self, path: str, state: PadState):
         with self._lock:
@@ -246,30 +289,45 @@ class Router:
         homes = []
         with self._lock:
             for real in self._reals.values():
-                if self._held_long(real):
-                    homes.append(self._screen)
+                held, screen = self._held_long(real)
+                if held:
+                    homes.append(screen)
                 if real.tap_until is not None and self.clock() >= real.tap_until:
                     real.tap_until = None
                     real.sent = _without_home(real.sent)
-                    self._latest[real.player] = real.sent
-                    # Only an existing pad: after a switch the old app was
-                    # already released, and the new one never saw the tap.
-                    pad = self._pads.get((real.player, self._front))
-                    if pad is not None:
-                        pad.set(real.sent)
+                    front = self._fronts.get(real.screen)
+                    if front is not None:
+                        self._latest[(real.player, front)] = real.sent
+                        # Only an existing pad: after a switch the old app was
+                        # already released, and the new one never saw the tap.
+                        pad = self._pads.get((real.player, front))
+                        if pad is not None:
+                            pad.set(real.sent)
         for screen in homes:
             self.go_home(screen)
 
     # -- under the lock --
 
-    def _held_long(self, real: _Real) -> bool:
-        if (real.guide_since is not None and not real.guide_used
-                and self._screen is not None
-                and self.clock() - real.guide_since >= LONG_HOLD):
-            real.guide_used = True
-            self.on_guide(real.player, f"guide held {self._held_ms(real)} ms: home")
-            return True
-        return False
+    def _players_on(self, screen: str) -> list[int]:
+        return sorted({r.player for r in self._reals.values() if r.screen == screen})
+
+    def _home_for(self, real: _Real) -> str | None:
+        """The screen to send Home to, or None while the runner has not named one
+        (nothing to go home to yet; a later event or tick still can)."""
+        return real.screen if real.screen in self._screens else None
+
+    def _held_long(self, real: _Real) -> tuple[bool, str | None]:
+        """Whether this is the hold that completes a Guide press, and the screen
+        to send Home to."""
+        if (real.guide_since is None or real.guide_used
+                or self.clock() - real.guide_since < LONG_HOLD):
+            return False, None
+        home = self._home_for(real)
+        if home is None:
+            return False, None
+        real.guide_used = True
+        self.on_guide(real.player, f"guide held {self._held_ms(real)} ms: home")
+        return True, home
 
     def _held_ms(self, real: _Real) -> int:
         return round((self.clock() - real.guide_since) * 1000)
@@ -280,31 +338,34 @@ class Router:
         spawn when the front app has no pad for this player yet."""
         app_state = _without_home(state)
         home = None
+        gesture = self._gestures.get(real.screen, "short")
         if state.buttons & HOME:
             if real.guide_since is None:
                 real.guide_since, real.guide_used = self.clock(), False
                 self.on_guide(real.player, "guide down")
-            if self._held_long(real):
-                home = self._screen
+            held, screen = self._held_long(real)
+            if held:
+                home = screen
         elif real.guide_since is not None:
             held = self.clock() - real.guide_since
             outcome = "already went home"
             if not real.guide_used:
-                if held >= LONG_HOLD or self._gesture == "short":
-                    home = self._screen
+                if held >= LONG_HOLD or gesture == "short":
+                    home = self._home_for(real)
                     outcome = "home" if home is not None else "no screen yet, nothing to go home to"
-                elif self._gesture == "long":
+                elif gesture == "long":
                     real.tap_until = self.clock() + TAP_HOLD
-                    outcome = f"tap passed to {self._front}"
+                    outcome = f"tap passed to {self._fronts.get(real.screen)}"
             self.on_guide(real.player, f"guide up after {self._held_ms(real)} ms: {outcome}")
             real.guide_since, real.guide_used = None, False
         if real.tap_until is not None:
             app_state = replace(app_state, buttons=app_state.buttons | HOME)
-        if self._front is None:
+        front = self._fronts.get(real.screen)
+        if front is None:
             return home, None
         real.sent = app_state
-        self._latest[real.player] = app_state
-        key = (real.player, self._front)
+        self._latest[(real.player, front)] = app_state
+        key = (real.player, front)
         pad = self._pads.get(key)
         if pad is not None:
             pad.set(app_state)
@@ -313,7 +374,7 @@ class Router:
         if pending is not None:
             pending.at_rest = False  # this event is real state for the new app
             return home, None
-        return home, self._plug_job(real.player, self._front, at_rest=False)
+        return home, self._plug_job(real.player, front, at_rest=False)
 
     def _plug_job(self, player: int, container: str, at_rest: bool) -> Callable[[], None] | None:
         """Marks (player, container) pending and returns the job that plugs
@@ -360,9 +421,10 @@ class Router:
                 self._pads[key] = pad
                 # Only the app in front gets input: a pad plugged for an app
                 # that lost the front meanwhile stays at rest until it is back.
-                if container == self._front:
+                screen = self._container_screens.get(container)
+                if screen is not None and self._fronts.get(screen) == container:
                     pad.set(PadState() if token.at_rest
-                            else self._latest.get(player, PadState()))
+                            else self._latest.get(key, PadState()))
         if current:
             self.on_plugged(player, container, self.clock() - started)
         else:  # forgotten while plugging: the container is gone or going

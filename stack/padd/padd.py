@@ -8,10 +8,22 @@ hot-plugged into its container the way Wolf does it (hotplug.py), so apps
 see it appear like a pad plugged in.
 
 Threads: one reader per real pad, a 1 s scan for new pads, a ~20 ms tick for
-the router (Guide holds and taps), and the HTTP API the runner calls:
+the router (Guide holds and taps), the reader for remote pads (below), and the
+HTTP API the runner calls:
 
   POST /front  {"screen", "container", "gesture"}   that container gets the pads
   POST /forget {"container"}                         the container stopped
+
+Remote pads (M6a Task 9): the Moonlight server's control channel decrypts the
+pads of a device streaming to it and forwards them here as JSON datagrams on
+the Unix socket `<PADD_SOCKET_DIR>/remote.sock` (padd binds it): `arrive`,
+`state` and `leave` for one Moonlight pad number. Each becomes a router real
+under `remote:<device>:<pad>` on screen `<device>`, so it is plugged into that
+device's screen only, never into the TV's, and Guide goes Home there. Rumble
+travels the other way: a remote pad's virtual pad rumbles its device, so padd
+sends `{"op":"rumble",...}` to `<PADD_SOCKET_DIR>/server.sock` (the server
+binds that one). A socket the other side has not bound yet is not an error:
+rumble is dropped until it appears, so either side can restart alone.
 
 No error may end a thread: the pads are how the person on the couch gets
 Home. Readers and handlers log and carry on.
@@ -26,6 +38,7 @@ import json
 import os
 import shutil
 import signal
+import socket
 import sys
 import threading
 import time
@@ -38,7 +51,7 @@ import sdlmap
 from dockerapi import Docker, DockerError
 from hotplug import clear_cmd, hwdb_remove_cmd, hwdb_write_cmd, plug_cmd, udev_events, unplug_cmd
 from router import (A, B, BACK, DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT, DPAD_UP, HOME, LEFT_BUTTON,
-                    LEFT_STICK, RIGHT_BUTTON, RIGHT_STICK, START, X, Y, PadState, Router)
+                    LEFT_STICK, RIGHT_BUTTON, RIGHT_STICK, SCREEN_TV, START, X, Y, PadState, Router)
 
 # Linux input event codes (linux/input-event-codes.h). Kept here so the tests
 # need neither the evdev module nor a kernel.
@@ -75,6 +88,46 @@ GO_HOME_TIMEOUT = 2
 MAX_BODY = 64 * 1024
 GESTURES = ("short", "long")
 WOLF_NAME_PREFIX = "Wolf "  # Wolf's own pads (remote clients): never grabbed
+
+# The server's remote pad sockets (M6a Task 9). padd binds remote.sock for the
+# arrive/state/leave datagrams and sends rumble to server.sock, which the server
+# binds; the directory is a volume both containers share.
+DEFAULT_SOCKET_DIR = "/run/couchdogs-padd"
+REMOTE_SOCKET = "remote.sock"
+SERVER_SOCKET = "server.sock"
+MAX_DATAGRAM = 8192
+MAX_REMOTE_PAD = 3  # Moonlight's controller numbers are 0..3
+
+# Moonlight's controller button flags (moonlight/control.hpp CONTROLLER_BTN at
+# dfbcda0). A pad's flags are 32 bits: button_flags in the low half and
+# buttonFlags2 in the high half (Sunshine's extension). Every button a pad has
+# is inputtino's own bit already, so a remote pad needs no translation beyond
+# the names. Paddles, touchpad and misc are flags without an inputtino button:
+# a pad-only console drops them.
+HOME_FLAG = 0x0400  # Moonlight's SPECIAL_FLAG, which is Guide
+MOONLIGHT_BUTTONS = {
+    "UP": (0x0001, DPAD_UP),
+    "DOWN": (0x0002, DPAD_DOWN),
+    "LEFT": (0x0004, DPAD_LEFT),
+    "RIGHT": (0x0008, DPAD_RIGHT),
+    "START": (0x0010, START),
+    "BACK": (0x0020, BACK),
+    "LS": (0x0040, LEFT_STICK),
+    "RS": (0x0080, RIGHT_STICK),
+    "LB": (0x0100, LEFT_BUTTON),
+    "RB": (0x0200, RIGHT_BUTTON),
+    "GUIDE": (HOME_FLAG, HOME),
+    "A": (0x1000, A),
+    "B": (0x2000, B),
+    "X": (0x4000, X),
+    "Y": (0x8000, Y),
+}
+
+
+def moonlight_buttons(flags: int) -> dict[str, int]:
+    """The PadState button bits a Moonlight pad's flags hold, by name. Guide
+    (Moonlight's SPECIAL_FLAG) is HOME, which the router turns into Home."""
+    return {name: bit for name, (flag, bit) in MOONLIGHT_BUTTONS.items() if flags & flag}
 
 
 def log(message: str):
@@ -504,6 +557,168 @@ class Backoff:
             raise PaddError(f"{container}: plugging a pad failed, retrying shortly")
 
 
+# -- remote pads: the server's control channel (M6a Task 9) --
+
+def remote_key(device: str, pad: int) -> str:
+    """The router real a remote pad is known by. Distinct from a device path, so
+    a pad that reconnects is a new real and gets its state from scratch."""
+    return f"remote:{device}:{pad}"
+
+
+def _bounded(value, lo: int, hi: int) -> int:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return min(max(number, lo), hi)
+
+
+def _remote_state(msg: dict) -> PadState:
+    """Moonlight's controller state as a PadState. The sticks and triggers are
+    clamped to inputtino's ranges: the server is ours, but a bad number must not
+    raise inside a pad reader (inputtino would reject it)."""
+    return PadState(buttons=sum(moonlight_buttons(_bounded(msg.get("buttons"), 0, 0xFFFFFFFF)).values()),
+                    lt=_bounded(msg.get("lt"), 0, TRIGGER_MAX),
+                    rt=_bounded(msg.get("rt"), 0, TRIGGER_MAX),
+                    ls=(_bounded(msg.get("lx"), STICK_MIN, STICK_MAX),
+                        _bounded(msg.get("ly"), STICK_MIN, STICK_MAX)),
+                    rs=(_bounded(msg.get("rx"), STICK_MIN, STICK_MAX),
+                        _bounded(msg.get("ry"), STICK_MIN, STICK_MAX)))
+
+
+class Remote:
+    """The Moonlight pads of remote devices (M6a Task 9).
+
+    The server's control channel sends one datagram per Moonlight input packet:
+    `arrive`, `state` and `leave` for one pad number. Each becomes a router real
+    on the device's screen, so it is routed exactly like a physical pad: plugged
+    into the app in front there, released when the pad leaves, and Guide goes
+    Home on that screen. Moonlight pad N is player N + 1, so a client's pads keep
+    the numbers its own Moonlight gave them.
+    """
+
+    def __init__(self, router, send: Callable[[dict], bool] | None = None):
+        """send puts a datagram on the wire for the server (rumble); a Remote
+        without one still routes the pads it is given."""
+        self.router = router
+        self.send = send or (lambda message: False)
+        self._logged: set[str] = set()
+
+    def remote_message(self, msg: dict):
+        op, device, pad = msg.get("op"), msg.get("device"), msg.get("pad")
+        if (not isinstance(device, str) or not device or ":" in device
+                or not isinstance(pad, int) or isinstance(pad, bool)
+                or not 0 <= pad <= MAX_REMOTE_PAD):
+            self._ignore(f"dropping a remote pad message without a usable device and pad ({op!r})")
+            return
+        key = remote_key(device, pad)
+        if op == "arrive":
+            self.router.real_added(key, screen=device, player=pad + 1)
+        elif op == "state":
+            # Older Moonlight clients send no arrival: a pad's first state adds it.
+            self.router.real_added(key, screen=device, player=pad + 1)
+            self.router.update(key, _remote_state(msg))
+        elif op == "leave":
+            self.router.real_removed(key)
+        else:
+            self._ignore(f"dropping a remote pad message with an unknown op {op!r}")
+
+    def rumble(self, device: str, pad: int, low: int, high: int):
+        """inputtino's rumble callback for a remote pad: back to the device, whose
+        Moonlight client plays it on the controller in the person's hands."""
+        self.send({"op": "rumble", "device": device, "pad": pad,
+                   "low": _bounded(low, 0, 0xFFFF), "high": _bounded(high, 0, 0xFFFF)})
+
+    def _ignore(self, message: str):
+        """Logs once per message: a server sending the same unusable datagram
+        every frame must not fill the log."""
+        if message not in self._logged:
+            self._logged.add(message)
+            log(message)
+
+
+def socket_dir(env=os.environ) -> str:
+    """Where the server's and padd's sockets live (PADD_SOCKET_DIR, the same
+    variable on both sides; the tests point it at a temporary directory)."""
+    return env.get("PADD_SOCKET_DIR") or DEFAULT_SOCKET_DIR
+
+
+def bind_datagram(path: str):
+    """A datagram socket bound at `path`, made fresh: the directory is created if
+    missing (one side may start first) and a stale socket file, left by a
+    restart, is unlinked first or bind would fail for ever with EADDRINUSE."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    sock.bind(path)
+    return sock
+
+
+class RemoteLink:
+    """padd's end of the sockets it shares with the server's control channel:
+    remote.sock receives the pads (padd binds it), server.sock carries rumble
+    back (the server binds it). One thread reads, and a missing peer only costs
+    the datagrams sent meanwhile, so either side can restart alone."""
+
+    def __init__(self, router, directory: str | None = None):
+        self.dir = directory or socket_dir()
+        self.server = os.path.join(self.dir, SERVER_SOCKET)
+        self.remote = Remote(router, self.send)
+        self.receive = bind_datagram(os.path.join(self.dir, REMOTE_SOCKET))
+        self.receive.settimeout(0.2)  # so close() does not wait for a datagram
+        self.sending = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        self._missing: str | None = None
+        self._stopped = threading.Event()
+
+    def send(self, message: dict) -> bool:
+        try:
+            self.sending.sendto(json.dumps(message).encode(), self.server)
+        except OSError as e:  # the server is not up yet, or went away
+            if self._missing != str(e):
+                self._missing = str(e)
+                log(f"control channel: cannot reach {self.server} ({e}): "
+                    "remote pad rumble is dropped until it appears")
+            return False
+        if self._missing is not None:
+            self._missing = None
+            log(f"control channel: {self.server} is back")
+        return True
+
+    def serve(self):
+        while not self._stopped.is_set():
+            try:
+                data = self.receive.recv(MAX_DATAGRAM)
+            except socket.timeout:
+                continue
+            except OSError:  # closed by close()
+                break
+            try:
+                message = json.loads(data)
+            except ValueError:
+                self.remote._ignore("control channel: dropping a datagram that is not JSON")
+                continue
+            if not isinstance(message, dict):
+                continue
+            try:
+                self.remote.remote_message(message)
+            except Exception as e:  # noqa: BLE001  a pad must not end the link
+                self.remote._ignore(f"control channel: {message.get('op')!r} failed: {e!r}")
+
+    def start(self):
+        threading.Thread(target=self.serve, name="remote pads", daemon=True).start()
+
+    def close(self):
+        self._stopped.set()
+        for sock in (self.receive, self.sending):
+            try:
+                sock.close()
+            except OSError:
+                pass
+
+
 # -- the runner side --
 
 def go_home(screen: str, url: str = "http://runner:8980"):
@@ -682,6 +897,11 @@ def main():
 
     def make_pad(container: str, player: int):
         backoff.check(container)
+        screen = router.screen_for(container)
+        if link is not None and screen is not None and screen != SCREEN_TV:
+            # Moonlight's pad N is player N + 1 (Remote.remote_message).
+            return make_inputtino_pad(
+                lambda low, high: link.remote.rumble(screen, player - 1, low, high))
         return make_inputtino_pad(lambda low, high: pads.rumble(player, low, high))
 
     def inject(container: str, pad):
@@ -701,6 +921,18 @@ def main():
                         log(f"pad for player {player} plugged into {container} in {took * 1000:.0f} ms"),
                     on_guide=lambda player, message: log(f"pad player {player}: {message}"))
     pads = Pads(router, sdl_db=load_sdl_db(env.get("PADD_SDL_DB") or "/app/gamecontrollerdb.txt"))
+    # The server's remote pads (M6a Task 9). A screen whose front is not the TV's
+    # is a remote device's: its pads come from the control channel, so their
+    # rumble goes back to that device instead of to a local pad with the same
+    # player number. A socket that cannot be bound costs remote devices their
+    # pads, never the TV's.
+    try:
+        link = RemoteLink(router)
+        link.start()
+        log(f"control channel: remote pads on {os.path.join(link.dir, REMOTE_SOCKET)}")
+    except OSError as e:
+        link = None
+        log(f"control channel: cannot bind the remote pad socket ({e}): remote devices get no pads")
     signal.signal(signal.SIGTERM, lambda signum, frame: _stop(router))
     pads.scan()
     _every(SCAN_EVERY, "scan", pads.scan)
