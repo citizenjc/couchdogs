@@ -553,6 +553,28 @@ PinResult Pairing::enter_pin(const std::string &id, const std::string &pin) {
   return PinResult::ok;
 }
 
+std::size_t Pairing::drop_waiting(const std::string &address) {
+  std::vector<Pending> dropped;
+  {
+    std::lock_guard lock(mutex_);
+    for (auto it = pending_.begin(); it != pending_.end();) {
+      if (it->request.client_ip != address) {
+        ++it;
+        continue;
+      }
+      dropped.push_back(std::move(*it));
+      it = pending_.erase(it);
+    }
+  }
+
+  // Answer outside the lock: the device has gone, so the write is best effort, but
+  // an unanswered parked connection would sit until the server closes it.
+  for (auto &pending : dropped) {
+    pending.reply({Status::bad_request, fail_pair("The device cancelled pairing")});
+  }
+  return dropped.size();
+}
+
 std::size_t Pairing::waiting() const {
   std::lock_guard lock(mutex_);
   return pending_.size();
@@ -823,6 +845,33 @@ void Http::start() {
                               impl->server_info(local_address<SimpleWeb::HTTP>(request), false, {}));
   };
 
+  impl_->http->resource["^/unpair$"]["GET"] = [impl](auto response, auto request) {
+    // Moonlight calls this when a pairing attempt is abandoned (the player cancels
+    // on the device, or a phase fails): the wait is over, so its request goes now
+    // instead of holding the TV's PIN card until the timeout, and a PIN typed
+    // afterwards says "no longer waiting" instead of going to a dead connection.
+    //
+    // The address is what names the client here: every Moonlight client sends the
+    // same uniqueid, and an address is the one thing it cannot choose. The paired
+    // clients are left alone on purpose: Wolf removed the client with the same id
+    // here, but this endpoint answers anyone on the LAN, so that would let any
+    // request unpair a household device. Unpairing is an explicit action on the
+    // server, not a side effect of a client saying goodbye.
+    const auto query = request->parse_query_string();
+    if (!get_header(query, "uniqueid")) {
+      send_xml<SimpleWeb::HTTP>(response,
+                                Status::bad_request,
+                                fail_pair("Received unpair request without uniqueid"));
+      return;
+    }
+    const auto address = peer_address<SimpleWeb::HTTP>(request);
+    const auto dropped = impl->pairing.drop_waiting(address);
+    logs::log(logs::info, "pairing: {} waiting request(s) dropped when the device at {} gave up", dropped, address);
+    XML xml;
+    xml.put("root.<xmlattr>.status_code", 200);
+    send_xml<SimpleWeb::HTTP>(response, Status::ok, xml);
+  };
+
   impl_->http->resource["^/pair$"]["GET"] = [impl](auto response, auto request) {
     const auto query = request->parse_query_string();
     auto uniqueid = get_header(query, "uniqueid");
@@ -914,7 +963,7 @@ void Http::start() {
       if (waiting.size() > 1) {
         send<SimpleWeb::HTTP>(*response,
                               Status::bad_request,
-                              "several devices are waiting: expected {\"id\":\"<id>\",\"pin\":\"1234\"}",
+                              "several devices are waiting: type the PIN on the TV",
                               "text/plain");
         return;
       }

@@ -58,6 +58,23 @@ std::string ask(const std::filesystem::path &socket_path, const std::string &lin
   return answer;
 }
 
+/// A line with no newline, then the write side closed, as `printf ... | socat
+/// - UNIX-CONNECT:...` does. The server has to answer from what it read.
+std::string ask_and_close(const std::filesystem::path &socket_path, const std::string &line) {
+  boost::asio::io_context io;
+  boost::asio::local::stream_protocol::socket socket(io);
+  socket.connect(boost::asio::local::stream_protocol::endpoint(socket_path.string()));
+  boost::asio::write(socket, boost::asio::buffer(line));
+  socket.shutdown(boost::asio::local::stream_protocol::socket::shutdown_send);
+  boost::asio::streambuf buffer;
+  boost::system::error_code error;
+  boost::asio::read_until(socket, buffer, '\n', error);
+  std::istream in(&buffer);
+  std::string answer;
+  std::getline(in, answer);
+  return answer;
+}
+
 boost::json::object answer_of(const std::filesystem::path &socket_path, const std::string &line) {
   const auto text = ask(socket_path, line);
   INFO("answer: " << text);
@@ -195,6 +212,17 @@ TEST_CASE("the socket answers errors as fixed text", "[pair-socket]") {
   // A line over 4096 bytes is refused, and the server keeps serving after it.
   REQUIRE(answer_of(path, std::string(5000, 'a') + "\n").at("error").as_string() == "line too long");
   REQUIRE(answer_of(path, R"({"op":"list"})" "\n").at("pending").as_array().size() == 2);
+}
+
+TEST_CASE("a line without a newline is answered when the peer closes", "[pair-socket]") {
+  PairFixture fixture;
+  fixture.start();
+
+  // read_until stops at eof with the buffer's bytes and a position of 0: the
+  // answer still comes from the line the peer sent, not from an empty one.
+  const auto answer = boost::json::parse(ask_and_close(fixture.socket_path(), R"({"op":"list"})")).as_object();
+
+  REQUIRE(answer.at("pending").as_array().size() == 2);
 }
 
 TEST_CASE("a second pair socket on the same path takes over a stale one", "[pair-socket]") {

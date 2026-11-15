@@ -192,9 +192,12 @@ void PairSocket::Impl::handle(std::shared_ptr<stream_protocol::socket> socket) {
       '\n',
       [this, socket, buffer, deadline](const boost::system::error_code &error, std::size_t size) {
         deadline->cancel();
-        const auto too_long = error == boost::asio::error::not_found || size > kMaxLine;
-        // eof with bytes in hand is a client that wrote its line and closed, as
-        // `printf ... | socat - UNIX-CONNECT:...` does.
+        // read_until reports the position of the delimiter, but on eof it reports
+        // 0 even when it did read bytes: a client that wrote its line and closed
+        // without a newline (`printf ... | socat - UNIX-CONNECT:...`) is answered
+        // from what the buffer holds instead of from an empty line.
+        const auto available = error == boost::asio::error::eof ? buffer->size() : size;
+        const auto too_long = error == boost::asio::error::not_found || available > kMaxLine;
         if (!too_long && error && error != boost::asio::error::eof) {
           return;
         }
@@ -202,9 +205,9 @@ void PairSocket::Impl::handle(std::shared_ptr<stream_protocol::socket> socket) {
         std::string answer;
         if (too_long) {
           answer = error_answer(kLineTooLong);
-        } else if (size > 0) {
+        } else if (available > 0) {
           const auto begin = boost::asio::buffers_begin(buffer->data());
-          answer = answer_for(pairing, std::string(begin, begin + static_cast<std::ptrdiff_t>(size)));
+          answer = answer_for(pairing, std::string(begin, begin + static_cast<std::ptrdiff_t>(available)));
         } else {
           answer = error_answer(kUnknownOp); // a connection that sent nothing
         }
@@ -233,12 +236,16 @@ void PairSocket::stop() {
   if (!impl_ || impl_->stopping.exchange(true)) {
     return;
   }
-  boost::system::error_code ignored;
-  impl_->acceptor.close(ignored);
+  // Stop the io thread and join it before touching the acceptor: closing it from
+  // here while the thread is in async_accept races that completion, and the close
+  // could land between the handler's accept and its next async_accept. Once the
+  // thread is gone, the acceptor belongs to this thread alone.
   impl_->io.stop();
   if (impl_->thread.joinable()) {
     impl_->thread.join();
   }
+  boost::system::error_code ignored;
+  impl_->acceptor.close(ignored);
 }
 
 std::filesystem::path PairSocket::path() const { return impl_->socket_path; }

@@ -138,6 +138,13 @@ public:
   /// enter_pin answers them).
   std::vector<Waiting> list() const;
 
+  /// GET /unpair: a device that gave up on pairing drops every request from
+  /// `address` at once (Moonlight cancels that way), instead of holding the TV's
+  /// card until the timeout; each dropped request is answered so its parked
+  /// connection does not hang. Returns how many were dropped. A paired client is
+  /// never removed: see the endpoint in http.cpp.
+  std::size_t drop_waiting(const std::string &address);
+
   /// How many requests are waiting for a PIN.
   std::size_t waiting() const;
 

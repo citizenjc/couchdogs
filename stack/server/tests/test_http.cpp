@@ -1142,11 +1142,73 @@ TEST_CASE("POST /pin without an id needs exactly one waiting device", "[HTTP]") 
 
   REQUIRE(both_waiting);
   REQUIRE(ambiguous.status == 400);
-  REQUIRE(ambiguous.body.find("several devices are waiting") != std::string::npos);
+  REQUIRE(ambiguous.body.find("several devices are waiting: type the PIN on the TV") != std::string::npos);
   REQUIRE(named.status == 200);
   REQUIRE(named_again.status == 200);
   REQUIRE(second_answer.has_value());
   REQUIRE(first_pair.status == 200);
+}
+
+TEST_CASE("/unpair drops only the waiting request from that address", "[HTTP]") {
+  TestServer server;
+  server.start();
+  const auto port = server.http->http_port();
+  auto &pairing = server.http->pairing();
+
+  // One device waits from the loopback (the address /unpair below comes from),
+  // one from the LAN.
+  std::optional<couchdogs::Pairing::Result> from_loopback;
+  std::optional<couchdogs::Pairing::Result> from_lan;
+  pairing.begin({.cache_key = "1111@127.0.0.1",
+                 .name = "1111",
+                 .client_ip = "127.0.0.1",
+                 .client_cert = kClientCertHex,
+                 .salt = kSalt},
+                [&from_loopback](couchdogs::Pairing::Result result) { from_loopback = std::move(result); });
+  pairing.begin({.cache_key = "2222@10.0.0.2",
+                 .name = "2222",
+                 .client_ip = "10.0.0.2",
+                 .client_cert = kClientCertHex,
+                 .salt = kSalt},
+                [&from_lan](couchdogs::Pairing::Result result) { from_lan = std::move(result); });
+  REQUIRE(pairing.waiting() == 2);
+
+  // Moonlight calls this when the player cancels pairing on the device: the wait
+  // goes at once instead of holding the TV's card for the rest of the timeout.
+  // The parked phase-1 connection is answered, so it is not left hanging.
+  auto reply = http_get(port, "/unpair?uniqueid=0123456789ABCDEF");
+  REQUIRE(reply.status == 200);
+  REQUIRE(xml_value(reply.body, "root.<xmlattr>.status_code") == "200");
+
+  const auto left = pairing.list();
+  REQUIRE(left.size() == 1);
+  REQUIRE(left[0].address == "10.0.0.2");
+  REQUIRE(from_loopback.has_value());
+  REQUIRE(from_loopback->status == Status::bad_request);
+  REQUIRE_FALSE(from_lan.has_value());
+
+  // Wolf's client sends uniqueid on every request; without one this is refused
+  // and nothing is dropped.
+  REQUIRE(http_get(port, "/unpair").status == 400);
+  REQUIRE(pairing.waiting() == 1);
+}
+
+TEST_CASE("/unpair never removes a paired client", "[HTTP]") {
+  TestServer server;
+  auto client = server.pair("phone");
+  server.start();
+
+  // Wolf unpaired the client here. Ours must not: this endpoint answers anyone on
+  // the LAN, so a request naming a device must never take its pairing away (only
+  // an explicit action on the server may, later).
+  auto reply = http_get(server.http->http_port(), "/unpair?uniqueid=0123456789ABCDEF");
+
+  REQUIRE(reply.status == 200);
+  const auto reloaded = couchdogs::load_state(server.dir.path);
+  REQUIRE(reloaded.clients.size() == 1);
+  REQUIRE(reloaded.clients[0].pem == client.pem);
+  // The paired client still gets in over HTTPS.
+  REQUIRE(https_get(server.http->https_port(), "/applist", client).status == 200);
 }
 
 TEST_CASE("POST /pin accepts only the loopback address", "[HTTP]") {
