@@ -8,7 +8,7 @@ The name says both halves: the **couch** (it is a TV box first) and the **dogs**
 
 Couchdogs is built from good parts, each credited: [Gamescope](https://github.com/ValveSoftware/gamescope) drives the TV, [Servo](https://servo.org/) shows the home screen, and the [Games on Whales](https://games-on-whales.github.io/) project gives the Moonlight protocol code from [Wolf](https://github.com/games-on-whales/wolf), the virtual pads ([inputtino](https://github.com/games-on-whales/inputtino)) and, through its Wildlife images, the recipes for installing each app on our own base image ([stack/images/](stack/images/README.md)). Today the stack still runs Wolf for streaming to remote devices; our own server replaces it in M6 ([design](docs/superpowers/specs/2026-11-14-own-core-design.md), ADR 0011).
 
-> Status: private, early. The owner's TV runs from the Compose stack in `stack/`: our home screen in our own Servo browser, games on Wolf with the picture sent straight to HDMI. Built next (M5, waiting for the TV check): Gamescope drives the TV with our runner and pad daemon, the only TV path in the stack. Then our own Moonlight server (M6). See [docs/roadmap.md](docs/roadmap.md).
+> Status: private, early. The owner's TV runs from the Compose stack in `stack/` (M5): Gamescope drives HDMI, our home screen runs in our own Servo browser, and our runner and pad daemon start apps (ES-DE, Plex) and own the pads. Remote devices still go through Wolf until our own Moonlight server (M6). See [docs/roadmap.md](docs/roadmap.md).
 
 ## Who it is for
 
