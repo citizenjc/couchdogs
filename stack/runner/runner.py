@@ -94,19 +94,22 @@ def _int(value, default: int = 0) -> int:
 
 class Runner:
     def __init__(self, env: Mapping[str, str], docker: Docker, screen: Screen,
-                 padd: PaddClient, clock=time.time):
+                 padd: PaddClient, clock=time.time, screen_id: str = SCREEN):
         self.env = env
         self.docker = docker
         self.screen = screen
         self.padd = padd
         self.clock = clock
+        # The TV is compose's screen-tv. A remote device gets a screen of its
+        # own (screens.py); the rest of this class works the same for both.
+        self.screen_id = screen_id
         self.recipes_dir = Path(env.get("RECIPES_DIR") or DEFAULT_RECIPES)
         budget = env.get("COUCHDOGS_MEM_BUDGET") or DEFAULT_BUDGET
         try:
             self.budget = parse_size(budget)
         except ConfigError:
             raise RunnerError(f"COUCHDOGS_MEM_BUDGET: cannot read size {budget!r} (use e.g. 8g)") from None
-        self.shell_container = f"couchdogs-{SCREEN}-shell"
+        self.shell_container = f"couchdogs-{self.screen_id}-shell"
         # One launch or stop at a time, so two presses cannot start two copies.
         # Held through a pull (minutes): Home and reconcile do not wait for it.
         self._launch_lock = threading.Lock()
@@ -140,14 +143,14 @@ class Runner:
         return [c for c in containers
                 if {"couchdogs.screen", "couchdogs.app", "couchdogs.appid"} <= set(c.get("Labels") or {})]
 
-    @staticmethod
-    def _running(apps: list[dict], screen: str | None = SCREEN) -> dict[str, dict]:
-        """Running app containers by app id (on `screen`, or all screens when None)."""
+    def _running(self, apps: list[dict], all_screens: bool = False) -> dict[str, dict]:
+        """Running app containers by app id (this screen's, or every screen's)."""
         return {c["Labels"]["couchdogs.app"]: c for c in apps
-                if c.get("State") == "running" and (screen is None or c["Labels"]["couchdogs.screen"] == screen)}
+                if c.get("State") == "running"
+                and (all_screens or c["Labels"]["couchdogs.screen"] == self.screen_id)}
 
     def _container(self, app_id: str) -> str:
-        return f"couchdogs-{SCREEN}-{app_id}"
+        return f"couchdogs-{self.screen_id}-{app_id}"
 
     def _recover(self):
         """Front app from the screen's baselayer, if it names a running app.
@@ -182,7 +185,7 @@ class Runner:
         with self._padd_lock:
             with self._lock:
                 container, gesture = self._front_pads
-            self.padd.front(SCREEN, container, gesture)
+            self.padd.front(self.screen_id, container, gesture)
 
     def front(self) -> str | None:
         with self._lock:
@@ -308,7 +311,7 @@ class Runner:
         if recipe.mem_limit > self.budget:
             raise RunnerError(f"{recipe.title} needs {_gb(recipe.mem_limit)} GB, "
                               f"budget is {_gb(self.budget)} GB (COUCHDOGS_MEM_BUDGET)")
-        all_running = self._running(apps, screen=None)
+        all_running = self._running(apps, all_screens=True)
         stop = self._to_stop(recipe.mem_limit, all_running, recipes)
         if stop and not confirm_stop:
             return {"needs_stop": stop}
@@ -318,7 +321,7 @@ class Runner:
         appid = next(i for i in range(FIRST_APPID, FIRST_APPID + len(used) + 1) if i not in used)
         try:
             # Before stopping anything: a missing .env value must not cost a running app.
-            name, body = container_spec(recipe, SCREEN, appid, self.env)
+            name, body = container_spec(recipe, self.screen_id, appid, self.env)
         except RecipeError as e:
             raise RunnerError(f"{recipe.title}: {e}") from None
         if self.docker.image_inspect(recipe.image) is None:
@@ -371,7 +374,7 @@ class Runner:
         # screen do not.
         owner = self._launch_lock.acquire(blocking=False)
         try:
-            apps = [c for c in self._apps() if c["Labels"]["couchdogs.screen"] == SCREEN]
+            apps = [c for c in self._apps() if c["Labels"]["couchdogs.screen"] == self.screen_id]
             if owner:
                 self._clean_up(apps)
             self._home_if_front_gone(self._running(apps))

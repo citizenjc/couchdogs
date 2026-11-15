@@ -4,6 +4,10 @@
 # shell are X11 clients in other containers (shared /tmp/.X11-unix volume);
 # the runner sets which one is in front through Gamescope's root properties.
 #
+# SCREEN_BACKEND=headless is the same screen for a remote device (M6a): no
+# card, no output and no sound card, so Gamescope draws offscreen and the
+# sound goes to a null sink the server captures. The runner starts it.
+#
 # DRY=1 prints the commands instead of running them (tests). SYSFS_ROOT
 # replaces /sys there.
 set -euo pipefail
@@ -11,6 +15,11 @@ set -euo pipefail
 DRY=${DRY:-0}
 SYS=${SYSFS_ROOT:-/sys}
 RUN_DIR=/run/couchdogs
+backend=${SCREEN_BACKEND:-drm}
+if [ "$backend" != drm ] && [ "$backend" != headless ]; then
+    echo "couchdogs-screen: SCREEN_BACKEND must be drm or headless, got '$backend'" >&2
+    exit 1
+fi
 
 run() {
     if [ "$DRY" = 1 ]; then echo "$*"; else "$@"; fi
@@ -39,44 +48,61 @@ open_perms() {
     done &
 }
 
-if [[ ! ${TV_RESOLUTION:-1920x1080} =~ ^([0-9]+)x([0-9]+)$ ]]; then
-    echo "couchdogs-screen: TV_RESOLUTION must look like 1920x1080, got '${TV_RESOLUTION}'" >&2
+if [ "$backend" = headless ]; then
+    # A device screen's size comes from the client, not from the TV's mode.
+    resolution=${SCREEN_RESOLUTION:-1280x720}
+    res_var=SCREEN_RESOLUTION
+    fps=${SCREEN_FPS:-60}
+else
+    resolution=${TV_RESOLUTION:-1920x1080}
+    res_var=TV_RESOLUTION
+    fps=${TV_FPS:-60}
+fi
+if [[ ! $resolution =~ ^([0-9]+)x([0-9]+)$ ]]; then
+    echo "couchdogs-screen: $res_var must look like 1920x1080, got '$resolution'" >&2
     exit 1
 fi
 width=${BASH_REMATCH[1]}
 height=${BASH_REMATCH[2]}
-fps=${TV_FPS:-60}
 
 # The connected output of our card. Gamescope alone takes the first connector,
-# plugged in or not (the same trap as kmssink in ADR 0008).
-card=$(basename "${DRI_CARD:-/dev/dri/card0}")
-connector=${TV_KMS_CONNECTOR_NAME:-}
-if [ -z "$connector" ]; then
-    for status in "$SYS/class/drm/$card"-*/status; do
-        [ -f "$status" ] || continue
-        if [ "$(cat "$status")" = connected ]; then
-            dir=$(basename "$(dirname "$status")")
-            connector=${dir#"$card"-}
-            break
-        fi
-    done
-fi
+# plugged in or not (the same trap as kmssink in ADR 0008). A headless screen
+# has no card: nothing to probe.
 output=()
-if [ -n "$connector" ]; then
-    output=(-O "$connector")
-else
-    echo "couchdogs-screen: no connected output on $card, letting Gamescope pick" >&2
+if [ "$backend" = drm ]; then
+    card=$(basename "${DRI_CARD:-/dev/dri/card0}")
+    connector=${TV_KMS_CONNECTOR_NAME:-}
+    if [ -z "$connector" ]; then
+        for status in "$SYS/class/drm/$card"-*/status; do
+            [ -f "$status" ] || continue
+            if [ "$(cat "$status")" = connected ]; then
+                dir=$(basename "$(dirname "$status")")
+                connector=${dir#"$card"-}
+                break
+            fi
+        done
+    fi
+    if [ -n "$connector" ]; then
+        output=(-O "$connector")
+    else
+        echo "couchdogs-screen: no connected output on $card, letting Gamescope pick" >&2
+    fi
 fi
 
 # The default sink: the HDMI audio of the TV's GPU. PipeWire names ALSA sinks
 # after the PCI slot of the sound card, e.g. alsa_output.pci-0000_01_00.1.hdmi-stereo.
-sink=${SCREEN_AUDIO_SINK:-}
-if [ -z "$sink" ]; then
-    slot=$(basename "$(readlink -f "$SYS/class/sound/card${SOUND_CARD:-0}/device" || true)")
-    # PCI slot 0000:01:00.1 -> pci-0000_01_00.1 (PipeWire keeps the dot).
-    match="alsa_output.pci-${slot//:/_}.*"
+# A headless screen has no sound card; its null sink below is `couchdogs`.
+if [ "$backend" = headless ]; then
+    match=couchdogs
 else
-    match=$sink
+    sink=${SCREEN_AUDIO_SINK:-}
+    if [ -z "$sink" ]; then
+        slot=$(basename "$(readlink -f "$SYS/class/sound/card${SOUND_CARD:-0}/device" || true)")
+        # PCI slot 0000:01:00.1 -> pci-0000_01_00.1 (PipeWire keeps the dot).
+        match="alsa_output.pci-${slot//:/_}.*"
+    else
+        match=$sink
+    fi
 fi
 
 # Root runs the daemons; apps connect through the shared volume.
@@ -98,6 +124,11 @@ set_sink() {
         [ -S "$RUN_DIR/pulse/native" ] && [ -S "$RUN_DIR/pipewire-0" ] && break
         sleep 0.2
     done
+    if [ "$backend" = headless ]; then
+        # No sound card here: the server captures this sink's monitor.
+        pactl load-module module-null-sink sink_name=couchdogs \
+            || echo "couchdogs-screen: could not add the null sink couchdogs" >&2
+    fi
     for _ in $(seq 75); do
         name=$(pactl list short sinks 2>/dev/null | awk '{print $2}' | while read -r s; do
             # shellcheck disable=SC2053 # $match is a glob on purpose
@@ -113,6 +144,10 @@ set_sink() {
 }
 
 if [ "$DRY" = 1 ]; then
+    # What the daemons do once they are up, for the tests to read.
+    if [ "$backend" = headless ]; then
+        echo "pactl load-module module-null-sink sink_name=couchdogs"
+    fi
     echo "default sink: $match"
 else
     set_sink &
@@ -126,6 +161,16 @@ fi
 # Xwayland admits only its own user (root, the shell), and an app refused
 # there (uid 1000, runner spec.UID) gets an offscreen SDL window instead of
 # failing. Then `sleep infinity` keeps Gamescope up with no app of its own.
+#
+# A headless device screen has no output to select and no window to size to
+# it: Gamescope's headless backend takes the output size from -W/-H (the
+# client's resolution) and -e still makes it show the baselayer's window.
+if [ "$backend" = drm ]; then
+    gamescope_args=(--backend drm "${output[@]}" -e -W "$width" -H "$height"
+                    -w "$width" -h "$height" -r "$fps")
+else
+    gamescope_args=(--backend headless -W "$width" -H "$height" -r "$fps" -e)
+fi
 run exec env WLR_LIBINPUT_NO_DEVICES=1 LIBSEAT_BACKEND=noop R600_DEBUG=nodcc XDG_RUNTIME_DIR="$RUN_DIR" \
-    gamescope --backend drm "${output[@]}" -e -W "$width" -H "$height" -w "$width" -h "$height" -r "$fps" \
+    gamescope "${gamescope_args[@]}" \
     -- sh -c 'xhost +si:localuser:#1000; exec sleep infinity'

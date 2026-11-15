@@ -626,3 +626,31 @@ def test_install_fake_udev(tmp_path):
     out = dest / "fake-udev"
     assert out.read_bytes() == b"\x7fELF" and os.stat(out).st_mode & 0o777 == 0o755
     assert sorted(p.name for p in dest.iterdir()) == ["fake-udev"]
+
+
+def test_go_home_names_the_screen():
+    # The TV's Home is the bare path; a remote device's screen is its own
+    # (the runner's /screens API), so its Guide must name it.
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    got = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            got.append(self.path)
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{srv.server_address[1]}"
+        padd.go_home("tv", url=url)
+        padd.go_home("d0123456789ab", url=url)
+        assert got == ["/home", "/screens/d0123456789ab/home"]
+    finally:
+        srv.shutdown()
+        srv.server_close()

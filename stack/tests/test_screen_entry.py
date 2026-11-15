@@ -124,3 +124,22 @@ def test_permissions_reapplied_after_respawns(sysfs):
     lines = [l for l in run(sysfs).stdout.splitlines() if l.startswith("every 2 s: ")]
     assert lines == ["every 2 s: chmod 0755 /run/couchdogs/pulse; "
                      "chmod 0777 /run/couchdogs/pulse/native /run/couchdogs/pipewire-0"]
+
+
+def test_headless_mode_command(sysfs):
+    # A device screen (M6a): no DRM output, no sound card, one null sink as
+    # the default. Gamescope's headless backend needs the render node only.
+    r = run(sysfs, SCREEN_BACKEND="headless", SCREEN_RESOLUTION="1280x720", SCREEN_FPS="60")
+    assert r.returncode == 0, r.stderr
+    assert "gamescope --backend headless -W 1280 -H 720 -r 60" in r.stdout
+    assert " --backend drm" not in r.stdout
+    assert "pactl load-module module-null-sink sink_name=couchdogs" in r.stdout
+    assert "default sink: couchdogs" in r.stdout
+
+
+def test_headless_needs_no_card_or_sound(tmp_path):
+    # No /sys entry at all: a headless screen must not probe DRM or ALSA.
+    r = run(tmp_path / "empty", SCREEN_BACKEND="headless",
+            SCREEN_RESOLUTION="1280x720", SCREEN_FPS="60")
+    assert r.returncode == 0, r.stderr
+    assert "connected output" not in r.stderr

@@ -16,7 +16,10 @@ from roms import list_folders, match_folders, parse_aliases
 
 UID = GID = 1000
 USER = "retro"
+TV = "tv"
 RUN_DIR = "/run/couchdogs"
+# One volume for every device screen, one subpath per screen (screens.py).
+SCREENS_VOLUME = "couchdogs-screens"
 UDEV_HOOK = "40-couchdogs-udev.sh"
 OVERLAY_HOOK = "50-couchdogs.sh"
 SOUND = "/dev/snd"
@@ -31,6 +34,32 @@ def _required(env: Mapping[str, str], key: str, why: str) -> str:
 
 def _device(path: str) -> dict:
     return {"PathOnHost": path, "PathInContainer": path, "CgroupPermissions": "rwm"}
+
+
+def volume_mount(source: str, target: str, read_only: bool = False,
+                 subpath: str | None = None) -> dict:
+    """A named volume mount, or one subpath of it.
+
+    VolumeOptions.Subpath needs Docker Engine 26+ (API 1.45): an older daemon
+    would silently mount the whole volume, mixing every screen's sockets.
+    """
+    mount = {"Type": "volume", "Source": source, "Target": target, "ReadOnly": read_only}
+    if subpath is not None:
+        mount["VolumeOptions"] = {"Subpath": subpath}
+    return mount
+
+
+def screen_mounts(screen: str) -> list[dict]:
+    """The X11 socket and runtime dir a screen and its clients share.
+
+    The TV keeps its two volumes; a device screen gets its own subpath of the
+    one shared volume, so stopping it never touches another screen's files.
+    """
+    if screen == TV:
+        return [volume_mount(f"couchdogs-{TV}-x11", "/tmp/.X11-unix"),
+                volume_mount(f"couchdogs-{TV}-run", RUN_DIR)]
+    return [volume_mount(SCREENS_VOLUME, "/tmp/.X11-unix", subpath=f"{screen}/x11"),
+            volume_mount(SCREENS_VOLUME, RUN_DIR, subpath=f"{screen}/run")]
 
 
 def _system_binds(mount: Mount, path: str, env: Mapping[str, str]) -> list[str]:
@@ -99,9 +128,6 @@ def container_spec(recipe: Recipe, screen: str, appid: int,
         elif dev == "sound":
             devices.append(_device(SOUND))
 
-    def volume(source: str, target: str, read_only: bool = False) -> dict:
-        return {"Type": "volume", "Source": source, "Target": target, "ReadOnly": read_only}
-
     system_env = {
         "DISPLAY": ":0",
         "XDG_RUNTIME_DIR": RUN_DIR,
@@ -129,10 +155,8 @@ def container_spec(recipe: Recipe, screen: str, appid: int,
             "Memory": recipe.mem_limit,
             "MemorySwap": recipe.mem_limit,
             "Binds": binds,
-            "Mounts": [
-                volume(f"couchdogs-{screen}-x11", "/tmp/.X11-unix"),
-                volume(f"couchdogs-{screen}-run", RUN_DIR),
-                volume("couchdogs-tools", "/opt/couchdogs-tools", read_only=True),
+            "Mounts": screen_mounts(screen) + [
+                volume_mount("couchdogs-tools", "/opt/couchdogs-tools", read_only=True),
             ],
             "Devices": devices,
             # Pads (char major 13) are created later by padd through fake-udev.

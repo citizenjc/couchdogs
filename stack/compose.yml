@@ -259,9 +259,13 @@ services:
       ROMS_LIST_DIR: /roms
       DISPLAY: ":0"
       PADD_URL: http://padd:8990
+      SCREEN_IDLE_MINUTES: ${SCREEN_IDLE_MINUTES:-30}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - tv-x11:/tmp/.X11-unix
+      # One volume for every remote device's screen; the runner creates a
+      # subpath per device and mounts it into that screen's containers.
+      - screens:/run/couchdogs-screens
       - ${COUCHDOGS_DIR:?run ./couchdogs setup}/recipes:/couchdogs/recipes:ro
       # Listed only, to match ROM folders to systems; apps get their own mounts.
       - ${ROMS_DIR:?run ./couchdogs setup}:/roms:ro
@@ -284,6 +288,8 @@ services:
       - /dev/input:/dev/input
       - /var/run/docker.sock:/var/run/docker.sock
       - tools:/opt/couchdogs-tools
+      # Shared with the server (M6a): its control channel's remote pads.
+      - padd-sock:/run/couchdogs-padd
 
 volumes:
   # Fixed names: the runner mounts them into app containers by name.
@@ -293,3 +299,10 @@ volumes:
     name: couchdogs-tv-run
   tools:
     name: couchdogs-tools
+  # A device screen's X11 and PipeWire sockets, one subpath per device
+  # (runner/screens.py). Subpaths need Docker Engine 26+ (API 1.45).
+  screens:
+    name: couchdogs-screens
+  # The remote pad sockets padd and the server share.
+  padd-sock:
+    name: couchdogs-padd

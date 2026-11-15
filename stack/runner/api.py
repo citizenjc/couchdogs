@@ -9,6 +9,19 @@ published, no token):
   POST /launch {app_id, confirm_stop?}  {"started"} | {"front"} | {"needs_stop": [ids]}
   POST /stop   {app_id}               the apps after the stop
 
+A remote device's own screen (M6a, screens.py; the server calls these):
+
+  POST /screens {device,width,height,fps}
+                                      {"screen", "pipewire"} once the screen
+                                      streams (up to 30 s), else 503 with the
+                                      screen left running for a retry
+  POST /screens/<device>/release      stop it after SCREEN_IDLE_MINUTES unused
+  GET  /screens/<device>/home         that screen's apps
+  POST /screens/<device>/home|launch|stop
+                                      as above, on that screen
+
+The bare paths are the TV's.
+
 Control API for Home Assistant (ADR 0006 semantics, carried over from the TV
 supervisor as ADR 0013 says): only when TV_CONTROL_TOKEN is set and at least
 MIN_TOKEN characters, every call with "Authorization: Bearer <token>",
@@ -27,6 +40,7 @@ A RunnerError is something to tell the person on the couch: 400 with
 import hmac
 import json
 import os
+import re
 import sys
 import threading
 import traceback
@@ -35,15 +49,24 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from dockerapi import Docker, DockerError
 from focus import Screen
 from runner import PaddClient, Runner, RunnerError, log
+from screens import ScreenError, ScreenNotReady, Screens
 
 MIN_TOKEN = 16
 SCREEN_CONTAINER = "couchdogs-screen-tv-1"  # compose project couchdogs, service screen-tv
 RECONCILE_EVERY = 1.0  # s
 MAX_BODY = 64 * 1024
+# A device screen's size and rate: Moonlight's own range, with room to spare.
+# Anything else is a bad request, not a container to start.
+MAX_DIM = 8192
+MAX_FPS = 240
+# /screens/<device>/<action>; the bare paths are the TV's.
+SCREEN_PATH = re.compile(r"^/screens/([^/]+)(?:/(release|home|launch|stop))?$")
 
 
-def reconcile_forever(runner: Runner, stop: threading.Event, every: float = RECONCILE_EVERY):
-    """Call runner.reconcile() every `every` s until `stop` is set.
+def reconcile_forever(runner: Runner, stop: threading.Event, every: float = RECONCILE_EVERY,
+                      screens: Screens | None = None):
+    """Call runner.reconcile() every `every` s until `stop` is set; with
+    `screens`, also stop idle device screens and give each one its pass.
 
     This loop brings the TV back to the shell when an app dies, so no error
     may end it: log and try again on the next tick.
@@ -53,6 +76,11 @@ def reconcile_forever(runner: Runner, stop: threading.Event, every: float = RECO
             runner.reconcile()
         except Exception:  # noqa: BLE001
             log("reconcile failed, retrying in 1 s:\n" + traceback.format_exc().rstrip())
+        if screens is not None:
+            try:
+                screens.reconcile()
+            except Exception:  # noqa: BLE001  same: the TV must keep its loop
+                log("device screens failed, retrying in 1 s:\n" + traceback.format_exc().rstrip())
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -82,23 +110,76 @@ class _Handler(BaseHTTPRequestHandler):
     def call(self, fn, code: int = 200):
         try:
             self.reply(code, fn())
-        except RunnerError as e:
+        except ScreenNotReady as e:
+            # The screen runs; it is just not streaming yet. A retry reuses it.
+            self.reply(503, {"error": str(e)})
+        except (RunnerError, ScreenError) as e:
             self.reply(400, {"error": str(e)})
         except Exception as e:  # noqa: BLE001  the caller must still hear about it
             traceback.print_exc()
             self.reply(500, {"error": f"internal error ({e.__class__.__name__}), see the runner log"})
 
+    def open_screen(self, registry: Screens):
+        """POST /screens: start (or reuse) the device's own screen."""
+        body = self.body()
+        if body is None:
+            return
+        device = body.get("device")
+        size = [body.get(k) for k in ("width", "height")]
+        fps = body.get("fps")
+        if (not isinstance(device, str)
+                or not all(_positive_int(v, MAX_DIM) for v in size)
+                or not _positive_int(fps, MAX_FPS)):
+            return self.reply(400, {"error": 'expected {"device", "width", "height", "fps"}'})
+        width, height = size
+        self.call(lambda: registry.open(device, width, height, fps))
 
-def make_api(runner: Runner, host: str, port: int) -> ThreadingHTTPServer:
+    def screen_action(self, registry: Screens, device: str, action: str):
+        """POST /screens/<device>/release|home|launch|stop."""
+        if action == "release":
+            return self.call(lambda: registry.release(device))
+        if action == "home":
+            return self.call(lambda: registry.runner(device).go_home())
+        body = self.body()
+        if body is None:
+            return
+        app_id = body.get("app_id")
+        if not isinstance(app_id, (str, int)) or isinstance(app_id, bool) or app_id == "":
+            return self.reply(400, {"error": 'expected {"app_id": ...}'})
+        if action == "launch":
+            confirm = body.get("confirm_stop") is True
+            return self.call(lambda: registry.runner(device).launch(str(app_id), confirm_stop=confirm))
+        self.call(lambda: registry.runner(device).stop(str(app_id)))
+
+
+def make_api(runner: Runner, host: str, port: int, screens: Screens | None = None) -> ThreadingHTTPServer:
+    # Built on first use, so a caller that only has a runner still serves the
+    # TV paths (tests); main() passes the real one.
+    state = {"screens": screens}
+
+    def registry() -> Screens:
+        if state["screens"] is None:
+            state["screens"] = Screens(runner.env, runner.docker, runner.padd, clock=runner.clock)
+        return state["screens"]
+
     class Handler(_Handler):
         def do_GET(self):
             if self.path == "/home":
                 return self.call(runner.state)
+            match = SCREEN_PATH.match(self.path)
+            if match and match.group(2) in (None, "home"):
+                device = match.group(1)
+                return self.call(lambda: registry().runner(device).state())
             self.reply(404, {"error": "not found"})
 
         def do_POST(self):
             if self.path == "/home":  # no body needed
                 return self.call(runner.go_home)
+            if self.path == "/screens":
+                return self.open_screen(registry())
+            match = SCREEN_PATH.match(self.path)
+            if match and match.group(2) is not None:
+                return self.screen_action(registry(), match.group(1), match.group(2))
             if self.path not in ("/launch", "/stop"):
                 return self.reply(404, {"error": "not found"})
             body = self.body()
@@ -118,6 +199,10 @@ def make_api(runner: Runner, host: str, port: int) -> ThreadingHTTPServer:
                 log(f"api: {self.command} {self.path.split('?')[0]}")
 
     return ThreadingHTTPServer((host, port), Handler)
+
+
+def _positive_int(value, most: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 0 < value <= most
 
 
 def _in_background(what: str, fn):
@@ -196,19 +281,21 @@ def make_control(runner: Runner, docker: Docker, env) -> ThreadingHTTPServer | N
 def main():
     env = dict(os.environ)
     docker = Docker()
+    padd = PaddClient(env.get("PADD_URL") or "http://padd:8990")
     try:
-        runner = Runner(env, docker, Screen(env.get("DISPLAY") or ":0"),
-                        PaddClient(env.get("PADD_URL") or "http://padd:8990"))
+        runner = Runner(env, docker, Screen(env.get("DISPLAY") or ":0"), padd)
+        screens = Screens(env, docker, padd)
     except RunnerError as e:
         log(f"cannot start: {e}")
         sys.exit(2)
     control = make_control(runner, docker, env)
     if control is not None:
         threading.Thread(target=control.serve_forever, daemon=True).start()
-    threading.Thread(target=reconcile_forever, args=(runner, threading.Event()), daemon=True).start()
+    threading.Thread(target=reconcile_forever, args=(runner, threading.Event()),
+                     kwargs={"screens": screens}, daemon=True).start()
     port = int(env.get("RUNNER_PORT", "8980"))
     log(f"api: listening on 0.0.0.0:{port}")
-    make_api(runner, "0.0.0.0", port).serve_forever()
+    make_api(runner, "0.0.0.0", port, screens).serve_forever()
 
 
 if __name__ == "__main__":

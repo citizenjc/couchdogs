@@ -723,8 +723,13 @@ class RemoteLink:
 
 def go_home(screen: str, url: str = "http://runner:8980"):
     """Guide: ask the runner to bring the shell in front. Never raises: a
-    runner that is down must not take a pad reader with it."""
-    req = urllib.request.Request(url.rstrip("/") + "/home", data=b"", method="POST")
+    runner that is down must not take a pad reader with it.
+
+    A remote device's screen is its own (the runner's /screens API), so the
+    bare /home (the TV) is only right for the TV.
+    """
+    path = "/home" if screen == SCREEN_TV else f"/screens/{screen}/home"
+    req = urllib.request.Request(url.rstrip("/") + path, data=b"", method="POST")
     try:
         with urllib.request.urlopen(req, timeout=GO_HOME_TIMEOUT) as resp:
             resp.read()

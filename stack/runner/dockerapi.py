@@ -14,7 +14,10 @@ import socket
 import struct
 from urllib.parse import quote, urlencode
 
-API = "/v1.43"
+# 1.45: VolumeOptions.Subpath (a device screen's socket dir inside the one
+# shared volume) needs Docker Engine 26+. An older daemon silently ignores
+# the field and would mount the whole volume into every screen.
+API = "/v1.45"
 TIMEOUT = 30
 LONG_TIMEOUT = 600  # create and pull: a first pull or a slow disk can take minutes
 STOP_GRACE = 15  # apps write their config on exit
