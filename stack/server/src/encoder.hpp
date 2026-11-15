@@ -26,7 +26,7 @@ struct AVCodecContext;
 namespace couchdogs {
 
 /// One option for av_opt_set on the encoder context, as text so it reads like
-/// the encoder's own documentation (`rc_mode=CBR`).
+/// the encoder's own documentation (`rc_mode=VBR`).
 struct EncoderOption {
   std::string key;
   std::string value;
@@ -35,8 +35,8 @@ struct EncoderOption {
 /// Everything the video encoder is built from, computed without a device so a
 /// test can hold it: the codec choice, the libavfilter chain that converts the
 /// captured BGRA/BGRx frame into a VAAPI NV12 surface, and every encoder option
-/// (ADR 0015: CBR at the negotiated bitrate, no B-frames, an IDR only on
-/// request).
+/// (ADR 0015 and 0017: VBR peaking at the negotiated bitrate, no B-frames, an
+/// IDR only on request).
 ///
 /// video_settings() fills it and VideoEncoder applies it, so the tests cover
 /// exactly what ships.

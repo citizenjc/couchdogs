@@ -152,8 +152,8 @@ TEST_CASE("video options for HEVC have no B-frames and infinite GOP") {
   // INT16_MAX, not INT_MAX: libavcodec passes gop_size to the driver as
   // intra_period/intra_idr_period and Mesa overflows on a huge value there.
   CHECK(context->gop_size >= INT16_MAX);
-  // CBR at the negotiated bitrate, with a VBV buffer of one frame's worth for
-  // low latency.
+  // Peak rate at the negotiated bitrate, with a VBV buffer of one frame's worth
+  // for low latency.
   CHECK(context->bit_rate == 20000 * 1000);
   CHECK(context->rc_max_rate == 20000 * 1000);
   CHECK(context->rc_buffer_size == (20000 * 1000) / 60);
@@ -165,13 +165,15 @@ TEST_CASE("video options for HEVC have no B-frames and infinite GOP") {
   CHECK(context->color_primaries == AVCOL_PRI_BT709);
   CHECK(context->color_trc == AVCOL_TRC_BT709);
 
-  // The VAAPI encoder's own options: a single frame in flight, CBR, and a key
-  // frame interval that never comes round.
+  // The VAAPI encoder's own options: a single frame in flight, VBR (ADR 0017),
+  // and a key frame interval that never comes round.
   int64_t value = 0;
   REQUIRE(av_opt_get_int(context->priv_data, "async_depth", 0, &value) == 0);
   CHECK(value == 1);
   REQUIRE(av_opt_get_int(context->priv_data, "rc_mode", 0, &value) == 0);
-  CHECK(value != 0); // 0 is "auto"; CBR is what the settings ask for
+  // libavcodec's VAAPI rc modes: 0 auto, 1 CQP, 2 CBR, 3 VBR. CBR stuck at
+  // the quality of the last busy scene on a still screen (ADR 0017).
+  CHECK(value == 3);
   REQUIRE(av_opt_get_int(context->priv_data, "idr_interval", 0, &value) == 0);
   CHECK(value >= 1'000'000); // 124 days of frames at 60 fps
 

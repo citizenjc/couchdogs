@@ -187,8 +187,8 @@ VideoSettings video_settings(const StreamConfig &config, const Frame &frame) {
       // std::numeric_limits<std::int16_t>::max()).
       {"bf", "0"},
       {"g", std::to_string(INT16_MAX)},
-      // CBR at the negotiated bitrate: target and maximum the same, since the
-      // packetizer's FEC and the client's buffer are sized from it.
+      // The negotiated bitrate as both target and peak, since the packetizer's
+      // FEC and the client's buffer are sized from it.
       {"b", std::to_string(bit_rate)},
       {"maxrate", std::to_string(bit_rate)},
       {"bufsize", std::to_string(vbv)},
@@ -199,12 +199,15 @@ VideoSettings video_settings(const StreamConfig &config, const Frame &frame) {
       {"colorspace", std::string(colour.colorspace)},
       {"color_primaries", std::string(colour.primaries)},
       {"color_trc", std::string(colour.trc)},
-      // The VAAPI encoder's own options: CBR rate control, one frame in flight
+      // The VAAPI encoder's own options: VBR rate control (ADR 0017: under CBR
+      // a still screen after a busy scene stayed at the busy scene's quality,
+      // 40 dB instead of 54, padded out with filler; VBR refines it and sends a
+      // fifth of the bytes, with the same one-frame VBV), one frame in flight
       // (async_depth 2 would delay output by a frame), and an IDR interval that
       // never comes round: the GOP end at 32767 frames becomes a plain I frame,
       // never an IDR. INT_MAX - 1 because libavcodec stores it as
       // idr_interval + 1 in an int.
-      {"rc_mode", "CBR"},
+      {"rc_mode", "VBR"},
       {"async_depth", "1"},
       {"idr_interval", std::to_string(INT_MAX - 1)},
   };

@@ -42,7 +42,7 @@ struct StreamConfig {
   int width = 0;
   int height = 0;
   int fps = 0;
-  /// The encoder's constant bitrate (ADR 0015: CBR at the negotiated bitrate).
+  /// The encoder's peak bitrate (ADR 0017: VBR up to the negotiated bitrate).
   int bitrate_kbps = 0;
   /// RTP payload size the packetizer fills; Moonlight sends 1392 or 1024.
   int packet_size = 1392;

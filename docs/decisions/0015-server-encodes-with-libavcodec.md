@@ -16,3 +16,4 @@ One library: libavcodec encodes video (VAAPI for AMD and Intel, NVENC for NVIDIA
 - No GStreamer in the server; no raw pipeline strings for users (a Couchdogs setting can still force H.264 or cap the bitrate).
 - We own the capture loop, including repeating the last frame when Gamescope sends none.
 - Supersedes the encode sentence of ADR 0012; the rest of 0012 stands.
+- ADR 0017 replaces CBR with VBR at the same peak (a still screen stayed blocky after a busy scene).
