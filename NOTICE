@@ -26,8 +26,10 @@ Games on Whales (Wolf)
   headers say so.
 
   stack/server/src/http.{hpp,cpp} ports Wolf's REST layer (its
-  src/moonlight-server/rest at the commit above) onto our own state; the file
-  header names what changed.
+  src/moonlight-server/rest at the commit above) onto our own state, and
+  stack/server/src/rtsp.{hpp,cpp} ports its RTSP server (its
+  src/moonlight-server/rtsp at the same commit) onto peer-address matching and
+  one StreamConfig; each file header names what changed.
 
 Stack Overflow
 --------------

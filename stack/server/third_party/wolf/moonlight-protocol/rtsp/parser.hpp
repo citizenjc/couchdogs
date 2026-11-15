@@ -1,5 +1,6 @@
 // Copied from Wolf (games-on-whales/wolf, MIT) src/moonlight-protocol/rtsp/parser.hpp at dfbcda0;
-// changes: none.
+// changes: parse() and to_string() are marked inline (this header is now included by more than one
+// translation unit; Wolf only ever included it once per binary, so the definitions collided at link time).
 
 #pragma once
 #include <helpers/logger.hpp>
@@ -63,7 +64,7 @@ struct RTSP_PACKET {
 /**
  * Parse the input message; if successful will return a PACKET object.
  */
-std::optional<RTSP_PACKET> parse(std::string_view msg) {
+inline std::optional<RTSP_PACKET> parse(std::string_view msg) {
 
   // clang-format off
   // Test this out at https://yhirose.github.io/cpp-peglib/
@@ -182,7 +183,7 @@ std::optional<RTSP_PACKET> parse(std::string_view msg) {
 /**
  * Turns the packet into a string, ready to be fired down the UDP channel
  */
-std::string to_string(const RTSP_PACKET &pkt) {
+inline std::string to_string(const RTSP_PACKET &pkt) {
   std::ostringstream stream;
   constexpr auto endl = "\r\n";
 

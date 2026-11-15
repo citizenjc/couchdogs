@@ -132,6 +132,7 @@ add_executable(server_tests
         tests/test_crypto.cpp
         tests/test_http.cpp
         tests/test_moonlight.cpp
+        tests/test_rtsp.cpp
         tests/test_rtsp_parser.cpp
         tests/test_state.cpp)
 target_link_libraries(server_tests PRIVATE couchdogs_core Catch2::Catch2)

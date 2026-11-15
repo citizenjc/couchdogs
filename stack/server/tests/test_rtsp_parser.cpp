@@ -1,5 +1,7 @@
 // Ported from Wolf (games-on-whales/wolf, MIT) tests/testRTSP.cpp at dfbcda0;
-// changes: kept the parser cases; left the RTSP command/IP matching cases to Task 4, which rebuilds them on our own rtsp module.
+// changes: kept the parser cases. The RTSP command and IP-matching cases became
+// stack/server/tests/test_rtsp.cpp in Task 4, which rebuilt them on our own rtsp
+// module (peer address instead of a fake IP, no Host-header matching).
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
