@@ -46,7 +46,7 @@ Status: done 2026-11-15, on the owner's TV since 2026-11-14. Checked on the TV: 
 
 Our server from Wolf's parts (ADR 0012): pairing PIN typed with the pad on the TV, its own screen per device, joining any screen with a second player (the TV can join a game the handheld started). Wolf's pairings are imported. Wolf leaves the stack.
 
-Status: the server is built (Tasks 1 to 10: pairing, applist, launch, RTSP, capture, encode, streams, control channel, one screen per device) and Step 1 of the compose service is in (service `server`, profile `server`, `entry.sh` importing Wolf's identity). Not verified on the owner's host yet: the encode selftest there, a throwaway device sending pings, and the switch from Wolf with a real handheld launch. Those checks come next; until they pass, Wolf keeps serving remote devices.
+Status: M6a is built and verified on the owner's host (2026-11-15): encode selftest at 1080p60 (HEVC 60 fps, H.264 59), a throwaway device streamed at 60 fps with audio, and with Wolf stopped a real handheld connected without a PIN (Wolf's pairings imported), got its own screen in HEVC at 1080p60, and leaving without Quit released the screen. Not yet live: the stack still runs Wolf for remote devices until the switch. Next: switch the stack to the server, then M6b (pairing PIN with the pad on the TV, joining another device's screen).
 
 ## M7: Store and first-run wizard
 
