@@ -5,7 +5,7 @@ web page can ask: one source of truth for "has the wizard been finished" and
 "what is the household password", reachable only on the bridge and loopback,
 never published to the LAN itself (the web service is the LAN face).
 
-The file is JSON on the runner-state volume, mode 0600:
+The file is JSON in the `DATA_DIR/runner` folder, mode 0600:
 `{"password": {"salt", "hash", "n", "r", "p"}, "secret", "wizard_done"}`.
 The password is stored only as an scrypt hash. `secret` signs session tokens;
 a new password makes a new secret, so every session of the old one ends.

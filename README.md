@@ -51,7 +51,7 @@ Needs a Linux host with Docker Compose and a GPU wired to the TV over HDMI or Di
 
 ### Coming from Wolf
 
-Point `COUCHDOGS_DATA` at Wolf's old data folder. On its first start the server imports Wolf's certificate, key and pairings from its `cfg/` folder, once, so devices paired with Wolf keep working without a new PIN; it never replaces an identity devices have already paired with. Wolf itself is not part of the stack.
+Point `WOLF_DIR` at Wolf's old data folder. On its first start the server imports Wolf's certificate, key and pairings from its `cfg/` folder, once, so devices paired with Wolf keep working without a new PIN; it never replaces an identity devices have already paired with. Wolf itself is not part of the stack.
 
 An ES-DE profile from Wolf's image may carry custom find rules pointing at that image's `/Applications/*.AppImage` emulators; ES-DE then reports "emulator not found". The ES-DE hook sets such a file aside (`es_find_rules.xml.before-couchdogs`) so ES-DE finds the emulators our image ships.
 

@@ -47,7 +47,8 @@ DEFAULT_DOCKER_ROOT_MOUNT = "/couchdogs/docker-root"
 DEFAULT_STATE_DIR = "/state"
 DEFAULT_INSTALL_MEM = "4g"
 DEFAULT_INSTALL_CACHE = "10g"
-DEFAULT_DOCKER_CONFIG = "docker"  # under STATE_DIR
+DEFAULT_CACHE_DIR = "/cache"  # the runner-cache volume: rebuildable state
+DEFAULT_DOCKER_CONFIG = "docker"  # under CACHE_DIR
 BUILDER = "couchdogs-installer"
 CPU_SHARES = "256"
 BASE_CONTEXT = "couchdogs-base:local"  # the name the app Dockerfiles say in FROM
@@ -126,9 +127,12 @@ class Installer:
         self.install_mem = env.get("INSTALL_MEM") or DEFAULT_INSTALL_MEM
         self.install_cache = env.get("INSTALL_CACHE") or DEFAULT_INSTALL_CACHE
         self.state_dir = Path(env.get("STATE_DIR") or DEFAULT_STATE_DIR)
-        self.base_oci = self.state_dir / "base-oci"
-        self.base_source = self.state_dir / "base-oci.source"
-        self.docker_config = env.get("DOCKER_CONFIG") or str(self.state_dir / DEFAULT_DOCKER_CONFIG)
+        # The base layout and Docker's client state are rebuildable, so they
+        # live in the cache volume, not in the household's data folder.
+        self.cache_dir = Path(env.get("CACHE_DIR") or DEFAULT_CACHE_DIR)
+        self.base_oci = self.cache_dir / "base-oci"
+        self.base_source = self.cache_dir / "base-oci.source"
+        self.docker_config = env.get("DOCKER_CONFIG") or str(self.cache_dir / DEFAULT_DOCKER_CONFIG)
         self.docker = docker
         self.run = run or self._subprocess_run
         self.statvfs = statvfs

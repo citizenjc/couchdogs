@@ -671,3 +671,12 @@ def test_household_never_logs_a_password_or_token(hh, capsys):
     assert "household" in text  # the request lines are there
     for secret in ("acid", "acorn", "wrong wrong", "other long", token, run.household._read()["secret"]):
         assert secret not in text
+
+
+def test_mounts_check_names_the_missing_folder(tmp_path):
+    state, apps = tmp_path / "runner", tmp_path / "apps"
+    assert "DATA_DIR/runner" in api.missing_mounts(state, apps)
+    state.mkdir()
+    assert "DATA_DIR/apps" in api.missing_mounts(state, apps)
+    apps.mkdir()
+    assert api.missing_mounts(state, apps) is None

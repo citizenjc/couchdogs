@@ -31,6 +31,7 @@ def run(tmp_path: Path, *args: str, wolf_cfg: Path | None = None, import_exit: i
     _stub(bin_dir, "python3",
           f'echo "import WOLF_CFG_DIR=$WOLF_CFG_DIR STATE_DIR=$STATE_DIR $*" >> {log}\n'
           f'exit {import_exit}\n')
+    (tmp_path / "state").mkdir(exist_ok=True)
     env = {
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "STATE_DIR": str(tmp_path / "state"),
@@ -88,3 +89,28 @@ def test_image_runs_the_entry_script():
     assert copies == ["COPY entry.sh /usr/local/bin/couchdogs-server-entry"]
     assert 'COPY import_wolf.py /usr/local/lib/couchdogs/import_wolf.py' in DOCKERFILE
     assert 'ENTRYPOINT ["/usr/local/bin/couchdogs-server-entry"]' in DOCKERFILE
+
+
+def test_missing_state_dir_exits(tmp_path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _stub(bin_dir, "couchdogs-server", "exit 0\n")
+    missing = tmp_path / "nope"
+    env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "STATE_DIR": str(missing)}
+    r = subprocess.run(["bash", str(ENTRY)], env=env, capture_output=True, text=True, timeout=20)
+    assert r.returncode == 1
+    assert f"couchdogs-server: {missing} is missing; run ./couchdogs setup" in r.stderr
+
+
+def test_state_dir_made_private(tmp_path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _stub(bin_dir, "couchdogs-server", "exit 0\n")
+    state = tmp_path / "state"
+    state.mkdir()
+    state.chmod(0o755)
+    env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "STATE_DIR": str(state),
+           "WOLF_CFG_DIR": str(tmp_path / "no-wolf")}
+    r = subprocess.run(["bash", str(ENTRY)], env=env, capture_output=True, text=True, timeout=20)
+    assert r.returncode == 0, r.stderr
+    assert (state.stat().st_mode & 0o777) == 0o700

@@ -62,11 +62,14 @@ services:
       # The pair socket the TV shell reads and writes (M6b): the PIN path, kept
       # off the LAN by this volume being the only way in.
       - pair-sock:/run/couchdogs-pair
-      # A former Wolf install's config dir, read-only: entry.sh imports its
-      # cert, key and pairings on the first start, so devices paired with Wolf
-      # need no new PIN, then never again. Absent on a new install.
-      - ${COUCHDOGS_DATA:-./data/wolf}/cfg:/wolf-cfg:ro
-      - server-state:/var/lib/couchdogs-server
+      # A former Wolf install's config dir (WOLF_DIR), read-only: entry.sh
+      # imports its cert, key and pairings on the first start, so devices
+      # paired with Wolf need no new PIN, then never again. Absent on a new
+      # install.
+      - ${WOLF_DIR:-./wolf-none}/cfg:/wolf-cfg:ro
+      # The server's cert, key and pairings: a plain folder in DATA_DIR, so a
+      # backup or a move of that folder keeps every pairing.
+      - ${DATA_DIR:?run ./couchdogs setup}/server:/var/lib/couchdogs-server
 
   # --- The TV ------------------------------------------------------------------
 
@@ -165,10 +168,11 @@ services:
       IMAGE_TAG: ${IMAGE_TAG:-latest}
       # The store (ADR 0020): the image folders it builds from, Docker's data
       # root whose free space it checks, and the builder's client state, which
-      # lives in the state volume so a restart keeps the build cache.
+      # lives in the cache volume so a restart keeps the build cache.
       IMAGES_DIR: /couchdogs/images
       DOCKER_ROOT_MOUNT: /couchdogs/docker-root
-      DOCKER_CONFIG: /state/docker
+      DOCKER_CONFIG: /cache/docker
+      CACHE_DIR: /cache
       INSTALL_MEM: ${INSTALL_MEM:-4g}
       # Room the builder's cache may take; it is trimmed after every install.
       INSTALL_CACHE: ${INSTALL_CACHE:-10g}
@@ -182,10 +186,16 @@ services:
       # One volume for every remote device's screen; the runner creates a
       # subpath per device and mounts it into that screen's containers.
       - screens:/run/couchdogs-screens
-      # The household's settings (settings.json), kept across restarts.
-      - runner-state:/state
+      # The household's settings (settings.json, household.json): a plain
+      # folder in DATA_DIR.
+      - ${DATA_DIR:?run ./couchdogs setup}/runner:/state
+      # The apps' home folders (saves, profiles), one per app.
+      - ${DATA_DIR:?run ./couchdogs setup}/apps:/couchdogs/apps
+      # Rebuildable state: the builder's base layout and Docker client state.
+      - runner-cache:/cache
       # Listed only, to match ROM folders to systems; apps get their own mounts.
-      - ${ROMS_DIR:?run ./couchdogs setup}:/roms:ro
+      # An old .env with ROMS_DIR and no LIBRARY_DIR keeps working.
+      - ${ROMS_DIR:-${LIBRARY_DIR:-}/roms}:/roms:ro
       # Docker's data root, read-only: the installer reads its free space
       # before a build and never writes there itself.
       - ${DOCKER_ROOT:-/var/lib/docker}:/couchdogs/docker-root:ro
@@ -242,9 +252,10 @@ volumes:
   # (runner/screens.py). Subpaths need Docker Engine 26+ (API 1.45).
   screens:
     name: couchdogs-screens
-  # The runner's settings file (shared-screen control, M6c3).
-  runner-state:
-    name: couchdogs-runner-state
+  # What the runner can rebuild: the installer's base layout and Docker's
+  # client state. Losing it costs a rebuild, never data.
+  runner-cache:
+    name: couchdogs-runner-cache
   # The remote pad sockets padd and the server share.
   padd-sock:
     name: couchdogs-padd
@@ -252,8 +263,3 @@ volumes:
   # Mounted in those two containers only: the PIN never needs the network.
   pair-sock:
     name: couchdogs-pair
-  # Our server's state: cert.pem, key.pem (0600), uniqueid, hostname and
-  # clients.json. Losing it unpairs every device, so it is a volume and nothing
-  # removes it.
-  server-state:
-    name: couchdogs-server

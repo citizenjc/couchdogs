@@ -196,7 +196,7 @@ class Runner:
         # device's store must see the TV's queue. Built here when absent, so a
         # bare Runner still has a store.
         self.installer = installer or Installer(env, docker)
-        # The household's password and wizard state, on the runner-state volume
+        # The household's password and wizard state, in DATA_DIR/runner
         # beside settings.json. The TV runner's is the one the API serves.
         self.household = Household(Path(env.get("STATE_DIR") or DEFAULT_STATE_DIR) / "household.json")
         # The wizard POST checks "still due", queues and finishes as one step,

@@ -24,8 +24,18 @@ if [[ $# -gt 0 ]]; then
     exec couchdogs-server "$@"
 fi
 
+# The state folder is a bind from DATA_DIR/server, made by ./couchdogs setup.
+# Docker would create a missing bind source as root-owned, so a missing folder
+# means setup was skipped: say so rather than pair into the wrong place.
+state_dir=${STATE_DIR:-/var/lib/couchdogs-server}
+if [[ ! -d "$state_dir" ]]; then
+    echo "couchdogs-server: $state_dir is missing; run ./couchdogs setup" >&2
+    exit 1
+fi
+chmod 0700 "$state_dir"
+
 if [[ -f "$wolf_cfg/config.toml" ]]; then
-    if ! WOLF_CFG_DIR="$wolf_cfg" STATE_DIR="${STATE_DIR:-/var/lib/couchdogs-server}" \
+    if ! WOLF_CFG_DIR="$wolf_cfg" STATE_DIR="$state_dir" \
         python3 "$import_py"; then
         echo "couchdogs-server: Wolf import failed, starting anyway (devices pair by PIN)" >&2
     fi

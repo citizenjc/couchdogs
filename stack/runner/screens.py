@@ -81,7 +81,7 @@ TV_READY_CACHE = 2.0
 NAME_MAX = 64
 NAME_LABEL = "couchdogs.name"
 TV_NAME = "The TV"
-# Where the runner keeps its settings (the `runner-state` volume in compose).
+# Where the runner keeps its settings (`DATA_DIR/runner` in compose).
 STATE_DIR = "/state"
 # A toast is one short exec (the overlay returns once its window shows);
 # bounded so a stuck screen cannot hold a join or leave for long.

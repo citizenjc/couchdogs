@@ -179,7 +179,7 @@ def test_runner():
     assert svc["ports"] == ["${TV_CONTROL_PORT:-8960}:8960", "127.0.0.1:${RUNNER_HOST_PORT:-8980}:8980"]
     assert svc["environment"]["TV_CONTROL_PORT"] == "8960"
     assert "/var/run/docker.sock:/var/run/docker.sock" in svc["volumes"]
-    assert "${ROMS_DIR:?run ./couchdogs setup}:/roms:ro" in svc["volumes"]
+    assert "${ROMS_DIR:-${LIBRARY_DIR:-}/roms}:/roms:ro" in svc["volumes"]
     assert volume_name(volume_targets("runner")["/tmp/.X11-unix"]) == "couchdogs-tv-x11"
     # Every <NAME>_DIR household folder in .env reaches the runner.
     assert svc["env_file"] == [".env"]
@@ -199,7 +199,8 @@ def test_runner_builds_app_images():
     env = svc["environment"]
     assert env["IMAGES_DIR"] == "/couchdogs/images"
     assert env["DOCKER_ROOT_MOUNT"] == "/couchdogs/docker-root"
-    assert env["DOCKER_CONFIG"] == "/state/docker"
+    assert env["DOCKER_CONFIG"] == "/cache/docker"
+    assert env["CACHE_DIR"] == "/cache"
     assert env["INSTALL_MEM"] == "${INSTALL_MEM:-4g}"
     # Room the builder's cache may take, trimmed after every install (I1c).
     assert env["INSTALL_CACHE"] == "${INSTALL_CACHE:-10g}"
@@ -261,10 +262,8 @@ def test_server_has_mem_limit_and_host_network():
     vols = volume_targets("server")
     assert volume_name(vols["/run/couchdogs-screens"]) == "couchdogs-screens"
     assert volume_name(vols["/run/couchdogs-padd"]) == "couchdogs-padd"
-    assert volume_name(vols["/var/lib/couchdogs-server"]) == "couchdogs-server"
     # Wolf's folder read-only: the import reads config.toml, cert.pem and key.pem.
-    assert vols["/wolf-cfg"] == "${COUCHDOGS_DATA:-./data/wolf}/cfg"
-    assert "${COUCHDOGS_DATA:-./data/wolf}/cfg:/wolf-cfg:ro" in svc["volumes"]
+    assert "${WOLF_DIR:-./wolf-none}/cfg:/wolf-cfg:ro" in svc["volumes"]
 
 
 def test_wolf_left_the_stack():
@@ -274,8 +273,18 @@ def test_wolf_left_the_stack():
     assert "games-on-whales/wolf" not in COMPOSE_TEXT
 
 
-def test_server_state_volume_has_fixed_name():
-    assert volume_name("server-state") == "couchdogs-server"
+def test_state_lives_in_data_dir():
+    data = "${DATA_DIR:?run ./couchdogs setup}"
+    assert f"{data}/server:/var/lib/couchdogs-server" in SERVICES["server"]["volumes"]
+    runner = SERVICES["runner"]["volumes"]
+    assert f"{data}/runner:/state" in runner
+    assert f"{data}/apps:/couchdogs/apps" in runner
+    assert "runner-cache:/cache" in runner
+    assert "server-state" not in COMPOSE["volumes"] and "runner-state" not in COMPOSE["volumes"]
+    assert volume_name("runner-cache") == "couchdogs-runner-cache"
+    assert SERVICES["runner"]["environment"]["CACHE_DIR"] == "/cache"
+    assert "COUCHDOGS_DATA" not in COMPOSE_TEXT
+    assert "COUCHDOGS_DATA" not in (STACK / ".env.example").read_text()
 
 
 def test_pair_socket_only_in_server_and_shell():
