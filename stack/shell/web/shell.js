@@ -28,6 +28,12 @@
 // runs on another screen opens a card offering to join it or start a copy.
 
 const COLS = 6;
+// Tiles grouped by what an app is for (Watch, then Play), on the home and in
+// the Store alike, each group under its heading. Off while there are only a
+// handful of apps: one switch for every page, so it can become a household
+// setting later. Recipes keep their kind either way.
+const GROUP_BY_KIND = false;
+const KIND_GROUPS = [["watch", "Watch"], ["play", "Play"]];
 const POLL_MS = 3000;
 const STORE_MS = 1000; // the store's own poll: progress moves every second
 const FAST_MS = 500; // while a start card waits or a stop runs
@@ -195,34 +201,92 @@ function keepInView() {
   box.scrollTop = scrollFor(top, focused.offsetTop + focused.offsetHeight + pad, box.scrollTop, box.clientHeight);
 }
 
+// --- Tile groups (GROUP_BY_KIND) --------------------------------------------
+
+// A page's tiles as groups of {title, items}. Off: one untitled group, the
+// list as it came. On: Watch, then Play, then the tiles without a kind (the
+// Store and Join tiles) untitled at the end; an empty group is left out.
+function kindGroups(list) {
+  if (!GROUP_BY_KIND) return [{ title: "", items: list }];
+  const known = KIND_GROUPS.map(([kind]) => kind);
+  const groups = KIND_GROUPS.map(([kind, title]) => ({ title, items: list.filter((a) => a.kind === kind) }));
+  groups.push({ title: "", items: list.filter((a) => !known.includes(a.kind)) });
+  return groups.filter((g) => g.items.length);
+}
+
+// [group, index] of one tile, or null.
+function placeOf(groups, item) {
+  for (let r = 0; r < groups.length; r += 1) {
+    const i = groups[r].items.indexOf(item);
+    if (i >= 0) return [r, i];
+  }
+  return null;
+}
+
+// One step on a page of groups, each starting on a new line of COLS tiles.
+// Left/Right stay on a line (the end does not wrap); Up/Down move a line
+// within a group, then to the nearest line of the next group, keeping the
+// column where that line is long enough. Null: nowhere to go.
+function gridStep(groups, row, col, dx, dy) {
+  const items = (groups[row] || { items: [] }).items;
+  if (dx) {
+    const c = col + dx;
+    if (c < 0 || c >= items.length || Math.floor(c / COLS) !== Math.floor(col / COLS)) return null;
+    return [row, c];
+  }
+  if (!dy) return null;
+  const c = col + dy * COLS;
+  if (c >= 0 && c < items.length) return [row, c];
+  const r = row + dy;
+  if (r < 0 || r >= groups.length) return null;
+  const next = groups[r].items;
+  const line = dy > 0 ? 0 : Math.floor((next.length - 1) / COLS) * COLS;
+  return [r, Math.min(line + (col % COLS), next.length - 1)];
+}
+
+// What goes before a group's tiles: its heading, or for the untitled last
+// group a full-width break so it starts on a new line (navigation assumes it).
+function groupHead(group, r) {
+  if (!GROUP_BY_KIND) return [];
+  if (group.title) return [el("h2", "srow", group.title)];
+  return r ? [el("div", "gbreak")] : [];
+}
+
 function renderHome() {
   const key = JSON.stringify([apps, focus, [...stopping]]);
   if (key !== drawn) {
     drawn = key;
     $("apps").className = "";
-    $("apps").replaceChildren(...apps.map((app, i) => {
-      const tile = el("div", "tile" + (i === focus ? " focus" : "") + (stopping.has(app.id) ? " stopping" : ""));
-      if (app.icon) {
-        const img = el("img");
-        img.src = app.icon;
-        img.alt = "";
-        img.onerror = () => img.remove(); // the name still shows
-        tile.append(img);
-      }
-      if (stopping.has(app.id)) {
-        tile.append(el("span", "badge", "Stopping"), el("span", "ring"));
-      } else if (app.running) {
-        tile.append(el("span", "badge", "Running"));
-      }
-      tile.append(el("span", "name", app.title));
-      tile.onclick = () => { focus = i; render(); play(app); };
-      return tile;
-    }));
+    const kids = [];
+    kindGroups(apps).forEach((group, r) => {
+      kids.push(...groupHead(group, r));
+      kids.push(...group.items.map((app) => homeTile(app, apps.indexOf(app))));
+    });
+    $("apps").replaceChildren(...kids);
     if (apps.length && !apps.some((a) => !a.store && !a.join)) {
       $("apps").append(el("p", "empty", "No apps here yet: add them from the Store."));
     }
   }
   hints();
+}
+
+function homeTile(app, i) {
+  const tile = el("div", "tile" + (i === focus ? " focus" : "") + (stopping.has(app.id) ? " stopping" : ""));
+  if (app.icon) {
+    const img = el("img");
+    img.src = app.icon;
+    img.alt = "";
+    img.onerror = () => img.remove(); // the name still shows
+    tile.append(img);
+  }
+  if (stopping.has(app.id)) {
+    tile.append(el("span", "badge", "Stopping"), el("span", "ring"));
+  } else if (app.running) {
+    tile.append(el("span", "badge", "Running"));
+  }
+  tile.append(el("span", "name", app.title));
+  tile.onclick = () => { focus = i; render(); play(app); };
+  return tile;
 }
 
 // --- Hints -----------------------------------------------------------------
@@ -377,21 +441,14 @@ function cardInput(action) {
 
 // --- The store page (M7a) ---------------------------------------------------
 
-// The runner's catalogue is sorted Watch then Play, and each recipe keeps its
-// kind. With STORE_BY_KIND the page shows two rows under Watch and Play
-// headings; it is off while there are only a handful of apps (the home has no
-// such split, so the Store should not either). Off, the Store is one row like
-// the home. Up/Down move a line within a row, then to the next row.
-const STORE_BY_KIND = false;
-const STORE_HEADINGS = ["Watch", "Play"];
+// The runner's catalogue is sorted Watch then Play, then by title; the page
+// groups it with GROUP_BY_KIND like the home (store.row is the group).
 function storeRows() {
-  const list = (store && store.apps) || [];
-  if (!STORE_BY_KIND) return [list];
-  return [list.filter((a) => a.kind === "watch"), list.filter((a) => a.kind === "play")];
+  return kindGroups((store && store.apps) || []);
 }
 
 function storeCard() {
-  const row = storeRows()[store.row] || [];
+  const row = (storeRows()[store.row] || { items: [] }).items;
   return row[store.col] || null;
 }
 
@@ -443,9 +500,9 @@ function renderStore() {
     drawn = key;
     $("apps").className = "store";
     const kids = [];
-    rows.forEach((list, r) => {
-      if (STORE_BY_KIND) kids.push(el("h2", "srow", STORE_HEADINGS[r]));
-      list.forEach((app, i) => {
+    rows.forEach((group, r) => {
+      kids.push(...groupHead(group, r));
+      group.items.forEach((app, i) => {
         // The home's tile (icon, name) with one chip in the home's badge place;
         // the about line, size and actions are on the card A opens.
         const tile = el("div", "tile " + app.state + (r === store.row && i === store.col ? " focus" : ""));
@@ -479,7 +536,7 @@ function renderStore() {
 function focusStoreApp(id) {
   const rows = storeRows();
   for (let r = 0; r < rows.length; r += 1) {
-    const i = rows[r].findIndex((a) => a.id === id);
+    const i = rows[r].items.findIndex((a) => a.id === id);
     if (i >= 0) {
       store.row = r;
       store.col = i;
@@ -491,12 +548,12 @@ function focusStoreApp(id) {
 
 function clampStore() {
   const rows = storeRows();
-  if (!rows[store.row] || !rows[store.row].length) {
-    const filled = rows.findIndex((row) => row.length);
+  if (!rows[store.row] || !rows[store.row].items.length) {
+    const filled = rows.findIndex((row) => row.items.length);
     store.row = filled >= 0 ? filled : 0;
     store.col = 0;
   }
-  const row = rows[store.row] || [];
+  const row = (rows[store.row] || { items: [] }).items;
   store.col = Math.min(store.col, Math.max(row.length - 1, 0));
 }
 
@@ -606,35 +663,14 @@ function storeOptions() {
 function storeInput(action) {
   if (action === "back") return closeStore();
   const rows = storeRows();
-  if (!rows.some((row) => row.length)) return;
+  if (!rows.some((row) => row.items.length)) return;
   if (action === "ok") return storePlay();
   if (action === "menu") return storeOptions();
-  const row = rows[store.row] || [];
-  if (action === "left" || action === "right") {
-    // Along one line, as on the home: the end of a line does not wrap.
-    const col = store.col + (action === "left" ? -1 : 1);
-    if (col >= 0 && col < row.length && Math.floor(col / COLS) === Math.floor(store.col / COLS)) {
-      store.col = col;
-      render();
-    }
-  } else if (action === "up" || action === "down") {
-    const step = action === "up" ? -1 : 1;
-    // A row longer than a line wraps: first move a line within it.
-    const col = store.col + step * COLS;
-    if (col >= 0 && col < row.length) {
-      store.col = col;
-      render();
-      return;
-    }
-    // Skip an empty row (a store with nothing to watch still has Play).
-    for (let r = store.row + step; r >= 0 && r < rows.length; r += step) {
-      if (!rows[r].length) continue;
-      store.row = r;
-      store.col = Math.min(store.col, rows[r].length - 1);
-      render();
-      return;
-    }
-  }
+  const step = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] }[action];
+  const next = step && gridStep(rows, store.row, store.col, step[0], step[1]);
+  if (!next) return;
+  [store.row, store.col] = next;
+  render();
 }
 
 // --- First run: the wizard and the household password (M7c) -------------------
@@ -1110,10 +1146,12 @@ function askRoom(app, ids) {
 
 function move(dx, dy) {
   if (!apps.length) return;
-  const next = focus + dx + dy * COLS;
-  if (next < 0 || next >= apps.length) return;
-  if (dx && Math.floor(next / COLS) !== Math.floor(focus / COLS)) return;
-  focus = next;
+  // focus stays an index into apps; the groups only decide where a step lands.
+  const groups = kindGroups(apps);
+  const at = placeOf(groups, apps[focus]);
+  const next = at && gridStep(groups, at[0], at[1], dx, dy);
+  if (!next) return;
+  focus = apps.indexOf(groups[next[0]].items[next[1]]);
   render();
 }
 

@@ -1,7 +1,7 @@
 """stack/shell/web/shell.js: the Store is one grid like the home.
 
-The Watch/Play split (rows under headings) is kept behind STORE_BY_KIND and off
-while the Store has only a handful of apps; recipes keep their kind. Off, the
+The Watch/Play split (groups under headings) is kept behind GROUP_BY_KIND and
+off while there are only a handful of apps; recipes keep their kind. Off, the
 pad must still reach every tile: Up/Down move a line (COLS tiles) within the
 one row, Left/Right stay on their line.
 """
@@ -25,7 +25,7 @@ const probe = `
     renderStore();
     const kids = document.getElementById("apps").kids;
     const at = () => [store.row, store.col];
-    const out = { byKind: STORE_BY_KIND, rows: storeRows().length,
+    const out = { byKind: GROUP_BY_KIND, rows: storeRows().length,
                   heads: kids.filter((k) => k.className === "srow").length,
                   tiles: kids.filter((k) => k.className.startsWith("tile")).length, cols: COLS };
     storeInput("down"); out.down = at();

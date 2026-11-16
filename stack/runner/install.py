@@ -140,6 +140,9 @@ class Installer:
         self._lock = threading.Lock()
         self._queue: list[Recipe] = []
         self._entries: dict[str, _Entry] = {}
+        # Each installed image's real size (Docker's Size), noted by status()
+        # from the inspect it already does, so the store shows it for free.
+        self._sizes: dict[str, int] = {}
         # One worker at a time. A flag rather than the thread's life: a test
         # starts the worker synchronously, when is_alive() would say nothing.
         self._working = False
@@ -217,6 +220,11 @@ class Installer:
                 return entry.state, entry.progress, None
         store = recipe.store
         image = self.docker.image_inspect(recipe.image)
+        with self._lock:
+            if image is not None and isinstance(image.get("Size"), int) and image["Size"] > 0:
+                self._sizes[recipe.id] = image["Size"]
+            else:
+                self._sizes.pop(recipe.id, None)
         if image is None:
             return "install", None, None
         # A digest-pinned image has no folder of ours to compare with.
@@ -225,6 +233,12 @@ class Installer:
         labels = (image.get("Config") or {}).get("Labels") or {}
         source = catalogue.source_hash(self.images_dir, store.build)
         return ("installed" if labels.get(SOURCE_LABEL) == source else "update"), None, None
+
+    def measured_size(self, app_id: str) -> int | None:
+        """The image's size in bytes as of the last status() call, or None
+        when it was not installed then (or Docker gave no size)."""
+        with self._lock:
+            return self._sizes.get(app_id)
 
     def busy(self, app_id: str) -> bool:
         """Queued or building: an app being installed cannot be removed."""

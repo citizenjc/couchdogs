@@ -47,11 +47,14 @@ main { display: grid; grid-template-columns: repeat(var(--cols, 5), 1fr); gap: 3
               animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* The store page: the home's tiles (in rows under Watch/Play headings only
-   with STORE_BY_KIND in shell.js). The chip says whether the app is here; a
+/* Group headings (Watch, Play) on the home and in the Store, only with
+   GROUP_BY_KIND in shell.js; the break starts the untitled last group (Store,
+   Join) on its own line. */
+#apps .srow { grid-column: 1 / -1; margin: 1vh 0 0; color: var(--dim);
+              font: 700 3vh Quicksand, system-ui, sans-serif; }
+#apps .gbreak { grid-column: 1 / -1; height: 0; }
+/* The store page: the home's tiles. The chip says whether the app is here; a
    bar on the bottom edge while it installs. */
-#apps.store .srow { grid-column: 1 / -1; margin: 1vh 0 0; color: var(--dim);
-                    font: 700 3vh Quicksand, system-ui, sans-serif; }
 /* An empty home or store: plain dim text across the grid, no box. */
 #apps .empty { grid-column: 1 / -1; margin: 6vh 0 0; color: var(--dim); font-size: 2.6vh; text-align: center; }
 .tile.install .badge, .tile.waiting .badge { background: var(--dim); }

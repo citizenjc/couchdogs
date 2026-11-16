@@ -352,7 +352,10 @@ class Runner:
             # app's window can take many seconds. "shown" waits for Gamescope
             # to focus it, so the page keeps its start card up until then.
             on_screen = front is not None and self._focused == self._front_appid
+        # "kind" (watch, play) lets the page group its tiles like the Store's
+        # (GROUP_BY_KIND in shell.js); an app outside the Store has none.
         apps = [{"id": r.id, "title": r.title, "icon": r.icon,
+                 "kind": r.store.kind if r.store is not None else None,
                  "running": r.id in running, "front": r.id == front,
                  "shown": on_screen and r.id == front}
                 for r in installed.values()]
@@ -391,14 +394,17 @@ class Runner:
                 # Options still offers Remove for an image already here).
                 apps.append({"id": recipe.id, "title": recipe.title, "icon": recipe.icon,
                              "about": recipe.store.about, "kind": recipe.store.kind,
-                             "size": recipe.store.size, "state": "failed",
+                             "size": recipe.store.size, "measured": False, "state": "failed",
                              "progress": None, "error": problem})
                 continue
             state, progress, error = self.installer.status(recipe)
+            # An installed app shows what its image really takes; the recipe's
+            # estimate stands in until then (and stays the disk check's figure).
+            measured = self.installer.measured_size(recipe.id)
             apps.append({"id": recipe.id, "title": recipe.title, "icon": recipe.icon,
                          "about": recipe.store.about, "kind": recipe.store.kind,
-                         "size": recipe.store.size, "state": state,
-                         "progress": progress, "error": error})
+                         "size": measured or recipe.store.size, "measured": measured is not None,
+                         "state": state, "progress": progress, "error": error})
         return {"apps": apps}
 
     def install(self, app_id: str) -> dict:
