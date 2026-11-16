@@ -177,7 +177,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.call(lambda: registry.open(device, width, height, fps, name=name))
 
     def screen_action(self, registry: Screens, device: str, action: str):
-        """POST /screens/<device>/release|home|launch|stop|join."""
+        """POST /screens/<device>/release|home|launch|stop|join|shared."""
         if action == "release":
             return self.call(lambda: registry.release(device))
         if action == "home":
@@ -255,7 +255,10 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 screen, yes = body.get("screen"), body.get("yes")
                 if not isinstance(screen, str) or not isinstance(yes, bool):
                     return self.reply(400, {"error": 'expected {"screen", "id", "yes"}'})
-                return self.call(lambda: (registry().answer(screen, body.get("id"), yes), {})[1])
+                def answer() -> dict:
+                    registry().answer(screen, body.get("id"), yes)
+                    return {}
+                return self.call(answer)
             if self.path == "/join":
                 screen = body.get("screen")
                 if not isinstance(screen, str):

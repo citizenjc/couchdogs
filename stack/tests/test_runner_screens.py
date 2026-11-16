@@ -1117,7 +1117,7 @@ def test_the_controller_acts_directly_under_every_setting(screens, tv, docker):
 
 def test_the_starter_and_strangers_are_not_members(shared):
     for who, screen in (("tv", "tv"), (OTHER, "tv"), ("tv", DEVICE)):
-        with pytest.raises((screens_mod.ScreenUnavailable, screens_mod.NoSuchScreen)):
+        with pytest.raises(screens_mod.ScreenUnavailable):
             shared.shared(who, screen, "quit")
     with pytest.raises(screens_mod.ScreenError):
         shared.shared(DEVICE, "tv", "reboot")
@@ -1401,3 +1401,77 @@ def test_busy_over_http_and_own(server, screens, tv, env):
     assert body["busy"] == {"screen": "tv", "title": "Calc", "join": True, "own": True}
     code, body = request(server + f"/screens/{DEVICE}/launch", "POST", {"app_id": "calc", "own": True})
     assert (code, body) == (200, {"started": "calc"})
+
+
+# --- prompt clears are tied to their ask (fix round 1) ----------------------
+
+@pytest.fixture
+def queued(env, docker, padd, clock, tv):
+    """Screens whose spawned jobs wait in a list the test runs in any order."""
+    jobs = []
+    s = screens_mod.Screens(env, docker, padd, clock=clock, tv=tv, spawn=jobs.append)
+    s._joins[DEVICE] = "tv"
+    s._joins[OTHER] = "tv"
+    s._present = lambda d: True
+    tv.launch("plex")
+    s.set_shared_control("ask")
+    s.jobs = jobs
+    return s
+
+
+def test_a_dropped_ask_whose_up_runs_after_its_clear_shows_nothing(queued, docker, padd):
+    queued.shared(DEVICE, "tv", "quit")
+    queued._drop_asks_by(DEVICE)  # the member left at once
+    up, clear = queued.jobs
+    clear()
+    up()
+    assert overlay_calls(docker, "prompt") == []
+    assert [c for c in prompts(padd)] == [("tv", None)]
+
+
+def test_an_old_clear_does_not_take_down_a_newer_prompt(queued, docker, padd):
+    queued.shared(DEVICE, "tv", "quit")
+    queued.answer("tv", 1, False)
+    queued.shared(OTHER, "tv", "home")  # ask 2 is waiting now
+    up1, clear1, up2 = queued.jobs
+    up1()
+    up2()
+    clear1()  # stale: ask 2 owns the prompt
+    assert overlay_calls(docker, "clear") == []
+    assert prompts(padd)[-1] == ("tv", 2)
+    assert [c[1][0] for c in overlay_calls(docker, "prompt")] == ["Device beef wants to go Home"]
+
+
+def test_the_clear_of_the_last_ask_still_runs(queued, docker, padd):
+    queued.shared(DEVICE, "tv", "quit")
+    queued.answer("tv", 1, False)
+    for job in list(queued.jobs):
+        job()
+    assert prompts(padd)[-1] == ("tv", None) and len(overlay_calls(docker, "clear")) == 1
+
+
+def test_the_quit_prompt_for_a_watched_device_names_it(screens, docker):
+    screens.open(DEVICE, 1280, 720, 60, name="Cam")
+    screens.open(OTHER, 1280, 720, 60, name="Phone")
+    screens.tv_join(DEVICE)
+    screens.join(OTHER, "tv")
+    screens.set_shared_control("ask")
+    screens.shared(OTHER, "tv", "quit")
+    assert overlay_calls(docker, "prompt")[0][1][0] == "Phone wants to stop watching Cam"
+
+
+def test_home_on_a_screen_already_home_is_done_without_asking(screens, padd):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.join(DEVICE, "tv")
+    screens.set_shared_control("ask")
+    assert screens.shared(DEVICE, "tv", "home") == {"done": "home"}
+    assert prompts(padd) == []
+
+
+def test_busy_join_is_false_where_the_join_would_be_refused(screens, tv):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.join(DEVICE, "tv")
+    assert screens._join_ok("tv", DEVICE) is False  # it shows the TV
+    screens.go_home(DEVICE)
+    screens.tv_join(DEVICE)
+    assert screens._join_ok(DEVICE, "tv") is False  # the TV shows it

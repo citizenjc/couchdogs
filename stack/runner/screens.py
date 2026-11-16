@@ -428,9 +428,12 @@ class Screens:
         thing (M6c3)."""
         try:
             if frm == "tv" and on != "tv":
-                return bool(DEVICE_RE.fullmatch(on)) and self._has_picture(on, lambda: self._ready(on))
+                with self._lock:
+                    joined_tv = self._joins.get(on) == "tv"  # it shows the TV: no cycle
+                return (bool(DEVICE_RE.fullmatch(on)) and not joined_tv
+                        and self._has_picture(on, lambda: self._ready(on)))
             if frm != "tv" and on == "tv":
-                return self._tv_has_picture()
+                return self._watching() != frm and self._tv_has_picture()
         except Exception as e:  # noqa: BLE001  a refusal's detail must not turn into a 500
             log(f"join check {frm} -> {on}: {e}")
         return False
@@ -585,8 +588,8 @@ class Screens:
     def _ask(self, member: str, screen: str, action: str) -> dict:
         runner = self._runner_of(screen)
         front = runner.front()
-        if action == "quit" and front is None:
-            return {"done": action}  # nothing to quit, nobody to ask
+        if front is None:
+            return {"done": action}  # nothing to quit and already home: nobody to ask
         title = runner.front_title()
         with self._lock:
             current = self._asks.get(screen)
@@ -597,7 +600,12 @@ class Screens:
                        self.clock() + ASK_SECONDS)
             self._asks[screen] = ask
         text = f"{self._display(member)} wants to {ACTIONS[action]}"
-        if action == "quit" and title:
+        if action == "quit" and front == VIEWER_APP:
+            # The viewer's id is no title: say what quitting it means.
+            watched = self._watching() if screen == "tv" else None
+            text = (f"{self._display(member)} wants to stop watching {self._display(watched)}"
+                    if watched else f"{self._display(member)} wants to go Home")
+        elif action == "quit" and title:
             text += f" {title}"
         log(f"{member} asks to {action} on {screen} (ask {ask.id})")
         self.spawn(lambda: self._prompt_up(ask, text))
@@ -619,6 +627,12 @@ class Screens:
     def _prompt_down(self, screen: str):
         def clear():
             with self._prompt_lock:
+                # A newer ask already owns the screen's prompt (its "up"
+                # replaced ours or is about to): this clear is stale.
+                with self._lock:
+                    current = self._asks.get(screen)
+                    if current is not None and current.state == "waiting":
+                        return
                 try:
                     self.padd.prompt(screen, None)
                 except Exception as e:  # noqa: BLE001
@@ -678,6 +692,8 @@ class Screens:
         with self._lock:
             gone = [s for s, a in self._asks.items() if a.member == member and a.state == "waiting"]
             for screen in gone:
+                # A final state first: a queued "up" for this ask must skip.
+                self._asks[screen].state = "refused"
                 del self._asks[screen]
         for screen in gone:
             log(f"{member} left while asking on {screen}")
