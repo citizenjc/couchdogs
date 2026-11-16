@@ -27,9 +27,10 @@ import tempfile
 import tomllib
 from pathlib import Path
 
-# What Moonlight shows as the host name when Wolf's config has none (Wolf's own
-# default is "Wolf", which the import copies when it is there).
+# What Moonlight shows as the host name when Wolf's config has none or only
+# Wolf's own default: devices would otherwise keep listing the server as "Wolf".
 DEFAULT_HOSTNAME = "Couchdogs"
+WOLF_DEFAULT_HOSTNAME = "Wolf"
 
 # Wolf's half of the identity. A config without both is never imported: a cert
 # alone cannot stream, and importing it would mark the failed import as done.
@@ -96,6 +97,8 @@ def import_wolf(wolf_cfg_dir: Path, state_dir: Path) -> list[str]:
         files["uniqueid"] = ((str(config["uuid"]) + "\n").encode(), 0o644)
 
     hostname = config.get("hostname") or DEFAULT_HOSTNAME
+    if hostname == WOLF_DEFAULT_HOSTNAME:
+        hostname = DEFAULT_HOSTNAME
     files["hostname"] = ((str(hostname) + "\n").encode(), 0o644)
 
     clients = []

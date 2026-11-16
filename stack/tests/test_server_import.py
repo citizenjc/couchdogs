@@ -47,7 +47,7 @@ def _make_cert(dir_path: Path, cn: str) -> str:
     return (dir_path / "cert.pem").read_text()
 
 
-def _wolf_dir(tmp_path: Path, client_pems: list[str]) -> Path:
+def _wolf_dir(tmp_path: Path, client_pems: list[str], hostname: str = "Wolf") -> Path:
     """A Wolf config dir: server cert and key plus a config.toml with pairings.
 
     Wolf's own config has no name for a paired client, only the cert, which is
@@ -55,7 +55,7 @@ def _wolf_dir(tmp_path: Path, client_pems: list[str]) -> Path:
     """
     wolf = tmp_path / "wolf"
     _make_cert(wolf, "wolf-server")
-    config = [f'uuid = "{UUID}"', 'hostname = "Wolf"', ""]
+    config = [f'uuid = "{UUID}"', f'hostname = "{hostname}"', ""]
     for index, pem in enumerate(client_pems, start=1):
         config += [
             "[[paired_clients]]",
@@ -84,7 +84,9 @@ def test_import_copies_cert_and_clients(tmp_path, client_pems):
     assert (state / "cert.pem").read_text() == (wolf / "cert.pem").read_text()
     assert (state / "key.pem").read_text() == (wolf / "key.pem").read_text()
     assert (state / "uniqueid").read_text().strip() == UUID
-    assert (state / "hostname").read_text().strip() == "Wolf"
+    # Wolf's own default name is not carried over: the devices would keep
+    # listing the server as "Wolf" (seen with the owner's handheld).
+    assert (state / "hostname").read_text().strip() == "Couchdogs"
     # The private key identifies this server: only its owner may read it.
     assert (state / "key.pem").stat().st_mode & 0o777 == 0o600
 
@@ -92,6 +94,15 @@ def test_import_copies_cert_and_clients(tmp_path, client_pems):
     assert [c["cert"] for c in clients] == client_pems
     # Wolf stores no client name, so the import numbers them in order.
     assert [c["name"] for c in clients] == ["Device 1", "Device 2"]
+
+
+def test_import_keeps_a_name_the_owner_chose(tmp_path, client_pems):
+    wolf = _wolf_dir(tmp_path, client_pems, hostname="Living room")
+    state = tmp_path / "state"
+
+    import_wolf.import_wolf(wolf, state)
+
+    assert (state / "hostname").read_text().strip() == "Living room"
 
 
 def test_import_never_overwrites(tmp_path, client_pems):
