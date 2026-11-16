@@ -551,7 +551,8 @@ def test_import_wolf_runs_dry_in_the_server_image(repo, tmp_path, env_lines, ima
     assert r.returncode == 0, r.stderr
     args = log.read_text().splitlines()
     assert args[args.index("run"):] == [
-        "run", "--rm", "--memory", "256m", "-e", "DRY=1", "-v", f"{tmp_path}/wolfdir:/wolf:ro",
+        "run", "--rm", "--memory", "256m", "-e", "DRY=1", "-e", f"WOLF_HOST_DIR={tmp_path}/wolfdir",
+        "-v", f"{tmp_path}/wolfdir:/wolf:ro",
         "-v", f"{tmp_path}/data:/data:ro",
         "--entrypoint", "python3", image, "/usr/local/lib/couchdogs/wolf_profiles.py", "/wolf", "/data",
     ]

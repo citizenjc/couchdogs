@@ -133,10 +133,10 @@ def test_second_run_copies_nothing(wolf, data):
     assert r.returncode == 0, r.stderr
 
 
-def cli(wolf, data, dry="1"):
+def cli(wolf, data, dry="1", **env):
     return subprocess.run(
         [sys.executable, str(SCRIPT), str(wolf), str(data)],
-        capture_output=True, text=True, env={**os.environ, "DRY": dry}, timeout=30,
+        capture_output=True, text=True, env={**os.environ, "DRY": dry, **env}, timeout=30,
     )
 
 
@@ -201,3 +201,76 @@ def test_import_makes_the_server_folder_private(wolf, tmp_path):
     wolf_profiles.run(wolf_profiles.plan(wolf, data), dry=False)
     assert (data / "server").stat().st_mode & 0o777 == 0o700
     assert (data / "server/cert.pem").exists()
+
+
+def test_pairing_skip_with_wolf_devices_says_how_to_import_them(wolf, data):
+    # A server that started before import-wolf made its own identity: the
+    # Wolf devices would need a new PIN. Say how to recover, never do it.
+    (data / "server/cert.pem").write_text("mine")
+    r = cli(wolf, data, dry="0")
+    assert r.returncode == 0, r.stderr
+    assert "pairing: skipped, server/ already has state" in r.stdout
+    assert ("Wolf has 2 paired devices. To import them: docker compose stop server, "
+            "move server/ in DATA_DIR aside by hand, run ./couchdogs import-wolf again") in r.stdout
+    assert (data / "server/cert.pem").read_text() == "mine"
+
+
+def test_pairing_skip_without_wolf_devices_says_nothing_more(wolf, data):
+    (wolf / "cfg/config.toml").write_text('uuid = "x"\n')
+    (data / "server/cert.pem").write_text("mine")
+    r = cli(wolf, data)
+    assert "pairing: skipped, server/ already has state" in r.stdout
+    assert "move server/" not in r.stdout
+
+
+@pytest.fixture
+def steam_games(wolf):
+    steam = wolf / "profile-data/user/WolfSteam/.local/share/Steam"
+    (steam / "steamapps/common/Game").mkdir(parents=True)
+    (steam / "steamapps/common/Game/game.bin").write_bytes(b"g" * 5000)
+    (steam / "config").mkdir()
+    (steam / "config/config.vdf").write_text("cfg")
+    return steam
+
+
+def test_steam_games_are_not_copied_or_counted(wolf, data, steam_games):
+    step = [s for s in wolf_profiles.plan(wolf, data) if s.source.name == "WolfSteam"][0]
+    assert (step.files, step.bytes) == (2, len("WolfSteam" * 10) + 3)
+    r = cli(wolf, data, dry="0", WOLF_HOST_DIR="/srv/wolf")
+    assert r.returncode == 0, r.stderr
+    home = data / "apps/steam/.local/share/Steam"
+    assert (home / "config/config.vdf").read_text() == "cfg"
+    assert not (home / "steamapps").exists()
+    assert (steam_games / "steamapps/common/Game/game.bin").exists()
+    assert ("steam games not copied: set GAMES_DIR=/srv/wolf/profile-data/user/WolfSteam/"
+            ".local/share/Steam/steamapps in .env, or move them into LIBRARY_DIR/games") in r.stdout
+
+
+def test_no_steam_games_no_games_line(wolf, data):
+    assert "steam games" not in cli(wolf, data).stdout
+
+
+def test_target_with_only_empty_folders_is_replaced(wolf, data):
+    (data / "apps/steam/.config/empty").mkdir(parents=True)
+    r = cli(wolf, data, dry="0")
+    assert r.returncode == 0, r.stderr
+    assert (data / "apps/steam/file.txt").exists()
+    assert not (data / "apps/steam/.config").exists()
+
+
+def test_a_file_that_appears_in_an_empty_target_is_never_removed(wolf, data, monkeypatch):
+    (data / "apps/steam/sub").mkdir(parents=True)
+    steps = wolf_profiles.plan(wolf, data)
+    (data / "apps/steam/sub/new.txt").write_text("keep")  # after the plan
+    with pytest.raises(OSError):
+        wolf_profiles.run(steps, dry=False)
+    assert (data / "apps/steam/sub/new.txt").read_text() == "keep"
+
+
+def test_each_step_is_printed_when_it_is_done(wolf, data):
+    (data / "apps/steam").write_text("not a folder")  # the steam copy fails last
+    r = cli(wolf, data, dry="0")
+    assert r.returncode == 1
+    assert "pairing: imported cert, key, 2 devices" in r.stdout
+    assert "copy  profile-data/user/WolfES-DE -> apps/es-de  2 files, " in r.stdout
+    assert (data / "apps/es-de/file.txt").exists()

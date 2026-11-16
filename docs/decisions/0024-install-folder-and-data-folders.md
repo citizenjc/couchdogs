@@ -21,6 +21,7 @@ Calls made while building it:
 - A symlinked per-system folder inside `roms` is mounted by its target (my call), so a library that links its systems keeps working.
 - Library folders reach apps as Docker `Mounts` binds, never `Binds` strings (review finding): Docker creates a missing `Binds` source, root-owned, which would write into the household's library. A missing optional folder or ROM system is left out with a log line, a missing required one names its setting.
 - `WOLF_DIR` is optional, with an empty fallback folder mounted when unset (my call), so a new install needs no special case.
+- `import-wolf` leaves Steam's installed games where they are and names them for `GAMES_DIR` (review finding): they can be hundreds of GB and are the household's library, not app state.
 - `import-wolf` maps only Wolf's profile `user` (my call): it is Wolf UI's default, the other profiles have no Couchdogs app and are listed as not copied.
 - `install.py` keeps the local base build context (my call): store builds on the host still start from a base image it builds itself.
 

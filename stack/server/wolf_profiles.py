@@ -15,7 +15,12 @@ What it takes from Wolf (dfbcda0 layout):
 Everything else (other profiles, Moonlight direct-launch folders named after a
 client uuid) is listed as not copied.
 
-Output never carries a key, a certificate or a client id.
+Steam's installed games (WolfSteam's steamapps) are not copied: they can be
+hundreds of GB and belong in the library. The script names the folder for
+GAMES_DIR, as the host sees it (WOLF_HOST_DIR, set by ./couchdogs).
+
+Output never carries a key, a certificate or a client id. Each step is
+printed when it is done, so a failure later still shows what was copied.
 
     DRY=1 (default) python3 wolf_profiles.py <wolf dir> <data dir>
     DRY=0 python3 wolf_profiles.py <wolf dir> <data dir>
@@ -37,6 +42,8 @@ MAPPED_PROFILE = "user"
 # Wolf's own folders under its data dir; any other top-level folder with
 # subfolders is Moonlight direct-launch state (<client uuid>/<app title>).
 WOLF_OWN = ("cfg", "profile-data")
+# Inside a profile folder: installed games, left where they are (see above).
+NOT_COPIED = {"WolfSteam": Path(".local/share/Steam/steamapps")}
 
 
 @dataclass(frozen=True)
@@ -70,6 +77,16 @@ def count(root: Path) -> tuple[int, int]:
     return files, size
 
 
+def count_profile(folder: Path) -> tuple[int, int]:
+    """count() without the part of a profile that is not copied (NOT_COPIED)."""
+    files, size = count(folder)
+    skipped = NOT_COPIED.get(folder.name)
+    if skipped is not None and (folder / skipped).is_dir() and not (folder / skipped).is_symlink():
+        less_files, less_size = count(folder / skipped)
+        files, size = files - less_files, size - less_size
+    return files, size
+
+
 def has_files(root: Path) -> bool:
     return root.is_dir() and any(f for _d, _s, f in os.walk(root))
 
@@ -93,7 +110,9 @@ def plan(wolf_dir: Path, data_dir: Path) -> list[Step]:
     cfg = wolf_dir / "cfg"
     state = data_dir / "server"
     if (state / DONE_MARKER).exists():
-        steps.append(Step("pairing", cfg, state, 0, 0, "server/ already has state"))
+        # files: Wolf's paired devices, so the output can say how to get them.
+        paired = _paired_count(cfg / "config.toml") if (cfg / "config.toml").is_file() else 0
+        steps.append(Step("pairing", cfg, state, paired, 0, "server/ already has state"))
     elif not (cfg / "config.toml").is_file():
         steps.append(Step("pairing", cfg, state, 0, 0, "no cfg/config.toml in the Wolf folder"))
     else:
@@ -103,7 +122,7 @@ def plan(wolf_dir: Path, data_dir: Path) -> list[Step]:
         for folder in _subdirs(profile):
             if profile.name == MAPPED_PROFILE and folder.name in PROFILE_MAP:
                 target = data_dir / "apps" / PROFILE_MAP[folder.name]
-                files, size = count(folder)
+                files, size = count_profile(folder)
                 if staging_for(target).exists():
                     # Never deleted by us: a person looks at it first.
                     steps.append(Step("skip-target", folder, target, files, size, "left by an earlier failed run"))
@@ -131,15 +150,30 @@ def _copy_owner_and_mode(src: Path, dst: Path) -> None:
         shutil.copystat(src, dst)  # after chown, which clears setuid bits
 
 
+def _ignore_for(src: Path):
+    """copytree's ignore: leaves out the profile's NOT_COPIED folder."""
+    skipped = NOT_COPIED.get(src.name)
+    if skipped is None:
+        return None
+    parent, name = src / skipped.parent, skipped.name
+
+    def ignore(dirpath: str, names: list[str]) -> list[str]:
+        return [name] if Path(dirpath) == parent and name in names else []
+    return ignore
+
+
 def _copy_tree(src: Path, dst: Path) -> None:
     created = not dst.exists()
+    ignore = _ignore_for(src)
     # copytree(copy2) keeps modes and times; symlinks=True copies links as links
     # (a dangling or absolute link must not be followed out of the profile).
-    shutil.copytree(src, dst, symlinks=True, dirs_exist_ok=True)
+    shutil.copytree(src, dst, symlinks=True, dirs_exist_ok=True, ignore=ignore)
     # Owners are not kept by copytree. Directories last, so their own mode and
     # times are not disturbed by the entries made inside them.
     dirs = []
     for dirpath, dirnames, filenames in os.walk(src):
+        if ignore is not None:
+            dirnames[:] = [d for d in dirnames if d not in ignore(dirpath, dirnames)]
         rel = Path(dirpath).relative_to(src)
         for name in filenames + [d for d in dirnames if os.path.islink(os.path.join(dirpath, d))]:
             _copy_owner_and_mode(Path(dirpath) / name, dst / rel / name)
@@ -150,8 +184,20 @@ def _copy_tree(src: Path, dst: Path) -> None:
         _copy_owner_and_mode(src / rel, dst / rel)
 
 
-def run(steps: list[Step], dry: bool) -> list[Step]:
-    """Do the steps (or only report them when `dry`); returns them with copy counts."""
+def _remove_empty_tree(target: Path) -> None:
+    """Remove a folder that holds only empty folders (planned as empty).
+
+    rmdir never deletes a file: if one appeared since the plan, this stops
+    with OSError and the file stays. Without it, the rename below fails with
+    ENOTEMPTY on a folder an app's first start left with empty subfolders.
+    """
+    for dirpath, _dirs, _files in os.walk(target, topdown=False):
+        os.rmdir(dirpath)
+
+
+def run(steps: list[Step], dry: bool, on_done=None) -> list[Step]:
+    """Do the steps (or only report them when `dry`); returns them with copy
+    counts. `on_done(step)` is called as each one finishes."""
     done = []
     for step in steps:
         if step.kind == "pairing":
@@ -171,9 +217,13 @@ def run(steps: list[Step], dry: bool) -> list[Step]:
                     f"source has {step.files} files, {step.bytes} bytes"
                 )
             # An empty target folder (made by the runner) is replaced by rename.
+            if step.target.is_dir() and not step.target.is_symlink():
+                _remove_empty_tree(step.target)
             os.rename(staging, step.target)
             step = replace(step, files=files, bytes=size)
         done.append(step)
+        if on_done is not None:
+            on_done(step)
     return done
 
 
@@ -191,6 +241,11 @@ def describe(step: Step, wolf_dir: Path, data_dir: Path, dry: bool) -> str:
         return str(path.relative_to(base))
 
     if step.kind == "pairing":
+        if step.reason and step.files:
+            # Never done for them: server/ holds this install's own pairings.
+            return (f"pairing: skipped, {step.reason}\n"
+                    f"  Wolf has {step.files} paired devices. To import them: docker compose stop server, "
+                    "move server/ in DATA_DIR aside by hand, run ./couchdogs import-wolf again")
         if step.reason:
             return f"pairing: skipped, {step.reason}"
         verb = "would import" if dry else "imported"
@@ -220,12 +275,17 @@ def main(argv: list[str], env: dict[str, str]) -> int:
         return 1
     steps = plan(wolf_dir, data_dir)
     try:
-        done = run(steps, dry)
+        done = run(steps, dry, on_done=lambda step: print(describe(step, wolf_dir, data_dir, dry), flush=True))
     except (WolfImportError, RuntimeError, OSError) as error:
         print(f"wolf_profiles: {error}", file=sys.stderr)
         return 1
+    host_dir = env.get("WOLF_HOST_DIR") or str(wolf_dir)
     for step in done:
-        print(describe(step, wolf_dir, data_dir, dry))
+        skipped = NOT_COPIED.get(step.source.name)
+        if step.kind in ("copy", "skip-target") and skipped and (step.source / skipped).is_dir():
+            games = f"{host_dir.rstrip('/')}/{step.source.relative_to(wolf_dir)}/{skipped}"
+            print(f"steam games not copied: set GAMES_DIR={games} in .env, "
+                  "or move them into LIBRARY_DIR/games")
     if dry:
         print("DRY=1: nothing copied. Run with DRY=0 to copy.")
     return 0
