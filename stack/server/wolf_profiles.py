@@ -23,6 +23,9 @@ Crash dumps (core, core.<pid>) at the top of a profile are not copied either:
 an app that crashed leaves them in its home, and one can be tens of GB
 (sparse, but a copy writes it out). They are named so a person can delete them.
 
+Sockets and named pipes (Steam's steam.pipe, ibus sockets) are not copied:
+they cannot be, and mean nothing once the app is stopped.
+
 Output never carries a key, a certificate or a client id. Each step is
 printed when it is done, so a failure later still shows what was copied.
 
@@ -33,6 +36,7 @@ printed when it is done, so a failure later still shows what was copied.
 import os
 import re
 import shutil
+import stat
 import sys
 import tomllib
 from dataclasses import dataclass, replace
@@ -72,15 +76,24 @@ def staging_for(target: Path) -> Path:
     return target.parent / f".{target.name}.importing"
 
 
+def is_special(path: str) -> bool:
+    """A socket, pipe or device node: never copied."""
+    mode = os.lstat(path).st_mode
+    return not (stat.S_ISREG(mode) or stat.S_ISDIR(mode) or stat.S_ISLNK(mode))
+
+
 def count(root: Path) -> tuple[int, int]:
-    """(files, bytes) under root; a symlink counts as a file, not followed."""
+    """(files, bytes) under root; a symlink counts as a file, not followed.
+    Sockets and pipes are not counted (they are not copied)."""
     files = size = 0
     for dirpath, _dirs, names in os.walk(root):
         for name in names:
-            files += 1
-            st = os.lstat(os.path.join(dirpath, name))
-            if not os.path.islink(os.path.join(dirpath, name)):
-                size += st.st_size
+            path = os.path.join(dirpath, name)
+            st = os.lstat(path)
+            if stat.S_ISREG(st.st_mode):
+                files, size = files + 1, size + st.st_size
+            elif stat.S_ISLNK(st.st_mode):
+                files += 1
     return files, size
 
 
@@ -167,13 +180,13 @@ def _copy_owner_and_mode(src: Path, dst: Path) -> None:
 
 
 def _ignore_for(src: Path):
-    """copytree's ignore: leaves out the profile's NOT_COPIED folder and its
-    crash dumps."""
+    """copytree's ignore: leaves out the profile's NOT_COPIED folder, its
+    crash dumps, and sockets and pipes anywhere."""
     skipped = NOT_COPIED.get(src.name)
     dumps = {p.name for p in crash_dumps(src)}
 
     def ignore(dirpath: str, names: list[str]) -> list[str]:
-        left_out = []
+        left_out = [n for n in names if is_special(os.path.join(dirpath, n))]
         if Path(dirpath) == src:
             left_out += [n for n in names if n in dumps]
         if skipped is not None and Path(dirpath) == src / skipped.parent and skipped.name in names:
