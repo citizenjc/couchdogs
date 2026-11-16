@@ -66,6 +66,17 @@ async function api(path, body) {
 
 function byId(id) { return apps.find((a) => a.id === id); }
 
+// A remote device's home also lists the screens it can join (M6c: the TV).
+// Each is a tile before the apps; A joins: the device then sees that screen and
+// its pad is a player there, until Home on the pad brings it back here.
+const JOIN_ICONS = { tv: "icons/join-tv.svg" };
+function joinTiles(home) {
+  return (home.join || []).map((j) => ({
+    id: "join:" + j.screen, join: j.screen, icon: JOIN_ICONS[j.screen] || "",
+    title: j.screen === "tv" ? "Join the TV" : "Join " + j.title,
+  }));
+}
+
 // --- Tiles -----------------------------------------------------------------
 
 function render() {
@@ -109,7 +120,8 @@ function hints() {
   else if (card && card.kind === "pair") list = [["ok", "Send"], ["back", "Close"]];
   else {
     const app = apps[focus];
-    if (app && !stopping.has(app.id)) list = [["ok", app.running ? "Resume" : "Play"], ["menu", "Options"]];
+    if (app && app.join) list = [["ok", "Join"]];
+    else if (app && !stopping.has(app.id)) list = [["ok", app.running ? "Resume" : "Play"], ["menu", "Options"]];
   }
   const key = JSON.stringify(list);
   if (key === hinted) return;
@@ -294,7 +306,7 @@ function syncPairing(pending) {
 // --- Actions ---------------------------------------------------------------
 
 function options(app) {
-  if (!app || stopping.has(app.id)) return;
+  if (!app || app.join || stopping.has(app.id)) return;
   const items = [{ label: app.running ? "Resume" : "Play", run: () => play(app) }];
   if (app.running) items.push({ label: "Stop", note: "Unsaved progress is lost", run: () => stop(app) });
   open({ kind: "menu", app, title: app.title, items, sel: 0 });
@@ -304,6 +316,7 @@ function options(app) {
 // front, which can take many seconds after the launch answer.
 let cancelled = null; // app id whose start card was cancelled while the launch was out
 function play(app, confirm = false) {
+  if (app && app.join) return join(app);
   if (!app || launching || stopping.has(app.id)) return;
   launching = true;
   cancelled = null;
@@ -327,6 +340,19 @@ function play(app, confirm = false) {
     launching = false;
     if (card && card.kind === "start") message(app.title + " could not start", e.message, app);
     else say(app.title + " could not start: " + e.message);
+  });
+}
+
+// The stream switches to the joined screen within a second (the server asks
+// the runner), so there is no card: this page is about to leave the picture.
+let joining = false;
+function join(tile) {
+  if (joining) return;
+  joining = true;
+  say("Joining...");
+  api("/api/join", { screen: tile.join }).then(() => { joining = false; }, (e) => {
+    joining = false;
+    say("Cannot join: " + e.message);
   });
 }
 
@@ -400,14 +426,17 @@ function input(action) {
 function update(home) {
   // Keep focus on the same app when the list changes.
   const current = apps[focus] && apps[focus].id;
-  apps = home.apps;
+  // Only /api/home GET carries the join list; the runner's other answers keep
+  // the tiles that are already there.
+  const joins = home.join ? joinTiles(home) : apps.filter((a) => a.join);
+  apps = joins.concat(home.apps);
   const again = apps.findIndex((a) => a.id === current);
   focus = again >= 0 ? again : Math.min(focus, Math.max(apps.length - 1, 0));
   for (const id of stopping) if (!(byId(id) || {}).running) stopping.delete(id);
   render();
   // Broken recipes and similar: shown until fixed, other apps still work.
   $("errors").textContent = (home.errors || []).join("; ");
-  if (!apps.length) say("No apps here yet.", true);
+  if (!home.apps.length) say("No apps here yet.", true);
   else if ($("status").textContent === "No apps here yet.") say("", true);
   // Only /api/home GET carries the list; the runner's own answers have none.
   if (home.pairing) syncPairing(home.pairing);

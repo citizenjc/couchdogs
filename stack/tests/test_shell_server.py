@@ -212,6 +212,38 @@ def test_page_home_over_http(http, runner_api):
     assert runner_api["posts"] == [("/home", {})]
 
 
+# --- joining the TV (M6c) -----------------------------------------------------
+
+DEVICE_HOME = {"apps": [], "errors": [], "join": [{"screen": "tv", "title": "TV"}], "joined": None}
+
+
+def test_home_passes_join_and_joined_through(http, runner_api):
+    runner_api["replies"][("GET", "/home")] = (200, DEVICE_HOME)
+    status, _, body = get(http + "/api/home")
+    home = json.loads(body)
+    assert status == 200
+    assert home["join"] == [{"screen": "tv", "title": "TV"}] and home["joined"] is None
+
+
+def test_join_forwards_to_the_runner(http, runner_api):
+    joined = {**DEVICE_HOME, "joined": "tv"}
+    runner_api["replies"][("POST", "/join")] = (200, joined)
+    assert post(http + "/api/join", {"screen": "tv"}) == (200, joined)
+    assert runner_api["posts"] == [("/join", {"screen": "tv"})]
+
+
+def test_join_shows_the_runners_refusal(http, runner_api):
+    runner_api["replies"][("POST", "/join")] = (400, {"error": "unknown screen"})
+    assert post(http + "/api/join", {"screen": "d000000000001"}) == (400, {"error": "unknown screen"})
+
+
+@pytest.mark.parametrize("body", [{}, {"screen": 7}, {"screen": ""}, "tv"])
+def test_join_needs_a_screen(http, runner_api, body):
+    status, reply = post(http + "/api/join", body)
+    assert status == 400 and "screen" in reply["error"]
+    assert runner_api["posts"] == []
+
+
 # --- the pair socket behind the shell ----------------------------------------
 
 @pytest.fixture

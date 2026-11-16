@@ -6,13 +6,19 @@ calls to the runner's internal API at RUNNER_URL:
 
   GET  /api/home                            {"apps": [{id, title, icon, running, front, shown}],
                                             "errors"?: [...],
-                                            "pairing"?: [{id, name, address}]}
+                                            "pairing"?: [{id, name, address}],
+                                            "join"?: [{screen, title}], "joined"?: screen|null}
   POST /api/launch {app_id, confirm_stop?}  {"started"} | {"front"} | {"needs_stop": [ids]}
                                             (ask, then send again with confirm_stop: true)
   POST /api/stop   {app_id}                 the runner's answer
   POST /api/home                            shell in front, apps keep running (the
                                             start card's Back); the runner's state
   POST /api/pair   {id, pin}                {"ok": true} | 409 {"error": text}
+  POST /api/join   {screen}                 the runner's home state, now joined
+
+A remote device's shell (M6c) gets `join` and `joined` in its home: the screens
+it can join (the TV) and the one it has joined. Joining shows the device that
+screen and makes its pad a player there; Home on the pad brings it back.
 
 A device that asks the server to pair waits there for a PIN; the server lists it
 on a Unix socket it shares with this container (M6b), because the shell cannot
@@ -93,6 +99,9 @@ class RunnerShell:
 
     def go_home(self) -> dict:
         return self._runner("POST", "/home", {})
+
+    def join(self, screen: str) -> dict:
+        return self._runner("POST", "/join", {"screen": screen})
 
 
 class PairSocket:
@@ -192,7 +201,7 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
         def do_POST(self):
             if self.path == "/api/home":  # no body needed
                 return self.api(shell.go_home)
-            if self.path not in ("/api/launch", "/api/stop", "/api/pair"):
+            if self.path not in ("/api/launch", "/api/stop", "/api/pair", "/api/join"):
                 return self.reply(404, {"error": "not found"})
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
@@ -207,6 +216,11 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
                     return self.reply(400, {"error": 'expected {"id": "<id>", "pin": "1234"}'})
                 # 409: the socket answered with an error the card shows as is.
                 return self.api(lambda: shell.pair.pin(id, pin), error_code=409)
+            if self.path == "/api/join":
+                screen = body.get("screen") if isinstance(body, dict) else None
+                if not isinstance(screen, str) or not screen:
+                    return self.reply(400, {"error": 'expected {"screen": "tv"}'})
+                return self.api(lambda: shell.join(screen))
             try:
                 app_id = str(body["app_id"])
             except (TypeError, KeyError):
