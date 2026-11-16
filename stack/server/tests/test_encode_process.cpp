@@ -84,9 +84,17 @@ namespace fake {
 /// tests/main.cpp's `fake-encode-helper <mode>`.
 int run_fake_encode_helper(const std::string &mode) {
   return couchdogs::run_encode_helper(couchdogs::kEncodeHelperFd,
-                                      [mode](const couchdogs::StreamConfig &config, const std::string &node) {
+                                      [mode](const couchdogs::StreamConfig &config, const std::string &node,
+                                              couchdogs::GpuBackend backend) {
                                         if (mode == "fail-open") {
                                           throw std::runtime_error("cannot open " + node);
+                                        }
+                                        // The backend rides in its own hello field: "expect-nvenc" helpers only open
+                                        // for NVENC, every other mode for VAAPI.
+                                        const auto expected = mode == "expect-nvenc" ? couchdogs::GpuBackend::Nvenc
+                                                                                     : couchdogs::GpuBackend::Vaapi;
+                                        if (backend != expected) {
+                                          throw std::runtime_error("the backend did not arrive");
                                         }
                                         if (config.width != 1920 || node != "/dev/dri/renderD128") {
                                           throw std::runtime_error("the config did not arrive");
@@ -99,7 +107,7 @@ int run_fake_encode_helper(const std::string &mode) {
 } // namespace fake
 
 TEST_CASE("a helper encodes whole 1080p frames across the process boundary", "[encode_process]") {
-  couchdogs::ProcessVideoEncoder encoder(config(), "/dev/dri/renderD128", helper("echo"));
+  couchdogs::ProcessVideoEncoder encoder(config(), "/dev/dri/renderD128", couchdogs::GpuBackend::Vaapi, helper("echo"));
   CHECK(encoder.encode(frame(1920, 1080, 7, 9), true) == std::vector<std::uint8_t>{1, 7, 9, 1920 & 0xff});
   CHECK(encoder.encode(frame(1920, 1080, 3, 4), false) == std::vector<std::uint8_t>{0, 3, 4, 1920 & 0xff});
   // A screen resized under the stream sends another size; the helper takes it.
@@ -108,7 +116,7 @@ TEST_CASE("a helper encodes whole 1080p frames across the process boundary", "[e
 
 TEST_CASE("a helper that cannot open its encoder fails the constructor", "[encode_process]") {
   try {
-    couchdogs::ProcessVideoEncoder encoder(config(), "/dev/dri/renderD128", helper("fail-open"));
+    couchdogs::ProcessVideoEncoder encoder(config(), "/dev/dri/renderD128", couchdogs::GpuBackend::Vaapi, helper("fail-open"));
     FAIL("the constructor should have thrown");
   } catch (const couchdogs::EncoderLost &error) {
     CHECK(std::string(error.what()).find("cannot open /dev/dri/renderD128") != std::string::npos);
@@ -116,7 +124,7 @@ TEST_CASE("a helper that cannot open its encoder fails the constructor", "[encod
 }
 
 TEST_CASE("a helper that aborts costs the encoder, not the server", "[encode_process]") {
-  couchdogs::ProcessVideoEncoder encoder(config(), "/dev/dri/renderD128", helper("abort-on-2"));
+  couchdogs::ProcessVideoEncoder encoder(config(), "/dev/dri/renderD128", couchdogs::GpuBackend::Vaapi, helper("abort-on-2"));
   const auto pid = encoder.pid();
   REQUIRE(encoder.encode(frame(64, 64, 1, 2), true).size() == 4);
   CHECK_THROWS_AS(encoder.encode(frame(64, 64, 1, 2), false), couchdogs::EncoderLost);
@@ -125,14 +133,14 @@ TEST_CASE("a helper that aborts costs the encoder, not the server", "[encode_pro
   CHECK_THROWS_AS(encoder.encode(frame(64, 64, 1, 2), false), couchdogs::EncoderLost);
 
   // A new one works: what the stream does next.
-  couchdogs::ProcessVideoEncoder again(config(), "/dev/dri/renderD128", helper("abort-on-2"));
+  couchdogs::ProcessVideoEncoder again(config(), "/dev/dri/renderD128", couchdogs::GpuBackend::Vaapi, helper("abort-on-2"));
   CHECK(again.encode(frame(64, 64, 1, 2), true).size() == 4);
 }
 
 TEST_CASE("a helper that hangs is killed after the frame timeout", "[encode_process]") {
   couchdogs::EncodeTimeouts timeouts;
   timeouts.frame = 300ms;
-  couchdogs::ProcessVideoEncoder encoder(config(), "/dev/dri/renderD128", helper("hang-on-2"), timeouts);
+  couchdogs::ProcessVideoEncoder encoder(config(), "/dev/dri/renderD128", couchdogs::GpuBackend::Vaapi, helper("hang-on-2"), timeouts);
   const auto pid = encoder.pid();
   REQUIRE(encoder.encode(frame(64, 64, 1, 2), true).size() == 4);
   const auto start = std::chrono::steady_clock::now();
@@ -142,7 +150,7 @@ TEST_CASE("a helper that hangs is killed after the frame timeout", "[encode_proc
 }
 
 TEST_CASE("an encoder error in the helper reaches the stream with its message", "[encode_process]") {
-  couchdogs::ProcessVideoEncoder encoder(config(), "/dev/dri/renderD128", helper("throw-on-2"));
+  couchdogs::ProcessVideoEncoder encoder(config(), "/dev/dri/renderD128", couchdogs::GpuBackend::Vaapi, helper("throw-on-2"));
   REQUIRE(encoder.encode(frame(64, 64, 1, 2), true).size() == 4);
   try {
     (void)encoder.encode(frame(64, 64, 1, 2), false);
@@ -155,9 +163,20 @@ TEST_CASE("an encoder error in the helper reaches the stream with its message", 
 TEST_CASE("destroying the encoder ends its helper", "[encode_process]") {
   int pid = 0;
   {
-    couchdogs::ProcessVideoEncoder encoder(config(), "/dev/dri/renderD128", helper("echo"));
+    couchdogs::ProcessVideoEncoder encoder(config(), "/dev/dri/renderD128", couchdogs::GpuBackend::Vaapi, helper("echo"));
     pid = encoder.pid();
     REQUIRE(alive(pid));
   }
   CHECK_FALSE(alive(pid));
+}
+
+TEST_CASE("the GPU backend reaches the helper in its own hello field", "[encode_process]") {
+  // The helper only opens when it receives NVENC; the render node is untouched.
+  couchdogs::ProcessVideoEncoder nvenc(config(), "/dev/dri/renderD128", couchdogs::GpuBackend::Nvenc,
+                                       helper("expect-nvenc"));
+  CHECK(nvenc.encode(frame(1920, 1080, 7, 9), true) == std::vector<std::uint8_t>{1, 7, 9, 1920 & 0xff});
+  // The default stays VAAPI, which is what every other case relies on.
+  CHECK_THROWS_AS(couchdogs::ProcessVideoEncoder(config(), "/dev/dri/renderD128", couchdogs::GpuBackend::Vaapi,
+                                                 helper("expect-nvenc")),
+                  couchdogs::EncoderLost);
 }

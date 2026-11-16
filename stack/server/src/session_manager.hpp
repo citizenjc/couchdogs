@@ -60,6 +60,8 @@ public:
     std::string screen_node = "gamescope";
     /// The GPU's DRM render node the encoder runs on.
     std::string render_node = "/dev/dri/renderD128";
+    /// Which GPU API the encoder uses (GPU_VENDOR, ADR 0023).
+    GpuBackend backend = GpuBackend::Vaapi;
     /// How often, while a device's stream runs, the server asks the runner for
     /// that device's screen again (Task 10's `/screens` is idempotent and clears
     /// the screen's idle deadline). The server owns screen lifetime: a device does

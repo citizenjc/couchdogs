@@ -13,6 +13,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <stdexcept>
 #include <string_view>
 #include <vector>
 
@@ -257,4 +258,147 @@ TEST_CASE("the filter graph converts the captured format at the stream size") {
   auto unknown = bgrx_frame(1920, 1080);
   unknown.drm_format = 0x34325230; // 'XR20', not one of the capture's two
   CHECK_THROWS_AS(couchdogs::video_settings(config, unknown), std::invalid_argument);
+}
+
+// --- NVIDIA (ADR 0023) -------------------------------------------------------
+// Nothing here opens a GPU: the settings are pure, and apply() runs on a context
+// that is never opened. Whether the NVENC options exist depends on this
+// libavcodec having hevc_nvenc (a build without NVENC headers has none).
+
+namespace {
+
+bool has_option(const couchdogs::VideoSettings &settings, std::string_view key, std::string_view value) {
+  for (const auto &option : settings.options) {
+    if (option.key == key && option.value == value) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool has_key(const couchdogs::VideoSettings &settings, std::string_view key) {
+  for (const auto &option : settings.options) {
+    if (option.key == key) {
+      return true;
+    }
+  }
+  return false;
+}
+
+} // namespace
+
+TEST_CASE("gpu_backend_from reads GPU_VENDOR") {
+  using couchdogs::GpuBackend;
+  CHECK(couchdogs::gpu_backend_from("nvidia") == GpuBackend::Nvenc);
+  CHECK(couchdogs::gpu_backend_from("NVIDIA") == GpuBackend::Nvenc);
+  CHECK(couchdogs::gpu_backend_from("  Nvidia \n") == GpuBackend::Nvenc);
+  CHECK(couchdogs::gpu_backend_from("") == GpuBackend::Vaapi);
+  CHECK(couchdogs::gpu_backend_from("amd") == GpuBackend::Vaapi);
+  CHECK(couchdogs::gpu_backend_from("intel") == GpuBackend::Vaapi);
+  // Anything else falls back to VAAPI (with a log line naming the value).
+  CHECK(couchdogs::gpu_backend_from("other") == GpuBackend::Vaapi);
+  CHECK(couchdogs::gpu_backend_from("matrox") == GpuBackend::Vaapi);
+}
+
+TEST_CASE("VAAPI settings name the vaapi pixel format") {
+  const auto settings = couchdogs::video_settings(hevc_1080p60(), bgrx_frame(1920, 1080));
+  CHECK(settings.encoder_pixel_format == "vaapi");
+  const auto explicit_vaapi =
+      couchdogs::video_settings(hevc_1080p60(), bgrx_frame(1920, 1080), couchdogs::GpuBackend::Vaapi);
+  CHECK(explicit_vaapi.filter == settings.filter);
+  CHECK(explicit_vaapi.encoder == settings.encoder);
+}
+
+TEST_CASE("NVENC settings for HEVC at 1080p BT.709 limited") {
+  auto config = hevc_1080p60();
+  config.full_range = false;
+  const auto settings = couchdogs::video_settings(config, bgrx_frame(1920, 1080), couchdogs::GpuBackend::Nvenc);
+  CHECK(settings.encoder == "hevc_nvenc");
+  CHECK(settings.filter == "scale=w=1920:h=1080:out_color_matrix=bt709:out_range=limited,format=nv12");
+  CHECK(settings.encoder_pixel_format == "nv12");
+  CHECK(settings.buffer_args.find("pix_fmt=bgr0") != std::string::npos);
+
+  // The options both backends share.
+  CHECK(has_option(settings, "bf", "0"));
+  CHECK(has_option(settings, "g", std::to_string(INT16_MAX)));
+  CHECK(has_option(settings, "b", "20000000"));
+  CHECK(has_option(settings, "maxrate", "20000000"));
+  CHECK(has_option(settings, "bufsize", std::to_string(20000000 / 60)));
+  CHECK(has_option(settings, "slices", "2"));
+  CHECK(has_option(settings, "color_range", "tv"));
+  CHECK(has_option(settings, "colorspace", "bt709"));
+  CHECK(has_option(settings, "color_primaries", "bt709"));
+  CHECK(has_option(settings, "color_trc", "bt709"));
+  // NVENC's own: lowest latency, VBR, no lookahead delay, a requested I is an IDR.
+  CHECK(has_option(settings, "preset", "p1"));
+  CHECK(has_option(settings, "tune", "ull"));
+  CHECK(has_option(settings, "rc", "vbr"));
+  CHECK(has_option(settings, "zerolatency", "1"));
+  CHECK(has_option(settings, "delay", "0"));
+  CHECK(has_option(settings, "forced-idr", "1"));
+  // VAAPI-only options would be refused by the NVENC encoder.
+  CHECK_FALSE(has_key(settings, "rc_mode"));
+  CHECK_FALSE(has_key(settings, "async_depth"));
+  CHECK_FALSE(has_key(settings, "idr_interval"));
+}
+
+TEST_CASE("NVENC asked for H.264 gives h264_nvenc") {
+  auto config = hevc_1080p60();
+  config.codec = couchdogs::Codec::H264;
+  const auto settings = couchdogs::video_settings(config, bgrx_frame(1920, 1080), couchdogs::GpuBackend::Nvenc);
+  CHECK(settings.encoder == "h264_nvenc");
+  CHECK(settings.encoder_pixel_format == "nv12");
+}
+
+TEST_CASE("the NVENC filter converts with the client's matrix and range") {
+  // vf_scale names the matrices bt601, bt709 and bt2020 (it has no bt2020nc).
+  auto config = hevc_1080p60();
+  config.colorspace = 0;
+  config.full_range = true;
+  CHECK(couchdogs::video_settings(config, bgrx_frame(2560, 1440), couchdogs::GpuBackend::Nvenc).filter ==
+        "scale=w=1920:h=1080:out_color_matrix=bt601:out_range=full,format=nv12");
+  config.colorspace = 2;
+  config.full_range = false;
+  CHECK(couchdogs::video_settings(config, bgrx_frame(1920, 1080), couchdogs::GpuBackend::Nvenc).filter ==
+        "scale=w=1920:h=1080:out_color_matrix=bt2020:out_range=limited,format=nv12");
+  // The encoder still signals the same colour description as on VAAPI.
+  const auto settings = couchdogs::video_settings(config, bgrx_frame(1920, 1080), couchdogs::GpuBackend::Nvenc);
+  CHECK(has_option(settings, "colorspace", "bt2020nc"));
+  CHECK(has_option(settings, "color_primaries", "bt2020"));
+  CHECK(has_option(settings, "color_trc", "bt2020-10"));
+}
+
+TEST_CASE("a refused slice count retries NVENC settings with one slice") {
+  auto config = hevc_1080p60();
+  config.slices = 4;
+  const auto settings = couchdogs::video_settings(config, bgrx_frame(1920, 1080), couchdogs::GpuBackend::Nvenc);
+  const auto retry = couchdogs::retry_without_slices(settings);
+  REQUIRE(retry.has_value());
+  CHECK(has_option(*retry, "slices", "1"));
+  CHECK(retry->encoder_pixel_format == "nv12");
+}
+
+TEST_CASE("NVENC options apply to a real hevc_nvenc context") {
+  const auto *codec = avcodec_find_encoder_by_name("hevc_nvenc");
+  if (codec == nullptr) {
+    SKIP("this libavcodec was built without hevc_nvenc, so its options cannot be checked");
+  }
+  const auto settings =
+      couchdogs::video_settings(hevc_1080p60(), bgrx_frame(1920, 1080), couchdogs::GpuBackend::Nvenc);
+  AVCodecContext *context = avcodec_alloc_context3(codec);
+  REQUIRE(context != nullptr);
+  couchdogs::apply(settings, context);
+  CHECK(context->pix_fmt == AV_PIX_FMT_NV12);
+  CHECK(context->max_b_frames == 0);
+  CHECK(context->bit_rate == 20000 * 1000);
+  CHECK(context->slices == 2);
+  avcodec_free_context(&context);
+}
+
+TEST_CASE("an NVENC encoder cannot be built without the NVENC encoder") {
+  if (avcodec_find_encoder_by_name("hevc_nvenc") != nullptr) {
+    SKIP("this libavcodec has hevc_nvenc: the missing-encoder error cannot be provoked");
+  }
+  CHECK_THROWS_AS(couchdogs::VideoEncoder(hevc_1080p60(), "/dev/dri/renderD128", couchdogs::GpuBackend::Nvenc),
+                  std::runtime_error);
 }

@@ -45,6 +45,8 @@ constexpr std::uint64_t kMaxPayload = 256ull << 20;
 struct Hello {
   std::uint32_t magic = kMagic;
   std::uint32_t node_length = 0;
+  /// The GpuBackend (ADR 0023), a field of its own so the node string stays a node.
+  std::uint32_t backend = static_cast<std::uint32_t>(GpuBackend::Vaapi);
   StreamConfig config;
 };
 static_assert(std::is_trivially_copyable_v<Hello>);
@@ -302,6 +304,7 @@ struct ProcessVideoEncoder::Impl {
 
 ProcessVideoEncoder::ProcessVideoEncoder(const StreamConfig &config,
                                          const std::string &render_node,
+                                         GpuBackend backend,
                                          std::vector<std::string> helper,
                                          EncodeTimeouts timeouts)
     : impl_(std::make_unique<Impl>()) {
@@ -310,6 +313,7 @@ ProcessVideoEncoder::ProcessVideoEncoder(const StreamConfig &config,
   try {
     Hello hello;
     hello.node_length = static_cast<std::uint32_t>(render_node.size());
+    hello.backend = static_cast<std::uint32_t>(backend);
     hello.config = config;
     const auto deadline = Clock::now() + timeouts.open;
     write_all(impl_->fd, &hello, sizeof(hello), deadline);
@@ -359,7 +363,7 @@ std::vector<std::string> ProcessVideoEncoder::default_helper() {
 // --- The helper's side ------------------------------------------------------------
 
 int run_encode_helper(
-    int fd, const std::function<std::unique_ptr<VideoCodec>(const StreamConfig &, const std::string &)> &make) {
+    int fd, const std::function<std::unique_ptr<VideoCodec>(const StreamConfig &, const std::string &, GpuBackend)> &make) {
   // A helper outliving a killed server would hold the GPU for nothing.
   ::prctl(PR_SET_PDEATHSIG, SIGKILL);
   try {
@@ -367,7 +371,8 @@ int run_encode_helper(
     if (!read_all(fd, &hello, sizeof(hello), std::nullopt)) {
       return 0;
     }
-    if (hello.magic != kMagic || hello.node_length > 4096) {
+    if (hello.magic != kMagic || hello.node_length > 4096 ||
+        hello.backend > static_cast<std::uint32_t>(GpuBackend::Nvenc)) {
       send_error(fd, "malformed hello");
       return 2;
     }
@@ -378,7 +383,7 @@ int run_encode_helper(
 
     std::unique_ptr<VideoCodec> encoder;
     try {
-      encoder = make(hello.config, render_node);
+      encoder = make(hello.config, render_node, static_cast<GpuBackend>(hello.backend));
     } catch (const std::exception &error) {
       send_error(fd, error.what());
       return 1;

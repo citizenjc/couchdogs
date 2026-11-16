@@ -391,6 +391,7 @@ StreamSettings SessionManager::stream_settings(const Launch &launch, const Strea
   settings.pipewire_socket = launch.screen.pipewire_socket;
   settings.screen_node = settings_.screen_node;
   settings.render_node = settings_.render_node;
+  settings.backend = settings_.backend;
   // A screen whose Gamescope died (a GPU reset takes it down) is started again
   // by the runner's open_screen, at the same socket path (ADR 0016). No device
   // lock here: cancel holds it while it joins this stream's threads.

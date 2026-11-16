@@ -51,13 +51,15 @@ constexpr std::string_view kUsage =
     "serve runs the Moonlight server: HTTP(S), RTSP, the control channel on\n"
     "BASE_PORT + 10 and the streams whose screens come from the runner. It reads\n"
     "BASE_PORT (47989), STATE_DIR (/var/lib/couchdogs-server), RUNNER_URL\n"
-    "(http://127.0.0.1:8980), RENDER_NODE (/dev/dri/renderD128), PADD_SOCKET_DIR\n"
+    "(http://127.0.0.1:8980), RENDER_NODE (/dev/dri/renderD128), GPU_VENDOR\n"
+    "(empty, amd or intel encode with VAAPI; nvidia with NVENC), PADD_SOCKET_DIR\n"
     "(/run/couchdogs-padd) and PAIR_SOCKET_DIR (/run/couchdogs-pair) from the\n"
     "environment, and stops every stream on SIGTERM without stopping the screens.\n"
     "\n"
     "selftest-encode encodes synthetic frames at the given rate through the real\n"
-    "VAAPI encoder (in its helper process, as a stream does) and prints the frame\n"
-    "rate it measured. render_node defaults to /dev/dri/renderD128.\n";
+    "VAAPI encoder, or NVENC when GPU_VENDOR=nvidia (in its helper process, as a\n"
+    "stream does) and prints the frame rate it measured. render_node defaults to\n"
+    "/dev/dri/renderD128 and is unused for NVENC.\n";
 
 bool parse_int(std::string_view text, int &value) {
   const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
@@ -115,6 +117,8 @@ int serve() {
   const std::filesystem::path state_dir = env_value("STATE_DIR", "/var/lib/couchdogs-server");
   const auto runner_url = env_value("RUNNER_URL", "http://127.0.0.1:8980");
   const auto render_node = env_value("RENDER_NODE", "/dev/dri/renderD128");
+  // NVIDIA (ADR 0023): NVENC instead of VAAPI. Unset, amd and intel keep VAAPI.
+  const auto backend = couchdogs::gpu_backend_from(env_value("GPU_VENDOR", ""));
 
   auto state = couchdogs::load_state(state_dir);
   couchdogs::HttpRunnerClient runner(runner_url);
@@ -122,6 +126,7 @@ int serve() {
   couchdogs::SessionManager::Settings sessions_settings;
   sessions_settings.base_port = base_port;
   sessions_settings.render_node = render_node;
+  sessions_settings.backend = backend;
   couchdogs::SessionManager sessions(sessions_settings, runner, couchdogs::real_stream_factory());
   sessions.start();
 
@@ -266,6 +271,7 @@ int selftest_encode(const std::vector<std::string_view> &args) {
   config.bitrate_kbps = 20000;
   config.colorspace = 1; // BT.709
   const std::string render_node = args.size() > 6 ? std::string(args[6]) : "/dev/dri/renderD128";
+  const auto backend = couchdogs::gpu_backend_from(env_value("GPU_VENDOR", ""));
 
   const int stride = config.width * 4;
   auto pixels = std::make_shared<std::vector<uint8_t>>(
@@ -285,7 +291,7 @@ int selftest_encode(const std::vector<std::string_view> &args) {
 
   // Through the helper process, as a stream encodes (ADR 0016), so the measured
   // rate includes the frame's trip over the socket.
-  couchdogs::ProcessVideoEncoder encoder(config, render_node);
+  couchdogs::ProcessVideoEncoder encoder(config, render_node, backend);
   std::size_t bytes = 0;
   int previous_bar = -kBarWidth;
   std::size_t units = 0;
@@ -329,9 +335,10 @@ int main(int argc, char **argv) {
     // The child a stream's ProcessVideoEncoder starts (ADR 0016): the real VAAPI
     // encoder, on the socket the parent left on fd 3. Not for people.
     return couchdogs::run_encode_helper(couchdogs::kEncodeHelperFd,
-                                        [](const couchdogs::StreamConfig &config, const std::string &node) {
+                                        [](const couchdogs::StreamConfig &config, const std::string &node,
+                                           couchdogs::GpuBackend backend) {
                                           return std::unique_ptr<couchdogs::VideoCodec>(
-                                              std::make_unique<couchdogs::VideoEncoder>(config, node));
+                                              std::make_unique<couchdogs::VideoEncoder>(config, node, backend));
                                         });
   }
   if (args.size() >= 2 && args[1] == "selftest-encode") {
