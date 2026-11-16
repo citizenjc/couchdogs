@@ -196,6 +196,8 @@ struct Parts {
   std::shared_ptr<std::atomic<int>> encoders = std::make_shared<std::atomic<int>>(0);
   std::shared_ptr<std::atomic<int>> failing_encodes = std::make_shared<std::atomic<int>>(0);
   std::shared_ptr<std::atomic<int>> failing_encoder_builds = std::make_shared<std::atomic<int>>(0);
+  /// The GpuBackend the last video encoder was asked for (a GpuBackend as int).
+  std::shared_ptr<std::atomic<int>> last_backend = std::make_shared<std::atomic<int>>(-1);
   /// How many of the next video captures fail to open (the screen's daemon is
   /// not back yet).
   std::shared_ptr<std::atomic<int>> refused_sources = std::make_shared<std::atomic<int>>(0);
@@ -244,7 +246,9 @@ struct Parts {
       sources->fetch_add(1);
       return std::unique_ptr<couchdogs::AudioSource>(std::make_unique<FakeAudioSource>(new_lost_flag()));
     };
-    factory.video_encoder = [this](const couchdogs::StreamConfig & /*config*/, const std::string & /*node*/) {
+    factory.video_encoder = [this](const couchdogs::StreamConfig & /*config*/, const std::string & /*node*/,
+                                   couchdogs::GpuBackend backend) {
+      last_backend->store(static_cast<int>(backend));
       if (failing_encoder_builds->load() > 0) {
         failing_encoder_builds->fetch_sub(1);
         throw std::runtime_error("vaInitialize failed");

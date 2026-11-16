@@ -299,3 +299,30 @@ def test_web_service_is_small_and_has_no_docker_socket():
 def test_runner_reports_the_web_address():
     env = SERVICES["runner"]["environment"]
     assert env["WEB_PORT"] == "${WEB_PORT:-8970}" and env["WEB_URL"] == "${WEB_URL:-}"
+
+
+# --- NVIDIA (ADR 0023) -----------------------------------------------------------
+
+NVIDIA_OVERRIDE = yaml.safe_load((STACK / "compose.nvidia.yml").read_text())
+NVIDIA_CAPABILITIES = ["gpu", "graphics", "display", "video", "compute", "utility"]
+
+
+def test_server_passes_gpu_vendor():
+    # The server picks NVENC from it; the runner reads all of .env already.
+    assert SERVICES["server"]["environment"]["GPU_VENDOR"] == "${GPU_VENDOR:-}"
+    assert SERVICES["runner"]["env_file"] == [".env"]
+
+
+def test_nvidia_override_names_the_three_gpu_services():
+    assert set(NVIDIA_OVERRIDE["services"]) == {"server", "screen-tv", "shell"}
+    for name, svc in NVIDIA_OVERRIDE["services"].items():
+        assert set(svc) == {"deploy"}, name
+        devices = svc["deploy"]["resources"]["reservations"]["devices"]
+        assert devices == [{"driver": "nvidia", "count": "all", "capabilities": NVIDIA_CAPABILITIES}], name
+
+
+def test_nvidia_override_keeps_the_dri_nodes_of_the_base_file():
+    # Gamescope still opens the DRM card, so the override must not replace them.
+    for name in NVIDIA_OVERRIDE["services"]:
+        assert "devices" in SERVICES[name], name
+        assert "devices" not in NVIDIA_OVERRIDE["services"][name], name

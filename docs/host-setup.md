@@ -17,6 +17,17 @@ Acts when free RAM is under 8 % and free swap under 15 %, kills game and browser
 - Start the VM first and give it time to stop (Proxmox: `startup: order=1,down=60`), so a host reboot does not hang on a frozen VM.
 - Pass the GPU wired to the TV through to the VM; `./couchdogs setup` finds it.
 
+## NVIDIA GPUs
+
+Untested on real NVIDIA hardware so far (ADR 0023). On a host whose TV card is NVIDIA's:
+
+- Install NVIDIA's proprietary driver (nouveau has no encoder). FFmpeg's NVENC refuses a driver older than the NVENC API its headers were built for; which driver the server image's FFmpeg needs is not checked yet. From driver 560 the next step is usually on by default.
+- Set the kernel parameter `nvidia-drm.modeset=1`, so Gamescope can drive the TV output over DRM. `./couchdogs setup` warns when `/sys/module/nvidia_drm/parameters/modeset` is not `Y`.
+- Install the NVIDIA Container Toolkit and register it with Docker (`nvidia-ctk runtime configure --runtime=docker`). Containers get the host's matching driver libraries from it, so none are baked into our images. Setup cannot check this.
+- `./couchdogs setup` writes `GPU_VENDOR=nvidia` and `COMPOSE_FILE=compose.yml:compose.nvidia.yml` to `stack/.env`; nothing else to set. With several NVIDIA cards every container sees all of them and NVENC uses the first, which may not be the TV's card.
+
+The server converts colour on the CPU (a part of a core per 1080p60 stream) and hands NV12 to NVENC.
+
 ## Container monitors
 
 Wolf starts one container per app session (`Wolf<App>_<id>`) and removes it when the session ends. A monitor that alerts on stopped containers should ignore those and auto-removed containers, or it raises "container down" on every session.

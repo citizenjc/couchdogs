@@ -372,3 +372,17 @@ TEST_CASE("a screen lost after a switch is recovered on the switched screen", "[
   CHECK_FALSE(stream.failed());
   stream.stop();
 }
+
+TEST_CASE("the stream asks the factory for the GPU backend in its settings", "[stream][gpu]") {
+  couchdogs::RtpPorts ports(0, 0);
+  fake::Parts parts;
+  auto stream_settings = settings();
+  stream_settings.backend = couchdogs::GpuBackend::Nvenc;
+  couchdogs::Stream stream(stream_settings, ports, parts.factory());
+  fake::ClientSocket client;
+
+  stream.start();
+  stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
+  require_first_idr(client);
+  CHECK(parts.last_backend->load() == static_cast<int>(couchdogs::GpuBackend::Nvenc));
+}

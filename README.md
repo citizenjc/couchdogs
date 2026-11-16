@@ -40,7 +40,7 @@ First user: the owner, on a home server with an AMD GPU wired to the TV, shared 
 
 ## Try it
 
-Needs a Linux host with Docker Compose and a GPU wired to the TV over HDMI or DisplayPort.
+Needs a Linux host with Docker Compose and a GPU wired to the TV over HDMI or DisplayPort: AMD, Intel or NVIDIA (NVIDIA needs the NVIDIA Container Toolkit, see [docs/host-setup.md](docs/host-setup.md)).
 
 1. `git clone` this repo on the host.
 2. `./couchdogs setup` (finds the GPU, its HDMI sound and the TV's resolution; asks for your ROM and BIOS folders; writes `stack/.env`).

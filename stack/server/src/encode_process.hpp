@@ -45,7 +45,7 @@ struct EncodeTimeouts {
 /// A VideoCodec whose encoder lives in a child process.
 ///
 /// The constructor starts `helper` (argv; by default this binary's own
-/// `encode-helper` command), hands it the config and render node, and waits for
+/// `encode-helper` command), hands it the config, render node and GPU backend, and waits for
 /// it to open its encoder; it throws EncoderLost when the helper cannot. encode()
 /// sends the frame's pixels over a socket pair and returns the access unit; it
 /// throws EncoderLost when the helper died, did not answer in time or reported an
@@ -59,6 +59,7 @@ class ProcessVideoEncoder final : public VideoCodec {
 public:
   ProcessVideoEncoder(const StreamConfig &config,
                       const std::string &render_node,
+                      GpuBackend backend = GpuBackend::Vaapi,
                       std::vector<std::string> helper = default_helper(),
                       EncodeTimeouts timeouts = {});
   ~ProcessVideoEncoder() override;
@@ -84,7 +85,7 @@ private:
 /// exit code (0 on a clean close). `make` is the real VideoEncoder in
 /// `couchdogs-server encode-helper`, and a fake in the tests.
 int run_encode_helper(int fd,
-                      const std::function<std::unique_ptr<VideoCodec>(const StreamConfig &, const std::string &)> &make);
+                      const std::function<std::unique_ptr<VideoCodec>(const StreamConfig &, const std::string &, GpuBackend)> &make);
 
 /// The descriptor the helper finds its end of the socket pair on.
 inline constexpr int kEncodeHelperFd = 3;

@@ -101,6 +101,8 @@ struct StreamSettings {
   std::string screen_node = "gamescope";
   /// The GPU's DRM render node the video encoder runs on.
   std::string render_node;
+  /// Which GPU API the encoder uses (GPU_VENDOR, ADR 0023).
+  GpuBackend backend = GpuBackend::Vaapi;
   /// Asks the runner for this device's screen again. The stream calls it when the
   /// screen's PipeWire daemon went away (its Gamescope exited, say on a GPU
   /// reset), so the runner starts the screen again while the client stays
@@ -127,7 +129,7 @@ struct StreamFactory {
   std::function<std::unique_ptr<FrameSource>(const std::filesystem::path &pipewire_socket, const std::string &node)>
       video;
   std::function<std::unique_ptr<AudioSource>(const std::filesystem::path &pipewire_socket, int channels)> audio;
-  std::function<std::unique_ptr<VideoCodec>(const StreamConfig &config, const std::string &render_node)> video_encoder;
+  std::function<std::unique_ptr<VideoCodec>(const StreamConfig &config, const std::string &render_node, GpuBackend backend)> video_encoder;
   std::function<std::unique_ptr<AudioCodec>(int channels, int frame_ms)> audio_encoder;
 };
 

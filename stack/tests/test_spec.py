@@ -177,3 +177,42 @@ def test_spec_recipe_env_cannot_override_system_env(env):
     assert f"PULSE_SERVER=unix:{spec.RUN_DIR}/pulse/native" in body["Env"]
     assert "PUID=0" not in body["Env"]
     assert body["Env"][-1] == "DEMO=1"
+
+
+# --- NVIDIA (ADR 0023) -----------------------------------------------------------
+
+NVIDIA_REQUEST = [{"Driver": "nvidia", "Count": -1,
+                   "Capabilities": [["gpu", "graphics", "display", "video", "compute", "utility"]]}]
+
+
+@pytest.mark.parametrize("value", ["nvidia", "NVIDIA", "  Nvidia "])
+def test_gpu_requests_for_nvidia(value):
+    assert spec.gpu_requests({"GPU_VENDOR": value}) == NVIDIA_REQUEST
+
+
+@pytest.mark.parametrize("env", [{}, {"GPU_VENDOR": ""}, {"GPU_VENDOR": "amd"},
+                                 {"GPU_VENDOR": "intel"}, {"GPU_VENDOR": "other"}])
+def test_gpu_requests_empty_otherwise(env):
+    assert spec.gpu_requests(env) == []
+
+
+def test_spec_nvidia_gpu_app_gets_the_toolkit_request(recipes, env):
+    _, body = spec.container_spec(recipes["es-de"], "tv", 1000, dict(env, GPU_VENDOR="nvidia"))
+    assert body["HostConfig"]["DeviceRequests"] == NVIDIA_REQUEST
+    # The DRI render node stays beside it.
+    assert {"PathOnHost": "/dev/dri/renderD128", "PathInContainer": "/dev/dri/renderD128",
+            "CgroupPermissions": "rwm"} in body["HostConfig"]["Devices"]
+
+
+@pytest.mark.parametrize("vendor", [None, "", "amd", "intel"])
+def test_spec_other_vendors_have_no_device_requests_key(recipes, env, vendor):
+    env = dict(env) if vendor is None else dict(env, GPU_VENDOR=vendor)
+    _, body = spec.container_spec(recipes["es-de"], "tv", 1000, env)
+    assert "DeviceRequests" not in body["HostConfig"]
+
+
+def test_spec_nvidia_app_without_gpu_never_gets_the_request(env):
+    r = recipes_mod.parse_recipe(
+        "id: demo\ntitle: Demo\nimage: couchdogs-demo:local\nmem_limit: 1g\ndevices: [sound]\n", "demo.yaml")
+    _, body = spec.container_spec(r, "tv", 1002, dict(env, GPU_VENDOR="nvidia"))
+    assert "DeviceRequests" not in body["HostConfig"]

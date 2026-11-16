@@ -14,6 +14,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <capture.hpp>
@@ -25,6 +26,15 @@ struct AVCodecContext;
 
 namespace couchdogs {
 
+/// Which GPU API encodes (ADR 0023): VAAPI for AMD and Intel, NVENC for NVIDIA.
+enum class GpuBackend { Vaapi, Nvenc };
+
+/// The backend for a `GPU_VENDOR` value: `nvidia` (any case, surrounding spaces
+/// ignored) is NVENC; empty, `amd` and `intel` are VAAPI; anything else is VAAPI
+/// with one warning naming the value, so a typo is visible and the stream still
+/// works on the GPUs that did before.
+GpuBackend gpu_backend_from(std::string_view gpu_vendor);
+
 /// One option for av_opt_set on the encoder context, as text so it reads like
 /// the encoder's own documentation (`rc_mode=VBR`).
 struct EncoderOption {
@@ -34,7 +44,8 @@ struct EncoderOption {
 
 /// Everything the video encoder is built from, computed without a device so a
 /// test can hold it: the codec choice, the libavfilter chain that converts the
-/// captured BGRA/BGRx frame into a VAAPI NV12 surface, and every encoder option
+/// captured BGRA/BGRx frame into NV12 (a VAAPI surface, or system memory for
+/// NVENC, ADR 0023), and every encoder option
 /// (ADR 0015 and 0017: VBR peaking at the negotiated bitrate, no B-frames, an
 /// IDR only on request).
 ///
@@ -59,6 +70,10 @@ struct VideoSettings {
   /// The pixel format from the frame's DRM format ("bgr0" or "bgra"), also part
   /// of buffer_args; the encoder needs it for the AVFrame it wraps the pixels in.
   std::string pixel_format;
+  /// What the encoder context takes in: `"vaapi"` (frames on the GPU, from the
+  /// filter graph) or `"nv12"` (system memory, NVENC; ADR 0023). apply() sets
+  /// AVCodecContext::pix_fmt from it.
+  std::string encoder_pixel_format = "vaapi";
   /// Applied to the encoder context in order.
   std::vector<EncoderOption> options;
 };
@@ -67,7 +82,8 @@ struct VideoSettings {
 /// std::invalid_argument for a stream without a size, fps or bitrate (ANNOUNCE
 /// validates those, so this only catches a caller's bug) and for a DRM format
 /// the capture does not produce.
-VideoSettings video_settings(const StreamConfig &config, const Frame &frame);
+VideoSettings video_settings(const StreamConfig &config, const Frame &frame,
+                             GpuBackend backend = GpuBackend::Vaapi);
 
 /// Applies `settings` to a freshly allocated encoder context, throwing
 /// std::runtime_error naming the option libavcodec refused. Public so the tests
@@ -107,13 +123,15 @@ struct AudioCodec {
 /// graph scales to `StreamConfig::width` x `height`.
 ///
 /// `render_node` is the DRM render node holding the GPU (`/dev/dri/renderD128`
-/// on the host). The constructor throws std::runtime_error when it cannot open
-/// the device or the encoder: on a machine without VAAPI that is expected.
+/// on the host) and is unused for NVENC, which finds its GPU through the
+/// container toolkit. The constructor throws std::runtime_error when it cannot
+/// open the device (VAAPI) or find the encoder (NVENC): on a machine without
+/// the GPU API that is expected.
 ///
 /// One thread calls encode() at a time (the stream's).
 class VideoEncoder : public VideoCodec {
 public:
-  VideoEncoder(const StreamConfig &config, std::string render_node);
+  VideoEncoder(const StreamConfig &config, std::string render_node, GpuBackend backend = GpuBackend::Vaapi);
   ~VideoEncoder() override;
 
   VideoEncoder(const VideoEncoder &) = delete;

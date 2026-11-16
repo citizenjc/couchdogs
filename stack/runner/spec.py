@@ -25,6 +25,22 @@ OVERLAY_HOOK = "50-couchdogs.sh"
 SOUND = "/dev/snd"
 
 
+GPU_CAPABILITIES = ["gpu", "graphics", "display", "video", "compute", "utility"]
+
+
+def gpu_requests(env: Mapping[str, str]) -> list[dict]:
+    """Docker `DeviceRequests` asking the NVIDIA Container Toolkit for the GPU (ADR 0023).
+
+    NVIDIA's user-space libraries must match the host's kernel module, so the
+    toolkit injects them when a container asks; the /dev/dri nodes stay, since
+    Gamescope still opens the DRM card. Empty for AMD, Intel and an unset
+    GPU_VENDOR: callers then leave the key out, so those bodies do not change.
+    """
+    if (env.get("GPU_VENDOR") or "").strip().lower() != "nvidia":
+        return []
+    return [{"Driver": "nvidia", "Count": -1, "Capabilities": [list(GPU_CAPABILITIES)]}]
+
+
 def _required(env: Mapping[str, str], key: str, why: str) -> str:
     value = env.get(key, "").rstrip("/")
     if not value:
@@ -122,8 +138,10 @@ def container_spec(recipe: Recipe, screen: str, appid: int,
     binds.append(f"{stack}/overlays/cont-init/{UDEV_HOOK}:/etc/cont-init.d/{UDEV_HOOK}:ro")
 
     devices = []
+    requests = []
     for dev in recipe.devices:
         if dev == "gpu":
+            requests = gpu_requests(env)
             devices.append(_device(_required(env, "RENDER_NODE", f"{recipe.id} needs the GPU")))
         elif dev == "sound":
             devices.append(_device(SOUND))
@@ -175,6 +193,8 @@ def container_spec(recipe: Recipe, screen: str, appid: int,
             "Init": True,
         },
     }
+    if requests:
+        body["HostConfig"]["DeviceRequests"] = requests
     opts = [o for o in recipe.security_opt if o != "systempaths=unconfined"]
     if opts:
         body["HostConfig"]["SecurityOpt"] = opts

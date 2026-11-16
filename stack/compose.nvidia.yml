@@ -1,0 +1,25 @@
+# NVIDIA GPUs (ADR 0023). `./couchdogs setup` adds this file to COMPOSE_FILE in
+# .env when the TV card is NVIDIA's. It asks the NVIDIA Container Toolkit for
+# the GPU in the three services that use it; the toolkit injects the host
+# driver's own libraries and /dev/nvidia*, so no driver is baked into an image.
+# The /dev/dri nodes in compose.yml stay: Gamescope still opens the DRM card.
+#
+# Capabilities, per service (all of them in each, since a service that needs one
+# of the libraries needs the toolkit to mount its set):
+#   graphics, display  Vulkan and GBM for Gamescope and the apps' rendering
+#   video              NVENC, the server's encoder
+#   compute, utility   CUDA libraries and nvidia-smi
+#   gpu                the toolkit's base requirement
+x-nvidia: &nvidia
+  deploy:
+    resources:
+      reservations:
+        devices:
+          - driver: nvidia
+            count: all
+            capabilities: [gpu, graphics, display, video, compute, utility]
+
+services:
+  server: *nvidia
+  screen-tv: *nvidia
+  shell: *nvidia

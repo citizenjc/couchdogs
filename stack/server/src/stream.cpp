@@ -177,10 +177,10 @@ StreamFactory real_stream_factory() {
   factory.audio = [](const std::filesystem::path &pipewire_socket, int channels) {
     return std::unique_ptr<AudioSource>(std::make_unique<AudioCapture>(pipewire_socket, channels));
   };
-  factory.video_encoder = [](const StreamConfig &config, const std::string &render_node) {
+  factory.video_encoder = [](const StreamConfig &config, const std::string &render_node, GpuBackend backend) {
     // In a helper process (ADR 0016): a GPU reset aborts the process holding a
     // VA context, and that must not be the server.
-    return std::unique_ptr<VideoCodec>(std::make_unique<ProcessVideoEncoder>(config, render_node));
+    return std::unique_ptr<VideoCodec>(std::make_unique<ProcessVideoEncoder>(config, render_node, backend));
   };
   factory.audio_encoder = [](int channels, int frame_ms) {
     return std::unique_ptr<AudioCodec>(std::make_unique<OpusEncoder>(channels, frame_ms));
@@ -364,7 +364,7 @@ void Stream::run_video() {
         try {
           // Built on the first frame: the encoder's filter graph depends on the
           // captured frame's size and pixel format, not only on the negotiation.
-          encoder = factory_.video_encoder(settings_.config, settings_.render_node);
+          encoder = factory_.video_encoder(settings_.config, settings_.render_node, settings_.backend);
         } catch (const std::exception &error) {
           encoder_failed(error);
           continue;

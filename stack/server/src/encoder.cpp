@@ -87,6 +87,22 @@ ColourDescription colour_description(int colorspace) {
   }
 }
 
+/// The matrix name vf_scale takes for a colourspace. Not the names the encoder
+/// context takes (colour_description): vf_scale has bt601, bt709 and bt2020, and
+/// no bt2020nc or smpte170m.
+std::string_view scale_matrix(int colorspace) {
+  switch (colorspace) {
+  case 0:
+    return "bt601";
+  case 1:
+    return "bt709";
+  case 2:
+    return "bt2020";
+  default:
+    throw std::invalid_argument(std::format("encoder: colorspace {} is not 0, 1 or 2", colorspace));
+  }
+}
+
 /// The filter graph's device, for the filters that need one (hwupload). This is
 /// what ffmpeg's own filter setup does for every filter carrying
 /// AVFILTER_FLAG_HWDEVICE.
@@ -129,7 +145,24 @@ int slices_of(const VideoSettings &settings) {
 
 } // namespace
 
-VideoSettings video_settings(const StreamConfig &config, const Frame &frame) {
+GpuBackend gpu_backend_from(std::string_view gpu_vendor) {
+  const auto first = gpu_vendor.find_first_not_of(" \t\r\n");
+  const auto last = gpu_vendor.find_last_not_of(" \t\r\n");
+  std::string vendor(first == std::string_view::npos ? std::string_view{}
+                                                      : gpu_vendor.substr(first, last - first + 1));
+  std::transform(vendor.begin(), vendor.end(), vendor.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  if (vendor == "nvidia") {
+    return GpuBackend::Nvenc;
+  }
+  // `other` is what setup writes for a vendor it does not know: no warning.
+  if (!vendor.empty() && vendor != "amd" && vendor != "intel" && vendor != "other") {
+    logs::log(logs::warning, "encoder: GPU_VENDOR={} is not nvidia, amd or intel; using VAAPI", vendor);
+  }
+  return GpuBackend::Vaapi;
+}
+
+VideoSettings video_settings(const StreamConfig &config, const Frame &frame, GpuBackend backend) {
   if (config.width <= 0 || config.height <= 0 || config.fps <= 0 || config.bitrate_kbps <= 0) {
     throw std::invalid_argument("encoder: the stream needs a size, an fps and a bitrate");
   }
@@ -138,7 +171,10 @@ VideoSettings video_settings(const StreamConfig &config, const Frame &frame) {
   }
 
   VideoSettings settings;
-  settings.encoder = config.codec == Codec::HEVC ? "hevc_vaapi" : "h264_vaapi";
+  const bool nvenc = backend == GpuBackend::Nvenc;
+  const std::string_view suffix = nvenc ? "nvenc" : "vaapi";
+  settings.encoder = std::format("{}_{}", config.codec == Codec::HEVC ? "hevc" : "h264", suffix);
+  settings.encoder_pixel_format = nvenc ? "nv12" : "vaapi";
 
   // The capture hands over BGRx or BGRA in system memory (capture.hpp); the
   // buffer source names the same layout, and hwupload plus scale_vaapi turn it
@@ -161,11 +197,20 @@ VideoSettings video_settings(const StreamConfig &config, const Frame &frame) {
   // would decode BT.601 pixels, and a full-range client limited-range ones. This
   // is what Wolf's `colorimetry=` caps after vapostproc did.
   const auto colour = colour_description(config.colorspace);
-  settings.filter = std::format(
+  if (nvenc) {
+    // NVENC takes NV12 from system memory: libswscale scales and converts on the
+    // CPU with the client's matrix and range, because Debian's FFmpeg has no CUDA
+    // scaler and this path is the same in every build (ADR 0023).
+    settings.filter = std::format("scale=w={}:h={}:out_color_matrix={}:out_range={},format=nv12", config.width,
+                                  config.height, scale_matrix(config.colorspace),
+                                  config.full_range ? "full" : "limited");
+  } else {
+    settings.filter = std::format(
       "hwupload,scale_vaapi=w={}:h={}:format=nv12:out_color_matrix={}:out_range={}:out_color_primaries={}:"
       "out_color_transfer={}",
       config.width, config.height, colour.colorspace, config.full_range ? "full" : "limited",
       colour.primaries, colour.trc);
+  }
 
   const int64_t bit_rate = static_cast<int64_t>(config.bitrate_kbps) * 1000;
   // One frame of VBV is the smallest buffer that still lets the encoder hold the
@@ -199,6 +244,24 @@ VideoSettings video_settings(const StreamConfig &config, const Frame &frame) {
       {"colorspace", std::string(colour.colorspace)},
       {"color_primaries", std::string(colour.primaries)},
       {"color_trc", std::string(colour.trc)},
+  };
+  if (nvenc) {
+    // NVENC's own options: the fastest preset with the ultra low latency tune
+    // (no lookahead, no B-frames), VBR as on VAAPI (ADR 0017), no output delay,
+    // and forced-idr so a requested I picture becomes an IDR with parameter sets
+    // in band, which is what Moonlight's IDR request needs. None of the VAAPI
+    // options below exist on this encoder: av_opt_set would refuse them.
+    settings.options.insert(settings.options.end(), {
+                                                        {"preset", "p1"},
+                                                        {"tune", "ull"},
+                                                        {"rc", "vbr"},
+                                                        {"zerolatency", "1"},
+                                                        {"delay", "0"},
+                                                        {"forced-idr", "1"},
+                                                    });
+    return settings;
+  }
+  settings.options.insert(settings.options.end(), {
       // The VAAPI encoder's own options: VBR rate control (ADR 0017: under CBR
       // a still screen after a busy scene stayed at the busy scene's quality,
       // 40 dB instead of 54, padded out with filler; VBR refines it and sends a
@@ -210,7 +273,7 @@ VideoSettings video_settings(const StreamConfig &config, const Frame &frame) {
       {"rc_mode", "VBR"},
       {"async_depth", "1"},
       {"idr_interval", std::to_string(INT_MAX - 1)},
-  };
+  });
   return settings;
 }
 
@@ -243,8 +306,9 @@ void apply(const VideoSettings &settings, AVCodecContext *context) {
           std::format("encoder: {}={} was refused: {}", option.key, option.value, av_error(error)));
     }
   }
-  // The frames arrive from the filter graph already on the GPU.
-  context->pix_fmt = AV_PIX_FMT_VAAPI;
+  // VAAPI frames arrive from the filter graph already on the GPU; NVENC takes
+  // NV12 from system memory.
+  context->pix_fmt = settings.encoder_pixel_format == "nv12" ? AV_PIX_FMT_NV12 : AV_PIX_FMT_VAAPI;
 }
 
 // --- VideoEncoder ------------------------------------------------------------
@@ -252,7 +316,8 @@ void apply(const VideoSettings &settings, AVCodecContext *context) {
 struct VideoEncoder::Impl {
   StreamConfig config;
   std::string render_node;
-  /// The VAAPI device both the filter graph and the encoder use.
+  GpuBackend backend = GpuBackend::Vaapi;
+  /// The VAAPI device (none for NVENC) both the filter graph and the encoder use.
   AVBufferRef *device = nullptr;
   AVFilterGraph *graph = nullptr;
   /// The graph's ends: the buffer source frames are pushed into, and the sink
@@ -287,7 +352,8 @@ struct VideoEncoder::Impl {
   /// whatever was open. Throws std::runtime_error naming the libav error.
   void open(const Frame &frame) {
     close();
-    const auto settings = video_settings(config, frame);
+    const auto settings = video_settings(config, frame, backend);
+    const bool nvenc = backend == GpuBackend::Nvenc;
 
     const AVFilter *buffer = avfilter_get_by_name("buffer");
     const AVFilter *buffersink = avfilter_get_by_name("buffersink");
@@ -330,15 +396,19 @@ struct VideoEncoder::Impl {
                                            av_error(error)));
     }
 
-    attach_device(graph, device);
+    if (!nvenc) {
+      attach_device(graph, device);
+    }
     error = avfilter_graph_config(graph, nullptr);
     if (error < 0) {
       throw std::runtime_error(std::format("encoder: filter graph failed to configure: {}", av_error(error)));
     }
 
-    // The encoder takes its frames in the format the graph produces.
-    AVBufferRef *frames = av_buffersink_get_hw_frames_ctx(sink);
-    if (frames == nullptr) {
+    // The encoder takes its frames in the format the graph produces: VAAPI
+    // surfaces (a frames context to hand over), or system-memory NV12 for NVENC
+    // (none).
+    AVBufferRef *frames = nvenc ? nullptr : av_buffersink_get_hw_frames_ctx(sink);
+    if (!nvenc && frames == nullptr) {
       throw std::runtime_error("encoder: the filter graph produced no VAAPI frames context");
     }
 
@@ -388,15 +458,28 @@ struct VideoEncoder::Impl {
     // Parameter sets travel in band with every IDR (no AV_CODEC_FLAG_GLOBAL_HEADER),
     // which is what Moonlight's decoder needs from the stream itself.
     encoder->flags &= ~AV_CODEC_FLAG_GLOBAL_HEADER;
-    encoder->hw_frames_ctx = av_buffer_ref(frames);
+    if (frames != nullptr) {
+      encoder->hw_frames_ctx = av_buffer_ref(frames);
+    }
     return avcodec_open2(encoder, codec, nullptr);
   }
 };
 
-VideoEncoder::VideoEncoder(const StreamConfig &config, std::string render_node)
+VideoEncoder::VideoEncoder(const StreamConfig &config, std::string render_node, GpuBackend backend)
     : impl_(std::make_unique<Impl>()) {
   impl_->config = config;
   impl_->render_node = std::move(render_node);
+  impl_->backend = backend;
+  if (backend == GpuBackend::Nvenc) {
+    // No device to create: the toolkit hands the container the GPU, and NVENC
+    // opens it itself. What can be checked early is that this libavcodec has the
+    // encoder at all (a build without NVENC headers does not).
+    const char *name = config.codec == Codec::HEVC ? "hevc_nvenc" : "h264_nvenc";
+    if (avcodec_find_encoder_by_name(name) == nullptr) {
+      throw std::runtime_error(std::format("encoder: this libavcodec has no {} encoder", name));
+    }
+    return;
+  }
   // Fail here, not on the first frame: a stream that cannot encode should never
   // get as far as answering RTSP.
   const int error = av_hwdevice_ctx_create(&impl_->device, AV_HWDEVICE_TYPE_VAAPI, impl_->render_node.c_str(),
@@ -434,7 +517,7 @@ std::vector<uint8_t> VideoEncoder::encode(const Frame &frame, bool force_idr) {
   input->height = frame.height;
   input->sample_aspect_ratio = AVRational{1, 1};
   // The capture's pixels are RGB in the screen's full range; saying so lets the
-  // VPP pick the right conversion into the matrix and range the filter was
+  // VPP (or swscale on NVENC) pick the right conversion into the matrix and range the filter was
   // configured with.
   input->color_range = AVCOL_RANGE_JPEG;
   input->colorspace = AVCOL_SPC_RGB;
@@ -442,7 +525,8 @@ std::vector<uint8_t> VideoEncoder::encode(const Frame &frame, bool force_idr) {
   if (force_idr) {
     // libavcodec's VAAPI encoder turns an I picture into an IDR, parameter sets
     // in band (hw_base_encode.c: "frame->pict_type == AV_PICTURE_TYPE_I ->
-    // force_idr", libavcodec 7.1).
+    // force_idr", libavcodec 7.1). NVENC does the same because of `forced-idr`;
+    // vf_scale copies pict_type to its output frame.
     input->pict_type = AV_PICTURE_TYPE_I;
   }
   auto *held = new std::shared_ptr<std::vector<uint8_t>>(frame.data);

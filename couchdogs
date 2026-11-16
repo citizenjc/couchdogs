@@ -78,6 +78,19 @@ sound_card_for() {
     return 1
 }
 
+# amd, intel, nvidia or other, from the card's PCI vendor id (ADR 0023).
+gpu_vendor_for() {
+    local id
+    { id=$(< "$SYSFS_ROOT/class/drm/$1/device/vendor"); } 2>/dev/null || id=
+    id=${id,,}
+    case ${id//[$' \t\r\n']/} in
+        0x1002) echo amd ;;
+        0x8086) echo intel ;;
+        0x10de) echo nvidia ;;
+        *) echo other ;;
+    esac
+}
+
 # Value of KEY in the existing stack/.env, else DEFAULT. A rewrite re-detects
 # the hardware but keeps choices setup cannot detect (data folders point at
 # the existing pairing and saves; changing them silently means re-pairing).
@@ -119,6 +132,20 @@ setup() {
         echo "couchdogs: no sound card on the same device as $card; using card 0." \
             "Check /proc/asound/cards and set SOUND_CARD in stack/.env if the TV has no sound." >&2
     fi
+    local vendor compose=""
+    vendor=$(gpu_vendor_for "$card")
+    if [[ "$vendor" == nvidia ]]; then
+        # compose.nvidia.yml asks the NVIDIA Container Toolkit for the GPU (ADR 0023).
+        compose=$'\nCOMPOSE_FILE=compose.yml:compose.nvidia.yml'
+        # Gamescope's DRM backend needs the kernel driver in modesetting mode.
+        if [[ "$(cat "$SYSFS_ROOT/module/nvidia_drm/parameters/modeset" 2>/dev/null || true)" != Y ]]; then
+            echo "couchdogs: the TV output needs the kernel parameter nvidia-drm.modeset=1" \
+                "(see docs/host-setup.md); /sys says it is off." >&2
+        fi
+        # Setup only reads /sys, so it cannot tell whether Docker has the toolkit.
+        echo "couchdogs: NVIDIA needs the NVIDIA Container Toolkit for Docker" \
+            "(see docs/host-setup.md); setup does not check that it is installed." >&2
+    fi
     mode=$(head -n 1 "$SYSFS_ROOT/class/drm/$card-$conn/modes" 2>/dev/null || true)
     [[ -n "$mode" ]] || mode=1920x1080
 
@@ -134,6 +161,8 @@ COUCHDOGS_DIR=$STACK
 COUCHDOGS_DATA=$(keep COUCHDOGS_DATA "$STACK/data/wolf")
 DRI_CARD=/dev/dri/$card
 RENDER_NODE=/dev/dri/$render
+# Detected every time, never kept: the card is what decides it.
+GPU_VENDOR=$vendor
 # Empty: the runner uses DRI_CARD (headless Gamescope needs a primary node too).
 CARD_NODE=$(keep CARD_NODE "")
 SOUND_CARD=$sound
@@ -156,7 +185,7 @@ SHELL_MEM_LIMIT=$(keep SHELL_MEM_LIMIT 2g)
 SCREEN_IDLE_MINUTES=$(keep SCREEN_IDLE_MINUTES 30)
 WEB_PORT=$(keep WEB_PORT 8970)
 WEB_URL=$(keep WEB_URL "")
-WEB_HOSTS=$(keep WEB_HOSTS "")
+WEB_HOSTS=$(keep WEB_HOSTS "")$compose
 VALUES
 )
     echo "TV output: $card $conn"

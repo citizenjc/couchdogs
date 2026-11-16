@@ -1577,3 +1577,36 @@ def test_quitting_with_nothing_running_toasts_nothing(screens, docker, tv):
     before = len(toasts(docker))
     screens.shared(DEVICE, "tv", "quit")
     assert len(toasts(docker)) == before
+
+
+# --- NVIDIA (ADR 0023) -----------------------------------------------------------
+
+NVIDIA_REQUEST = [{"Driver": "nvidia", "Count": -1,
+                   "Capabilities": [["gpu", "graphics", "display", "video", "compute", "utility"]]}]
+
+
+def test_nvidia_device_screen_and_shell_ask_the_toolkit_for_the_gpu(env, docker, padd, clock, tv):
+    env["GPU_VENDOR"] = "nvidia"
+    nvidia = Screens0(env, docker, padd, clock=clock, sleep=clock.sleep, spawn=lambda fn: fn(),
+                      budget_lock=tv._budget_lock, tv=tv)
+    nvidia.open(DEVICE, 1280, 720, 60)
+    bodies = created(docker)
+    assert bodies[f"couchdogs-screen-{DEVICE}"]["HostConfig"]["DeviceRequests"] == NVIDIA_REQUEST
+    assert bodies[f"couchdogs-{DEVICE}-shell"]["HostConfig"]["DeviceRequests"] == NVIDIA_REQUEST
+
+
+@pytest.mark.parametrize("vendor", [None, "", "amd", "intel"])
+def test_other_vendors_leave_the_screen_and_shell_bodies_alone(env, docker, padd, clock, tv, vendor):
+    if vendor is not None:
+        env["GPU_VENDOR"] = vendor
+    plain = Screens0(env, docker, padd, clock=clock, sleep=clock.sleep, spawn=lambda fn: fn(),
+                     budget_lock=tv._budget_lock, tv=tv)
+    plain.open(DEVICE, 1280, 720, 60)
+    for name in (f"couchdogs-screen-{DEVICE}", f"couchdogs-{DEVICE}-shell"):
+        assert "DeviceRequests" not in created(docker)[name]["HostConfig"]
+
+
+def test_nvidia_viewer_has_no_gpu_request():
+    # The viewer draws in software and gets no GPU device today.
+    _, body = viewer.viewer_spec(DEVICE, 1003)
+    assert "DeviceRequests" not in body["HostConfig"]
