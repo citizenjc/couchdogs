@@ -1,0 +1,379 @@
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import catalogue
+import install
+import recipes
+
+GB = 1024**3
+BASE = Path("/couchdogs/images")
+
+
+def write(path: Path, text: str):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+class FakeDocker:
+    """Images by name; the labels are what image_inspect would return."""
+
+    def __init__(self, images=None):
+        self.images = dict(images or {})  # image -> labels
+        self.removed = []
+
+    def image_inspect(self, image):
+        if image not in self.images:
+            return None
+        return {"Config": {"Labels": dict(self.images[image])}}
+
+    def remove_image(self, image):
+        self.removed.append(image)
+        self.images.pop(image, None)
+
+
+class Run:
+    """Records argv and replays the lines set for each command.
+
+    A later build of the same folder can answer differently; the first reply
+    wins, so a test says what happens the first time.
+    """
+
+    def __init__(self, replies=None):
+        self.calls = []
+        self.replies = dict(replies or {})
+
+    def __call__(self, argv, on_line):
+        self.calls.append(list(argv))
+        key = run_key(argv)
+        code, lines = self.replies.get(key, (0, []))
+        for line in lines:
+            on_line(line)
+        return code
+
+    def built(self, name):
+        return [argv for argv in self.calls if argv[2] == "build" and Path(argv[-1]).name == name]
+
+
+def run_key(argv):
+    """(buildx subcommand, last argument's basename), e.g. ("build", "es-de")."""
+    return argv[2], Path(argv[-1]).name
+
+
+class Stat:
+    """os.statvfs with a free space in bytes."""
+
+    def __init__(self, free):
+        self.f_bavail = free
+        self.f_frsize = 1
+
+
+def recipe(app="es-de", title="EmulationStation", size="6g"):
+    return recipes.parse_recipe(
+        f"""\
+id: {app}
+title: {title}
+image: couchdogs-{app}:local
+mem_limit: 1g
+store: {{about: "x", kind: play, size: {size}, build: {app}}}
+""",
+        f"{app}.yaml")
+
+
+def bed(tmp_path, replies=None, run=None, present=None, start=None, free=100 * GB, env=None):
+    """An installer on a small images folder, with a fake docker and run."""
+    images = tmp_path / "images"
+    write(images / "base" / "Dockerfile", "FROM fedora\n")
+    write(images / "es-de" / "Dockerfile", "FROM couchdogs-base:local\n")
+    write(images / "plex" / "Dockerfile", "FROM couchdogs-base:local\n")
+    docker = FakeDocker(present)
+    # No builder unless a test says it is there: the first install makes one.
+    run = run or Run({("inspect", install.BUILDER): (1, []), **(replies or {})})
+    values = {"IMAGES_DIR": str(images), "STATE_DIR": str(tmp_path / "state"),
+              "DOCKER_ROOT_MOUNT": str(tmp_path / "docker-root")}
+    values.update(env or {})
+    return SimpleNamespace(
+        inst=install.Installer(values, docker, run=run, statvfs=lambda path: Stat(free),
+                               start=start or (lambda fn: fn())),
+        images=images,
+        state=tmp_path / "state",
+        docker=docker,
+        run=run,
+    )
+
+
+def test_parse_progress_reads_step_steps_and_its_text():
+    assert install.parse_progress("#7 [3/9] RUN dnf install -y x") == (3, 9, "RUN dnf install -y x")
+    assert install.parse_progress("#12 [stage-1 2/5] COPY a b") == (2, 5, "COPY a b")
+
+
+def test_parse_progress_ignores_other_lines():
+    assert install.parse_progress("#7 DONE 1.2s") is None
+    assert install.parse_progress("#12 [app internal] load build definition") is None
+    assert install.parse_progress("") is None
+
+
+def test_first_install_creates_the_builder_then_base_then_app(tmp_path):
+    run = Run({("inspect", install.BUILDER): (1, []),
+               ("build", "base"): (0, []),
+               ("build", "es-de"): (0, [])})
+    b = bed(tmp_path, run=run)
+    b.inst.request(recipe("es-de"))
+    builder = "couchdogs-installer"
+    base = str(tmp_path / "state" / "base-oci")
+    source = catalogue.source_hash(b.images, "es-de")
+    assert run.calls == [
+        ["docker", "buildx", "inspect", builder],
+        ["docker", "buildx", "create", "--name", builder, "--driver", "docker-container",
+         "--driver-opt", "memory=4g", "--driver-opt", "cpu-shares=256"],
+        ["docker", "buildx", "build", "--builder", builder, "--progress", "plain",
+         "--output", f"type=oci,dest={base},tar=false", str(b.images / "base")],
+        ["docker", "buildx", "build", "--builder", builder, "--progress", "plain", "--load",
+         "-t", "couchdogs-es-de:local", "--label", f"couchdogs.source={source}",
+         "--build-context", f"couchdogs-base:local=oci-layout://{base}",
+         str(b.images / "es-de")],
+    ]
+    for argv in run.calls:
+        assert argv[0] == "docker"
+
+
+def test_the_base_hash_is_written_only_after_a_good_base_build(tmp_path):
+    b = bed(tmp_path, replies={("inspect", install.BUILDER): (0, []),
+                                    ("build", "base"): (0, [])})
+    assert not (b.state / "base-oci.source").exists()
+    b.inst.request(recipe("es-de"))
+    assert (b.state / "base-oci.source").read_text().strip() == catalogue.base_hash(b.images)
+
+
+def test_builder_creation_follows_install_mem(tmp_path):
+    b = bed(tmp_path, env={"INSTALL_MEM": "2g"})
+    b.inst.request(recipe("es-de"))
+    create, = [argv for argv in b.run.calls if argv[2] == "create"]
+    assert "memory=2g" in create
+
+
+def test_an_existing_builder_is_not_created_again(tmp_path):
+    b = bed(tmp_path, replies={("inspect", install.BUILDER): (0, [])})
+    b.inst.request(recipe("es-de"))
+    assert not [argv for argv in b.run.calls if argv[2] == "create"]
+
+
+def test_current_base_is_not_built_again(tmp_path):
+    b = bed(tmp_path, replies={("inspect", install.BUILDER): (0, [])})
+    (b.state / "base-oci").mkdir(parents=True)
+    (b.state / "base-oci.source").write_text(catalogue.base_hash(b.images) + "\n")
+    b.inst.request(recipe("es-de"))
+    assert not [argv for argv in b.run.calls if any(a.startswith("type=oci") for a in argv)]
+    assert len(b.run.built("es-de")) == 1
+
+
+def test_a_stale_base_hash_rebuilds_the_base(tmp_path):
+    b = bed(tmp_path, replies={("inspect", install.BUILDER): (0, [])})
+    (b.state / "base-oci").mkdir(parents=True)
+    (b.state / "base-oci.source").write_text("0" * 64 + "\n")
+    b.inst.request(recipe("es-de"))
+    assert len(b.run.built("base")) == 1
+
+
+def test_status_walks_from_install_to_waiting_to_installing(tmp_path):
+    seen = {}
+    es = recipe("es-de")
+    plex = recipe("plex", title="Plex")
+
+    def run(argv, on_line):
+        if run_key(argv) == ("build", "es-de"):
+            on_line("#8 [3/9] RUN dnf install -y x")
+            seen["es"] = seen["inst"].status(es)
+            seen["plex"] = seen["inst"].status(plex)
+        return 0
+
+    # The starter only records the worker, so both requests queue first.
+    b = bed(tmp_path, run=run, start=lambda fn: seen.update(work=fn))
+    seen["inst"] = b.inst
+    assert b.inst.status(es) == ("install", None, None)
+    b.inst.request(es)
+    b.inst.request(plex)
+    assert b.inst.status(es)[0] == "waiting"
+    assert b.inst.status(plex)[0] == "waiting"
+    assert b.inst.busy("es-de") and b.inst.busy("plex")
+
+    seen["work"]()
+    assert seen["es"] == ("installing", {"stage": "app", "step": 3, "steps": 9,
+                                          "line": "RUN dnf install -y x"}, None)
+    assert seen["plex"] == ("waiting", None, None)
+    assert not b.inst.busy("es-de") and not b.inst.busy("plex")
+
+
+def test_progress_before_the_first_step_line(tmp_path):
+    seen = {}
+
+    def run(argv, on_line):
+        if run_key(argv) == ("build", "es-de"):
+            seen["app"] = seen["inst"].status(recipe("es-de"))
+        return 0
+
+    b = bed(tmp_path, run=run)
+    seen["inst"] = b.inst
+    b.inst.request(recipe("es-de"))
+    stage, progress, error = seen["app"]
+    assert (stage, error) == ("installing", None)
+    assert progress["stage"] == "app" and progress["step"] == 0
+    assert progress["steps"] == 0 and progress["line"] == ""
+
+
+def test_installed_and_update_follow_the_source_label(tmp_path):
+    b = bed(tmp_path)
+    es = recipe("es-de")
+    source = catalogue.source_hash(b.images, "es-de")
+    assert b.inst.status(es)[0] == "install"
+    b.docker.images["couchdogs-es-de:local"] = {"couchdogs.source": source}
+    assert b.inst.status(es) == ("installed", None, None)
+    b.docker.images["couchdogs-es-de:local"] = {"couchdogs.source": "1" * 64}
+    assert b.inst.status(es)[0] == "update"
+    # Built before M7, so no label: installed, but offered as an update.
+    b.docker.images["couchdogs-es-de:local"] = {}
+    assert b.inst.status(es)[0] == "update"
+
+
+def test_a_digest_recipe_without_a_build_is_installed_by_presence(tmp_path):
+    b = bed(tmp_path)
+    plex = recipes.parse_recipe("""\
+id: plex
+title: Plex
+image: ghcr.io/x/plex@sha256:%s
+mem_limit: 1g
+store: {about: "x", kind: watch, size: 1g}
+""" % ("b" * 64), "plex.yaml")
+    assert b.inst.status(plex)[0] == "install"
+    b.docker.images[plex.image] = {}
+    assert b.inst.status(plex)[0] == "installed"
+
+
+def test_a_second_request_while_queued_adds_nothing(tmp_path):
+    queued = []
+    b = bed(tmp_path, start=queued.append)
+    b.inst.request(recipe("es-de"))
+    b.inst.request(recipe("es-de"))
+    assert len(queued) == 1
+    queued[0]()
+    assert len(b.run.built("es-de")) == 1
+
+
+def test_low_disk_space_is_refused_with_the_numbers(tmp_path):
+    b = bed(tmp_path, free=7 * GB)
+    with pytest.raises(install.InstallError) as e:
+        b.inst.request(recipe("es-de"))
+    assert str(e.value) == "not enough disk space: EmulationStation needs about 6 GB, 7 GB free"
+    assert e.value.code == 507
+    assert b.run.calls == []
+
+
+def test_enough_disk_space_lets_the_install_run(tmp_path):
+    b = bed(tmp_path, free=11 * GB)
+    b.inst.request(recipe("es-de"))
+    assert len(b.run.built("es-de")) == 1
+
+
+def test_a_recipe_without_a_build_is_refused(tmp_path):
+    b = bed(tmp_path)
+    plex = recipes.parse_recipe("""\
+id: plex
+title: Plex
+image: ghcr.io/x/plex@sha256:%s
+mem_limit: 1g
+store: {about: "x", kind: watch, size: 1g}
+""" % ("b" * 64), "plex.yaml")
+    with pytest.raises(install.InstallError) as e:
+        b.inst.request(plex)
+    assert e.value.code == 400
+    assert b.run.calls == []
+
+
+def test_a_missing_build_folder_is_refused_with_the_catalogue_text(tmp_path):
+    b = bed(tmp_path)
+    gone = recipe("gone")
+    with pytest.raises(install.InstallError) as e:
+        b.inst.request(gone)
+    assert e.value.code == 400
+    assert str(e.value) == catalogue.check_build(b.images, gone)
+    assert b.run.calls == []
+
+
+def test_a_failed_app_build_keeps_the_last_thirty_lines(tmp_path):
+    lines = [f"line {i}" for i in range(40)]
+    b = bed(tmp_path, replies={("inspect", install.BUILDER): (0, []),
+                                    ("build", "base"): (0, []),
+                                    ("build", "es-de"): (1, lines)})
+    b.inst.request(recipe("es-de"))
+    state, progress, error = b.inst.status(recipe("es-de"))
+    assert (state, progress) == ("failed", None)
+    assert error == "\n".join(lines[-30:])
+    assert error.splitlines()[0] == "line 10"
+    assert not b.inst.busy("es-de")
+
+
+def test_a_failed_base_build_skips_the_app(tmp_path):
+    b = bed(tmp_path, replies={("inspect", install.BUILDER): (0, []),
+                                    ("build", "base"): (1, ["no space left on device"])})
+    b.inst.request(recipe("es-de"))
+    assert [Path(argv[-1]).name for argv in b.run.calls] == ["couchdogs-installer", "base"]
+    assert not b.run.built("es-de")
+    assert b.inst.status(recipe("es-de"))[0] == "failed"
+    assert not (b.state / "base-oci.source").exists()
+
+
+def test_a_second_request_clears_a_failure(tmp_path):
+    b = bed(tmp_path, replies={("inspect", install.BUILDER): (0, []),
+                                    ("build", "es-de"): (1, ["boom"])})
+    b.inst.request(recipe("es-de"))
+    assert b.inst.status(recipe("es-de"))[0] == "failed"
+    # The image is there all the same (the old one): still failed, until asked.
+    b.docker.images["couchdogs-es-de:local"] = {}
+    assert b.inst.status(recipe("es-de"))[0] == "failed"
+    b.run.replies[("build", "es-de")] = (0, [])
+    b.inst.request(recipe("es-de"))
+    assert b.inst.status(recipe("es-de"))[0] != "failed"
+
+
+def test_builds_run_one_at_a_time_and_in_order(tmp_path):
+    order = []
+    lock = threading.Lock()
+    inside = threading.Lock()
+
+    def run(argv, on_line):
+        sub, name = run_key(argv)
+        if sub != "build":
+            return 0
+        if not inside.acquire(blocking=False):
+            raise AssertionError(f"two builds at once: {name}")
+        try:
+            with lock:
+                order.append(name)
+            if name == "base":
+                Path(argv[argv.index("--output") + 1].split("dest=")[1].split(",")[0]).mkdir(
+                    parents=True, exist_ok=True)
+            time.sleep(0.01)
+        finally:
+            inside.release()
+        return 0
+
+    b = bed(tmp_path, run=run,
+            start=lambda fn: threading.Thread(target=fn, daemon=True).start())
+    b.inst.request(recipe("es-de"))
+    b.inst.request(recipe("plex", title="Plex"))
+    deadline = time.time() + 10
+    while b.inst.busy("es-de") or b.inst.busy("plex"):
+        assert time.time() < deadline, "the worker never finished"
+        time.sleep(0.01)
+    assert order == ["base", "es-de", "plex"]
+
+
+def test_paths_come_from_the_environment_with_defaults():
+    inst = install.Installer({}, FakeDocker())
+    assert inst.images_dir == BASE
+    assert inst.base_oci == Path("/state/base-oci")
+    assert inst.docker_config == "/state/docker"
+    assert inst.install_mem == "4g"

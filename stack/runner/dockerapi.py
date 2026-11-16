@@ -122,6 +122,16 @@ class Docker:
                 return None
             raise
 
+    def remove_image(self, image: str):
+        """Remove the local image (and its tag) for the store's Remove.
+
+        Not forced: an image a container still uses is refused by the daemon,
+        which is the answer the household wants. The store only calls this
+        after it checked that nothing runs and no install is in flight.
+        """
+        # ':' and '@' stay as they are, as in image_inspect.
+        self._request("DELETE", f"/images/{quote(image, safe='/:@')}")
+
     @staticmethod
     def _needs_subpath_api(body: dict) -> bool:
         mounts = (body.get("HostConfig") or {}).get("Mounts") or []

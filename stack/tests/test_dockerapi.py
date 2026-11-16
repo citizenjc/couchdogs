@@ -188,6 +188,16 @@ def test_image_inspect_present_and_missing(daemon):
     assert daemon["docker"].image_inspect(image) is None
 
 
+def test_remove_image_deletes_the_tag_without_force(daemon):
+    # The store removes an app's image only; no force, so the daemon refuses
+    # an image a container still uses.
+    daemon["routes"][("DELETE", "/v1.43/images/couchdogs-es-de:local")] = (200, b"[]")
+    daemon["docker"].remove_image("couchdogs-es-de:local")
+    (method, path, _), = daemon["requests"]
+    assert (method, path) == ("DELETE", "/v1.43/images/couchdogs-es-de:local")
+    assert "force=" not in path
+
+
 def test_restart_waits_for_the_grace(daemon):
     daemon["routes"][("POST", "/v1.43/containers/couchdogs-screen-tv-1/restart")] = (204, b"")
     daemon["docker"].restart("couchdogs-screen-tv-1")
