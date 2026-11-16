@@ -169,12 +169,13 @@ function render() {
   keepInView();
 }
 
-// The page we are on, beside the logo: its icon and name.
+// The page we are on, inside the logo's white block: its icon (navy header
+// copies, the tile icons are drawn for navy tiles) and name.
 function pageView() {
   if (wizard) return { icon: "", title: "Setup" };
-  if (store) return { icon: "icons/store.svg", title: "Store" };
-  if (joinPage) return { icon: "icons/join-device.svg", title: "Join" };
-  return { icon: "icons/home.svg", title: "Home" };
+  if (store) return { icon: "icons/header-store.svg", title: "Store" };
+  if (joinPage) return { icon: "icons/header-join.svg", title: "Join" };
+  return { icon: "icons/header-home.svg", title: "Home" };
 }
 
 let pageDrawn = "";

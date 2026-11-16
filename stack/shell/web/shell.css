@@ -2,8 +2,9 @@
    mark and font live in web/brand/ because only stack/shell is mounted into
    the shell app. The page is a neutral charcoal (a navy page looked bright
    blue on the TV); the logo keeps its own colours on a warm white block (the
-   square logo's background) flush with the top-left edge, the page's icon and
-   name beside it; the button hints sit on a warm white bar at the bottom.
+   square logo's background) flush with the top-left edge, and the page's icon
+   and name share that block; the button hints sit on the charcoal at the
+   bottom, as light chips.
    Tiles and cards are the logo's navy.
    Servo renders this page, so only widely supported CSS: flex, grid,
    transforms, opacity, keyframes. No backdrop-filter, :has() or container
@@ -22,10 +23,12 @@ body { margin: 0; height: 100vh; overflow: hidden; background: var(--bg); color:
        font: 2.2vh/1.3 system-ui, sans-serif; cursor: none; display: flex; flex-direction: column; }
 
 header { display: flex; align-items: center; gap: 3vw; height: var(--top-h); padding: 0 6vw 0 0; }
-/* The logo on its own background, touching the screen's left edge. */
-header h1 { height: 8vh; padding: 0 3vh 0 6vw; border-radius: 0 4vh 4vh 0; background: var(--band); color: var(--navy); }
-/* Where we are: Home, Store, Join. */
-#page { margin: 0; display: flex; align-items: center; gap: 1.4vh; font: 700 3.4vh Quicksand, system-ui, sans-serif; }
+/* The logo on its own background, touching the screen's left edge, with
+   where we are (Home, Store, Join) inside the same block after a thin line. */
+#where { display: flex; align-items: center; gap: 2.4vh; height: 8vh; padding: 0 3.4vh 0 6vw;
+         border-radius: 0 4vh 4vh 0; background: var(--band); color: var(--navy); }
+#page { margin: 0; display: flex; align-items: center; gap: 1.4vh; padding-left: 2.4vh;
+        border-left: .3vh solid rgba(19, 32, 61, .25); font: 700 3.4vh Quicksand, system-ui, sans-serif; }
 #page img { height: 4.4vh; }
 /* Who joined the TV; the clock stays on the right. */
 #with { margin: 0 auto 0 0; font: 700 2.6vh Quicksand, system-ui, sans-serif; color: var(--dim); }
@@ -100,14 +103,14 @@ main { display: grid; grid-template-columns: repeat(var(--cols, 5), 1fr); gap: 3
 /* The bar sits above the card overlay, so the hints stay
    readable in every state. */
 #bar { position: relative; z-index: 2; display: flex; align-items: center;
-       height: var(--bar-h); padding: 0 6vw; background: var(--band); color: var(--navy); }
+       height: var(--bar-h); padding: 0 6vw; color: var(--text); }
 #hints { display: flex; gap: 5vh; align-items: center; font: 700 2.6vh Quicksand, system-ui, sans-serif; }
 h1 { margin: 0; display: flex; align-items: center; gap: 1.4vh; font: 700 3.6vh/1 Quicksand, system-ui, sans-serif; }
 h1 img { height: 6vh; }
 h1 .dogs { color: var(--dogs); }
 .hint { display: flex; align-items: center; gap: 1.2vh; }
 .key { display: inline-flex; align-items: center; justify-content: center; gap: .8vh; min-width: 4.6vh; height: 4.6vh;
-       padding: 0 1.4vh; border-radius: 2.3vh; background: var(--navy); color: var(--band); font-size: 2.2vh; }
+       padding: 0 1.4vh; border-radius: 2.3vh; background: var(--band); color: var(--navy); font-size: 2.2vh; }
 .key .or { width: .25vh; height: 2.4vh; background: var(--dim); }
 /* The menu glyph drawn in CSS: the font may not have U+2630. */
 .key .menu { display: inline-block; width: 2.4vh; height: 2vh; border-top: .4vh solid; border-bottom: .4vh solid;
