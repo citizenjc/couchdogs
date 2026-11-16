@@ -661,6 +661,33 @@ def test_release_leaves_the_tv(screens, padd):
     assert joins_sent(padd)[-1] == {}
 
 
+def test_release_of_the_device_the_tv_shows_brings_the_tv_home(screens, tv, docker, padd):
+    # Nobody drives a released screen: a TV left on it shows a still picture.
+    screens.open(DEVICE, 1280, 720, 60, name="Handheld")
+    screens.tv_join(DEVICE)
+    screens.release(DEVICE)
+    assert tv.watching() is None and tv.front() is None
+    assert joins_sent(padd)[-1] == {}
+    assert ("couchdogs-screen-tv-1", "Handheld left", "4") in toasts(docker)
+
+
+def test_release_with_an_app_open_keeps_the_tv_on_it(screens, tv):
+    # The TV plays on what the handheld started (ADR 0019).
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.runner(DEVICE).launch("es-de")
+    screens.tv_join(DEVICE)
+    screens.release(DEVICE)
+    assert tv.watching() == DEVICE
+
+
+def test_release_of_another_device_keeps_the_tv_view(screens, tv):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.open(OTHER, 1280, 720, 60)
+    screens.tv_join(DEVICE)
+    screens.release(OTHER)
+    assert tv.watching() == DEVICE
+
+
 def test_reconcile_resends_the_joins(screens, padd):
     screens.open(DEVICE, 1280, 720, 60)
     screens.join(DEVICE, "tv")
@@ -1038,6 +1065,7 @@ def test_watching_comes_back_after_a_runner_restart(env, screens, tv, docker, pa
 
 def test_a_watched_screen_is_not_stopped_idle(screens, tv, docker, clock):
     screens.open(DEVICE, 1280, 720, 60)
+    screens.runner(DEVICE).launch("es-de")  # an app keeps the TV on it
     screens.tv_join(DEVICE)
     screens.release(DEVICE)  # the handheld left; the TV still shows its screen
     for _ in range(3):
@@ -1160,6 +1188,7 @@ def test_members_of_a_watched_device_is_the_tv(screens):
 
 def test_the_starter_controls_then_the_first_member_after_its_release(screens):
     screens.open(DEVICE, 1280, 720, 60)
+    screens.runner(DEVICE).launch("es-de")  # an app keeps the TV on it
     screens.tv_join(DEVICE)
     assert screens.controller(DEVICE) == DEVICE
     screens.release(DEVICE)  # idle timer running: the starter is gone

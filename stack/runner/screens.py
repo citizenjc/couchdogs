@@ -271,10 +271,20 @@ class Screens:
     def release(self, device: str) -> dict:
         """Nobody streams from the screen now: stop it if it stays unused.
 
-        Ends the device's join too, so a reconnect lands on its own home.
+        Ends the device's join too, so a reconnect lands on its own home. A
+        TV showing the device stays on it while an app runs there (the TV
+        plays on, ADR 0019), but goes Home when only the device's home is
+        left: nobody wants it, and a TV left on it shows a picture that
+        never moves.
         """
         _check(device)
         self._leave(device)
+        if self._watching() == device and self.runner(device).front() is None:
+            self._tv_runner().go_home()
+            self._drop_asks_by("tv")
+            self._send_joins()
+            log(f"tv: {device} left, back to the TV's home")
+            self.toast("tv", f"{self._display(device)} left")
         info = self.docker.inspect(f"couchdogs-screen-{device}")
         if info is None:
             self._starter_gone(device)
