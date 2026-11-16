@@ -375,8 +375,6 @@ function renderStore() {
   hints();
 }
 
-// Keep the focus on a card when the catalogue changes under it (an app
-// installed or removed).
 // Keep the focus on the same card when the catalogue changes under it: an
 // app that installs moves from Install to Installed, and a card before the
 // focused one may appear or leave the row.
