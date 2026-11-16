@@ -24,6 +24,7 @@
 
 const COLS = 6;
 const POLL_MS = 3000;
+const STORE_MS = 1000; // the store's own poll: progress moves every second
 const FAST_MS = 500; // while a start card waits or a stop runs
 const START_MS = 60000; // after the launch answer: no window by then is an error
 const ASK_MS = 15000; // no answer to "close ... to make room?" cancels
@@ -40,6 +41,14 @@ const stopping = new Set(); // app ids with a stop request out
 const ignoredPairs = new Set(); // pair ids the player closed (Back), until they leave the list
 let drawn = ""; // what the tiles show, so polling only redraws on a change
 let hinted = "";
+// The open store page (M7a): {apps: null until the first poll, row, col}. It is
+// a page of its own, not a card, so the pad moves between its two rows.
+let store = null;
+let storeTimer;
+let storePolling = false;
+// The last tile on every home; it is not an app, it opens the store page.
+const STORE_TILE = { id: "store", store: true, icon: "icons/store.svg", title: "Store",
+                     running: false, front: false, shown: false };
 // What the last GET /api/home said about shared screens (the runner's other
 // answers do not carry it): who joined, the setting, the member's own request.
 let shared = { members: [], setting: null, ask: null, joined: null, names: {} };
@@ -126,9 +135,11 @@ function noteShared(home) {
 // --- Tiles -----------------------------------------------------------------
 
 function render() {
+  if (store) return renderStore();
   const key = JSON.stringify([apps, focus, [...stopping]]);
   if (key !== drawn) {
     drawn = key;
+    $("apps").className = "";
     $("apps").replaceChildren(...apps.map((app, i) => {
       const tile = el("div", "tile" + (i === focus ? " focus" : "") + (stopping.has(app.id) ? " stopping" : ""));
       if (app.icon) {
@@ -164,9 +175,19 @@ function hints() {
   else if (card && card.kind === "start") list = [["cancel", "Cancel"]];
   else if (card && card.kind === "message") list = [["ok", "OK"]];
   else if (card && card.kind === "pair") list = [["ok", "Send"], ["back", "Close"]];
-  else {
+  else if (store) {
+    const app = storeCard();
+    if (app && (app.state === "install" || app.state === "update" || app.state === "failed")) {
+      const label = app.state === "update" ? "Update" : app.state === "failed" ? "Retry" : "Install";
+      list = [["ok", label]];
+    } else if (app && app.state === "installed") {
+      list = [["menu", "Options"]];
+    }
+    list.push(["back", "Home"]);
+  } else {
     const app = apps[focus];
-    if (app && app.join) {
+    if (app && app.store) list = [["ok", "Open"]];
+    else if (app && app.join) {
       list = [["ok", "Join"]];
       list.push(["menu", "Options"]); // Home and Quit on that screen, always offered
     }
@@ -279,6 +300,196 @@ function cardInput(action) {
   }
 }
 
+// --- The store page (M7a) ---------------------------------------------------
+
+// The runner's catalogue is sorted Watch then Play. The page keeps the same
+// two rows, and the pad moves between them (Up/Down) and along one (Left/Right).
+function storeRows() {
+  const list = (store && store.apps) || [];
+  return [list.filter((a) => a.kind === "watch"), list.filter((a) => a.kind === "play")];
+}
+
+function storeCard() {
+  const row = storeRows()[store.row] || [];
+  return row[store.col] || null;
+}
+
+// The recipe gives bytes; the couch reads "about 6 GB".
+function sizeText(bytes) {
+  const gb = bytes / 1024 ** 3;
+  return "about " + String(Math.round(gb * 10) / 10) + " GB";
+}
+
+// The percent is the step within the current stage. The base stage runs once
+// for every app, so "preparing" says more there than a build line would.
+function stateText(app) {
+  if (app.state === "installing") {
+    const p = app.progress;
+    if (!p || !p.steps) return "Installing";
+    const pct = Math.round(100 * p.step / p.steps);
+    return "Installing " + pct + "% (" + (p.stage === "base" ? "preparing" : (p.line || "building")) + ")";
+  }
+  if (app.state === "failed") return "Failed: A to retry";
+  const labels = { install: "Install", installed: "Installed", update: "Update", waiting: "Waiting" };
+  return labels[app.state] || app.state;
+}
+
+// A failed entry carries the last 30 build log lines; the card shows only the
+// last, since the full text is for the log, not the TV.
+function noteText(app) {
+  if (app.state !== "failed" || !app.error) return "";
+  const lines = app.error.split("\n").filter((line) => line.trim());
+  return lines.length ? lines[lines.length - 1].trim() : "";
+}
+
+function renderStore() {
+  const rows = storeRows();
+  const key = JSON.stringify([store.apps, store.row, store.col]);
+  if (key !== drawn) {
+    drawn = key;
+    $("apps").className = "store";
+    const kids = [];
+    [["Watch", rows[0]], ["Play", rows[1]]].forEach(([title, list], r) => {
+      kids.push(el("h2", "srow", title));
+      list.forEach((app, i) => {
+        const tile = el("div", "tile store" + (r === store.row && i === store.col ? " focus" : ""));
+        if (app.icon) {
+          const img = el("img");
+          img.src = app.icon;
+          img.alt = "";
+          img.onerror = () => img.remove(); // the name still shows
+          tile.append(img);
+        }
+        tile.append(el("span", "name", app.title), el("span", "about", app.about),
+                    el("span", "meta", sizeText(app.size)), el("span", "state", stateText(app)));
+        const note = noteText(app);
+        if (note) tile.append(el("span", "note", note));
+        // A click is the page's own testing path (the TV has no mouse).
+        tile.onclick = () => { store.row = r; store.col = i; render(); storePlay(); };
+        kids.push(tile);
+      });
+    });
+    if (store.apps && !store.apps.length) kids.push(el("p", "empty", "Nothing in the Store yet."));
+    $("apps").replaceChildren(...kids);
+  }
+  hints();
+}
+
+// Keep the focus on a card when the catalogue changes under it (an app
+// installed or removed).
+function clampStore() {
+  const rows = storeRows();
+  if (!rows[store.row] || !rows[store.row].length) {
+    const filled = rows.findIndex((row) => row.length);
+    store.row = filled >= 0 ? filled : 0;
+    store.col = 0;
+  }
+  const row = rows[store.row] || [];
+  store.col = Math.min(store.col, Math.max(row.length - 1, 0));
+}
+
+function openStore() {
+  if (store) return;
+  store = { apps: null, row: 0, col: 0 };
+  clearTimeout(pollTimer); // the home poll would redraw the home under this page
+  drawn = "";
+  hinted = "";
+  render();
+  say("Loading the Store...", true);
+  storePoll();
+}
+
+function closeStore() {
+  if (!store) return;
+  store = null;
+  clearTimeout(storeTimer);
+  drawn = "";
+  hinted = "";
+  if ($("status").textContent === "Loading the Store...") say("", true);
+  render(); // the home from the last poll; refreshSoon brings it up to date
+  refreshSoon();
+}
+
+// One poll a second while the page is open, none after B: the store's progress
+// is the only thing here that moves, and the runner's queue is the authority.
+async function storePoll() {
+  clearTimeout(storeTimer);
+  if (!store || storePolling) return;
+  storePolling = true;
+  try {
+    const data = await api("/api/store");
+    if (!store) return;
+    store.apps = data.apps || [];
+    clampStore();
+    if (!store.apps.length) say("Nothing in the Store yet.", true);
+    else if ($("status").textContent === "Loading the Store...") say("", true);
+    render();
+  } catch (e) {
+    if (store) say("Cannot load the Store: " + e.message);
+  } finally {
+    storePolling = false;
+    if (store) storeTimer = setTimeout(storePoll, STORE_MS);
+  }
+}
+
+function storePlay() {
+  const app = storeCard();
+  if (!app) return;
+  if (app.state === "install" || app.state === "update" || app.state === "failed") installApp(app);
+}
+
+function installApp(app) {
+  api("/api/store/install", { app_id: app.id }).then(() => {
+    say(app.title + ": " + (app.state === "update" ? "update queued" : "install queued"));
+    storePoll();
+  }, (e) => say(e.message));
+}
+
+function removeApp(app) {
+  api("/api/store/remove", { app_id: app.id }).then(() => {
+    say(app.title + " removed");
+    storePoll();
+  }, (e) => say("Cannot remove " + app.title + ": " + e.message));
+}
+
+// Options on an installed card asks before removing: the image goes, the
+// household's folders and saves stay (the runner removes nothing else).
+function storeOptions() {
+  const app = storeCard();
+  if (!app || app.state !== "installed") return;
+  open({
+    kind: "menu", app, title: "Remove " + app.title + "?", text: "Its settings and saves stay.",
+    items: [{ label: "Remove", run: () => removeApp(app) }, { label: "Keep", run: () => {} }],
+    sel: 0,
+  });
+}
+
+function storeInput(action) {
+  if (action === "back") return closeStore();
+  const rows = storeRows();
+  if (!rows.some((row) => row.length)) return;
+  if (action === "ok") return storePlay();
+  if (action === "menu") return storeOptions();
+  if (action === "left" || action === "right") {
+    const row = rows[store.row] || [];
+    const col = store.col + (action === "left" ? -1 : 1);
+    if (col >= 0 && col < row.length) {
+      store.col = col;
+      render();
+    }
+  } else if (action === "up" || action === "down") {
+    const step = action === "up" ? -1 : 1;
+    // Skip an empty row (a store with nothing to watch still has Play).
+    for (let r = store.row + step; r >= 0 && r < rows.length; r += step) {
+      if (!rows[r].length) continue;
+      store.row = r;
+      store.col = Math.min(store.col, rows[r].length - 1);
+      render();
+      return;
+    }
+  }
+}
+
 // --- The PIN card ----------------------------------------------------------
 
 // In place, like the menu's selection: redrawing the card replays its opening
@@ -361,6 +572,7 @@ function syncPairing(pending) {
 // --- Actions ---------------------------------------------------------------
 
 function options(app) {
+  if (app && app.store) return; // the store tile has no menu of its own
   if (app && stopping.has(app.id)) return;
   const items = [];
   if (app && app.join) {
@@ -426,6 +638,7 @@ function screenName(screen) {
 // front, which can take many seconds after the launch answer.
 let cancelled = null; // app id whose start card was cancelled while the launch was out
 function play(app, confirm = false, own = false) {
+  if (app && app.store) return openStore();
   if (app && app.join) return join(app);
   if (!app || launching || stopping.has(app.id)) return;
   launching = true;
@@ -541,6 +754,7 @@ function input(action) {
     lastPress = { action, at: now };
   }
   if (card) return cardInput(action);
+  if (store) return storeInput(action);
   const moves = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] };
   if (moves[action]) move(...moves[action]);
   else if (action === "ok") play(apps[focus]);
@@ -556,7 +770,7 @@ function update(home) {
   // the tiles that are already there.
   if (home.join) noteShared(home);
   const joins = home.join ? joinTiles(home) : apps.filter((a) => a.join);
-  apps = joins.concat(home.apps);
+  apps = joins.concat(home.apps, [STORE_TILE]);
   const again = apps.findIndex((a) => a.id === current);
   focus = again >= 0 ? again : Math.min(focus, Math.max(apps.length - 1, 0));
   for (const id of stopping) if (!(byId(id) || {}).running) stopping.delete(id);
@@ -588,10 +802,11 @@ let pollTimer;
 let polling = false;
 async function refresh() {
   clearTimeout(pollTimer);
-  if (polling) return;
+  if (polling || store) return; // the store page runs its own poll
   polling = true;
   try {
-    update(await api("/api/home"));
+    const home = await api("/api/home");
+    if (!store) update(home);
   } catch (e) {
     say("Cannot load the apps: " + e.message);
   } finally {

@@ -77,6 +77,7 @@ Code copied or ported into this repo keeps its licence and says where it came fr
 | Which button is which on each pad, in `padd` (`stack/padd/sdlmap.py` reads it, ADR 0014) | [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) `9d63598`, SDL community | zlib |
 | Base image entrypoint and device groups (`stack/images/base/`) | Wildlife base image ([gow](https://github.com/games-on-whales/gow) `c6f3f3d`), Games on Whales | MIT |
 | App icons on the home screen (`stack/shell/web/icons/`) | Each app's own icon: ES-DE's from its AppImage ([ES-DE](https://es-de.org), MIT), Plex's from the Plex HTPC Flatpak (Plex trademark, shown only to open Plex) | as the app |
+| The Store icon (`stack/shell/web/icons/store.svg`) | **Couchdogs**' own drawing in the style of the join icons | ours |
 | How the ES-DE, emulator and Plex HTPC images install their apps (`stack/images/es-de/`, `stack/images/plex/`) | Wildlife app images ([gow](https://github.com/games-on-whales/gow) `c6f3f3d`), Games on Whales | MIT |
 
 ## Docs

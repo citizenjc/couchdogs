@@ -43,6 +43,24 @@ main { display: grid; grid-template-columns: repeat(var(--cols, 5), 1fr); gap: 3
               animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
+/* The store page: two rows of wider cards so the about line and the size fit
+   beside the name; each row's heading spans the grid. Five columns keep a
+   square card readable from the couch, with the state line at the bottom. */
+#apps.store { grid-template-columns: repeat(5, 1fr); }
+#apps.store .srow { grid-column: 1 / -1; margin: 1vh 0 0; color: var(--dim);
+                    font: 700 3vh Quicksand, system-ui, sans-serif; }
+#apps.store .empty { grid-column: 1 / -1; color: var(--dim); font-size: 2.4vh; }
+.tile.store { aspect-ratio: 1 / 1; justify-content: flex-start; gap: .8vh; padding: 1.6vh; }
+.tile.store img { width: 22%; }
+.tile.store .name { font-size: 2.1vh; }
+.tile.store .about { max-height: 4vh; overflow: hidden; color: var(--dim); font-size: 1.6vh;
+                     line-height: 1.25; text-align: center; }
+.tile.store .meta { color: var(--dim); font-size: 1.6vh; }
+.tile.store .state { max-height: 4.4vh; overflow: hidden; margin-top: auto; text-align: center;
+                     font: 700 1.8vh Quicksand, system-ui, sans-serif; }
+.tile.store .note { max-width: 100%; overflow: hidden; color: var(--dim); font-size: 1.5vh;
+                    white-space: nowrap; text-overflow: ellipsis; }
+
 #bottom { display: flex; flex-direction: column; gap: 1.5vh; }
 #errors, #status, #ask { margin-left: 6vw; margin-right: 6vw; }
 #errors { margin-top: 0; margin-bottom: 0; color: var(--dim); font-size: 1.8vh; }

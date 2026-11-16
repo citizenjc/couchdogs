@@ -24,6 +24,13 @@ calls to the runner's internal API at RUNNER_URL:
                                             "busy": {screen, title, join, own}}
                                             as the runner sent it
 
+  GET  /api/store                           the catalogue, with each app's state,
+                                            install progress and last error
+  POST /api/store/install {app_id}          202 {"queued"}; 507 (no disk space)
+                                            and 400 keep the runner's text
+  POST /api/store/remove  {app_id}          {"removed"}; 409 while it runs or
+                                            installs, with the runner's text
+
 A remote device's shell (M6c) gets `join` and `joined` in its home: the screens
 it can join (the TV) and the one it has joined. Joining shows the device that
 screen and makes its pad a player there; Home on the pad brings it back.
@@ -137,6 +144,18 @@ class RunnerShell:
     def join(self, screen: str) -> dict:
         return self._runner("POST", "/join", {"screen": screen})
 
+    def store(self) -> dict:
+        return self._runner("GET", "/store")
+
+    def install(self, app_id: str) -> dict:
+        # 507 (not enough disk) and 400 (a recipe that cannot build) carry text
+        # written for the couch; the page shows it as it is.
+        return self._runner("POST", "/store/install", {"app_id": app_id}, relay=(507,))
+
+    def remove_app(self, app_id: str) -> dict:
+        # 409 while the app runs on a screen or is installing: text for the couch.
+        return self._runner("POST", "/store/remove", {"app_id": app_id}, relay=(409,))
+
 
 class PairSocket:
     """The page's PIN, passed to the server's pair socket (see pair_socket.hpp).
@@ -192,6 +211,14 @@ class PairSocket:
         return {"ok": True}
 
 
+def _app_id(body) -> str | None:
+    """The app id in a request body, or None when it is missing or junk."""
+    app_id = body.get("app_id") if isinstance(body, dict) else None
+    if not isinstance(app_id, (str, int)) or isinstance(app_id, bool) or app_id == "":
+        return None
+    return str(app_id)
+
+
 def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> ThreadingHTTPServer:
     root = Path(web).resolve()
 
@@ -207,10 +234,11 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
         def reply(self, code: int, body: dict) -> None:
             self.send(code, json.dumps(body).encode(), "application/json")
 
-        def api(self, call, error_code: int = 400) -> None:
+        def api(self, call, error_code: int = 400, code: int = 200) -> None:
             try:
                 answer = call()
-                self.reply(202 if isinstance(answer, dict) and answer.get("asked") is True else 200, answer)
+                asked = isinstance(answer, dict) and answer.get("asked") is True
+                self.reply(202 if asked else code, answer)
             except ShellError as e:
                 if e.body is not None:
                     self.reply(e.code, e.body)
@@ -224,6 +252,8 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
             path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
             if path == "/api/home":
                 return self.api(shell.home)
+            if path == "/api/store":
+                return self.api(shell.store)
             try:
                 file = (root / path.lstrip("/")).resolve()
                 if file.is_dir():
@@ -240,7 +270,8 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
             if self.path == "/api/home":  # no body needed
                 return self.api(shell.go_home)
             if self.path not in ("/api/launch", "/api/stop", "/api/pair", "/api/join",
-                             "/api/settings", "/api/shared"):
+                             "/api/settings", "/api/shared",
+                             "/api/store/install", "/api/store/remove"):
                 return self.reply(404, {"error": "not found"})
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
@@ -271,6 +302,14 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
                 if not isinstance(screen, str) or not screen or action not in ("home", "quit"):
                     return self.reply(400, {"error": 'expected {"screen": "tv", "action": "home"|"quit"}'})
                 return self.api(lambda: shell.shared(screen, action))
+            if self.path in ("/api/store/install", "/api/store/remove"):
+                app_id = _app_id(body)
+                if app_id is None:
+                    return self.reply(400, {"error": 'expected {"app_id": ...}'})
+                # Install answers 202 even before the build starts.
+                if self.path == "/api/store/install":
+                    return self.api(lambda: shell.install(app_id), code=202)
+                return self.api(lambda: shell.remove_app(app_id))
             try:
                 app_id = str(body["app_id"])
             except (TypeError, KeyError):

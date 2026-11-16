@@ -463,3 +463,86 @@ def test_busy_409_is_relayed_unchanged(shell_url, runner_api):
 def test_launch_409_without_busy_stays_400(shell_url, runner_api):
     runner_api["replies"][("POST", "/launch")] = (409, {"error": "something else"})
     assert post(shell_url + "/api/launch", {"app_id": "plex"}) == (400, {"error": "something else"})
+
+
+# --- the store (M7a) ----------------------------------------------------------
+
+STORE = {"apps": [
+    {"id": "plex", "title": "Plex", "icon": "icons/plex.png", "about": "Your films",
+     "kind": "watch", "size": 2 * 1024**3, "state": "install", "progress": None, "error": None},
+    {"id": "es-de", "title": "EmulationStation", "icon": "icons/es-de.svg", "about": "Retro games",
+     "kind": "play", "size": 6 * 1024**3, "state": "installing",
+     "progress": {"stage": "app", "step": 3, "steps": 9, "line": "RUN dnf install -y x"}, "error": None},
+]}
+
+
+def test_store_passes_the_catalogue_through(runner_api):
+    runner_api["replies"][("GET", "/store")] = (200, STORE)
+    assert runner_shell(runner_api).store() == STORE
+
+
+def test_store_over_http(http, runner_api):
+    runner_api["replies"][("GET", "/store")] = (200, STORE)
+    status, _, body = get(http + "/api/store")
+    assert status == 200 and json.loads(body) == STORE
+
+
+def test_store_install_queues_and_answers_202(http, runner_api):
+    runner_api["replies"][("POST", "/store/install")] = (202, {"queued": "plex"})
+    assert post(http + "/api/store/install", {"app_id": "plex"}) == (202, {"queued": "plex"})
+    assert runner_api["posts"] == [("/store/install", {"app_id": "plex"})]
+
+
+def test_store_install_shows_the_disk_refusal(http, runner_api):
+    # 507's text is written for the couch: it must reach the page unchanged.
+    refusal = {"error": "not enough disk space: Plex needs about 2 GB, 1 GB free"}
+    runner_api["replies"][("POST", "/store/install")] = (507, refusal)
+    assert post(http + "/api/store/install", {"app_id": "plex"}) == (507, refusal)
+
+
+def test_store_remove_passes_through(http, runner_api):
+    runner_api["replies"][("POST", "/store/remove")] = (200, {"removed": "plex"})
+    assert post(http + "/api/store/remove", {"app_id": "plex"}) == (200, {"removed": "plex"})
+    assert runner_api["posts"] == [("/store/remove", {"app_id": "plex"})]
+
+
+def test_store_remove_shows_why_not(http, runner_api):
+    # 409 while it runs on a screen or installs; the page says it as it is.
+    refusal = {"error": "Plex is running on the TV: stop it first"}
+    runner_api["replies"][("POST", "/store/remove")] = (409, refusal)
+    assert post(http + "/api/store/remove", {"app_id": "plex"}) == (409, refusal)
+
+
+@pytest.mark.parametrize("path", ["/api/store/install", "/api/store/remove"])
+@pytest.mark.parametrize("body", [{}, {"app_id": ""}, {"app_id": None}, "not an object"])
+def test_store_needs_an_app_id(http, runner_api, path, body):
+    assert post(http + path, body)[0] == 400
+    assert runner_api["posts"] == []
+
+
+DEVICE = "d0123456789ab"
+
+
+def test_device_shell_store_uses_its_screen_paths(runner_api, tmp_path):
+    # A device's shell has RUNNER_URL with its own screen prefix (M6a), so the
+    # household's store is the same page on its screen.
+    web = tmp_path / "web"
+    web.mkdir()
+    device_shell = server.RunnerShell({"RUNNER_URL": runner_api["url"] + "/screens/" + DEVICE})
+    srv = server.make_server(device_shell, web, "127.0.0.1", 0)
+    threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    prefix = f"/screens/{DEVICE}"
+    try:
+        runner_api["replies"][("GET", prefix + "/store")] = (200, STORE)
+        assert get(url + "/api/store")[2] == json.dumps(STORE).encode()
+        runner_api["replies"][("POST", prefix + "/store/install")] = (202, {"queued": "plex"})
+        assert post(url + "/api/store/install", {"app_id": "plex"}) == (202, {"queued": "plex"})
+        refusal = {"error": "EmulationStation is installing"}
+        runner_api["replies"][("POST", prefix + "/store/remove")] = (409, refusal)
+        assert post(url + "/api/store/remove", {"app_id": "es-de"}) == (409, refusal)
+        assert runner_api["posts"] == [(prefix + "/store/install", {"app_id": "plex"}),
+                                       (prefix + "/store/remove", {"app_id": "es-de"})]
+    finally:
+        srv.shutdown()
+        srv.server_close()
