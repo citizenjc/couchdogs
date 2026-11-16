@@ -1,0 +1,107 @@
+# Data folders: two roots (design)
+
+Status: draft, waiting for the owner's review.
+
+## Why
+
+The owner wants Couchdogs' folders to be coherent and easy to set up and map, "a bit like hms-docker and other apps do on my host": one folder for what the apps write (one subfolder per app), one root for the household's library with fixed subfolder names. Today the layout is mixed:
+
+- App profiles and saves live under `COUCHDOGS_DATA/profile-data/user/<home>` (Wolf's old layout; the default path ends in `data/wolf`; ES-DE's home is still called `WolfES-DE`).
+- The library is three unrelated settings: `ROMS_DIR`, `BIOS_DIR`, `MEDIA_DIR`. Steam games go inside Steam's profile.
+- Pairing (`couchdogs-server` volume) and the household password plus runner settings (`couchdogs-runner-state` volume) are Docker volumes, so a backup of the data folder misses them.
+
+## Goals
+
+- **One data folder** (`DATA_DIR`) holds everything Couchdogs writes that must survive: back it up and you have everything.
+- **One library root** (`LIBRARY_DIR`) with fixed subfolders, so a new install answers two questions.
+- **Any library subfolder can live elsewhere** (owner's words: "people are able to set, for their library, specific folders if they already have them somewhere (or they symlink, up to them)"). Both ways work: a `<NAME>_DIR` line in `.env`, or a symlink inside `LIBRARY_DIR`.
+- The owner's host moves to the new layout without re-pairing a device or losing a save.
+
+## Non-goals
+
+- Moving the owner's ROM, BIOS or media files. They stay where they are, through override lines.
+- Runtime sockets (`couchdogs-tv-x11`, `-tv-run`, `-screens`, `-padd`, `-pair`, `-tools`) stay Docker volumes: they hold nothing to back up.
+- The Store's build cache stays in Docker (it is a cache).
+- A folder picker on the TV or the LAN page (later, if wanted).
+
+## Anti-goals
+
+- A second, old layout kept as a fallback (owner rule: no Wolf fallback; rollback is the host backup).
+- Setup writing into the household's library without saying so, or deleting anything there.
+
+## Approaches considered
+
+1. **Two roots** (picked by the owner): `DATA_DIR` for what Couchdogs writes, `LIBRARY_DIR` for the household's files, per-subfolder overrides.
+2. One root for everything (hms-docker's single mount path). Simplest to explain, but most libraries already live on shared storage and would have to move or be linked.
+3. Keep the separate settings and only tidy them (drop `wolf`, move volumes into the data folder). Least work, still one question per folder and no single "your stuff" place.
+
+## The layout
+
+Both folders sit in the project's own folder, next to the compose file, by default (owner: "the project lives in its own folder and both folders are inside it next to a docker compose"):
+
+```
+couchdogs/stack/
+  compose.yml
+  .env
+  data/        DATA_DIR default
+  library/     LIBRARY_DIR default
+```
+
+Either can point elsewhere in `.env` (a big library usually lives on shared storage), and each library subfolder can point elsewhere on its own.
+
+
+```
+DATA_DIR/
+  apps/<app id>/        the app's home (profile, saves, settings); was profile-data/user/<home>
+  server/               cert.pem, key.pem (0600), uniqueid, hostname, clients.json; was volume couchdogs-server
+  runner/               settings.json, household.json; was volume couchdogs-runner-state
+LIBRARY_DIR/
+  roms/                 one subfolder per system (rom-aliases decide the ES-DE name, as today)
+  bios/
+  media/                films, shows, music (optional)
+  games/                Steam's library folder (read-write)
+```
+
+- `<app id>` is the recipe's `id` (`es-de`, `plex`, `jellyfin`, `steam`, `vacuumtube`). The recipe `home:` field goes away (my call: one name per app, the one the Store and the runner already use).
+- `server/` is 0700 (it holds the key); `apps/<id>/` is owned by the app user (uid 1000), as the profile folders are today.
+
+## Settings
+
+- `.env` gets `DATA_DIR` and `LIBRARY_DIR`. `COUCHDOGS_DATA` goes away.
+- `ROMS_DIR`, `BIOS_DIR`, `MEDIA_DIR`, `GAMES_DIR` become optional overrides. Unset means `LIBRARY_DIR/<name>`. One rule for every household folder: the runner's `folder_path` falls back to `LIBRARY_DIR/<folder>`; compose's own uses (the runner's read-only `/roms` listing mount) use `${ROMS_DIR:-${LIBRARY_DIR}/roms}`.
+- A missing library subfolder means "not there" (an `optional` mount is skipped; a required one gives today's clear error naming the setting), never a silent empty mount.
+- Symlinks: a library subfolder that is a symlink works, because Docker resolves a bind source on the host. Symlinks inside `roms/` per system (pointing outside the library) do not resolve inside a container; the runner binds the link's target instead (it can read the link from its listing mount). My call, so "symlink, up to them" works at both levels.
+- Moving from Wolf (a fresh install that had Wolf): `WOLF_DIR` (optional) points at Wolf's old data folder; the server imports its cert and pairings into `DATA_DIR/server` once, as `import_wolf.py` does today from `COUCHDOGS_DATA/cfg`.
+
+## Setup (`./couchdogs setup`)
+
+- Asks two folders, each defaulting to the folder beside the compose file: "Couchdogs data folder" (`stack/data`) and "Library folder" (`stack/library`). Enter accepts the default.
+- For each library subfolder it prints where it points and whether it exists, e.g. `roms -> /srv/library/roms (missing)`; with the user's OK it creates the missing ones (empty), never touching existing ones. An override set in the environment or kept from `.env` is shown as `(set by ROMS_DIR)`.
+- Keeps `DATA_DIR`, `LIBRARY_DIR` and any override on a rewrite, as it keeps `COUCHDOGS_DATA` today.
+
+## Moving an existing install (the owner's host)
+
+`./couchdogs migrate-data`, DRY by default, `DRY=0` to act, refuses while an app runs or a device streams:
+
+1. Copies (never moves) `COUCHDOGS_DATA/profile-data/user/<old home>` to `DATA_DIR/apps/<id>/` for each recipe with a home (the old `home:` names are the mapping), keeping owners and modes.
+2. Copies the `couchdogs-server` and `couchdogs-runner-state` volumes into `DATA_DIR/server` and `DATA_DIR/runner`.
+3. Rewrites `.env`: `DATA_DIR`, `LIBRARY_DIR` (asked; the owner's ROM and BIOS folders become `ROMS_DIR`/`BIOS_DIR` override lines as they are now), drops `COUCHDOGS_DATA`, backs the old file up.
+4. Prints the counts (files and bytes per folder, source and copy) so the copy can be checked before the stack restarts.
+
+The old folders and volumes are left in place as the rollback.
+
+## Calls made after the builder check (mine, correct me)
+
+- **Docker's client config stays out of the data folder.** `/state/docker` (`DOCKER_CONFIG`, the buildx client state) moves to its own volume `couchdogs-runner-docker`; it is a cache, not data. `migrate-data` copies only `settings.json` and `household.json` into `DATA_DIR/runner`.
+- **Setup always writes absolute paths** to `.env`, because the runner builds Docker binds from those strings. `DATA_DIR/server` and `DATA_DIR/runner` replace the `couchdogs-server` and `couchdogs-runner-state` volumes as plain bind mounts.
+- **Docker never creates our folders** (it would make them root-owned). Setup creates `DATA_DIR/{apps,server,runner}` and missing library subfolders; the runner creates `apps/<id>/` owned by uid 1000 before an app's first start; `server/` is 0700, owned by the user the server runs as. A container that starts with its folder missing exits with a message naming the folder.
+- **Wolf import:** `WOLF_DIR` is optional; compose mounts `${WOLF_DIR:-./wolf-none}/cfg` read-only (an empty folder in the repo when unset), and `import_wolf.py` keeps skipping once its done-marker exists in `server/`, so a migrated host never re-imports. `migrate-data` leaves `WOLF_DIR` unset.
+- **`_home_in_use` and `home:` go**, with their Wolf-path tests (no Wolf fallback).
+- **Steam games:** Steam is not on the owner's host yet, so nothing to move; `games` is an optional mount, as `media` already is for Plex and Jellyfin.
+- **`migrate-data` is a subcommand of `./couchdogs`** (bash, runs on the host with the Docker CLI; the volume copy goes through a throwaway capped container).
+
+## What the builder decides
+
+- Where the volume copy runs (a throwaway container mounting the volume and `DATA_DIR`).
+- Test layout, names of helpers, the exact setup wording.
+- How docs move (architecture rows, host-setup, README "Moving from Wolf", `.env.example`); an ADR records the layout as Proposed.
