@@ -20,7 +20,6 @@ id: es-de
 title: EmulationStation
 image: couchdogs-es-de:local
 mem_limit: 6g
-home: WolfES-DE
 copies: one
 store:
   about: Retro games from your ROM folder
@@ -33,7 +32,6 @@ id: plex
 title: Plex
 image: couchdogs-plex:local
 mem_limit: 4g
-home: CouchdogsPlex
 copies: one
 home_gesture: long
 store:
@@ -210,8 +208,7 @@ def env(tmp_path: Path):
         (images / build / "Dockerfile").write_text("FROM scratch\n")
     return {
         "RECIPES_DIR": str(rdir),
-        "COUCHDOGS_DATA": "/srv/couchdogs/data",
-        "COUCHDOGS_DIR": "/srv/couchdogs/stack",
+        "DATA_DIR": "/data",
         "COUCHDOGS_MEM_BUDGET": "8g",
         "IMAGES_DIR": str(images),
         "STATE_DIR": str(tmp_path / "state"),
@@ -243,12 +240,22 @@ def mark_installed(r, build: str, image: str):
         install.SOURCE_LABEL: catalogue.source_hash(Path(r.env["IMAGES_DIR"]), build)}
 
 
+@pytest.fixture(autouse=True)
+def apps_dir(monkeypatch):
+    """The runner's /couchdogs/apps in a tmp dir; chown recorded (tests are not root)."""
+    chowned = []
+    monkeypatch.setattr(runner_mod.os, "chown",
+                        lambda path, uid, gid: chowned.append((Path(path), uid, gid)))
+    return chowned
+
+
 @pytest.fixture
-def r(env):
+def r(env, apps_dir):
     docker, screen, padd, clock = FakeDocker(), FakeScreen(), FakePadd(), Clock()
     run = runner_mod.Runner(env, docker, screen, padd, clock=clock)
     run.docker, run.screen, run.padd, run.clock = docker, screen, padd, clock
     run.installer = fake_installer(env, docker)
+    run.chowned = apps_dir
     return run
 
 
@@ -373,22 +380,57 @@ def test_app_over_budget_alone(r):
     assert r.docker.containers["couchdogs-tv-es-de"]["state"] == "running"
 
 
-def test_refuses_home_in_use_by_wolf(r):
-    # Review Focus 2: Wolf started ES-DE for the handheld on the same profile folder.
-    r.docker.add("WolfES-DE_123", {"com.docker.compose.project": "x"}, mounts=[
-        ("/srv/couchdogs/data/profile-data/user/WolfES-DE", "/home/retro")])
-    with pytest.raises(runner_mod.RunnerError, match="already running on another device"):
-        r.launch("es-de")
-    assert r.docker.named("create") == []
-    assert r.docker.named("stop") == []
-    # Plex has its own folder: not affected.
-    assert r.launch("plex") == {"started": "plex"}
-
-
-def test_home_of_a_stopped_wolf_app_is_free(r):
-    r.docker.add("WolfES-DE_123", {}, state="exited", mounts=[
-        ("/srv/couchdogs/data/profile-data/user/WolfES-DE", "/home/retro")])
+def test_launch_creates_app_home(r, tmp_path):
+    # The runner's mount of DATA_DIR/apps (the autouse fixture points it at a tmp dir).
+    apps = Path(runner_mod.APPS_DIR)
+    assert not (apps / "es-de").exists()
     assert r.launch("es-de") == {"started": "es-de"}
+    assert (apps / "es-de").is_dir()
+    assert (apps / "es-de").stat().st_mode & 0o777 == 0o755
+    assert r.chowned == [(apps / "es-de", 1000, 1000)]
+    r.stop("es-de")
+    # An existing folder is left alone (no chown, contents kept).
+    (apps / "plex").mkdir()
+    (apps / "plex" / "saves").write_text("x")
+    assert r.launch("plex") == {"started": "plex"}
+    assert r.chowned == [(apps / "es-de", 1000, 1000)]
+    assert (apps / "plex" / "saves").read_text() == "x"
+
+
+def test_launch_makes_the_folders_a_mount_target_needs_inside_the_home(r, env):
+    steam = Path(runner_mod.APPS_DIR) / "steam"
+    Path(env["RECIPES_DIR"], "steam.yaml").write_text(
+        "id: steam\ntitle: Steam\nimage: couchdogs-steam:local\nmem_limit: 1g\n"
+        "mounts: [{folder: games, target: /home/retro/.local/share/Steam/steamapps, "
+        "read_only: false, optional: true}, {folder: bios, target: /bios, optional: true}]\n")
+    # The home exists already: the folders inside it are still made.
+    r.docker.images.add("couchdogs-steam:local")
+    steam.mkdir()
+    assert r.launch("steam") == {"started": "steam"}
+    inside = [steam / ".local", steam / ".local/share", steam / ".local/share/Steam",
+              steam / ".local/share/Steam/steamapps"]
+    assert all(p.is_dir() for p in inside)
+    assert [c for c in r.chowned if c[0] != steam] == [(p, 1000, 1000) for p in inside]
+    assert not (steam / "bios").exists()
+
+
+def test_launch_refuses_when_the_apps_folder_is_not_mounted(r, tmp_path, monkeypatch):
+    monkeypatch.setattr(runner_mod, "APPS_DIR", str(tmp_path / "missing"))
+    with pytest.raises(runner_mod.RunnerError, match="DATA_DIR/apps"):
+        r.launch("es-de")
+    assert not (tmp_path / "missing").exists()
+    assert r.docker.named("create") == []
+
+
+def test_a_home_that_cannot_be_made_stops_nothing(r, monkeypatch):
+    r.launch("plex")
+    def deny(path, uid, gid):
+        raise PermissionError("no")
+    monkeypatch.setattr(runner_mod.os, "chown", deny)
+    with pytest.raises(runner_mod.RunnerError, match="cannot make"):
+        r.launch("es-de", confirm_stop=True)  # 4g + 6g: plex would have to stop
+    assert r.docker.named("stop") == []
+    assert r.docker.containers["couchdogs-tv-plex"]["state"] == "running"
 
 
 def test_copies_one_never_second_container(r):
@@ -1123,3 +1165,71 @@ def test_a_failed_xprop_is_not_a_screen_restart(r):
     r.screen.xprop_fails = False
     r.reconcile()
     assert r.front() is None and len(r.docker.named("create")) == 1
+
+
+LIB_RECIPE = """
+id: lib
+title: Library app
+image: couchdogs-es-de:local
+mem_limit: 1g
+mounts:
+  - {folder: bios, target: /bios}
+  - {folder: roms, target: /ROMs, systems: true}
+"""
+
+
+@pytest.fixture
+def lib_r(r, tmp_path):
+    """The runner with an app that mounts the library; gamecube is a link to
+    a folder outside the library that the runner cannot see."""
+    (Path(r.env["RECIPES_DIR"]) / "lib.yaml").write_text(LIB_RECIPE)
+    view = tmp_path / "library-view"
+    (view / "bios").mkdir(parents=True)
+    (view / "roms" / "n64").mkdir(parents=True)
+    (view / "roms" / "gamecube").symlink_to("/mnt/elsewhere/gc")
+    r.env.update({"LIBRARY_DIR": "/srv/library", "LIBRARY_LIST_DIR": str(view),
+                  "ROMS_LIST_DIR": str(view / "roms"),
+                  "ALIASES": str(Path(__file__).parent.parent / "rom-aliases")})
+    return r
+
+
+def refuse(r, sources):
+    """docker create refuses the first listed bind source that is still mounted."""
+    real = r.docker.create
+
+    def create(name, body):
+        for m in body["HostConfig"]["Mounts"]:
+            if m["Type"] == "bind" and m["Source"] in sources:
+                r.docker.calls.append(("refused", name, m["Source"]))
+                raise runner_mod.DockerError(400, 'invalid mount config for type "bind": '
+                                             f'bind source path does not exist: {m["Source"]}')
+        return real(name, body)
+    r.docker.create = create
+
+
+def test_refused_system_link_is_dropped_and_the_app_starts(lib_r, capsys):
+    refuse(lib_r, {"/mnt/elsewhere/gc"})
+    assert lib_r.launch("lib") == {"started": "lib"}
+    body = lib_r.docker.named("create")[-1][2]
+    targets = [m["Target"] for m in body["HostConfig"]["Mounts"] if m["Type"] == "bind"]
+    assert "/ROMs/gc" not in targets and "/ROMs/n64" in targets and "/bios" in targets
+    assert len(lib_r.docker.named("refused")) == 1
+    err = capsys.readouterr().err
+    assert "roms/gc: /mnt/elsewhere/gc does not exist on the host, not mounted" in err
+
+
+def test_refused_required_override_names_the_setting(lib_r):
+    lib_r.env["BIOS_DIR"] = "/srv/bios-elsewhere"
+    refuse(lib_r, {"/srv/bios-elsewhere"})
+    with pytest.raises(runner_mod.RunnerError, match="BIOS_DIR is /srv/bios-elsewhere, which does not exist"):
+        lib_r.launch("lib")
+    assert lib_r.docker.named("create") == []
+    assert "couchdogs-tv-lib" not in lib_r.docker.containers
+
+
+def test_other_create_errors_still_fail_the_launch(lib_r):
+    def boom(name, body):
+        raise runner_mod.DockerError(400, "bind source path does not exist: /data/apps/lib")
+    lib_r.docker.create = boom
+    with pytest.raises(runner_mod.RunnerError, match="/data/apps/lib"):
+        lib_r.launch("lib")

@@ -123,7 +123,7 @@ def bed(tmp_path, replies=None, run=None, present=None, ids=None, start=None, fr
     docker = FakeDocker(present, ids)
     # No builder unless a test says it is there: the first install makes one.
     run = run or Run({("inspect", install.BUILDER): (1, []), **(replies or {})})
-    values = {"IMAGES_DIR": str(images), "STATE_DIR": str(tmp_path / "state"),
+    values = {"IMAGES_DIR": str(images), "STATE_DIR": str(tmp_path / "state"), "CACHE_DIR": str(tmp_path / "state"),
               "DOCKER_ROOT_MOUNT": str(tmp_path / "docker-root")}
     values.update(env or {})
     return SimpleNamespace(
@@ -544,8 +544,8 @@ def test_builds_run_one_at_a_time_and_in_order(tmp_path):
 def test_paths_come_from_the_environment_with_defaults():
     inst = install.Installer({}, FakeDocker())
     assert inst.images_dir == BASE
-    assert inst.base_oci == Path("/state/base-oci")
-    assert inst.docker_config == "/state/docker"
+    assert inst.base_oci == Path("/cache/base-oci")
+    assert inst.docker_config == "/cache/docker"
     assert inst.install_mem == "4g"
     assert inst.install_cache == "10g"
 
@@ -623,7 +623,7 @@ def test_the_prune_is_not_part_of_the_failure_log(tmp_path):
 
 
 def real(tmp_path):
-    return install.Installer({"STATE_DIR": str(tmp_path / "state")}, FakeDocker())
+    return install.Installer({"STATE_DIR": str(tmp_path / "state"), "CACHE_DIR": str(tmp_path / "state")}, FakeDocker())
 
 
 def test_the_real_run_streams_lines_and_returns_the_code(tmp_path):
@@ -673,8 +673,15 @@ def test_the_real_run_keeps_reading_when_the_callback_raises(tmp_path, monkeypat
 
 def test_the_real_run_gives_the_child_its_own_docker_config(tmp_path):
     state = tmp_path / "state"
-    inst = install.Installer({"STATE_DIR": str(state)}, FakeDocker())
+    inst = install.Installer({"STATE_DIR": str(state), "CACHE_DIR": str(state)}, FakeDocker())
     lines = []
     inst.run(["sh", "-c", "printf %s \"$DOCKER_CONFIG\""], lines.append)
     assert lines == [str(state / "docker")]
     assert (state / "docker").is_dir()
+
+
+def test_base_oci_under_cache_dir():
+    inst = install.Installer({"CACHE_DIR": "/c", "STATE_DIR": "/s"}, FakeDocker())
+    assert inst.base_oci == Path("/c/base-oci")
+    assert inst.base_source == Path("/c/base-oci.source")
+    assert inst.docker_config == "/c/docker"

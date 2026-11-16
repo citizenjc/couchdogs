@@ -3,7 +3,15 @@
 # The other images build from their own folders.
 *
 !runner/*.py
+!runner/words.txt
 !runner/Dockerfile
 !padd/*.py
 !padd/Dockerfile
 !rom-aliases
+!recipes
+!images
+!web
+!shell
+# The runner image has no use for the kiosk's Rust sources or Python caches.
+shell/kiosk
+**/__pycache__

@@ -1,8 +1,9 @@
 # syntax=docker/dockerfile:1
 # The runner (ADR 0013): starts app containers from recipes, keeps the memory
 # budget, sets which app is in front on the screen, and serves Home
-# Assistant's control API. Build context is stack/ (it also copies
-# rom-aliases, which ROM folder matching reads):
+# Assistant's control API. Build context is stack/ (it also copies the files
+# the runner and the web page read: recipes, the app image folders the store
+# builds from, rom-aliases, web, shell):
 # `docker build -f runner/Dockerfile stack/`.
 ARG PYTHON=python:3.13-slim@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90
 FROM ${PYTHON}
@@ -17,5 +18,11 @@ RUN apt-get update \
 RUN pip install --no-cache-dir PyYAML==6.0.3
 COPY runner/*.py runner/words.txt /app/
 COPY rom-aliases /couchdogs/rom-aliases
+COPY recipes /couchdogs/recipes
+COPY images /couchdogs/images
+# The household page (compose `web` runs this image) and the shell's code it
+# imports for RunnerShell.
+COPY web /couchdogs/web
+COPY shell /couchdogs/shell
 ENV PYTHONUNBUFFERED=1
 ENTRYPOINT ["python", "/app/api.py"]

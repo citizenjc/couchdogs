@@ -7,21 +7,23 @@ PipeWire socket is mounted read-only; the viewer only reads its picture and
 sound, on the same machine, so nothing is encoded.
 """
 import time
+from collections.abc import Mapping
+
+from images import core_image
 
 from spec import RUN_DIR, SCREENS_VOLUME, TV, screen_mounts, volume_mount
 
 VIEWER_APP = "watch"  # a reserved recipe id (recipes.py)
-VIEWER_IMAGE = "couchdogs-viewer:local"
 VIEWER_MEM = 256 * 1024**2
 WATCH_DIR = "/run/watch"
 WATCH_LABEL = "couchdogs.watch"
 
 
-def viewer_spec(device: str, appid: int) -> tuple[str, dict]:
+def viewer_spec(device: str, appid: int, env: Mapping[str, str]) -> tuple[str, dict]:
     """The create body of the viewer of `device` (an id screens.py checked)."""
     name = f"couchdogs-{TV}-{VIEWER_APP}"
     return name, {
-        "Image": VIEWER_IMAGE,
+        "Image": core_image("viewer", env),
         "Hostname": name,
         "Env": [
             f"WATCH_PIPEWIRE={WATCH_DIR}/pipewire-0",

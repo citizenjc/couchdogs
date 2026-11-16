@@ -1,0 +1,116 @@
+# Publishes Couchdogs' core images to ghcr.io/citizenjc/couchdogs-<name> on a
+# release tag (v1.2.3 -> tags 1.2.3 and latest). The contexts, dockerfiles and
+# named contexts below mirror stack/compose.build.yml; keep the two in step.
+# workflow_dispatch builds everything without pushing, as a check.
+name: images
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ghcr.io/citizenjc
+
+jobs:
+  # Our own base image: screen and viewer are built FROM it, through the named
+  # context couchdogs-base:local (a docker-container builder cannot see local
+  # images, so the base must be in a registry, or an OCI layout on a dispatch).
+  base:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: github.event_name == 'push'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.REGISTRY }}/couchdogs-base
+          tags: |
+            type=semver,pattern={{version}}
+            type=raw,value=latest,enable=${{ github.event_name == 'push' && !contains(github.ref_name, '-') }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: stack/images/base
+          push: ${{ github.event_name == 'push' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+  images:
+    needs: base
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # needs_base: built FROM couchdogs-base:local. hooks: the shell also
+          # takes the udev hook from the base folder (named context `hooks`).
+          - name: screen
+            context: stack/images/screen
+            needs_base: true
+          - name: viewer
+            context: stack/images/viewer
+            needs_base: true
+          - name: shell
+            context: stack/shell
+            file: stack/shell/kiosk/Dockerfile
+            hooks: true
+          # runner and padd copy from several stack/ folders, so their context
+          # is stack/ (.dockerignore keeps the rest out).
+          - name: runner
+            context: stack
+            file: stack/runner/Dockerfile
+          - name: padd
+            context: stack
+            file: stack/padd/Dockerfile
+          - name: server
+            context: stack/server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: github.event_name == 'push'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.REGISTRY }}/couchdogs-${{ matrix.name }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=raw,value=latest,enable=${{ github.event_name == 'push' && !contains(github.ref_name, '-') }}
+      # A dispatch run pushes no base, so build it here into an OCI layout the
+      # screen and viewer builds can read.
+      - name: Build the base locally (dispatch only)
+        if: github.event_name != 'push' && matrix.needs_base
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: stack/images/base
+          outputs: type=oci,tar=false,name=couchdogs-base:dispatch,dest=${{ runner.temp }}/base-oci
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          build-contexts: |
+            ${{ matrix.needs_base && github.event_name == 'push' && format('couchdogs-base:local=docker-image://{0}/couchdogs-base:{1}', env.REGISTRY, steps.meta.outputs.version) || '' }}
+            ${{ matrix.needs_base && github.event_name != 'push' && format('couchdogs-base:local=oci-layout://{0}/base-oci:dispatch', runner.temp) || '' }}
+            ${{ matrix.hooks && 'hooks=stack/images/base' || '' }}
+          push: ${{ github.event_name == 'push' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}

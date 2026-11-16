@@ -8,7 +8,6 @@ image: couchdogs-jellyfin:local
 mem_limit: 2g
 devices: [gpu, sound]
 # Settings and the server sign-in (Flatpak keeps them under ~/.var/app).
-home: CouchdogsJellyfin
 # Qt WebEngine locks its profile folder: one copy.
 copies: one
 mounts:

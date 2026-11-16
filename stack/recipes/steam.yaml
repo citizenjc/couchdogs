@@ -9,10 +9,13 @@ image: couchdogs-steam:local
 mem_limit: 6g
 devices: [gpu, sound]
 # The Steam client (downloaded on first start, about 1 GB, then updated by
-# itself), its settings, the sign-in and the installed games: games can fill
-# the data folder's disk (no check after the install; ADR 0021).
-home: CouchdogsSteam
+# itself), its settings and the sign-in live in the home, DATA_DIR/apps/steam.
+# The games go to the library folder `games` (GAMES_DIR, else
+# LIBRARY_DIR/games), which can fill its disk (no check after the install;
+# ADR 0021).
 copies: one
+mounts:
+  - {folder: games, target: /home/retro/.local/share/Steam/steamapps, read_only: false, optional: true}
 # Guide is Steam's own menu button: a tap passes through to Steam, holding it
 # goes Home.
 home_gesture: long
@@ -21,7 +24,7 @@ home_gesture: long
 security:
   security_opt: [seccomp=unconfined, apparmor=unconfined, systempaths=unconfined]
 store:
-  about: "Steam in Big Picture mode; games install into its profile folder"
+  about: "Steam in Big Picture mode; games install into your library's games folder"
   kind: play
   size: 3g
   build: steam

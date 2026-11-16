@@ -96,8 +96,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from dockerapi import Docker, DockerError
 from focus import Screen
-from install import InstallError, Installer
-from runner import (HouseholdConflict, PaddClient, Runner, RunnerBusy, RunnerError, StoreBusy,
+from install import DEFAULT_STATE_DIR, InstallError, Installer
+from runner import (APPS_DIR, HouseholdConflict, PaddClient, Runner, RunnerBusy, RunnerError, StoreBusy,
                     WrongPassword, log)
 from screens import TV_SCREEN, NoSuchScreen, ScreenError, ScreenNotReady, Screens, ScreenUnavailable, SharedDenied
 
@@ -470,8 +470,26 @@ def make_control(runner: Runner, docker: Docker, env) -> ThreadingHTTPServer | N
     return server
 
 
+def missing_mounts(state_dir, apps_dir):
+    """A message naming the household folder that is not mounted, or None.
+
+    Docker makes a missing bind source as root, and a runner without
+    DATA_DIR/runner would lose the password and settings on the next restart,
+    so it refuses to start instead.
+    """
+    for path, what in ((state_dir, "DATA_DIR/runner"), (apps_dir, "DATA_DIR/apps")):
+        if not os.path.isdir(path):
+            return (f"{path} is not a folder: the runner must mount {what} "
+                    "(run ./couchdogs setup, check DATA_DIR in .env)")
+    return None
+
+
 def main():
     env = dict(os.environ)
+    problem = missing_mounts(env.get("STATE_DIR") or DEFAULT_STATE_DIR, env.get("APPS_DIR") or APPS_DIR)
+    if problem:
+        log(f"cannot start: {problem}")
+        sys.exit(2)
     docker = Docker()
     padd = PaddClient(env.get("PADD_URL") or "http://padd:8990")
     budget_lock = threading.Lock()

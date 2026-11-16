@@ -23,23 +23,47 @@ def test_env_example_lists_the_store_vars():
 
 def test_env_example_lists_all_vars():
     used = set(re.findall(r"\$\{([A-Z_]+)", COMPOSE_TEXT))
-    listed = set(re.findall(r"^([A-Z_]+)=", ENV_EXAMPLE, re.M))
+    # A value that must stay unset by default (IMAGE_PREFIX) is listed commented out.
+    listed = set(re.findall(r"^(?:# )?([A-Z_]+)=", ENV_EXAMPLE, re.M))
     assert used <= listed, used - listed
 
 
+BUILD = yaml.safe_load((STACK / "compose.build.yml").read_text())
+BUILD_SERVICES_BY_NAME = BUILD["services"]
+PREFIXED = "${IMAGE_PREFIX-ghcr.io/citizenjc/}couchdogs-"
+
+
 def test_shell_image_built_by_compose():
-    svc = COMPOSE["services"]["shell-image"]
-    assert svc["build"] == "./shell/kiosk"
+    svc = BUILD_SERVICES_BY_NAME["shell-image"]
+    assert svc["build"] == {"context": "./shell", "dockerfile": "kiosk/Dockerfile",
+                            "additional_contexts": {"hooks": "./images/base"}}
     assert svc["image"] == "couchdogs-shell:local"
     assert svc["restart"] == "no"
     assert svc["profiles"] == ["build"]
 
 
+def test_runtime_images_follow_prefix_and_tag():
+    assert "viewer" in COMPOSE["services"]
+    for name, svc in COMPOSE["services"].items():
+        if "image" not in svc:
+            continue
+        assert svc["image"].startswith(PREFIXED), name
+        assert svc["image"].endswith(":${IMAGE_TAG:-latest}"), name
+        assert "build" not in svc and svc.get("pull_policy") != "never", name
+
+
+def test_build_services_in_build_file():
+    assert set(BUILD_SERVICES_BY_NAME) == BUILD_SERVICES
+    for name, svc in BUILD_SERVICES_BY_NAME.items():
+        assert svc["profiles"] == ["build"], name
+        assert svc["image"] == f"couchdogs-{name.removesuffix('-image')}:local", name
+
+
 # --- One TV path: plain `up` starts everything but the builds -----------------
 
-SERVICES = COMPOSE["services"]
+SERVICES = {**COMPOSE["services"], **BUILD["services"]}
 # Our own server replaced Wolf (ADR 0012): a plain `up` starts it with the TV.
-RUNTIME_SERVICES = {"screen-tv", "shell", "runner", "padd", "server", "web"}
+RUNTIME_SERVICES = {"screen-tv", "shell", "runner", "padd", "server", "web", "viewer"}
 BUILD_SERVICES = {"shell-image", "base-image", "screen-image", "es-de-image", "plex-image", "viewer-image",
                   "runner-image", "padd-image", "server-image"}
 
@@ -76,15 +100,14 @@ def test_image_builds_only_in_build_profile():
         assert profiles(name) == ["build"], name
 
 
-def test_runtime_services_never_build_or_pull_our_images():
-    for name, svc in SERVICES.items():
-        if name in BUILD_SERVICES:
-            continue
+def test_runtime_services_never_build_and_match_a_build_tag():
+    # Each runtime image is one the build file produces, under the prefix and tag.
+    built = {svc["image"].removeprefix("couchdogs-").removesuffix(":local") for svc in BUILD["services"].values()}
+    for name in RUNTIME_SERVICES:
+        svc = SERVICES[name]
         assert "build" not in svc, name
-        if "@sha256:" not in svc["image"]:
-            # A missing local image fails loudly instead of building or pulling.
-            assert svc["pull_policy"] == "never", name
-            assert svc["image"] in {SERVICES[b]["image"] for b in BUILD_SERVICES}, name
+        short = re.match(r"\$\{IMAGE_PREFIX-[^}]*\}couchdogs-([a-z-]+):", svc["image"]).group(1)
+        assert short in built, name
 
 
 def test_screen_volumes_have_fixed_names():
@@ -94,9 +117,12 @@ def test_screen_volumes_have_fixed_names():
 
 
 def volume_targets(name: str) -> dict[str, str]:
-    """Container path -> source for one service's volumes (short syntax)."""
+    """Container path -> source for one service's volumes (short or long syntax)."""
     out = {}
     for v in SERVICES[name].get("volumes", []):
+        if isinstance(v, dict):
+            out[v["target"]] = v["source"]
+            continue
         # A source can be ${VAR:-default}, whose ":-" is not a separator.
         src, dst = re.match(r"((?:\$\{[^}]*\}|[^:$])+):([^:]+)", v).groups()
         out[dst] = src
@@ -109,7 +135,7 @@ def volume_name(key: str) -> str:
 
 def test_screen_tv():
     svc = SERVICES["screen-tv"]
-    assert svc["image"] == "couchdogs-screen:local"
+    assert svc["image"] == "${IMAGE_PREFIX-ghcr.io/citizenjc/}couchdogs-screen:${IMAGE_TAG:-latest}"
     assert svc["mem_limit"] == "1g"
     assert svc["ipc"] == "host" and svc["cap_add"] == ["SYS_NICE"]
     assert svc["restart"] == "unless-stopped" and svc["init"] is True
@@ -130,7 +156,7 @@ def test_screen_container_name_is_what_the_runner_restarts():
 def test_shell_on_the_screen():
     import runner
     svc = SERVICES["shell"]
-    assert svc["image"] == "couchdogs-shell:local"
+    assert svc["image"] == "${IMAGE_PREFIX-ghcr.io/citizenjc/}couchdogs-shell:${IMAGE_TAG:-latest}"
     assert svc["mem_limit"] == "${SHELL_MEM_LIMIT:-2g}"
     # The runner tags the shell's windows by hostname, padd execs into it by name.
     assert svc["hostname"] == svc["container_name"] == f"couchdogs-{runner.SCREEN}-shell"
@@ -151,13 +177,11 @@ def test_runner():
     svc = SERVICES["runner"]
     # 384m: the buildx client streams a loaded image through itself, so the
     # runner needs room for a build's traffic beside its own work.
-    assert svc["image"] == "couchdogs-runner:local" and svc["mem_limit"] == "384m"
+    assert svc["image"] == "${IMAGE_PREFIX-ghcr.io/citizenjc/}couchdogs-runner:${IMAGE_TAG:-latest}" and svc["mem_limit"] == "384m"
     # Published on the host's TV_CONTROL_PORT, but always 8960 inside.
     assert svc["ports"] == ["${TV_CONTROL_PORT:-8960}:8960", "127.0.0.1:${RUNNER_HOST_PORT:-8980}:8980"]
     assert svc["environment"]["TV_CONTROL_PORT"] == "8960"
     assert "/var/run/docker.sock:/var/run/docker.sock" in svc["volumes"]
-    assert "${COUCHDOGS_DIR:?run ./couchdogs setup}/recipes:/couchdogs/recipes:ro" in svc["volumes"]
-    assert "${ROMS_DIR:?run ./couchdogs setup}:/roms:ro" in svc["volumes"]
     assert volume_name(volume_targets("runner")["/tmp/.X11-unix"]) == "couchdogs-tv-x11"
     # Every <NAME>_DIR household folder in .env reaches the runner.
     assert svc["env_file"] == [".env"]
@@ -169,15 +193,16 @@ def test_runner_builds_app_images():
     # disk for the free-space check (ADR 0020).
     svc = SERVICES["runner"]
     vols = volume_targets("runner")
-    assert vols["/couchdogs/images"] == "${COUCHDOGS_DIR:?run ./couchdogs setup}/images"
+    # The image folders are baked into the runner image, not mounted.
+    assert "/couchdogs/images" not in vols
     assert vols["/couchdogs/docker-root"] == "${DOCKER_ROOT:-/var/lib/docker}"
     # Read-only on both: the installer only reads them.
-    assert "${COUCHDOGS_DIR:?run ./couchdogs setup}/images:/couchdogs/images:ro" in svc["volumes"]
     assert "${DOCKER_ROOT:-/var/lib/docker}:/couchdogs/docker-root:ro" in svc["volumes"]
     env = svc["environment"]
     assert env["IMAGES_DIR"] == "/couchdogs/images"
     assert env["DOCKER_ROOT_MOUNT"] == "/couchdogs/docker-root"
-    assert env["DOCKER_CONFIG"] == "/state/docker"
+    assert env["DOCKER_CONFIG"] == "/cache/docker"
+    assert env["CACHE_DIR"] == "/cache"
     assert env["INSTALL_MEM"] == "${INSTALL_MEM:-4g}"
     # Room the builder's cache may take, trimmed after every install (I1c).
     assert env["INSTALL_CACHE"] == "${INSTALL_CACHE:-10g}"
@@ -194,7 +219,7 @@ def test_runner_image_has_buildx():
 
 def test_padd():
     svc = SERVICES["padd"]
-    assert svc["image"] == "couchdogs-padd:local" and svc["mem_limit"] == "256m"
+    assert svc["image"] == "${IMAGE_PREFIX-ghcr.io/citizenjc/}couchdogs-padd:${IMAGE_TAG:-latest}" and svc["mem_limit"] == "256m"
     assert "/dev/input:/dev/input" in svc["volumes"]
     assert svc["devices"] == ["/dev/uinput"]
     assert svc["device_cgroup_rules"] == ["c 13:* rmw"]
@@ -210,7 +235,8 @@ def test_runner_and_padd_images_build_from_stack():
     # what the two Dockerfiles copy.
     rules = [l for l in (STACK / ".dockerignore").read_text().splitlines() if l and not l.startswith("#")]
     assert rules[0] == "*"
-    assert "!rom-aliases" in rules and "!runner/*.py" in rules and "!padd/*.py" in rules
+    for rule in ("!rom-aliases", "!runner/*.py", "!runner/words.txt", "!padd/*.py", "!recipes", "!images", "!web", "!shell"):
+        assert rule in rules, rule
 
 
 def test_screen_tv_render_node_guarded():
@@ -222,8 +248,7 @@ def test_screen_tv_render_node_guarded():
 
 def test_server_has_mem_limit_and_host_network():
     svc = SERVICES["server"]
-    assert svc["image"] == "couchdogs-server:local"
-    assert svc["pull_policy"] == "never"
+    assert svc["image"] == "${IMAGE_PREFIX-ghcr.io/citizenjc/}couchdogs-server:${IMAGE_TAG:-latest}"
     # Wolf's ports are on the host, and Moonlight clients must find the server
     # where they found Wolf: no port mapping to get wrong.
     assert svc["network_mode"] == "host"
@@ -239,10 +264,8 @@ def test_server_has_mem_limit_and_host_network():
     vols = volume_targets("server")
     assert volume_name(vols["/run/couchdogs-screens"]) == "couchdogs-screens"
     assert volume_name(vols["/run/couchdogs-padd"]) == "couchdogs-padd"
-    assert volume_name(vols["/var/lib/couchdogs-server"]) == "couchdogs-server"
     # Wolf's folder read-only: the import reads config.toml, cert.pem and key.pem.
-    assert vols["/wolf-cfg"] == "${COUCHDOGS_DATA:-./data/wolf}/cfg"
-    assert "${COUCHDOGS_DATA:-./data/wolf}/cfg:/wolf-cfg:ro" in svc["volumes"]
+    assert "${WOLF_DIR:-./wolf-none}/cfg:/wolf-cfg:ro" in svc["volumes"]
 
 
 def test_wolf_left_the_stack():
@@ -252,8 +275,23 @@ def test_wolf_left_the_stack():
     assert "games-on-whales/wolf" not in COMPOSE_TEXT
 
 
-def test_server_state_volume_has_fixed_name():
-    assert volume_name("server-state") == "couchdogs-server"
+def data_bind(service: str, target: str) -> dict:
+    (entry,) = [v for v in SERVICES[service]["volumes"] if isinstance(v, dict) and v["target"] == target]
+    return entry
+
+
+def test_state_lives_in_data_dir():
+    data = "${DATA_DIR:?run ./couchdogs setup}"
+    assert data_bind("server", "/var/lib/couchdogs-server")["source"] == f"{data}/server"
+    assert data_bind("runner", "/state")["source"] == f"{data}/runner"
+    assert data_bind("runner", "/couchdogs/apps")["source"] == f"{data}/apps"
+    runner = SERVICES["runner"]["volumes"]
+    assert "runner-cache:/cache" in runner
+    assert "server-state" not in COMPOSE["volumes"] and "runner-state" not in COMPOSE["volumes"]
+    assert volume_name("runner-cache") == "couchdogs-runner-cache"
+    assert SERVICES["runner"]["environment"]["CACHE_DIR"] == "/cache"
+    assert "COUCHDOGS_DATA" not in COMPOSE_TEXT
+    assert "COUCHDOGS_DATA" not in (STACK / ".env.example").read_text()
 
 
 def test_pair_socket_only_in_server_and_shell():
@@ -282,17 +320,27 @@ def test_runner_internal_api_on_loopback_only():
 
 # --- The household LAN page (M7c) ------------------------------------------------
 
+def test_no_service_binds_repo_files():
+    # Prebuilt images: every file a container needs from the repo is baked into
+    # its image, so an install folder holds no clone.
+    for name, svc in SERVICES.items():
+        for vol in svc.get("volumes", []):
+            assert not str(vol).startswith("./"), (name, vol)
+            assert "COUCHDOGS_DIR" not in str(vol), (name, vol)
+    assert "COUCHDOGS_DIR" not in ENV_EXAMPLE
+    assert "COUCHDOGS_DIR" not in COMPOSE_TEXT
+
+
 def test_web_service_is_small_and_has_no_docker_socket():
     web = SERVICES["web"]
-    assert web["image"] == "couchdogs-runner:local"
+    assert web["image"] == "${IMAGE_PREFIX-ghcr.io/citizenjc/}couchdogs-runner:${IMAGE_TAG:-latest}"
     assert web["entrypoint"] == ["python", "/couchdogs/web/web.py"]
     assert web["init"] is True and web["restart"] == "unless-stopped"
     assert web["mem_limit"] == "128m" and web["memswap_limit"] == "128m"
     assert web["ports"] == ["${WEB_PORT:-8970}:8970"]
     assert web["environment"]["RUNNER_URL"] == "http://runner:8980"
     assert web["depends_on"] == ["runner"]
-    assert set(web["volumes"]) == {"./web:/couchdogs/web:ro", "./shell:/couchdogs/shell:ro",
-                                   "pair-sock:/run/couchdogs-pair"}
+    assert set(web["volumes"]) == {"pair-sock:/run/couchdogs-pair"}
     assert "docker.sock" not in json.dumps(web)
 
 
@@ -326,3 +374,69 @@ def test_nvidia_override_keeps_the_dri_nodes_of_the_base_file():
     for name in NVIDIA_OVERRIDE["services"]:
         assert "devices" in SERVICES[name], name
         assert "devices" not in NVIDIA_OVERRIDE["services"][name], name
+
+
+# --- Final review: Docker never creates our folders, the runner sees the library ----
+
+def test_data_dir_binds_never_create_the_host_folder():
+    # Short syntax makes a missing source (root-owned), so the "folder missing"
+    # guards in entry.sh and the runner would never fire.
+    for service, target in (("server", "/var/lib/couchdogs-server"), ("runner", "/state"),
+                            ("runner", "/couchdogs/apps")):
+        entry = data_bind(service, target)
+        assert entry["type"] == "bind", (service, target)
+        assert entry["bind"] == {"create_host_path": False}, (service, target)
+
+
+def test_env_example_leaves_folders_to_setup():
+    # Copied as .env, live placeholder paths would be kept by setup.
+    assert not re.search(r"^(DATA_DIR|LIBRARY_DIR)=", ENV_EXAMPLE, re.M)
+    assert re.search(r"^# DATA_DIR=", ENV_EXAMPLE, re.M)
+    assert re.search(r"^# LIBRARY_DIR=", ENV_EXAMPLE, re.M)
+
+
+def test_clone_runtime_folders_are_ignored():
+    # A clone's library (ROMs) must never reach a public repo.
+    ignored = (STACK.parent / ".gitignore").read_text().splitlines()
+    for line in ("stack/library/", "stack/wolf-none/", "stack/library-none/"):
+        assert line in ignored, line
+
+
+def test_compose_config_keeps_data_binds_from_creating_folders(tmp_path):
+    import shutil
+    import subprocess
+    from pathlib import Path
+    import os
+    # A standalone compose binary (COUCHDOGS_COMPOSE, else docker-compose on PATH).
+    found = os.environ.get("COUCHDOGS_COMPOSE") or shutil.which("docker-compose")
+    if not found:
+        import pytest
+        pytest.skip("no standalone docker-compose")
+    compose = Path(found)
+    shutil.copy(STACK / "compose.yml", tmp_path / "compose.yml")
+    (tmp_path / ".env").write_text(
+        "DATA_DIR=/srv/d\nLIBRARY_DIR=/srv/l\nDRI_CARD=/dev/dri/card0\nRENDER_NODE=/dev/dri/renderD128\n")
+    out = subprocess.run([str(compose), "config", "--format", "json"], cwd=tmp_path, capture_output=True,
+                         text=True, timeout=60, env={"PATH": "/usr/bin:/bin"})
+    assert out.returncode == 0, out.stderr
+    services = json.loads(out.stdout)["services"]
+    binds = {(name, v["target"]): v for name, svc in services.items() for v in svc.get("volumes", [])}
+    for key, source in ((("server", "/var/lib/couchdogs-server"), "/srv/d/server"),
+                        (("runner", "/state"), "/srv/d/runner"), (("runner", "/couchdogs/apps"), "/srv/d/apps")):
+        assert binds[key]["source"] == source
+        assert not (binds[key].get("bind") or {}).get("create_host_path"), key
+    assert binds[("runner", "/library")]["source"] == "/srv/l"
+    assert binds[("runner", "/roms")]["source"] == "/srv/l/roms"
+
+
+def test_runner_sees_the_library_read_only():
+    # The runner checks a library folder exists before an app gets it, so
+    # Docker never makes one inside the household's library.
+    svc = SERVICES["runner"]
+    assert "${LIBRARY_DIR:-./library-none}:/library:ro" in svc["volumes"]
+    # ROMs are always listed through /roms: Docker follows a host symlink at
+    # LIBRARY_DIR/roms, which would dangle inside /library.
+    assert "${ROMS_DIR:-${LIBRARY_DIR:-./library-none}/roms}:/roms:ro" in svc["volumes"]
+    assert not any("LIBRARY_DIR:-}/roms" in str(v) for v in svc["volumes"])
+    assert svc["environment"]["LIBRARY_LIST_DIR"] == "/library"
+    assert svc["environment"]["ROMS_LIST_DIR"] == "/roms"

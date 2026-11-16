@@ -4,8 +4,8 @@ One setting so far: `shared_control`, who may act on a screen that several
 devices share. `everyone` means every member; `starter` means only the device
 that opened the screen (the TV, for its own); `ask` lets a member request control
 and the starter answer (the behaviour is the shell's and the runner's, this file
-only stores it). The file lives on the
-`runner-state` volume so a restart keeps the choice.
+only stores it). The file lives in the
+`DATA_DIR/runner` folder so a restart keeps the choice.
 
 A missing, unreadable or junk file, or a value we do not know, is never a
 reason to stop the runner: it logs one line and acts as `everyone`, the

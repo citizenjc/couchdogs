@@ -4,123 +4,18 @@
 # (ADR 0012). Values come from .env (`./couchdogs setup` writes it;
 # .env.example lists every variable).
 #
-# Profile `build` holds the image builds only; `up` never starts them, so
-# `up` never builds. Build with the capped buildx builder (couchdogs-builder,
-# commands in stack/images/README.md).
-# Runtime services name their image and never pull it (pull_policy: never):
-# a missing image fails loudly instead of building on the host.
+# Image names: ${IMAGE_PREFIX}couchdogs-<x>:${IMAGE_TAG}, the published images
+# by default. A clone builds its own with compose.build.yml (tags
+# couchdogs-<x>:local; see .env.example).
 name: couchdogs
 
 services:
-  # --- Image builds (profile build; the containers exit at once) -----------
-
-  # The shell's image: our Servo kiosk (ADR 0010). The first build compiles
-  # Servo (up to 7 GB RAM); later builds reuse its BuildKit cache, so keep
-  # the builder that holds it.
-  shell-image:
-    build: ./shell/kiosk
-    image: couchdogs-shell:local
-    profiles: [build]
-    restart: "no"
+  # Holds the viewer's image so `docker compose pull` fetches it; the runner
+  # starts the real viewer itself, so this container only exits.
+  viewer:
+    image: ${IMAGE_PREFIX-ghcr.io/citizenjc/}couchdogs-viewer:${IMAGE_TAG:-latest}
     entrypoint: ["true"]
-    mem_limit: 64m
-    memswap_limit: 64m
-
-  # Our own base image and the app images built on it (stack/images/README.md
-  # has the build order). The app images take the base through a named
-  # context, because a docker-container builder cannot see local images.
-  base-image:
-    build:
-      context: ./images/base
-    image: couchdogs-base:local
-    profiles: [build]
     restart: "no"
-    entrypoint: ["true"]
-    mem_limit: 64m
-    memswap_limit: 64m
-
-  screen-image:
-    build:
-      context: ./images/screen
-      additional_contexts:
-        "couchdogs-base:local": "service:base-image"
-    image: couchdogs-screen:local
-    profiles: [build]
-    restart: "no"
-    entrypoint: ["true"]
-    mem_limit: 64m
-    memswap_limit: 64m
-
-  es-de-image:
-    build:
-      context: ./images/es-de
-      additional_contexts:
-        "couchdogs-base:local": "service:base-image"
-    image: couchdogs-es-de:local
-    profiles: [build]
-    restart: "no"
-    entrypoint: ["true"]
-    mem_limit: 64m
-    memswap_limit: 64m
-
-  plex-image:
-    build:
-      context: ./images/plex
-      additional_contexts:
-        "couchdogs-base:local": "service:base-image"
-    image: couchdogs-plex:local
-    profiles: [build]
-    restart: "no"
-    entrypoint: ["true"]
-    mem_limit: 64m
-    memswap_limit: 64m
-
-  # The TV's viewer of a device screen (ADR 0018); the runner starts it.
-  viewer-image:
-    build:
-      context: ./images/viewer
-      additional_contexts:
-        "couchdogs-base:local": "service:base-image"
-    image: couchdogs-viewer:local
-    profiles: [build]
-    restart: "no"
-    entrypoint: ["true"]
-    mem_limit: 64m
-    memswap_limit: 64m
-
-  # runner and padd copy files from several stack/ folders, so their context
-  # is stack/ (.dockerignore keeps app profiles and saves out of it).
-  runner-image:
-    build:
-      context: .
-      dockerfile: runner/Dockerfile
-    image: couchdogs-runner:local
-    profiles: [build]
-    restart: "no"
-    entrypoint: ["true"]
-    mem_limit: 64m
-    memswap_limit: 64m
-
-  padd-image:
-    build:
-      context: .
-      dockerfile: padd/Dockerfile
-    image: couchdogs-padd:local
-    profiles: [build]
-    restart: "no"
-    entrypoint: ["true"]
-    mem_limit: 64m
-    memswap_limit: 64m
-
-  # Our own Moonlight server (M6a, ADR 0012): one C++ binary built from Wolf's
-  # protocol library. Its Dockerfile also holds the `test` stage that
-  # server/test.sh runs; compose only needs the runtime image.
-  server-image:
-    build: ./server
-    image: couchdogs-server:local
-    profiles: [build]
-    restart: "no"
-    entrypoint: ["true"]
     mem_limit: 64m
     memswap_limit: 64m
 
@@ -131,8 +26,7 @@ services:
   # Moonlight clients look for the server at the host's address on ports
   # derived from BASE_PORT.
   server:
-    image: couchdogs-server:local
-    pull_policy: never
+    image: ${IMAGE_PREFIX-ghcr.io/citizenjc/}couchdogs-server:${IMAGE_TAG:-latest}
     network_mode: host
     restart: unless-stopped
     init: true
@@ -168,20 +62,27 @@ services:
       # The pair socket the TV shell reads and writes (M6b): the PIN path, kept
       # off the LAN by this volume being the only way in.
       - pair-sock:/run/couchdogs-pair
-      # A former Wolf install's config dir, read-only: entry.sh imports its
-      # cert, key and pairings on the first start, so devices paired with Wolf
-      # need no new PIN, then never again. Absent on a new install.
-      - ${COUCHDOGS_DATA:-./data/wolf}/cfg:/wolf-cfg:ro
-      - server-state:/var/lib/couchdogs-server
+      # A former Wolf install's config dir (WOLF_DIR), read-only: entry.sh
+      # imports its cert, key and pairings on the first start, so devices
+      # paired with Wolf need no new PIN, then never again. Absent on a new
+      # install.
+      - ${WOLF_DIR:-./wolf-none}/cfg:/wolf-cfg:ro
+      # The server's cert, key and pairings: a plain folder in DATA_DIR, so a
+      # backup or a move of that folder keeps every pairing. Long syntax so
+      # Docker refuses a missing folder instead of making an empty root-owned
+      # one (a new identity: every device would pair again). Setup makes it.
+      - type: bind
+        source: ${DATA_DIR:?run ./couchdogs setup}/server
+        target: /var/lib/couchdogs-server
+        bind: {create_host_path: false}
 
   # --- The TV ------------------------------------------------------------------
 
   # Gamescope as DRM master of the TV output, plus the PipeWire every app on
-  # this screen plays through (screen/entry.sh). No container_name: the
+  # this screen plays through (images/screen/entry.sh). No container_name: the
   # runner restarts it by compose's name, couchdogs-screen-tv-1.
   screen-tv:
-    image: couchdogs-screen:local
-    pull_policy: never
+    image: ${IMAGE_PREFIX-ghcr.io/citizenjc/}couchdogs-screen:${IMAGE_TAG:-latest}
     restart: unless-stopped
     init: true
     mem_limit: 1g
@@ -204,14 +105,12 @@ services:
       - /run/udev:/run/udev:ro
       - tv-x11:/tmp/.X11-unix
       - tv-run:/run/couchdogs
-      - ./screen/entry.sh:/usr/local/bin/couchdogs-screen:ro
 
   # The home screen: backend plus Servo kiosk, an X11 client of screen-tv.
   # Hostname: the runner finds the shell's windows by it (appid 769); padd
   # execs into it by name to plug in the shell's own pad.
   shell:
-    image: couchdogs-shell:local
-    pull_policy: never
+    image: ${IMAGE_PREFIX-ghcr.io/citizenjc/}couchdogs-shell:${IMAGE_TAG:-latest}
     hostname: couchdogs-tv-shell
     container_name: couchdogs-tv-shell
     restart: unless-stopped
@@ -232,21 +131,18 @@ services:
       RUNNER_URL: http://runner:8980
       DISPLAY: ":0"
     volumes:
-      - ./shell:/couchdogs/shell:ro
-      - ./overlays/cont-init/40-couchdogs-udev.sh:/etc/cont-init.d/40-couchdogs-udev.sh:ro
       - tv-x11:/tmp/.X11-unix
       - tools:/opt/couchdogs-tools:ro
       # A waiting device and its PIN cross to the server here (M6b), because the
       # shell cannot reach the server's loopback port.
       - pair-sock:/run/couchdogs-pair
 
-  # Starts app containers from recipes/ within COUCHDOGS_MEM_BUDGET, sets the
-  # app in front, installs the store's apps with buildx, and serves Home
+  # Starts app containers from the recipes baked into its image within
+  # COUCHDOGS_MEM_BUDGET, sets the app in front, installs the store's apps with buildx, and serves Home
   # Assistant's control API on 8960 (off while TV_CONTROL_TOKEN is empty).
   # Internal API for shell and padd on 8980.
   runner:
-    image: couchdogs-runner:local
-    pull_policy: never
+    image: ${IMAGE_PREFIX-ghcr.io/citizenjc/}couchdogs-runner:${IMAGE_TAG:-latest}
     restart: unless-stopped
     init: true
     # 384m, not 256m: the buildx client streams a loaded image through itself,
@@ -266,17 +162,24 @@ services:
       # The host port is TV_CONTROL_PORT; inside it is always 8960.
       TV_CONTROL_PORT: "8960"
       RECIPES_DIR: /couchdogs/recipes
+      # The runner's read-only views of the library and of a ROMS_DIR override.
+      LIBRARY_LIST_DIR: /library
       ROMS_LIST_DIR: /roms
       DISPLAY: ":0"
       PADD_URL: http://padd:8990
       SCREEN_IDLE_MINUTES: ${SCREEN_IDLE_MINUTES:-30}
       STATE_DIR: /state
+      # The images the runner starts screens, shells and viewers from (same
+      # names as above, so one setting moves them all).
+      IMAGE_PREFIX: ${IMAGE_PREFIX-ghcr.io/citizenjc/}
+      IMAGE_TAG: ${IMAGE_TAG:-latest}
       # The store (ADR 0020): the image folders it builds from, Docker's data
       # root whose free space it checks, and the builder's client state, which
-      # lives in the state volume so a restart keeps the build cache.
+      # lives in the cache volume so a restart keeps the build cache.
       IMAGES_DIR: /couchdogs/images
       DOCKER_ROOT_MOUNT: /couchdogs/docker-root
-      DOCKER_CONFIG: /state/docker
+      DOCKER_CONFIG: /cache/docker
+      CACHE_DIR: /cache
       INSTALL_MEM: ${INSTALL_MEM:-4g}
       # Room the builder's cache may take; it is trimmed after every install.
       INSTALL_CACHE: ${INSTALL_CACHE:-10g}
@@ -290,14 +193,28 @@ services:
       # One volume for every remote device's screen; the runner creates a
       # subpath per device and mounts it into that screen's containers.
       - screens:/run/couchdogs-screens
-      # The household's settings (settings.json), kept across restarts.
-      - runner-state:/state
-      - ${COUCHDOGS_DIR:?run ./couchdogs setup}/recipes:/couchdogs/recipes:ro
-      # Listed only, to match ROM folders to systems; apps get their own mounts.
-      - ${ROMS_DIR:?run ./couchdogs setup}:/roms:ro
-      # The app build contexts the store installs from, read-only: the
-      # installer only reads them (ADR 0020).
-      - ${COUCHDOGS_DIR:?run ./couchdogs setup}/images:/couchdogs/images:ro
+      # The household's settings (settings.json, household.json): a plain
+      # folder in DATA_DIR. Both DATA_DIR binds refuse a missing folder, as the
+      # server's does: setup makes them, Docker never does.
+      - type: bind
+        source: ${DATA_DIR:?run ./couchdogs setup}/runner
+        target: /state
+        bind: {create_host_path: false}
+      # The apps' home folders (saves, profiles), one per app.
+      - type: bind
+        source: ${DATA_DIR:?run ./couchdogs setup}/apps
+        target: /couchdogs/apps
+        bind: {create_host_path: false}
+      # Rebuildable state: the builder's base layout and Docker client state.
+      - runner-cache:/cache
+      # Read-only views, never written: the runner checks a library folder
+      # exists before an app gets it (apps get Mounts binds, which Docker
+      # refuses to create) and lists ROM folders to match them to systems.
+      # /roms is its own mount so Docker follows a host symlink at
+      # LIBRARY_DIR/roms (it would dangle inside /library). Unset, both fall
+      # back to an empty ./library-none in the install folder.
+      - ${LIBRARY_DIR:-./library-none}:/library:ro
+      - ${ROMS_DIR:-${LIBRARY_DIR:-./library-none}/roms}:/roms:ro
       # Docker's data root, read-only: the installer reads its free space
       # before a build and never writes there itself.
       - ${DOCKER_ROOT:-/var/lib/docker}:/couchdogs/docker-root:ro
@@ -308,8 +225,7 @@ services:
   # (it only needs Python) and mounts the shell's code for RunnerShell. No
   # Docker socket: it reaches the runner's internal API and the pair socket.
   web:
-    image: couchdogs-runner:local
-    pull_policy: never
+    image: ${IMAGE_PREFIX-ghcr.io/citizenjc/}couchdogs-runner:${IMAGE_TAG:-latest}
     restart: unless-stopped
     init: true
     mem_limit: 128m
@@ -321,15 +237,12 @@ services:
       RUNNER_URL: http://runner:8980
     depends_on: [runner]
     volumes:
-      - ./web:/couchdogs/web:ro
-      - ./shell:/couchdogs/shell:ro
       - pair-sock:/run/couchdogs-pair
 
   # The pad daemon (ADR 0013): grabs every real pad and feeds a virtual pad
   # per player into the app in front.
   padd:
-    image: couchdogs-padd:local
-    pull_policy: never
+    image: ${IMAGE_PREFIX-ghcr.io/citizenjc/}couchdogs-padd:${IMAGE_TAG:-latest}
     restart: unless-stopped
     init: true
     mem_limit: 256m
@@ -358,9 +271,10 @@ volumes:
   # (runner/screens.py). Subpaths need Docker Engine 26+ (API 1.45).
   screens:
     name: couchdogs-screens
-  # The runner's settings file (shared-screen control, M6c3).
-  runner-state:
-    name: couchdogs-runner-state
+  # What the runner can rebuild: the installer's base layout and Docker's
+  # client state. Losing it costs a rebuild, never data.
+  runner-cache:
+    name: couchdogs-runner-cache
   # The remote pad sockets padd and the server share.
   padd-sock:
     name: couchdogs-padd
@@ -368,8 +282,3 @@ volumes:
   # Mounted in those two containers only: the PIN never needs the network.
   pair-sock:
     name: couchdogs-pair
-  # Our server's state: cert.pem, key.pem (0600), uniqueid, hostname and
-  # clients.json. Losing it unpairs every device, so it is a volume and nothing
-  # removes it.
-  server-state:
-    name: couchdogs-server

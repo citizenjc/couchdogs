@@ -70,5 +70,9 @@ cd /
 rm -rf "$work"
 EOF
 
+# Our cont-init hook and the Dolphin config it merges (ADR 0005), baked in so
+# an install needs no copy of the repo.
+COPY --chmod=644 overlay/50-couchdogs.sh /etc/cont-init.d/50-couchdogs.sh
+COPY overlay/dolphin-emu/ /couchdogs/overlay/dolphin-emu/
 COPY --chmod=755 start.sh /usr/local/bin/couchdogs-start
 CMD ["/usr/local/bin/couchdogs-start"]

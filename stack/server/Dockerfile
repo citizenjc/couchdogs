@@ -82,5 +82,7 @@ COPY --from=build /src/build/couchdogs-server /usr/local/bin/couchdogs-server
 COPY import_wolf.py /usr/local/lib/couchdogs/import_wolf.py
 # `./couchdogs pair` runs this here, where the pair socket is.
 COPY pair_cli.py /usr/local/lib/couchdogs/pair_cli.py
+# `./couchdogs import-wolf` runs this here (it imports import_wolf.py beside it).
+COPY wolf_profiles.py /usr/local/lib/couchdogs/wolf_profiles.py
 COPY entry.sh /usr/local/bin/couchdogs-server-entry
 ENTRYPOINT ["/usr/local/bin/couchdogs-server-entry"]

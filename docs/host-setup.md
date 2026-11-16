@@ -24,7 +24,7 @@ Untested on real NVIDIA hardware so far (ADR 0023). On a host whose TV card is N
 - Install NVIDIA's proprietary driver (nouveau has no encoder). FFmpeg's NVENC refuses a driver older than the NVENC API its headers were built for; which driver the server image's FFmpeg needs is not checked yet. From driver 560 the next step is usually on by default.
 - Set the kernel parameter `nvidia-drm.modeset=1`, so Gamescope can drive the TV output over DRM. `./couchdogs setup` warns when `/sys/module/nvidia_drm/parameters/modeset` is not `Y`.
 - Install the NVIDIA Container Toolkit and register it with Docker (`nvidia-ctk runtime configure --runtime=docker`). Containers get the host's matching driver libraries from it, so none are baked into our images. Setup cannot check this.
-- `./couchdogs setup` writes `GPU_VENDOR=nvidia` and `COMPOSE_FILE=compose.yml:compose.nvidia.yml` to `stack/.env`; nothing else to set. With several NVIDIA cards every container sees all of them and NVENC uses the first, which may not be the TV's card.
+- `./couchdogs setup` writes `GPU_VENDOR=nvidia` and `COMPOSE_FILE=compose.yml:compose.nvidia.yml` to `.env`; nothing else to set. With several NVIDIA cards every container sees all of them and NVENC uses the first, which may not be the TV's card.
 
 The server converts colour on the CPU (a part of a core per 1080p60 stream) and hands NV12 to NVENC.
 
@@ -34,7 +34,7 @@ Wolf starts one container per app session (`Wolf<App>_<id>`) and removes it when
 
 ## A Home Assistant button for the TV
 
-The TV can be restarted on request; the runner serves this (ADR 0013), with a token of at least 16 characters. Set `TV_CONTROL_TOKEN` in `stack/.env` to a long random value (`openssl rand -hex 24`), then `docker compose up -d`. In Home Assistant's `configuration.yaml`, with the token in `secrets.yaml`:
+The TV can be restarted on request; the runner serves this (ADR 0013), with a token of at least 16 characters. Set `TV_CONTROL_TOKEN` in `.env` to a long random value (`openssl rand -hex 24`), then `docker compose up -d`. In Home Assistant's `configuration.yaml`, with the token in `secrets.yaml`:
 
 ```yaml
 rest_command:

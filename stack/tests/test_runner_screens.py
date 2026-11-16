@@ -80,8 +80,7 @@ def env(tmp_path: Path):
         (rdir / f"{rid}.yaml").write_text(text)
     return {
         "RECIPES_DIR": str(rdir),
-        "COUCHDOGS_DATA": "/srv/couchdogs/data",
-        "COUCHDOGS_DIR": "/srv/couchdogs/stack",
+        "DATA_DIR": "/data",
         "COUCHDOGS_MEM_BUDGET": "8g",
         "RENDER_NODE": "/dev/dri/renderD128",
         "SHELL_MEM_LIMIT": "2g",
@@ -91,6 +90,8 @@ def env(tmp_path: Path):
         # The compose network a device shell's page reaches the runner on.
         # In compose it is found on the runner's own container (see below).
         "COUCHDOGS_NETWORK": "couchdogs_default",
+        "IMAGE_PREFIX": "",
+        "IMAGE_TAG": "local",
     }
 
 
@@ -188,6 +189,17 @@ def test_open_screen_starts_screen_and_shell(screens, docker, env):
         ("couchdogs-tools", None, "/opt/couchdogs-tools"),
     }
     assert shell["Labels"]["couchdogs.screen"] == DEVICE
+
+
+def test_screen_and_shell_bodies_have_no_stack_binds(env, docker, padd, clock):
+    # entry.sh and the shell's code live in the images, not in COUCHDOGS_DIR.
+    assert "COUCHDOGS_DIR" not in env
+    s = Screens0(env, docker, padd, clock=clock, sleep=clock.sleep, spawn=lambda fn: fn())
+    for body in (s._screen_spec(DEVICE, 1280, 720, 60)[1], s._shell_spec(DEVICE)[1]):
+        binds = body["HostConfig"].get("Binds", [])
+        assert not any("entry.sh" in b or "/couchdogs/shell" in b or "cont-init" in b
+                       or "couchdogs-screen" in b for b in binds), binds
+    assert body["Entrypoint"] == ["bash", "/couchdogs/shell/screen-entry.sh"]
 
 
 def test_device_screen_card_node_follows_the_env(env, docker, padd, clock):
@@ -672,7 +684,7 @@ MB = 1024**2
 
 
 def test_viewer_spec_body():
-    name, body = viewer.viewer_spec(DEVICE, 1003)
+    name, body = viewer.viewer_spec(DEVICE, 1003, {"IMAGE_PREFIX": "", "IMAGE_TAG": "local"})
     assert name == VIEWER
     assert body["Image"] == "couchdogs-viewer:local"
     assert body["Hostname"] == VIEWER  # windows are matched to containers by host name
@@ -1608,5 +1620,5 @@ def test_other_vendors_leave_the_screen_and_shell_bodies_alone(env, docker, padd
 
 def test_nvidia_viewer_has_no_gpu_request():
     # The viewer draws in software and gets no GPU device today.
-    _, body = viewer.viewer_spec(DEVICE, 1003)
+    _, body = viewer.viewer_spec(DEVICE, 1003, {"IMAGE_PREFIX": "", "IMAGE_TAG": "local"})
     assert "DeviceRequests" not in body["HostConfig"]

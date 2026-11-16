@@ -2,8 +2,10 @@
 
 A recipe is a small YAML file in `stack/recipes/`. It never holds a host
 path: mounts name a household folder (`roms`, `bios`, `media`, ...) whose
-path comes from `.env` as `<NAME>_DIR`, so one recipe works for every
-household's storage layout ("set once and use everywhere").
+path comes from `.env` as `<NAME>_DIR`, or else `LIBRARY_DIR/<name>`, so one
+recipe works for every household's storage layout ("set once and use
+everywhere"). An app's own home is not in a recipe: it is
+`DATA_DIR/apps/<id>` (spec.app_home).
 
 A broken recipe is skipped with an error line, never fatal: the shell still
 lists the other apps and shows why one is missing.
@@ -21,8 +23,6 @@ FOLDER_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 # App ids the runner uses itself (viewer.py's VIEWER_APP).
 RESERVED_IDS = {"watch"}
 ID_RE = re.compile(r"^[a-z][a-z0-9-]*$")
-# A folder name under ${COUCHDOGS_DATA}/profile-data/user/, never a path.
-HOME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 # Our own builds (stack/images/<name>/); anything from a registry must be
 # pinned by digest so an upstream push cannot change what runs on the TV.
 LOCAL_IMAGE_RE = re.compile(r"^couchdogs-[a-z0-9][a-z0-9-]*:local$")
@@ -32,7 +32,7 @@ HOME_GESTURES = ("short", "long")
 # Store rows: what the app is for, and a rough disk size for the free-space check.
 STORE_KINDS = ("watch", "play")
 KEYS = {"id", "title", "icon", "image", "command", "env", "mem_limit", "devices",
-        "mounts", "home", "copies", "home_gesture", "overlay", "security", "store"}
+        "mounts", "copies", "home_gesture", "security", "store"}
 MOUNT_KEYS = {"folder", "target", "read_only", "systems", "optional"}
 STORE_KEYS = {"about", "kind", "size", "build"}
 SECURITY_KEYS = {"cap_add", "security_opt"}
@@ -56,7 +56,7 @@ class Mount:
     target: str
     read_only: bool = True
     systems: bool = False  # map each subfolder to its ES-DE system name (rom-aliases)
-    optional: bool = False  # skipped when <FOLDER>_DIR is unset
+    optional: bool = False  # skipped when neither <FOLDER>_DIR nor LIBRARY_DIR is set
 
 
 @dataclass(frozen=True)
@@ -78,10 +78,8 @@ class Recipe:
     mem_limit: int
     devices: list[str]
     mounts: list[Mount]
-    home: str | None
     copies: str
     home_gesture: str
-    overlay: bool
     # Extra privileges the app needs (Docker CapAdd / SecurityOpt), e.g. a
     # Flatpak sandbox. Empty for most apps.
     cap_add: list[str] = field(default_factory=list)
@@ -255,10 +253,6 @@ def _parse(data) -> Recipe:
     if not isinstance(mounts, list):
         raise RecipeError(f"mounts: expected a list, got {mounts!r}")
 
-    home = data.get("home")
-    if home is not None and (not isinstance(home, str) or not HOME_RE.match(home)):
-        raise RecipeError(f"home: {home!r} must be a profile folder name, not a path")
-
     cap_add, security_opt = _security(data)
     image = _image(data)
 
@@ -272,10 +266,8 @@ def _parse(data) -> Recipe:
         mem_limit=mem_limit,
         devices=list(devices),
         mounts=[_mount(m) for m in mounts],
-        home=home,
         copies=_choice(data, "copies", COPIES),
         home_gesture=_choice(data, "home_gesture", HOME_GESTURES),
-        overlay=_bool(data, "overlay", False),
         cap_add=cap_add,
         security_opt=security_opt,
         store=_store(data, image),
@@ -313,11 +305,14 @@ def load_recipes(directory: Path) -> tuple[dict[str, Recipe], list[str]]:
 
 
 def folder_path(folder: str, env: Mapping[str, str]) -> str:
-    """Host path of a household folder: `roms` -> $ROMS_DIR."""
+    """Host path of a household folder: $<FOLDER>_DIR, else $LIBRARY_DIR/<folder>."""
     if not FOLDER_RE.match(folder):
         raise RecipeError(f"{folder!r} is not a household folder name")
     key = f"{folder.upper()}_DIR"
     path = env.get(key, "").rstrip("/")
-    if not path:
-        raise RecipeError(f"folder {folder!r}: set {key} in .env")
-    return path
+    if path:
+        return path
+    library = env.get("LIBRARY_DIR", "").rstrip("/")
+    if not library:
+        raise RecipeError(f"folder {folder!r}: set {key} or LIBRARY_DIR in .env")
+    return f"{library}/{folder}"

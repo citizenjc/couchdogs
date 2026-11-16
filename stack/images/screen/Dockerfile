@@ -20,6 +20,11 @@ RUN dnf -y install \
         xprop-1.2.8-6.fc45 xwininfo-1.1.7-2.fc45 xhost-1.0.10-3.fc45 \
     && dnf clean all
 
+# The base's udev hook makes /run/udev writable for padd's pads. The screen
+# binds the host's /run/udev read-only (Gamescope reads it), so the hook would
+# fail there and aim `chmod -R 777` at the host's tree; the screen has no pads.
+RUN rm /etc/cont-init.d/40-couchdogs-udev.sh
+
 # Root: Gamescope is DRM master of the TV output. The entrypoint still runs
 # the cont-init hooks, it just does not drop to retro.
 ENV COUCHDOGS_RUN_AS=root
@@ -28,5 +33,7 @@ ENV COUCHDOGS_RUN_AS=root
 ENV HOME=/root
 WORKDIR /root
 
+# The screen's command (compose `screen-tv`, and the runner's device screens).
+COPY --chmod=755 entry.sh /usr/local/bin/couchdogs-screen
 # Messages over a running app (ADR 0019); the runner execs it.
 COPY --chmod=755 overlay.py /usr/local/bin/couchdogs-overlay

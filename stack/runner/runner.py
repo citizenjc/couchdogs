@@ -32,11 +32,12 @@ it would take (install, update, waiting, installing, failed). One Installer
 not to a screen.
 """
 import json
+import os
 import sys
 import threading
 import time
 import urllib.request
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Mapping
 
 import catalogue
@@ -46,8 +47,9 @@ from household import MAX_LEN as MAX_PASSWORD, MIN_LEN as MIN_PASSWORD, Househol
 from install import DEFAULT_STATE_DIR, Installer
 from recipes import STORE_KINDS, Recipe, RecipeError, from_registry, load_recipes
 from sizes import ConfigError, parse_size
-from spec import container_spec
-from viewer import VIEWER_APP, VIEWER_IMAGE, WATCH_LABEL, viewer_spec
+from spec import GID, UID, USER, container_spec, drop_missing_bind, missing_bind_source
+from images import core_image
+from viewer import VIEWER_APP, WATCH_LABEL, viewer_spec
 
 SCREEN = "tv"
 FIRST_APPID = 1000
@@ -55,6 +57,9 @@ STARTING_WINDOW = 60  # s: untagged windows go to the app launched this recently
 GONE_STATES = ("exited", "dead")  # "created" is a launch in progress
 DEFAULT_BUDGET = "8g"
 DEFAULT_RECIPES = "/couchdogs/recipes"
+# The runner's mount of DATA_DIR/apps: it makes each app's home here before
+# the first start (Docker would create it root-owned).
+APPS_DIR = "/couchdogs/apps"
 PADD_TIMEOUT = 2
 GB = 1024**3
 # A screen restart (ADR 0016: a GPU reset ends Gamescope and every app on it)
@@ -191,7 +196,7 @@ class Runner:
         # device's store must see the TV's queue. Built here when absent, so a
         # bare Runner still has a store.
         self.installer = installer or Installer(env, docker)
-        # The household's password and wizard state, on the runner-state volume
+        # The household's password and wizard state, in DATA_DIR/runner
         # beside settings.json. The TV runner's is the one the API serves.
         self.household = Household(Path(env.get("STATE_DIR") or DEFAULT_STATE_DIR) / "household.json")
         # The wizard POST checks "still due", queues and finishes as one step,
@@ -555,17 +560,41 @@ class Runner:
 
     # --- Launch and stop -------------------------------------------------
 
-    @staticmethod
-    def _home_in_use(recipe: Recipe, containers: list[dict]) -> str | None:
-        """Name of a running non-Couchdogs container (Wolf's) on the recipe's profile folder."""
-        suffix = f"/profile-data/user/{recipe.home}"
-        for c in containers:
-            if c.get("State") != "running" or "couchdogs.screen" in (c.get("Labels") or {}):
+    def _ensure_home(self, recipe: Recipe) -> None:
+        """Make the app's home folder, and the folders a mount target needs
+        inside it, owned by the app user.
+
+        A mount target under /home/retro (Steam's games folder) is a mountpoint
+        inside the home bind: Docker would create the missing folders on the
+        way as root, and the app could not write beside them. Done on every
+        launch, since the home may exist already.
+        """
+        apps = Path(APPS_DIR)
+        if not apps.is_dir():
+            # No parents=True here: a missing mount would be made inside the
+            # runner container, and Docker would then make a root-owned
+            # DATA_DIR/apps/<id> on the host.
+            raise RunnerError(f"{APPS_DIR} is not there: the runner must mount DATA_DIR/apps "
+                              "(check the compose file and DATA_DIR in .env)")
+        home = apps / recipe.id
+        wanted = [home]
+        prefix = f"/home/{USER}"
+        for mount in recipe.mounts:
+            target = PurePosixPath(mount.target)
+            if target == PurePosixPath(prefix) or PurePosixPath(prefix) not in target.parents:
                 continue
-            for m in c.get("Mounts") or []:
-                if (m.get("Source") or "").rstrip("/").endswith(suffix):
-                    return _name(c)
-        return None
+            rel = target.relative_to(prefix)
+            wanted += [home.joinpath(*rel.parts[:n]) for n in range(1, len(rel.parts) + 1)]
+        for folder in wanted:
+            if folder.is_dir():
+                continue
+            try:
+                folder.mkdir(mode=0o755)
+                os.chmod(folder, 0o755)  # mkdir's mode is cut by the umask
+                os.chown(folder, UID, GID)
+            except OSError as e:
+                raise RunnerError(f"cannot make {folder}: {e}") from None
+            log(f"made {folder} for {recipe.id}")
 
     def _size(self, entry: dict, recipes: dict[str, Recipe]) -> int:
         app_id = entry["Labels"]["couchdogs.app"]
@@ -624,14 +653,6 @@ class Runner:
             raise RunnerBusy(f"{recipe.title} is already running on screen {screen!r}",
                              {"screen": screen, "title": recipe.title,
                               "join": bool(self.join_ok(screen)), "own": recipe.copies == "many"})
-        if recipe.home:
-            other = self._home_in_use(recipe, containers)
-            if other:
-                # Two copies on one profile folder overwrite each other's saves,
-                # and Wolf's copy is not ours to stop.
-                raise RunnerError(f"{recipe.title} is already running on another device "
-                                  f"({other}); close it there first")
-
         if recipe.mem_limit > self.budget:
             raise RunnerError(f"{recipe.title} needs {_gb(recipe.mem_limit)} GB, "
                               f"budget is {_gb(self.budget)} GB (COUCHDOGS_MEM_BUDGET)")
@@ -665,6 +686,8 @@ class Runner:
                 name, body = container_spec(recipe, self.screen_id, appid, self.env)
             except RecipeError as e:
                 raise RunnerError(f"{recipe.title}: {e}") from None
+            # Also before stopping anything: a failure here must not cost one.
+            self._ensure_home(recipe)
 
             for other_id in stop:
                 log(f"stopping {other_id} to make room for {app_id}")
@@ -672,17 +695,42 @@ class Runner:
 
             if self.docker.inspect(name) is not None:  # exited, not cleaned up yet
                 self.docker.remove(name)
-            self.docker.create(name, body)
-            try:
-                self.docker.start(name)
-            except DockerError:
-                self.docker.remove(name)
-                raise
+            self._create_and_start(recipe, name, body)
             log(f"started {app_id} as {name}, appid {appid}")
             with self._lock:
                 self._launched = (appid, self.clock())
         self._show(app_id, name, appid, recipe.home_gesture)
         return {"started": app_id}
+
+    def _create_and_start(self, recipe: Recipe, name: str, body: dict):
+        """Create and start the app; a library folder Docker refuses is dropped.
+
+        Library folders are Mounts binds, so a missing host folder is refused
+        rather than made empty (which would write into the household's
+        library). One missing ROM system or optional folder must not stop the
+        app: drop it, say so, try again. Each pass removes a mount, so this
+        ends. A required folder or anything else keeps the error.
+        """
+        while True:
+            try:
+                self.docker.create(name, body)
+                try:
+                    self.docker.start(name)
+                except DockerError:
+                    self.docker.remove(name)
+                    raise
+                return
+            except DockerError as e:
+                source = missing_bind_source(e.message)
+                if source is None:
+                    raise
+                try:
+                    dropped = drop_missing_bind(recipe, body, self.env, source)
+                except RecipeError as bad:
+                    raise RunnerError(f"{recipe.title}: {bad}") from None
+                if dropped is None:
+                    raise
+                log(f"{recipe.title}: {dropped}: {source} does not exist on the host, not mounted")
 
     def watch(self, device: str) -> dict:
         """Shows `device`'s screen on this one (the TV): a viewer in front,
@@ -696,9 +744,11 @@ class Runner:
         return self.state()
 
     def _watch(self, device: str):
-        if self.docker.image_inspect(VIEWER_IMAGE) is None:
-            # Local, never pulled: it is built with the stack (stack/images/README.md).
-            raise RunnerError(f"the viewer image {VIEWER_IMAGE} is missing: build it "
+        viewer_image = core_image("viewer", self.env)
+        if self.docker.image_inspect(viewer_image) is None:
+            # The runner never pulls: `docker compose pull` fetches it (it is the
+            # `viewer` service), a clone builds it (stack/images/README.md).
+            raise RunnerError(f"the viewer image {viewer_image} is missing: pull or build it "
                               "(stack/images/README.md)")
         name = self._container(VIEWER_APP)
         with self._budget_lock:
@@ -708,7 +758,7 @@ class Runner:
             used = {_int(c["Labels"]["couchdogs.appid"]) for c in apps
                     if c.get("State") == "running" and _name(c) != name}
             appid = _free_appid(used)
-            _, body = viewer_spec(device, appid)
+            _, body = viewer_spec(device, appid, self.env)
             if self.docker.inspect(name) is not None:  # another device's, or exited
                 self._remove(name, stop=True)
             self.docker.create(name, body)

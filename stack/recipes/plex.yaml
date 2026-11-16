@@ -6,8 +6,7 @@ icon: /icons/plex.png
 image: couchdogs-plex:local
 mem_limit: 2g
 devices: [gpu, sound]
-home: CouchdogsPlex
-# One copy until two Plex HTPC copies on one profile folder are tested.
+# One copy until two Plex HTPC copies on one home folder are tested.
 copies: one
 mounts:
   # Local media is optional: Plex streams from the server; skipped when

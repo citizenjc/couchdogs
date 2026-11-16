@@ -3,6 +3,10 @@
 # pinned Wildlife Firefox app image (Fedora, Mesa, X11 libraries), so the
 # kiosk links against the libraries it runs with. Firefox itself is not used.
 #
+# Build context is stack/shell (it also holds the backend and page the image
+# runs); the udev hook comes from the named context `hooks` (stack/images/base):
+# `docker build -f kiosk/Dockerfile --build-context hooks=../images/base shell/`.
+#
 # The first build compiles Servo: it needs about 5 GB of disk and up to 7 GB of
 # RAM with 3 jobs. Lower CARGO_BUILD_JOBS on a smaller host.
 ARG BASE=ghcr.io/games-on-whales/firefox@sha256:cec072be8ebe65ebe24e552dcbc5905c6df4c47dbff08b7c9af42a5cdc785a86
@@ -21,8 +25,8 @@ ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
 RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal \
       --default-toolchain ${RUST_VERSION} --no-modify-path
 WORKDIR /src
-COPY Cargo.toml Cargo.lock ./
-COPY src ./src
+COPY kiosk/Cargo.toml kiosk/Cargo.lock ./
+COPY kiosk/src ./src
 # Cache mounts keep the crates and Servo's compiled objects between builds,
 # so a change to main.rs rebuilds in seconds.
 RUN --mount=type=cache,target=/opt/cargo/registry \
@@ -36,3 +40,9 @@ FROM ${BASE}
 # to the screen's PipeWire, so no audio packages here.
 RUN dnf -q -y install xprop xwininfo xdotool && dnf clean all
 COPY --from=build /usr/local/bin/couchdogs-kiosk /usr/local/bin/couchdogs-kiosk
+# The backend, page and launcher, and the udev hook that makes /run/udev for
+# padd's pad (screen-entry.sh sources it).
+COPY --chmod=644 server.py /couchdogs/shell/server.py
+COPY --chmod=755 screen-entry.sh /couchdogs/shell/screen-entry.sh
+COPY web/ /couchdogs/shell/web/
+COPY --from=hooks --chmod=644 40-couchdogs-udev.sh /etc/cont-init.d/40-couchdogs-udev.sh

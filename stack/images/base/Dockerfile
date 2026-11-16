@@ -38,6 +38,9 @@ RUN groupadd -g 1000 retro \
 ENV HOME=/home/retro
 COPY --chmod=755 entrypoint.sh /usr/local/bin/couchdogs-entry
 COPY --chmod=644 20-couchdogs-devices.sh /etc/cont-init.d/20-couchdogs-devices.sh
+# Every app: padd hot-plugs virtual pads into it, and libudev in the app only
+# sees fake-udev's events once this hook has made /run/udev.
+COPY --chmod=644 40-couchdogs-udev.sh /etc/cont-init.d/40-couchdogs-udev.sh
 WORKDIR /home/retro
 ENTRYPOINT ["/usr/local/bin/couchdogs-entry"]
 CMD ["bash"]

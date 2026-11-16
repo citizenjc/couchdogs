@@ -8,7 +8,6 @@ image: couchdogs-vacuumtube:local
 mem_limit: 2g
 devices: [gpu, sound]
 # Settings and the YouTube sign-in (~/.config/VacuumTube).
-home: CouchdogsYouTube
 # Chromium locks its profile folder: a second copy on the same folder would
 # not start.
 copies: one

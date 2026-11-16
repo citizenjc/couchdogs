@@ -6,10 +6,10 @@ import pytest
 
 from conftest import STACK
 
-HOOK = STACK / "overlays/cont-init/50-couchdogs.sh"
+HOOK = STACK / "images/es-de/overlay/50-couchdogs.sh"
 
 
-def run_hook(home: Path, overlay: Path = STACK / "overlays", path: str | None = None) -> str:
+def run_hook(home: Path, overlay: Path = STACK / "images/es-de/overlay", path: str | None = None) -> str:
     env = {
         "PATH": path or os.environ["PATH"],
         "COUCHDOGS_OVERLAY": str(overlay),

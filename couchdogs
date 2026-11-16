@@ -1,27 +1,38 @@
 #!/bin/bash
 # Couchdogs helper. `./couchdogs setup` detects the GPU wired to the TV, its
-# HDMI sound card and the TV's resolution, asks for the game folders, and
-# writes stack/.env. It only reads /sys and writes inside this repo (ADR 0004).
+# HDMI sound card and the TV's resolution, asks two folders (data and library),
+# and writes .env beside compose.yml. It works from an install folder
+# (compose.yml next to this script) and from a clone (stack/compose.yml). It
+# only reads /sys; it writes .env and creates the data folders, plus the
+# library subfolders after a yes (ADR 0004).
 # `./couchdogs pair` pairs a Moonlight device from a shell, for a host with no
 # TV in front of it (the TV's home screen is the usual way, M6b).
 # `./couchdogs password` sets the household password for the LAN page (M7c).
+# `./couchdogs import-wolf DIR` copies a Wolf install's pairings and shared app
+# profiles into the data folder (dry run unless DRY=0).
 set -euo pipefail
 
-REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-STACK=$REPO/stack
-ENV_FILE=$STACK/.env
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# An install folder has compose.yml beside this script; a clone keeps it in stack/.
+if [[ -f "$HERE/compose.yml" ]]; then COMPOSE_DIR=$HERE; else COMPOSE_DIR=$HERE/stack; fi
+ENV_FILE=$COMPOSE_DIR/.env
+ENV_NAME=${ENV_FILE#"$HERE"/}
 SYSFS_ROOT=${SYSFS_ROOT:-/sys}
 ASSUME_YES=${ASSUME_YES:-0}
+# import-wolf is the other way round: it copies, so it is a dry run unless
+# DRY=0 is given (read before the setup default below overwrites DRY).
+WOLF_DRY=${DRY:-1}
 # Print what would be written and stop. Off by default: setup only writes
-# stack/.env, and only after the user confirms.
+# .env, and only after the user confirms.
 DRY=${DRY:-0}
 
 die() { echo "couchdogs: $*" >&2; exit 1; }
 
 usage() {
-    echo "usage: ./couchdogs setup          detect the TV's GPU and write stack/.env" >&2
+    echo "usage: ./couchdogs setup          detect the TV's GPU and write .env" >&2
     echo "       ./couchdogs pair [ID] [PIN]  list devices waiting to pair, or send one its PIN" >&2
     echo "       ./couchdogs password         set the household password (for the LAN page)" >&2
+    echo "       ./couchdogs import-wolf DIR  copy a Wolf data folder's pairings and app profiles (DRY=0 to act)" >&2
     exit 2
 }
 
@@ -91,22 +102,54 @@ gpu_vendor_for() {
     esac
 }
 
-# Value of KEY in the existing stack/.env, else DEFAULT. A rewrite re-detects
-# the hardware but keeps choices setup cannot detect (data folders point at
-# the existing pairing and saves; changing them silently means re-pairing).
+# Value of KEY in the existing .env, else DEFAULT. A rewrite re-detects the
+# hardware but keeps choices setup cannot detect (the data folder points at the
+# existing pairing and saves; changing it silently means re-pairing).
+# One pair of surrounding quotes is dropped, as compose does: a hand-written
+# DATA_DIR="/srv/data" read raw would become <cwd>/"/srv/data", a new empty
+# server/ folder, and every device would have to pair again.
 keep() {  # keep KEY DEFAULT
-    local line
+    local line value
     if [[ -f "$ENV_FILE" ]] && line=$(grep -m1 "^$1=" "$ENV_FILE"); then
-        printf '%s\n' "${line#*=}"
+        value=${line#*=}
+        if [[ ${#value} -ge 2 && ( "$value" == \"*\" || "$value" == \'*\' ) ]]; then
+            value=${value:1:-1}
+        fi
+        printf '%s\n' "$value"
     else
         printf '%s\n' "$2"
     fi
 }
 
-check_dir() {  # check_dir NAME PATH -> absolute path
-    [[ -n "$2" ]] || die "$1 is required"
-    [[ -d "$2" && -r "$2" ]] || die "$1: $2 is not a readable folder"
-    (cd "$2" && pwd)
+has_key() { [[ -f "$ENV_FILE" ]] && grep -q "^$1=" "$ENV_FILE"; }
+
+# Absolute form of a path that need not exist yet (no symlink resolution, so
+# what the user typed is what lands in .env). .env is written unquoted and
+# compose expands `$` and cuts at ` #`, so a folder name with those (or a quote
+# or backtick, which compose and a shell read differently) would point
+# somewhere else than the folder setup made.
+abs_path() {  # abs_path PATH [SETTING]
+    local name=${2:-folder}
+    [[ -n "$1" ]] || die "$name: empty folder"
+    case $1 in
+        *'$'* | *'`'* | *\"* | *\'* | *' #'*)
+            die "$name: cannot use '$1' (a \$, backtick, quote or ' #' in a folder name; rename the folder or use a symlink)" ;;
+    esac
+    realpath -m -s -- "$1"
+}
+
+# folder_setting KEY DEFAULT PROMPT -> absolute path. The environment wins, then
+# a value kept from .env, then the question (ASSUME_YES takes the default).
+folder_setting() {
+    local value=${!1:-}
+    if [[ -z "$value" ]] && has_key "$1"; then value=$(keep "$1" ""); fi
+    if [[ -z "$value" ]]; then
+        if ((ASSUME_YES == 1)); then value=$2; else
+            value=$(ask "$3 [$2]: ")
+            [[ -n "$value" ]] || value=$2
+        fi
+    fi
+    abs_path "$value" "$1"
 }
 
 setup() {
@@ -130,13 +173,13 @@ setup() {
         # Intel iGPUs put HDMI audio on the chipset's audio device instead.
         sound=0
         echo "couchdogs: no sound card on the same device as $card; using card 0." \
-            "Check /proc/asound/cards and set SOUND_CARD in stack/.env if the TV has no sound." >&2
+            "Check /proc/asound/cards and set SOUND_CARD in $ENV_NAME if the TV has no sound." >&2
     fi
-    local vendor compose=""
+    local vendor compose="" nvidia=0
     vendor=$(gpu_vendor_for "$card")
     if [[ "$vendor" == nvidia ]]; then
         # compose.nvidia.yml asks the NVIDIA Container Toolkit for the GPU (ADR 0023).
-        compose=$'\nCOMPOSE_FILE=compose.yml:compose.nvidia.yml'
+        nvidia=1
         # Gamescope's DRM backend needs the kernel driver in modesetting mode.
         if [[ "$(cat "$SYSFS_ROOT/module/nvidia_drm/parameters/modeset" 2>/dev/null || true)" != Y ]]; then
             echo "couchdogs: the TV output needs the kernel parameter nvidia-drm.modeset=1" \
@@ -149,16 +192,42 @@ setup() {
     mode=$(head -n 1 "$SYSFS_ROOT/class/drm/$card-$conn/modes" 2>/dev/null || true)
     [[ -n "$mode" ]] || mode=1920x1080
 
-    local roms=${ROMS_DIR:-} bios=${BIOS_DIR:-}
-    [[ -n "$roms" ]] || roms=$(ask "ROM folder: ")
-    roms=$(check_dir ROMS_DIR "$roms")
-    [[ -n "$bios" ]] || bios=$(ask "BIOS folder: ")
-    bios=$(check_dir BIOS_DIR "$bios")
+    local data library key
+    data=$(folder_setting DATA_DIR "$COMPOSE_DIR/data" "Couchdogs data folder")
+    library=$(folder_setting LIBRARY_DIR "$COMPOSE_DIR/library" "Library folder")
+
+    # COMPOSE_FILE: keep what a clone set (compose.build.yml), and add or drop
+    # the NVIDIA file according to the card found now.
+    local cf
+    cf=$(keep COMPOSE_FILE "")
+    cf=${cf//:compose.nvidia.yml/}
+    [[ "$cf" != compose.nvidia.yml ]] || cf=
+    if ((nvidia == 1)); then cf=${cf:-compose.yml}:compose.nvidia.yml; fi
+    [[ "$cf" == "" || "$cf" == compose.yml ]] || compose=$'\nCOMPOSE_FILE='$cf
+
+    # Optional overrides, written only when set (environment or kept .env).
+    local overrides="" v
+    for key in ROMS_DIR BIOS_DIR MEDIA_DIR GAMES_DIR; do
+        v=${!key:-}
+        if [[ -z "$v" ]] && has_key "$key"; then v=$(keep "$key" ""); fi
+        [[ -n "$v" ]] || continue
+        v=$(abs_path "$v" "$key")
+        printf -v "$key" %s "$v"
+        overrides+=$'\n'"$key=$v"
+    done
+    # Lines kept as they are when present, even empty (a clone sets them).
+    local kept=""
+    # IMAGE_TAG may also come from the environment (install.sh pins a release);
+    # a value already in .env wins.
+    if ! has_key IMAGE_TAG && [[ -n "${IMAGE_TAG:-}" ]]; then kept+=$'\n'"IMAGE_TAG=$IMAGE_TAG"; fi
+    for key in IMAGE_PREFIX IMAGE_TAG WOLF_DIR; do
+        if has_key "$key"; then kept+=$'\n'"$key=$(keep "$key" "")"; fi
+    done
 
     local values
     values=$(cat <<VALUES
-COUCHDOGS_DIR=$STACK
-COUCHDOGS_DATA=$(keep COUCHDOGS_DATA "$STACK/data/wolf")
+DATA_DIR=$data
+LIBRARY_DIR=$library
 DRI_CARD=/dev/dri/$card
 RENDER_NODE=/dev/dri/$render
 # Detected every time, never kept: the card is what decides it.
@@ -174,9 +243,6 @@ TV_CONTROL_TOKEN=$(keep TV_CONTROL_TOKEN "")
 TV_CONTROL_PORT=$(keep TV_CONTROL_PORT 8960)
 RUNNER_HOST_PORT=$(keep RUNNER_HOST_PORT 8980)
 SERVER_BASE_PORT=$(keep SERVER_BASE_PORT 47989)
-ROMS_DIR=$roms
-BIOS_DIR=$bios
-MEDIA_DIR=$(keep MEDIA_DIR "")
 COUCHDOGS_MEM_BUDGET=$(keep COUCHDOGS_MEM_BUDGET 8g)
 INSTALL_MEM=$(keep INSTALL_MEM 4g)
 INSTALL_CACHE=$(keep INSTALL_CACHE 10g)
@@ -185,23 +251,31 @@ SHELL_MEM_LIMIT=$(keep SHELL_MEM_LIMIT 2g)
 SCREEN_IDLE_MINUTES=$(keep SCREEN_IDLE_MINUTES 30)
 WEB_PORT=$(keep WEB_PORT 8970)
 WEB_URL=$(keep WEB_URL "")
-WEB_HOSTS=$(keep WEB_HOSTS "")$compose
+WEB_HOSTS=$(keep WEB_HOSTS "")$overrides$kept$compose
 VALUES
 )
     echo "TV output: $card $conn"
+    echo "data folder: $data"
+    local sub path note okey
+    for sub in roms bios media games; do
+        path=$library/$sub note=""
+        okey=${sub^^}_DIR
+        if [[ -n "${!okey:-}" ]]; then path=${!okey}; note=" (set by $okey)"; fi
+        if [[ -d "$path" ]]; then echo "$sub -> $path (found)$note"; else echo "$sub -> $path (missing)$note"; fi
+    done
     # The token is a secret: never on screen.
     sed -E 's/^(TV_CONTROL_TOKEN=).+/\1(set, not shown)/' <<<"$values"
 
     if ((DRY == 1)); then
-        echo "DRY=1: not writing stack/.env"
+        echo "DRY=1: not writing $ENV_NAME"
         return 0
     fi
 
     local backup=""
     if [[ -e "$ENV_FILE" ]]; then
-        ((ASSUME_YES == 0)) || die "stack/.env exists; not overwriting it (edit it, or run setup without ASSUME_YES)"
-        [[ "$(ask "stack/.env exists. Type 'rewrite' to back it up and write a new one: ")" == rewrite ]] \
-            || die "kept the existing stack/.env"
+        ((ASSUME_YES == 0)) || die "$ENV_NAME exists; not overwriting it (edit it, or run setup without ASSUME_YES)"
+        [[ "$(ask "$ENV_NAME exists. Type 'rewrite' to back it up and write a new one: ")" == rewrite ]] \
+            || die "kept the existing $ENV_NAME"
         # Never reuse a backup name: the first .env may be the only record of
         # where the existing pairing and saves live.
         backup="$ENV_FILE.before-setup-$(date +%Y%m%d)"
@@ -209,11 +283,11 @@ VALUES
         [[ ! -e "$backup" ]] || die "backup $backup already exists; try again in a second"
     fi
     if ((ASSUME_YES == 0)); then
-        [[ "$(ask "Write stack/.env? [y/N] ")" == [yY]* ]] || die "nothing written"
+        [[ "$(ask "Write $ENV_NAME? [y/N] ")" == [yY]* ]] || die "nothing written"
     fi
     if [[ -n "$backup" ]]; then
         cp -p "$ENV_FILE" "$backup"
-        echo "backed up the old file as ${backup#"$REPO"/}"
+        echo "backed up the old file as ${backup#"$HERE"/}"
     fi
     # Private: it can hold TV_CONTROL_TOKEN. chmod too, for a rewritten file.
     (
@@ -224,10 +298,34 @@ VALUES
         } > "$ENV_FILE"
     )
     chmod 600 "$ENV_FILE"
-    echo "wrote stack/.env"
-    # `up` never builds (pull_policy: never); stack/images/README.md builds
-    # the images with a capped builder first.
-    echo "next: build the images (stack/images/README.md), then: cd stack && docker compose up -d"
+    echo "wrote $ENV_NAME"
+
+    # The data folder is ours: server (pairing, 0700), runner (settings), apps.
+    mkdir -p "$data/apps" "$data/runner"
+    [[ -d "$data/server" ]] || mkdir -m 0700 "$data/server"
+    local missing=()
+    for sub in roms bios media games; do
+        okey=${sub^^}_DIR
+        [[ -n "${!okey:-}" || -d "$library/$sub" ]] || missing+=("$sub")
+    done
+    if ((${#missing[@]} > 0)); then
+        if ((ASSUME_YES == 1)) || [[ "$(ask "Create the missing library folders? [y/N] ")" == [yY]* ]]; then
+            for sub in "${missing[@]}"; do mkdir -p "$library/$sub"; done
+            echo "created: ${missing[*]} under $library"
+            # Run as root, the new folders are root's, and Steam (uid 1000)
+            # could not install games into `games`. Only that one, only when
+            # just made here: the others are read-only for apps, and an
+            # existing folder's owner is the household's choice.
+            if [[ " ${missing[*]} " == *" games "* && "$(id -u)" == 0 ]]; then
+                chown 1000:1000 "$library/games"
+            fi
+        fi
+    fi
+    if [[ -f "$HERE/compose.yml" ]]; then
+        echo "next: docker compose pull && docker compose up -d"
+    else
+        echo "next: build or pull the images (stack/images/README.md), then: cd stack && docker compose up -d"
+    fi
 }
 
 # The PIN goes over the server's pair socket (M6b), which is only inside the
@@ -237,7 +335,7 @@ pair() {
     # -T without a terminal, or compose waits for one; with one, the client can
     # ask for the PIN.
     [ -t 0 ] && [ -t 1 ] || tty=(-T)
-    exec docker compose -f "$STACK/compose.yml" exec "${tty[@]}" server \
+    exec docker compose -f "$COMPOSE_DIR/compose.yml" exec "${tty[@]}" server \
         python3 /usr/local/lib/couchdogs/pair_cli.py "$@"
 }
 
@@ -247,13 +345,40 @@ password() {
     local tty=()
     # With a terminal the client asks without echo; without one it reads a line.
     [ -t 0 ] && [ -t 1 ] || tty=(-T)
-    exec docker compose -f "$STACK/compose.yml" exec "${tty[@]}" runner \
+    exec docker compose -f "$COMPOSE_DIR/compose.yml" exec "${tty[@]}" runner \
         python /app/household.py set
+}
+
+# Copies only (never moves or deletes), so Wolf stays the rollback. Runs in the
+# server image: it has the import code, and it can write the 0700 server folder.
+import_wolf() {  # import_wolf WOLF_DIR
+    [[ -n "${1:-}" ]] || usage
+    [[ -d "$1" ]] || die "$1 is not a folder"
+    local wolf data prefix tag image mode=
+    wolf=$(abs_path "$1" "the Wolf folder")
+    data=$(keep DATA_DIR "")
+    [[ -n "$data" ]] || die "DATA_DIR is not set in $ENV_NAME: run ./couchdogs setup first"
+    [[ -z "$(docker ps --filter label=couchdogs.app -q)" ]] \
+        || die "an app is running; quit it first (the profiles must not change while they are copied)"
+    # Same rule as compose.yml: an empty IMAGE_PREFIX (a clone) means no prefix,
+    # only an unset one means the published images.
+    if has_key IMAGE_PREFIX; then prefix=$(keep IMAGE_PREFIX ""); else prefix=ghcr.io/citizenjc/; fi
+    tag=$(keep IMAGE_TAG "")
+    image=${prefix}couchdogs-server:${tag:-latest}
+    # A dry run cannot write: mount the data folder read-only to make sure.
+    [[ "$WOLF_DRY" == 0 ]] || mode=:ro
+    # WOLF_HOST_DIR: the Wolf folder as the host sees it, so the script can
+    # name a host path (GAMES_DIR for Steam's games) instead of /wolf.
+    exec docker run --rm --memory 256m -e "DRY=$WOLF_DRY" -e "WOLF_HOST_DIR=$wolf" \
+        -v "$wolf:/wolf:ro" \
+        -v "$data:/data$mode" \
+        --entrypoint python3 "$image" /usr/local/lib/couchdogs/wolf_profiles.py /wolf /data
 }
 
 case ${1:-} in
     setup) setup ;;
     pair) shift; pair "$@" ;;
     password) password ;;
+    import-wolf) shift; import_wolf "$@" ;;
     *) usage ;;
 esac
