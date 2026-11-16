@@ -245,3 +245,26 @@ def test_rewrite_drops_the_old_tv_path(repo, tmp_path):
     assert env["TV_KMS_CONNECTOR_NAME"] == "HDMI-A-1"
     assert env["COUCHDOGS_MEM_BUDGET"] == "12g"
     assert env["MEDIA_DIR"] == "/srv/media"
+
+
+def test_pair_runs_the_client_in_the_server_container(repo, tmp_path):
+    # A stub docker on PATH records what the tool runs; no Docker needed.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "docker.args"
+    (bin_dir / "docker").write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" > {log}\n')
+    (bin_dir / "docker").chmod(0o755)
+    r = subprocess.run(
+        [str(repo / "couchdogs"), "pair", "a1b2c3d4", "1234"], capture_output=True, text=True,
+        stdin=subprocess.DEVNULL, env={"PATH": f"{bin_dir}:{os.environ['PATH']}"}, timeout=20,
+    )
+    assert r.returncode == 0, r.stderr
+    assert log.read_text().splitlines() == [
+        "compose", "-f", str(repo / "stack/compose.yml"), "exec", "-T", "server",
+        "python3", "/usr/local/lib/couchdogs/pair_cli.py", "a1b2c3d4", "1234",
+    ]
+
+
+def test_usage_names_pair(repo):
+    r = subprocess.run([str(repo / "couchdogs")], capture_output=True, text=True)
+    assert "pair" in r.stderr

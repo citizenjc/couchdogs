@@ -1,0 +1,157 @@
+"""`./couchdogs pair`'s client (stack/server/pair_cli.py) against a fake pair
+socket that speaks the server's line-JSON protocol (pair_socket.hpp)."""
+
+import io
+import json
+import socket
+import sys
+import tempfile
+import threading
+from pathlib import Path
+
+import pytest
+
+from conftest import STACK
+
+sys.path.insert(0, str(STACK / "server"))
+
+import pair_cli
+
+
+class FakePairSocket:
+    """Answers like the server: list the waiting devices, take a PIN by id."""
+
+    def __init__(self, path: Path, pending: list[dict]):
+        self.pending = pending
+        self.requests: list[dict] = []
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.bind(str(path))
+        self.sock.listen()
+        self.thread = threading.Thread(target=self._serve, daemon=True)
+        self.thread.start()
+
+    def _serve(self):
+        while True:
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                return
+            with conn:
+                data = b""
+                while not data.endswith(b"\n"):
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        break
+                    data += chunk
+                request = json.loads(data)
+                self.requests.append(request)
+                if request["op"] == "list":
+                    answer = {"pending": self.pending}
+                elif not any(d["id"] == request["id"] for d in self.pending):
+                    answer = {"error": "no longer waiting"}
+                elif len(request["pin"]) != 4 or not request["pin"].isdigit():
+                    answer = {"error": "the PIN must be 4 digits"}
+                else:
+                    answer = {"ok": True}
+                conn.sendall(json.dumps(answer).encode() + b"\n")
+
+    def close(self):
+        self.sock.close()
+
+
+HANDHELD = {"id": "a1b2c3d4", "name": "Device at 10.0.0.7", "address": "10.0.0.7", "waiting_s": 12}
+PHONE = {"id": "0f0f0f0f", "name": "phone", "address": "10.0.0.9", "waiting_s": 3}
+
+
+@pytest.fixture
+def server(monkeypatch):
+    # AF_UNIX paths are capped near 108 bytes: pytest's tmp_path can be longer.
+    directory = Path(tempfile.mkdtemp(prefix="pair"))
+    monkeypatch.setattr(pair_cli, "SOCKET_DIR", str(directory))
+    fakes = []
+
+    def start(pending):
+        fake = FakePairSocket(directory / "pair.sock", pending)
+        fakes.append(fake)
+        return fake
+
+    yield start
+    for fake in fakes:
+        fake.close()
+
+
+class Tty(io.StringIO):
+    def isatty(self):
+        return True
+
+
+def run(args, stdin=None):
+    out = io.StringIO()
+    code = pair_cli.main(["pair", *args], stdin=stdin or io.StringIO(), out=out)
+    return code, out.getvalue()
+
+
+def test_lists_nothing_waiting(server):
+    server([])
+    code, out = run([])
+    assert code == 0
+    assert "no device is waiting" in out
+
+
+def test_lists_waiting_devices_with_ids(server):
+    server([HANDHELD, PHONE])
+    code, out = run([])
+    assert code == 0
+    assert "a1b2c3d4" in out and "Device at 10.0.0.7" in out
+    assert "0f0f0f0f" in out and "pair ID PIN" in out
+
+
+def test_pin_alone_goes_to_the_one_waiting_device(server):
+    fake = server([HANDHELD])
+    code, out = run(["1234"])
+    assert code == 0
+    assert fake.requests[-1] == {"op": "pin", "id": "a1b2c3d4", "pin": "1234"}
+    assert "paired" in out
+
+
+def test_pin_alone_with_two_waiting_is_refused(server, capsys):
+    fake = server([HANDHELD, PHONE])
+    code, _ = run(["1234"])
+    assert code == 1
+    # Never guess which device a PIN is for: that was M6b's PIN swap bug.
+    assert all(r["op"] == "list" for r in fake.requests)
+    assert "pair ID PIN" in capsys.readouterr().err
+
+
+def test_id_and_pin(server):
+    fake = server([HANDHELD, PHONE])
+    code, _ = run(["0f0f0f0f", "4321"])
+    assert code == 0
+    assert fake.requests[-1] == {"op": "pin", "id": "0f0f0f0f", "pin": "4321"}
+
+
+def test_refused_pin_shows_the_server_text(server, capsys):
+    server([HANDHELD])
+    code, _ = run(["a1b2c3d4", "12"])
+    assert code == 1
+    assert "the PIN must be 4 digits" in capsys.readouterr().err
+
+
+def test_asks_for_the_pin_on_a_terminal(server):
+    fake = server([HANDHELD])
+    code, out = run([], stdin=Tty("5678\n"))
+    assert code == 0
+    assert fake.requests[-1] == {"op": "pin", "id": "a1b2c3d4", "pin": "5678"}
+    # The PIN is a secret for the length of the pairing: never echoed back.
+    assert "5678" not in out
+
+
+def test_no_server(server, capsys):
+    code, _ = run([])
+    assert code == 1
+    assert "pair socket" in capsys.readouterr().err
+
+
+def test_too_many_arguments():
+    code, _ = run(["a", "b", "c"])
+    assert code == 2

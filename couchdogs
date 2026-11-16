@@ -2,6 +2,8 @@
 # Couchdogs helper. `./couchdogs setup` detects the GPU wired to the TV, its
 # HDMI sound card and the TV's resolution, asks for the game folders, and
 # writes stack/.env. It only reads /sys and writes inside this repo (ADR 0004).
+# `./couchdogs pair` pairs a Moonlight device from a shell, for a host with no
+# TV in front of it (the TV's home screen is the usual way, M6b).
 set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -16,7 +18,8 @@ DRY=${DRY:-0}
 die() { echo "couchdogs: $*" >&2; exit 1; }
 
 usage() {
-    echo "usage: ./couchdogs setup    detect the TV's GPU and write stack/.env" >&2
+    echo "usage: ./couchdogs setup          detect the TV's GPU and write stack/.env" >&2
+    echo "       ./couchdogs pair [ID] [PIN]  list devices waiting to pair, or send one its PIN" >&2
     exit 2
 }
 
@@ -190,7 +193,19 @@ VALUES
     echo "next: build the images (stack/images/README.md), then: cd stack && docker compose up -d"
 }
 
+# The PIN goes over the server's pair socket (M6b), which is only inside the
+# server and shell containers, so the client runs in the server container.
+pair() {
+    local tty=()
+    # -T without a terminal, or compose waits for one; with one, the client can
+    # ask for the PIN.
+    [ -t 0 ] && [ -t 1 ] || tty=(-T)
+    exec docker compose -f "$STACK/compose.yml" exec "${tty[@]}" server \
+        python3 /usr/local/lib/couchdogs/pair_cli.py "$@"
+}
+
 case ${1:-} in
     setup) setup ;;
+    pair) shift; pair "$@" ;;
     *) usage ;;
 esac

@@ -80,5 +80,7 @@ COPY --from=build /src/build/couchdogs-server /usr/local/bin/couchdogs-server
 # cert.pem already exists. Its own path is fixed here, not on Python's default,
 # because the runtime image installs no other Python package.
 COPY import_wolf.py /usr/local/lib/couchdogs/import_wolf.py
+# `./couchdogs pair` runs this here, where the pair socket is.
+COPY pair_cli.py /usr/local/lib/couchdogs/pair_cli.py
 COPY entry.sh /usr/local/bin/couchdogs-server-entry
 ENTRYPOINT ["/usr/local/bin/couchdogs-server-entry"]
