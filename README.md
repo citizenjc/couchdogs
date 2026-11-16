@@ -42,30 +42,52 @@ First user: the owner, on a home server with an AMD GPU wired to the TV, shared 
 
 Needs a Linux host with Docker Compose and a GPU wired to the TV over HDMI or DisplayPort: AMD, Intel or NVIDIA (NVIDIA needs the NVIDIA Container Toolkit, see [docs/host-setup.md](docs/host-setup.md)).
 
-Install folder (images come from ghcr.io, nothing is built):
+### Install folder
+
+An install is one folder anywhere, holding `compose.yml`, `.env`, `couchdogs`, `data/` and `library/`. Images come from ghcr.io (`ghcr.io/citizenjc/couchdogs-<x>:latest`); nothing is built.
 
 ```
 curl -fsSL https://raw.githubusercontent.com/citizenjc/couchdogs/main/install.sh | DRY=0 bash -s -- ~/couchdogs
 ```
 
-It downloads `compose.yml`, `.env.example` and `couchdogs` into the folder and runs `./couchdogs setup`; then `docker compose up -d` there. Without `DRY=0` it only prints the plan. By hand: save those three files (`stack/compose.yml`, `stack/.env.example`, `couchdogs`) into a folder, `chmod +x couchdogs`, run `./couchdogs setup`. This needs the repository and its packages to be public (CI publishes the images on a release tag). From a clone, instead:
+Without `DRY=0` it only prints the plan. It downloads `compose.yml`, `.env.example` and `couchdogs` into the folder and runs `./couchdogs setup`. `COUCHDOGS_REF=v1.2.0` takes a release: its images are pinned (`IMAGE_TAG=1.2.0`). By hand: save those three files (`stack/compose.yml`, `stack/.env.example`, `couchdogs`), `chmod +x couchdogs`, run `./couchdogs setup`. The script and the pulls need the repository and its packages to be public; CI publishes the images when a `v*` tag is pushed. Then `docker compose up -d` in the folder. Update with `docker compose pull && docker compose up -d --remove-orphans` (it stops containers of services that no longer exist, such as an older install's Wolf).
+
+`./couchdogs setup` finds the GPU, its HDMI sound and the TV's resolution, asks for two folders, writes `.env` and creates the folders:
+
+```
+<install folder>/
+  compose.yml  .env  couchdogs
+  data/                  DATA_DIR: everything Couchdogs keeps
+    apps/<app id>/       each app's settings and saves (es-de, plex, jellyfin, steam, vacuumtube)
+    server/              pairing: certificate, key, paired devices (mode 0700)
+    runner/              household password, shared-screen setting
+  library/               LIBRARY_DIR: yours, mostly read-only for the apps
+    roms/  bios/  media/  games/
+```
+
+Back up `DATA_DIR` and you have every pairing, setting and save. Move any folder with `DATA_DIR`, `LIBRARY_DIR` or a per-folder override (`ROMS_DIR`, `BIOS_DIR`, `MEDIA_DIR`, `GAMES_DIR`), or leave a symlink in its place. A symlinked per-system folder inside `roms` is mounted by its target. Docker never creates these folders (it would make them root-owned): setup makes them, and a container whose folder is missing stops with a message naming it. Every variable is in [stack/.env.example](stack/.env.example). Rebuildable state (Docker's client config, the store's base-image cache) is in the volume `couchdogs-runner-cache`, not in `DATA_DIR`.
+
+### From a clone
 
 1. `git clone` this repo on the host.
-2. `./couchdogs setup` (finds the GPU, its HDMI sound and the TV's resolution; asks for a data folder and a library folder; writes `stack/.env` and creates the folders).
-3. Build the images with a capped buildx builder ([stack/images/README.md](stack/images/README.md)). `up` never builds: a missing image stops it with an error. After updating Couchdogs, rebuild the images whose folders changed.
-4. `cd stack && docker compose up -d`. Gamescope takes the TV, the home screen comes up on it, and our server answers remote Moonlight devices ([docs/architecture.md](docs/architecture.md)).
-5. Pair a remote Moonlight device (phone, handheld): add the host in Moonlight. The TV's home screen shows a "Pair <name>?" card; type the PIN the device shows with the pad (Up/Down change a digit, Left/Right move, A sends). Without a TV, run `./couchdogs pair` on the host: it lists the devices waiting and asks for the PIN (or `./couchdogs pair 1234`, or `./couchdogs pair ID 1234` when several wait).
-6. Set the household password (for the LAN page: pairing and the store from a phone or laptop). The TV's first-run wizard shows three words as the password; on a host with no TV, run `./couchdogs password` (type one, or leave it empty to get three words). The page is at `http://<host address>:8970` (`WEB_PORT` in `stack/.env`) and uses plain HTTP on the LAN (ADR 0022).
+2. `./couchdogs setup` (writes `stack/.env`, data and library default to `stack/data` and `stack/library`).
+3. Build the images with a capped buildx builder ([stack/images/README.md](stack/images/README.md)) and set `IMAGE_PREFIX=`, `IMAGE_TAG=local` and `COMPOSE_FILE=compose.yml:compose.build.yml` in `stack/.env` so `up` finds them. `up` never builds: a missing image stops it with an error. After updating, rebuild the images whose folders changed.
+4. `cd stack && docker compose up -d --remove-orphans`.
 
-### Coming from Wolf
+### After the first start
 
-Point `WOLF_DIR` at Wolf's old data folder. On its first start the server imports Wolf's certificate, key and pairings from its `cfg/` folder, once, so devices paired with Wolf keep working without a new PIN; it never replaces an identity devices have already paired with. Wolf itself is not part of the stack.
+1. Gamescope takes the TV and the home screen comes up on it; our server answers remote Moonlight devices ([docs/architecture.md](docs/architecture.md)).
+2. Pair a remote Moonlight device (phone, handheld): add the host in Moonlight. The TV's home screen shows a "Pair <name>?" card; type the PIN the device shows with the pad (Up/Down change a digit, Left/Right move, A sends). Without a TV, run `./couchdogs pair` on the host: it lists the devices waiting and asks for the PIN (or `./couchdogs pair 1234`, or `./couchdogs pair ID 1234` when several wait).
+3. Set the household password (for the LAN page: pairing and the store from a phone or laptop). The TV's first-run wizard shows three words as the password; on a host with no TV, run `./couchdogs password` (type one, or leave it empty to get three words). The page is at `http://<host address>:8970` (`WEB_PORT` in `.env`) and uses plain HTTP on the LAN (ADR 0022).
 
-To copy the app profiles too (ES-DE and Steam settings and saves from Wolf UI's `user` profile), run `./couchdogs import-wolf <Wolf data folder>`. It is a dry run that lists what it would copy, skip and leave behind; add `DRY=0` to copy. It only copies, skips an app folder that already has files, and refuses while an app is running.
+### Moving from Wolf
+
+Wolf itself is not part of the stack. Two steps, both optional and both copy only:
+
+- Pairings: set `WOLF_DIR` in `.env` to Wolf's data folder. On its first start the server imports Wolf's certificate, key and pairings from its `cfg/` folder, once, so devices paired with Wolf keep working without a new PIN; it never replaces an identity devices have already paired with.
+- App profiles (ES-DE and Steam settings and saves from Wolf UI's `user` profile): `./couchdogs import-wolf <Wolf data folder>`. It is a dry run that lists what it would copy, skip and leave behind (other profiles are listed as not copied); add `DRY=0` to copy `WolfES-DE` to `data/apps/es-de` and `WolfSteam` to `data/apps/steam`. It never merges or deletes: an app folder that already has files is skipped, a copy goes through `data/apps/.<id>.importing` (left behind if it fails; remove it and run again), and it refuses while an app is running.
 
 An ES-DE profile from Wolf's image may carry custom find rules pointing at that image's `/Applications/*.AppImage` emulators; ES-DE then reports "emulator not found". The ES-DE hook sets such a file aside (`es_find_rules.xml.before-couchdogs`) so ES-DE finds the emulators our image ships.
-
-Updating: rebuild the images whose folders changed, then `cd stack && docker compose up -d --remove-orphans`. `--remove-orphans` stops containers of services that no longer exist (an older install's `wolf`, `wolf-config` and `couchdogs-tv-1`; Wolf would hold the server's ports, the old TV client the TV output).
 
 Recommended host settings are in [docs/host-setup.md](docs/host-setup.md).
 

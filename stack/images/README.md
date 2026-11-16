@@ -1,6 +1,6 @@
 # Couchdogs images
 
-Every image Couchdogs runs an app in is built on our own base. Upstream images are reference for how to install an app, never something we pull and run.
+Every image Couchdogs runs an app in is built on our own base. An install pulls the stack's images (base, screen, viewer, shell, runner, padd, server) from `ghcr.io/citizenjc/couchdogs-<x>`, published on `v*` tags by `.github/workflows/images.yml`; app images (ES-DE, Plex, YouTube, Jellyfin, Steam) are built on the host by the Store. The `:local` tags below are what a clone builds and what the Store builds for apps (`IMAGE_PREFIX=`, `IMAGE_TAG=local`, `COMPOSE_FILE=compose.yml:compose.build.yml`). Upstream images are reference for how to install an app, never something we pull and run.
 
 | Image | Directory | Holds |
 |---|---|---|
@@ -15,7 +15,7 @@ Every image Couchdogs runs an app in is built on our own base. Upstream images a
 
 ## Entrypoint
 
-`couchdogs-entry` sources every `/etc/cont-init.d/*.sh` as root, in name order, then drops to `retro` with `setpriv` and runs the command. Before the drop it gives `/home/retro` to `retro` when it is root-owned (Docker creates a missing profile folder as root), the folder only, never its contents. The base ships `20-couchdogs-devices.sh` (adds `retro` to the groups that own the GPU, sound and input nodes) and `40-couchdogs-udev.sh` (makes `/run/udev` so padd's pads reach the app), so every app has both; the ES-DE image adds `50-couchdogs.sh`. Nothing is bound from the repo at run time. `COUCHDOGS_RUN_AS=root` skips the drop (the screen image sets it). `DRY=1` prints what it would do.
+`couchdogs-entry` sources every `/etc/cont-init.d/*.sh` as root, in name order, then drops to `retro` with `setpriv` and runs the command. Before the drop it gives `/home/retro` to `retro` when it is root-owned (Docker creates a missing profile folder as root), the folder only, never its contents. The base ships `20-couchdogs-devices.sh` (adds `retro` to the groups that own the GPU, sound and input nodes) and `40-couchdogs-udev.sh` (makes `/run/udev` so padd's pads reach the app), so every app has both; the ES-DE image adds `50-couchdogs.sh`. Nothing is bound from the repo at run time: hooks and entry scripts are baked into the images, and an app's settings come from `DATA_DIR/apps/<app id>` (`/home/retro`). `COUCHDOGS_RUN_AS=root` skips the drop (the screen image sets it). `DRY=1` prints what it would do.
 
 NVIDIA: the userspace driver comes from the NVIDIA container toolkit at run time and is not baked in; the base only carries the loaders it plugs into.
 

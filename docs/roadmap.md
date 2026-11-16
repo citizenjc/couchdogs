@@ -62,6 +62,12 @@ M7c (wizard and LAN page) is built, not rolled out: a fresh install opens a firs
 
 M7d (NVIDIA GPUs) is built, not run on an NVIDIA GPU (ADR 0023): `./couchdogs setup` detects the vendor, the compose override and the runner ask the NVIDIA Container Toolkit for the GPU, and the server encodes with NVENC. Tests cover the settings, the compose override, the runner's container bodies and setup's output only, and the NVENC options were only applied against a conda-forge FFmpeg, not the Debian one the server image ships (`stack/server/test.sh` on a Docker host settles that).
 
+## Install folder and data folders
+
+Anyone can install from a folder with prebuilt images, and all state is plain folders under one data root (ADR 0024, [design](superpowers/specs/2026-11-16-data-folders-design.md)).
+
+Status: built on branch `install-folders`, with tests: `install.sh`, `./couchdogs setup` asking a data and a library folder, `DATA_DIR` and `LIBRARY_DIR` with per-folder overrides, images named by prefix and tag, a CI workflow that publishes them, and `./couchdogs import-wolf`. Left: the owner's host move (a one-off outside the repo: volumes into `DATA_DIR`, `import-wolf` for the profiles, a new `.env`); the first release tag, which publishes the images (the repository and packages must be public before `install.sh` and the pulls work); Store apps pulled from the registry instead of built on the host (its own design).
+
 ## M8: Moonlight fork
 
 No-PIN pairing and "join the TV" before connecting; still reaches plain Sunshine and Wolf hosts.
