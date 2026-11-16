@@ -62,12 +62,13 @@ class FakeDocker:
         self.containers = {}  # name -> {"labels", "state", "mounts", "memory"}
         self.images = {"couchdogs-es-de:local", "couchdogs-plex:local"}
         self.image_labels = {}  # image -> the labels its build left
+        self.image_ids = {}  # image -> its Id, when a test rebuilt it (default: the name)
         self.calls = []
 
-    def add(self, name, labels, state="running", mounts=(), memory=0, exit_code=0):
+    def add(self, name, labels, state="running", mounts=(), memory=0, exit_code=0, image=None):
         self.containers[name] = {"labels": dict(labels), "state": state,
                                  "mounts": list(mounts), "memory": memory,
-                                 "exit_code": exit_code}
+                                 "exit_code": exit_code, "image": image}
 
     def _entry(self, name, c):
         return {"Names": ["/" + name], "Labels": dict(c["labels"]), "State": c["state"],
@@ -85,12 +86,14 @@ class FakeDocker:
         return {"Name": "/" + name, "Config": {"Labels": dict(c["labels"])},
                 "State": {"Status": c["state"], "Running": c["state"] == "running",
                           "ExitCode": c.get("exit_code", 0)},
+                "Image": c.get("image"),
                 "HostConfig": {"Memory": c["memory"]}}
 
     def image_inspect(self, image):
         if image not in self.images:
             return None
-        return {"Id": image, "Config": {"Labels": dict(self.image_labels.get(image, {}))}}
+        return {"Id": self.image_ids.get(image, image),
+                "Config": {"Labels": dict(self.image_labels.get(image, {}))}}
 
     def remove_image(self, image):
         self.calls.append(("remove_image", image))
@@ -103,7 +106,8 @@ class FakeDocker:
     def create(self, name, body):
         self.calls.append(("create", name, body))
         self.add(name, body["Labels"], state="created",
-                 memory=body["HostConfig"]["Memory"])
+                 memory=body["HostConfig"]["Memory"],
+                 image=self.image_ids.get(body.get("Image"), body.get("Image")))
         return "id-" + name
 
     def start(self, name):
@@ -1165,6 +1169,44 @@ def test_a_failed_xprop_is_not_a_screen_restart(r):
     r.screen.xprop_fails = False
     r.reconcile()
     assert r.front() is None and len(r.docker.named("create")) == 1
+
+
+
+def test_an_app_that_outlived_its_screen_is_stopped_and_reopened(r, capsys):
+    # Gamescope restarted but the app did not die with it (Plex on the
+    # handheld, 2026-11-16): it runs on with no window, so its baselayer gave a
+    # black screen at every reconnect. A fresh screen stops it, then reopens it.
+    sync_reopen(r)
+    r.launch("plex")
+    r.clock.now += runner_mod.STARTING_WINDOW + 1
+    screen_back(r)
+    r.reconcile()
+    err = capsys.readouterr().err
+    assert "couchdogs-tv-plex started before its screen, stopping it" in err
+    assert ("stop", "couchdogs-tv-plex", 15) in r.docker.calls
+    assert r.front() == "plex"
+    assert len(r.docker.named("create")) == 2
+
+
+def test_an_app_behind_that_outlived_its_screen_is_stopped_not_reopened(r):
+    sync_reopen(r)
+    r.launch("plex")
+    r.go_home()
+    r.clock.now += runner_mod.STARTING_WINDOW + 1
+    screen_back(r)
+    r.reconcile()
+    assert "couchdogs-tv-plex" not in r.docker.containers
+    assert r.front() is None and len(r.docker.named("create")) == 1
+
+
+def test_an_app_launched_just_now_on_a_fresh_screen_stays(r):
+    # A launch on a screen that just came up: its app is not stale.
+    sync_reopen(r)
+    r.launch("plex")
+    screen_back(r)
+    r.reconcile()
+    assert ("stop", "couchdogs-tv-plex", 15) not in r.docker.calls
+    assert r.front() == "plex"
 
 
 LIB_RECIPE = """
