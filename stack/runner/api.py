@@ -23,6 +23,14 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       when the app runs on another screen
   POST /stop   {app_id}               the apps after the stop
 
+  GET  /store                         the catalogue: every recipe with a store
+                                      block, its state, progress and error
+  POST /store/install {app_id}        202 {"queued"}; 507 no disk space, 400 a
+                                      recipe that cannot build
+  POST /store/remove  {app_id}        {"removed"}; 409 while it runs on any
+                                      screen or is installing. The image
+                                      only: never volumes or household folders
+
 A remote device's own screen (M6a, screens.py; the server calls these):
 
   POST /screens {device,width,height,fps,name?}
@@ -41,6 +49,9 @@ A remote device's own screen (M6a, screens.py; the server calls these):
                                       screen ("tv" only, M6c step 1)
   GET  /screens/<device>/source       {"screen", "pipewire"} the device's
                                       stream shows; the server polls it
+  GET  /screens/<device>/store        the household's store, from any screen
+  POST /screens/<device>/store/install|remove
+                                      as the bare paths; no open screen needed
 
 The bare paths are the TV's.
 
@@ -57,7 +68,9 @@ published on TV_CONTROL_PORT:
                      Assistant waits for an answer)
 
 A RunnerError is something to tell the person on the couch: 400 with
-{"error": message}. Anything else is a bug: 500, traceback in the log.
+{"error": message}. An InstallError is the installer's answer, with its own
+status (507 disk, 400 bad build). Anything else is a bug: 500, traceback in
+the log.
 """
 import hmac
 import json
@@ -70,7 +83,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from dockerapi import Docker, DockerError
 from focus import Screen
-from runner import PaddClient, Runner, RunnerBusy, RunnerError, log
+from install import InstallError, Installer
+from runner import PaddClient, Runner, RunnerBusy, RunnerError, StoreBusy, log
 from screens import TV_SCREEN, NoSuchScreen, ScreenError, ScreenNotReady, Screens, ScreenUnavailable, SharedDenied
 
 MIN_TOKEN = 16
@@ -81,8 +95,11 @@ MAX_BODY = 64 * 1024
 # Anything else is a bad request, not a container to start.
 MAX_DIM = 8192
 MAX_FPS = 240
-# /screens/<device>/<action>; the bare paths are the TV's.
-SCREEN_PATH = re.compile(r"^/screens/([^/]+)(?:/(release|home|launch|stop|join|source|shared))?$")
+# /screens/<device>/<action>; the bare paths are the TV's. The store's two
+# steps carry a second segment (store/install, store/remove).
+SCREEN_PATH = re.compile(
+    r"^/screens/([^/]+)(?:/(release|home|launch|stop|join|source|shared|store)"
+    r"(?:/(install|remove))?)?$")
 
 
 def reconcile_forever(runner: Runner, stop: threading.Event, every: float = RECONCILE_EVERY):
@@ -145,6 +162,12 @@ class _Handler(BaseHTTPRequestHandler):
             self.reply(202 if body.get("asked") is True else code, body)
         except RunnerBusy as e:
             self.reply(409, {"error": str(e), "busy": e.busy})
+        except StoreBusy as e:
+            self.reply(409, {"error": str(e)})
+        except InstallError as e:
+            # The installer picked the status (507 disk, 400 bad build) so the
+            # household hears what to do, not "internal error".
+            self.reply(e.code, {"error": e.message})
         except SharedDenied as e:
             self.reply(403, {"error": str(e)})
         except NoSuchScreen as e:
@@ -195,14 +218,32 @@ class _Handler(BaseHTTPRequestHandler):
             if not isinstance(screen, str):
                 return self.reply(400, {"error": 'expected {"screen": ...}'})
             return self.call(lambda: registry.join(device, screen))
-        app_id = body.get("app_id")
-        if not isinstance(app_id, (str, int)) or isinstance(app_id, bool) or app_id == "":
+        app_id = _app_id(body)
+        if app_id is None:
             return self.reply(400, {"error": 'expected {"app_id": ...}'})
         if action == "launch":
             confirm = body.get("confirm_stop") is True
             own = body.get("own") is True
-            return self.call(lambda: registry.runner(device).launch(str(app_id), confirm_stop=confirm, own=own))
-        self.call(lambda: registry.runner(device).stop(str(app_id)))
+            return self.call(lambda: registry.runner(device).launch(app_id, confirm_stop=confirm, own=own))
+        self.call(lambda: registry.runner(device).stop(app_id))
+
+    def screen_store(self, registry: Screens, device: str, action: str | None):
+        """GET /screens/<device>/store and POST .../store/install|remove.
+
+        The store is the household's: the device is checked like every screen
+        path, but its screen need not be running.
+        """
+        if action is None:
+            return self.call(lambda: registry.store(device))
+        body = self.body()
+        if body is None:
+            return
+        app_id = _app_id(body)
+        if app_id is None:
+            return self.reply(400, {"error": 'expected {"app_id": ...}'})
+        if action == "install":
+            return self.call(lambda: registry.install(device, app_id), 202)
+        self.call(lambda: registry.remove_app(device, app_id))
 
 
 def make_api(runner: Runner, host: str, port: int, screens: Screens | None = None) -> ThreadingHTTPServer:
@@ -213,13 +254,16 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
     def registry() -> Screens:
         if state["screens"] is None:
             state["screens"] = Screens(runner.env, runner.docker, runner.padd, clock=runner.clock,
-                                       budget_lock=runner._budget_lock, tv=runner)
+                                       budget_lock=runner._budget_lock, tv=runner,
+                                       installer=runner.installer)
         return state["screens"]
 
     class Handler(_Handler):
         def do_GET(self):
             if self.path == "/home":
                 return self.call(lambda: registry().tv_home())
+            if self.path == "/store":
+                return self.call(runner.store)
             match = SCREEN_PATH.match(self.path)
             if match and match.group(2) in (None, "home"):
                 device = match.group(1)
@@ -227,6 +271,9 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
             if match and match.group(2) == "source":
                 device = match.group(1)
                 return self.call(lambda: registry().source(device))
+            if match and match.group(2) == "store" and match.group(3) is None:
+                device = match.group(1)
+                return self.call(lambda: registry().store(device))
             self.reply(404, {"error": "not found"})
 
         def do_POST(self):
@@ -235,9 +282,12 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
             if self.path == "/screens":
                 return self.open_screen(registry())
             match = SCREEN_PATH.match(self.path)
+            if match and match.group(2) == "store":
+                return self.screen_store(registry(), match.group(1), match.group(3))
             if match and match.group(2) not in (None, "source"):
                 return self.screen_action(registry(), match.group(1), match.group(2))
-            if self.path not in ("/launch", "/stop", "/join", "/settings", "/shared", "/answer"):
+            if self.path not in ("/launch", "/stop", "/join", "/settings", "/shared", "/answer",
+                                 "/store/install", "/store/remove"):
                 return self.reply(404, {"error": "not found"})
             body = self.body()
             if body is None:
@@ -264,14 +314,21 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 if not isinstance(screen, str):
                     return self.reply(400, {"error": 'expected {"screen": ...}'})
                 return self.call(lambda: registry().tv_join(screen))
-            app_id = body.get("app_id")
-            if not isinstance(app_id, (str, int)) or isinstance(app_id, bool) or app_id == "":
+            if self.path in ("/store/install", "/store/remove"):
+                app_id = _app_id(body)
+                if app_id is None:
+                    return self.reply(400, {"error": 'expected {"app_id": ...}'})
+                if self.path == "/store/install":
+                    return self.call(lambda: runner.install(app_id), 202)
+                return self.call(lambda: runner.remove_app(app_id))
+            app_id = _app_id(body)
+            if app_id is None:
                 return self.reply(400, {"error": 'expected {"app_id": ...}'})
             if self.path == "/launch":
                 confirm = body.get("confirm_stop") is True
                 own = body.get("own") is True
-                return self.call(lambda: runner.launch(str(app_id), confirm_stop=confirm, own=own))
-            self.call(lambda: runner.stop(str(app_id)))
+                return self.call(lambda: runner.launch(app_id, confirm_stop=confirm, own=own))
+            self.call(lambda: runner.stop(app_id))
 
         def log_message(self, fmt, *args):
             # The page polls GET /home every few seconds: log only actions.
@@ -283,6 +340,14 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
 
 def _positive_int(value, most: int) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and 0 < value <= most
+
+
+def _app_id(body: dict) -> str | None:
+    """The app id in a request body, or None when it is missing or junk."""
+    app_id = body.get("app_id")
+    if not isinstance(app_id, (str, int)) or isinstance(app_id, bool) or app_id == "":
+        return None
+    return str(app_id)
 
 
 def _in_background(what: str, fn):
@@ -363,10 +428,14 @@ def main():
     docker = Docker()
     padd = PaddClient(env.get("PADD_URL") or "http://padd:8990")
     budget_lock = threading.Lock()
+    # One installer for the household: the TV's runner and every device
+    # runner share its queue, so an app building once shows once.
+    installer = Installer(env, docker)
     try:
         runner = Runner(env, docker, Screen(env.get("DISPLAY") or ":0"), padd,
-                        budget_lock=budget_lock)
-        screens = Screens(env, docker, padd, budget_lock=budget_lock, tv=runner)
+                        budget_lock=budget_lock, installer=installer)
+        screens = Screens(env, docker, padd, budget_lock=budget_lock, tv=runner,
+                          installer=installer)
     except RunnerError as e:
         log(f"cannot start: {e}")
         sys.exit(2)

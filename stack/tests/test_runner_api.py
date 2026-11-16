@@ -8,8 +8,10 @@ import urllib.request
 import pytest
 
 import api
+import install
 import runner as runner_mod
-from test_runner import FakeDocker, FakePadd, FakeScreen
+import screens as screens_mod
+from test_runner import FakeDocker, FakePadd, FakeScreen, fake_installer
 
 TOKEN = "t0ken-for-tests-0123456789"
 
@@ -25,6 +27,9 @@ class FakeRunner:
         self.fail = None  # RunnerError message for launch/stop
         self.busy = None  # RunnerBusy detail for launch
         self.reconcile_error = None
+        self.store_reply = {"apps": [{"id": "plex", "title": "Plex", "state": "install"}]}
+        self.install_error = None  # install.InstallError to raise
+        self.remove_error = None  # runner.StoreBusy to raise
 
     def state(self):
         return {"apps": [{"id": "es-de", "title": "EmulationStation", "icon": "",
@@ -55,6 +60,22 @@ class FakeRunner:
         if self._front == app_id:
             self._front = None
         return self.state()
+
+    def store(self):
+        self.calls.append(("store",))
+        return self.store_reply
+
+    def install(self, app_id):
+        self.calls.append(("install", app_id))
+        if self.install_error:
+            raise self.install_error
+        return {"queued": app_id}
+
+    def remove_app(self, app_id):
+        self.calls.append(("remove_app", app_id))
+        if self.remove_error:
+            raise self.remove_error
+        return {"removed": app_id}
 
     def reconcile(self):
         self.calls.append(("reconcile",))
@@ -115,6 +136,19 @@ class FakeScreens:
     def tv_go_home(self):
         self.tv.go_home()
         return self.tv_home()
+
+    # The store's device paths: the household's store, whoever asks.
+    def store(self, device):
+        self.tv.calls.append(("device_store", device))
+        return self.tv.store()
+
+    def install(self, device, app_id):
+        self.tv.calls.append(("device_install", device, app_id))
+        return self.tv.install(app_id)
+
+    def remove_app(self, device, app_id):
+        self.tv.calls.append(("device_remove", device, app_id))
+        return self.tv.remove_app(app_id)
 
 
 @pytest.fixture
@@ -209,6 +243,97 @@ def test_internal_api_with_the_real_runner(tmp_path):
         assert home["apps"][0]["front"] is True
         status, reply = request(url + "/launch", "POST", {"app_id": "nope"})
         assert status == 400 and "no app" in reply["error"]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+# --- the store (M7a) ---------------------------------------------------------
+
+def test_store_is_the_catalogue(internal, fake):
+    assert request(internal + "/store") == (200, fake.store_reply)
+    assert fake.calls == [("store",)]
+
+
+def test_install_is_accepted(internal, fake):
+    assert request(internal + "/store/install", "POST", {"app_id": "plex"}) == (202, {"queued": "plex"})
+    assert fake.calls == [("install", "plex")]
+
+
+def test_install_error_keeps_its_status(internal, fake):
+    # The installer says why with a status the caller can act on: 507 for no
+    # disk space, 400 for a recipe that cannot build.
+    fake.install_error = install.InstallError(
+        "not enough disk space: Plex needs about 2 GB, 1 GB free", 507)
+    assert request(internal + "/store/install", "POST", {"app_id": "plex"}) == (
+        507, {"error": "not enough disk space: Plex needs about 2 GB, 1 GB free"})
+    fake.install_error = install.InstallError("plex: build folder 'plex' is missing", 400)
+    assert request(internal + "/store/install", "POST", {"app_id": "plex"}) == (
+        400, {"error": "plex: build folder 'plex' is missing"})
+
+
+def test_remove(internal, fake):
+    assert request(internal + "/store/remove", "POST", {"app_id": "plex"}) == (200, {"removed": "plex"})
+    assert fake.calls == [("remove_app", "plex")]
+
+
+def test_remove_while_it_runs_or_installs_is_409(internal, fake):
+    fake.remove_error = runner_mod.StoreBusy("Plex is running on screen 'den': close it first")
+    assert request(internal + "/store/remove", "POST", {"app_id": "plex"}) == (
+        409, {"error": "Plex is running on screen 'den': close it first"})
+
+
+def test_a_bad_store_body_is_400(internal, fake):
+    for path in ("/store/install", "/store/remove"):
+        for body in ({"id": "plex"}, {"app_id": ""}, {"app_id": True}, "nope"):
+            status, reply = request(internal + path, "POST", body)
+            assert status == 400 and "app_id" in reply["error"], (path, body)
+    assert fake.calls == []
+
+
+def test_a_device_store_route_acts_the_same(internal, fake):
+    assert request(internal + "/screens/d0123456789ab/store") == (200, fake.store_reply)
+    assert request(internal + "/screens/d0123456789ab/store/install", "POST",
+                   {"app_id": "plex"}) == (202, {"queued": "plex"})
+    assert request(internal + "/screens/d0123456789ab/store/remove", "POST",
+                   {"app_id": "plex"}) == (200, {"removed": "plex"})
+    assert fake.calls == [("device_store", "d0123456789ab"), ("store",),
+                          ("device_install", "d0123456789ab", "plex"), ("install", "plex"),
+                          ("device_remove", "d0123456789ab", "plex"), ("remove_app", "plex")]
+
+
+def test_a_device_store_needs_no_open_screen(tmp_path):
+    # The store is the household's: a device whose screen is not running can
+    # still browse and install, and every screen's runner shares one Installer
+    # (an app installing on the TV cannot be removed from a device).
+    rdir = tmp_path / "recipes"
+    rdir.mkdir()
+    (rdir / "plex.yaml").write_text(
+        "id: plex\ntitle: Plex\nimage: couchdogs-plex:local\nmem_limit: 2g\n"
+        "store: {about: Plex, kind: watch, size: 2g, build: plex}\n")
+    images = tmp_path / "images" / "plex"
+    images.mkdir(parents=True)
+    (images / "Dockerfile").write_text("FROM scratch\n")
+    env = {"RECIPES_DIR": str(rdir), "COUCHDOGS_MEM_BUDGET": "8g",
+           "IMAGES_DIR": str(tmp_path / "images"), "STATE_DIR": str(tmp_path / "state")}
+    docker = FakeDocker()
+    docker.images.discard("couchdogs-plex:local")
+    run = runner_mod.Runner(env, docker, FakeScreen(), FakePadd())
+    run.installer = fake_installer(env, docker)
+    registry = screens_mod.Screens(env, docker, FakePadd(), tv=run)
+    srv = api.make_api(run, "127.0.0.1", 0, registry)
+    url = serve(srv)
+    try:
+        assert registry.runner("d0123456789ab").installer is run.installer
+        assert request(url + "/screens/d0123456789ab/store") == (
+            200, {"apps": [{"id": "plex", "title": "Plex", "icon": "", "about": "Plex",
+                            "kind": "watch", "size": 2 * 1024**3, "state": "install",
+                            "progress": None, "error": None}]})
+        assert request(url + "/screens/d0123456789ab/store/install", "POST",
+                       {"app_id": "plex"}) == (202, {"queued": "plex"})
+        assert run.store()["apps"][0]["state"] == "waiting"
+        status, body = request(url + "/screens/nope/store")
+        assert status == 400 and "not a device id" in body["error"]
     finally:
         srv.shutdown()
         srv.server_close()

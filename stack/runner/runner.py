@@ -24,6 +24,12 @@ running app counts its recipe's mem_limit, which is also its container cap
 (the viewer its own fixed cap).
 Containers are stopped with a 15 s grace (apps write config on exit) and
 removed without their volumes.
+
+The Store (M7a): installed means the recipe's image is in Docker, so the home
+lists only the apps that can start now and the store lists the rest with what
+it would take (install, update, waiting, installing, failed). One Installer
+(install.py) serves every screen's runner: an image belongs to the household,
+not to a screen.
 """
 import json
 import sys
@@ -35,7 +41,8 @@ from typing import Mapping
 
 from dockerapi import Docker, DockerError
 from focus import SHELL_APPID, Screen, assign
-from recipes import Recipe, RecipeError, load_recipes
+from install import Installer
+from recipes import STORE_KINDS, Recipe, RecipeError, from_registry, load_recipes
 from sizes import ConfigError, parse_size
 from spec import container_spec
 from viewer import VIEWER_APP, VIEWER_IMAGE, WATCH_LABEL, viewer_spec
@@ -72,6 +79,11 @@ class RunnerBusy(RunnerError):
     def __init__(self, message: str, busy: dict):
         super().__init__(message)
         self.busy = busy
+
+
+class StoreBusy(RunnerError):
+    """The app cannot be removed now (409): it runs on a screen, or an install
+    of it is in flight."""
 
 
 class PaddClient:
@@ -131,7 +143,8 @@ def _int(value, default: int = 0) -> int:
 class Runner:
     def __init__(self, env: Mapping[str, str], docker: Docker, screen: Screen,
                  padd: PaddClient, clock=time.time, screen_id: str = SCREEN,
-                 budget_lock: threading.Lock | None = None):
+                 budget_lock: threading.Lock | None = None,
+                 installer: Installer | None = None):
         self.env = env
         self.docker = docker
         self.screen = screen
@@ -155,6 +168,11 @@ class Runner:
         # Shared by the TV runner and every device screen's runner; never held
         # through a pull (a cold pull must not block another screen's launch).
         self._budget_lock = budget_lock or threading.Lock()
+        # One Installer for the whole household (main() builds it, screens.py
+        # hands it to device runners): an image is shared by every screen, so a
+        # device's store must see the TV's queue. Built here when absent, so a
+        # bare Runner still has a store.
+        self.installer = installer or Installer(env, docker)
         # Guards the front and _launched; held across baselayer writes so a
         # Home press and reconcile cannot undo each other (X calls are bounded).
         self._lock = threading.Lock()
@@ -264,9 +282,25 @@ class Runner:
         return ((info.get("Config") or {}).get("Labels") or {}).get(WATCH_LABEL)
 
     def state(self) -> dict:
-        """Apps for the shell's page. Reads only: the page polls it."""
+        """Apps for the shell's page: the ones installed here. Reads only: the
+        page polls it."""
         recipes, errors = self._recipes()
         errors = list(errors)
+        # One image_inspect per recipe (two to five of them): the container list
+        # does not say which images are loaded, and the page is polled, not a
+        # hot path.
+        installed: dict[str, Recipe] = {}
+        for recipe in recipes.values():
+            try:
+                present = self.docker.image_inspect(recipe.image) is not None
+            except DockerError as e:
+                # A daemon hiccup must not empty the home: keep the app listed
+                # (a launch then says what is wrong) and say it once.
+                if str(e) not in errors:
+                    errors.append(str(e))
+                present = True
+            if present:
+                installed[recipe.id] = recipe
         try:
             running = self._running(self._apps())
         except DockerError as e:
@@ -281,8 +315,84 @@ class Runner:
         apps = [{"id": r.id, "title": r.title, "icon": r.icon,
                  "running": r.id in running, "front": r.id == front,
                  "shown": on_screen and r.id == front}
-                for r in recipes.values()]
+                for r in installed.values()]
         return {"apps": apps, "errors": errors}
+
+    # --- The Store (M7a) -------------------------------------------------
+
+    def _store_recipe(self, app_id: str) -> Recipe:
+        recipes, _ = self._recipes()
+        recipe = recipes.get(app_id)
+        if recipe is None:
+            raise RunnerError(f"no app {app_id!r} (see the errors line for broken recipes)")
+        if recipe.store is None:
+            # Without a store block the recipe is not ours to install or remove.
+            raise RunnerError(f"{recipe.title} is not in the Store")
+        return recipe
+
+    def store(self) -> dict:
+        """The store's catalogue: every recipe with a store block, and how far
+        it is from running here (install, installed, update, waiting,
+        installing, failed)."""
+        recipes, _ = self._recipes()
+        listed = [r for r in recipes.values() if r.store is not None]
+        # Watch before Play, the store's two rows, then by title.
+        listed.sort(key=lambda r: (STORE_KINDS.index(r.store.kind), r.title.lower()))
+        apps = []
+        try:
+            for recipe in listed:
+                state, progress, error = self.installer.status(recipe)
+                apps.append({"id": recipe.id, "title": recipe.title, "icon": recipe.icon,
+                             "about": recipe.store.about, "kind": recipe.store.kind,
+                             "size": recipe.store.size, "state": state,
+                             "progress": progress, "error": error})
+        except DockerError as e:
+            raise RunnerError(str(e)) from None
+        return {"apps": apps}
+
+    def install(self, app_id: str) -> dict:
+        """Queue the app's build (Install, or Update with a new source label).
+
+        An InstallError travels on: it carries the status to answer with (507
+        no disk space, 400 a recipe that cannot build). A second press for an
+        app already queued or building is not an error.
+        """
+        recipe = self._store_recipe(app_id)
+        self.installer.request(recipe)
+        log(f"{app_id}: install requested")
+        return {"queued": recipe.id}
+
+    def remove_app(self, app_id: str) -> dict:
+        """Remove the app's image, so it leaves the home.
+
+        That is all: never a container's volumes, a profile folder or a
+        household folder. An image something still uses is refused, so the
+        app must not run on any screen and must not be installing.
+        """
+        recipe = self._store_recipe(app_id)
+        if self.installer.busy(app_id):
+            raise StoreBusy(f"{recipe.title} is installing: remove it when the install finishes")
+        try:
+            running = self._running(self._apps(), all_screens=True)
+        except DockerError as e:
+            raise RunnerError(str(e)) from None
+        if app_id in running:
+            screen = running[app_id]["Labels"]["couchdogs.screen"]
+            where = "the TV" if screen == SCREEN else f"screen {screen!r}"
+            raise StoreBusy(f"{recipe.title} is running on {where}: close it first")
+        try:
+            if self.docker.image_inspect(recipe.image) is None:
+                # Already gone (removed from another screen between two polls):
+                # what was asked for is true, so it is not an error.
+                log(f"{app_id}: no image left to remove")
+                return {"removed": app_id}
+            self.docker.remove_image(recipe.image)
+        except DockerError as e:
+            # Not forced: the daemon refuses an image a container still uses,
+            # which is the answer the household wants.
+            raise StoreBusy(str(e)) from None
+        log(f"{app_id}: removed image {recipe.image}")
+        return {"removed": app_id}
 
     # --- Front and Home --------------------------------------------------
 
@@ -402,6 +512,9 @@ class Runner:
         # The image is per app, not per appid: get it before the budget lock,
         # because a cold pull can take minutes.
         if self.docker.image_inspect(recipe.image) is None:
+            if not from_registry(recipe.image):
+                # Ours are built by the Store: a pull would only fail.
+                raise RunnerError(f"{recipe.title} is not installed: install it from the Store")
             log(f"pulling {recipe.image}")
             self.docker.pull(recipe.image)
 

@@ -45,6 +45,7 @@ from typing import Mapping
 
 from dockerapi import Docker, DockerError
 from focus import TIMEOUT, Screen
+from install import Installer
 from sizes import ConfigError, parse_size
 from runner import Runner, RunnerError, log
 from viewer import VIEWER_APP
@@ -170,7 +171,8 @@ class Screens:
     def __init__(self, env: Mapping[str, str], docker: Docker, padd,
                  clock=time.time, sleep=time.sleep, spawn=_thread,
                  budget_lock: threading.Lock | None = None, tv: Runner | None = None,
-                 settings: Settings | None = None, ask_base: int | None = None):
+                 settings: Settings | None = None, ask_base: int | None = None,
+                 installer: Installer | None = None):
         self.env = env
         self.settings = settings or Settings(Path(env.get("STATE_DIR") or STATE_DIR) / "settings.json")
         self.docker = docker
@@ -201,6 +203,10 @@ class Screens:
         self._pictures: dict[str, tuple[float, bool]] = {}
         # The TV's runner: it shows a device's screen (tv_join).
         self.tv = tv
+        # One installer for the whole household: an image belongs to the house,
+        # not to a screen, so a device's store sees the TV's queue. The TV's
+        # runner has one; a runner without a TV makes its own here.
+        self.installer = installer or (tv.installer if tv is not None else Installer(env, docker))
         # A join either way checks the other way first: one at a time, so two
         # at once cannot make a cycle.
         self._cycle_lock = threading.Lock()
@@ -456,12 +462,34 @@ class Screens:
         if found is not None:
             return found
         runner = Runner(self.env, self.docker, self._screen(device), self.padd,
-                        clock=self.clock, screen_id=device, budget_lock=self.budget_lock)
+                        clock=self.clock, screen_id=device, budget_lock=self.budget_lock,
+                        installer=self.installer)
         runner.join_ok = lambda on, d=device: self._join_ok(d, on)
         with self._lock:
             # Two opens at once may both build one: they read the same Docker
             # state, and the first one stays the one padd hears from.
             return self._runners.setdefault(device, runner)
+
+    # --- The Store (M7a): the household's, from any screen ---------------
+
+    def store(self, device: str) -> dict:
+        """The catalogue, asked from `device`'s shell.
+
+        The device is checked like every screen path, but needs no open screen:
+        the store is the household's, and its apps run on any screen.
+        """
+        _check(device)
+        return self._tv_runner().store()
+
+    def install(self, device: str, app_id: str) -> dict:
+        _check(device)
+        log(f"{device}: installing {app_id}")
+        return self._tv_runner().install(app_id)
+
+    def remove_app(self, device: str, app_id: str) -> dict:
+        _check(device)
+        log(f"{device}: removing {app_id}")
+        return self._tv_runner().remove_app(app_id)
 
     # --- Shared screens (M6c3) -------------------------------------------
 

@@ -2,9 +2,12 @@ import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+import catalogue
+import install
 import runner as runner_mod
 from focus import SHELL_APPID, Window
 
@@ -18,6 +21,11 @@ image: couchdogs-es-de:local
 mem_limit: 6g
 home: WolfES-DE
 copies: one
+store:
+  about: Retro games from your ROM folder
+  kind: play
+  size: 6g
+  build: es-de
 """,
     "plex": """
 id: plex
@@ -27,6 +35,11 @@ mem_limit: 4g
 home: CouchdogsPlex
 copies: one
 home_gesture: long
+store:
+  about: Your Plex server's films, shows and music
+  kind: watch
+  size: 2g
+  build: plex
 """,
     "big": """
 id: big
@@ -49,6 +62,7 @@ class FakeDocker:
     def __init__(self):
         self.containers = {}  # name -> {"labels", "state", "mounts", "memory"}
         self.images = {"couchdogs-es-de:local", "couchdogs-plex:local"}
+        self.image_labels = {}  # image -> the labels its build left
         self.calls = []
 
     def add(self, name, labels, state="running", mounts=(), memory=0, exit_code=0):
@@ -75,7 +89,13 @@ class FakeDocker:
                 "HostConfig": {"Memory": c["memory"]}}
 
     def image_inspect(self, image):
-        return {"Id": image} if image in self.images else None
+        if image not in self.images:
+            return None
+        return {"Id": image, "Config": {"Labels": dict(self.image_labels.get(image, {}))}}
+
+    def remove_image(self, image):
+        self.calls.append(("remove_image", image))
+        self.images.discard(image)
 
     def pull(self, image):
         self.calls.append(("pull", image))
@@ -98,6 +118,11 @@ class FakeDocker:
     def remove(self, name, **kw):
         self.calls.append(("remove", name, kw))
         del self.containers[name]
+
+    def exec(self, name, cmd, user="root", timeout=30):
+        # A device screen's X11 goes through docker exec (screens.py).
+        self.calls.append(("exec", name, list(cmd)))
+        return 0, ""
 
     def named(self, op):
         return [c for c in self.calls if c[0] == op]
@@ -177,12 +202,44 @@ def env(tmp_path: Path):
     rdir.mkdir()
     for rid, text in RECIPES.items():
         (rdir / f"{rid}.yaml").write_text(text)
+    # The build folders the recipes name, so catalogue.check_build passes.
+    images = tmp_path / "images"
+    for build in ("base", "es-de", "plex"):
+        (images / build).mkdir(parents=True)
+        (images / build / "Dockerfile").write_text("FROM scratch\n")
     return {
         "RECIPES_DIR": str(rdir),
         "COUCHDOGS_DATA": "/srv/couchdogs/data",
         "COUCHDOGS_DIR": "/srv/couchdogs/stack",
         "COUCHDOGS_MEM_BUDGET": "8g",
+        "IMAGES_DIR": str(images),
+        "STATE_DIR": str(tmp_path / "state"),
     }
+
+
+class FakeBuild:
+    """A buildx that builds nothing: records the argv and exits 0."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, argv, on_line):
+        self.calls.append(list(argv))
+        return 0
+
+
+def fake_installer(env, docker):
+    """The real Installer with a build that never runs (its worker is not
+    started): a request stays queued, which is a pressed Install."""
+    free = SimpleNamespace(f_bavail=100 * 1024**2, f_frsize=1024)  # 100 GB
+    return install.Installer(env, docker, run=FakeBuild(),
+                             statvfs=lambda path: free, start=lambda fn: None)
+
+
+def mark_installed(r, build: str, image: str):
+    """The image a good build of `build` leaves here: its source label."""
+    r.docker.image_labels[image] = {
+        install.SOURCE_LABEL: catalogue.source_hash(Path(r.env["IMAGES_DIR"]), build)}
 
 
 @pytest.fixture
@@ -190,6 +247,7 @@ def r(env):
     docker, screen, padd, clock = FakeDocker(), FakeScreen(), FakePadd(), Clock()
     run = runner_mod.Runner(env, docker, screen, padd, clock=clock)
     run.docker, run.screen, run.padd, run.clock = docker, screen, padd, clock
+    run.installer = fake_installer(env, docker)
     return run
 
 
@@ -243,6 +301,16 @@ def test_state_has_no_side_effects(r):
     assert apps["plex"]["running"] is False and apps["plex"]["front"] is False
     assert "broken" not in apps
     assert any("broken.yaml" in e for e in first["errors"])
+
+
+def test_state_lists_installed_apps_only(r):
+    # Installed is the image being here: a recipe whose image is not is a
+    # Store install away, not a home tile that fails when pressed.
+    r.docker.images.discard("couchdogs-plex:local")
+    apps = {a["id"]: a for a in r.state()["apps"]}
+    assert "plex" not in apps
+    assert apps["es-de"]["title"] == "EmulationStation"
+    assert "big" not in apps  # a registry image that was never pulled
 
 
 def test_front_app_exit_returns_home(r):
@@ -441,10 +509,22 @@ def test_stop_never_removes_volumes(r):
     assert r.front() is None and r.screen.base == SHELL_APPID
 
 
-def test_pulls_missing_image_once(r):
+def test_a_missing_local_image_says_install_it_from_the_store(r):
+    # Ours are built, never pulled: a pull here could only fail on a registry.
     r.docker.images.discard("couchdogs-plex:local")
-    r.launch("plex")
-    assert r.docker.named("pull") == [("pull", "couchdogs-plex:local")]
+    with pytest.raises(runner_mod.RunnerError,
+                       match="Plex is not installed: install it from the Store"):
+        r.launch("plex")
+    assert r.docker.named("pull") == [] and r.docker.named("create") == []
+    assert r.front() is None
+
+
+def test_a_digest_pinned_image_is_still_pulled_on_launch(r):
+    # From a registry, so a launch is how it gets here (no catalogue entry
+    # does this today).
+    r.budget = 20 * GB
+    assert r.launch("big") == {"started": "big"}
+    assert r.docker.named("pull") == [("pull", "ghcr.io/x/big@sha256:" + "b" * 64)]
     assert [c[0] for c in r.docker.calls if c[0] in ("pull", "create")] == ["pull", "create"]
 
 
@@ -544,7 +624,7 @@ def test_reconcile_during_launch_still_goes_home(r):
 
 def test_launch_blocked_in_pull_front_exit_goes_home(r):
     r.launch("es-de")
-    r.docker.images.discard("couchdogs-plex:local")
+    # A digest-pinned image is the one a launch still pulls.
     r.budget = 20 * GB
     in_pull, gate = threading.Event(), threading.Event()
     real_pull = r.docker.pull
@@ -554,7 +634,7 @@ def test_launch_blocked_in_pull_front_exit_goes_home(r):
         gate.wait(5)
         real_pull(image)
     r.docker.pull = slow_pull
-    t = threading.Thread(target=r.launch, args=("plex",))
+    t = threading.Thread(target=r.launch, args=("big",))
     t.start()
     assert in_pull.wait(5)
     r.docker.containers["couchdogs-tv-es-de"]["state"] = "exited"
@@ -562,7 +642,7 @@ def test_launch_blocked_in_pull_front_exit_goes_home(r):
     assert r.screen.base == SHELL_APPID and r.front() is None
     gate.set()
     t.join(5)
-    assert r.front() == "plex"
+    assert r.front() == "big"
 
 
 def test_reconcile_does_not_send_a_fresh_launch_home(r):
@@ -650,7 +730,8 @@ def test_shown_only_once_gamescope_focuses_the_app(r):
     r.screen.focus = 1000
     assert shown(r)["es-de"] is False  # state() reads the last pass, not X
     r.reconcile()
-    assert shown(r) == {"es-de": True, "plex": False, "big": False}
+    # "big" is not installed here, so it is not on the home at all.
+    assert shown(r) == {"es-de": True, "plex": False}
 
 
 def test_state_does_not_read_the_screen(r):
@@ -692,6 +773,94 @@ def test_screen_down_is_not_shown(r):
     r.screen.up = False
     r.reconcile()
     assert shown(r)["es-de"] is False
+
+
+# --- The store (M7a): installed means the image is here ---------------------
+
+def test_store_lists_the_catalogue_with_its_state(r):
+    mark_installed(r, "es-de", "couchdogs-es-de:local")
+    r.docker.images.discard("couchdogs-plex:local")  # never built here
+    assert r.store() == {"apps": [
+        # Watch before Play, as the store's rows, then by title.
+        {"id": "plex", "title": "Plex", "icon": "",
+         "about": "Your Plex server's films, shows and music", "kind": "watch",
+         "size": 2 * GB, "state": "install", "progress": None, "error": None},
+        {"id": "es-de", "title": "EmulationStation", "icon": "",
+         "about": "Retro games from your ROM folder", "kind": "play",
+         "size": 6 * GB, "state": "installed", "progress": None, "error": None},
+    ]}
+
+
+def test_a_rebuilt_build_folder_shows_as_an_update(r):
+    # The image is here, but from another source: Update, not Installed.
+    r.docker.image_labels["couchdogs-es-de:local"] = {install.SOURCE_LABEL: "0" * 64}
+    apps = {a["id"]: a for a in r.store()["apps"]}
+    assert apps["es-de"]["state"] == "update"
+
+
+def test_install_queues_one_build_for_two_presses(r):
+    assert r.install("es-de") == {"queued": "es-de"}
+    assert r.install("es-de") == {"queued": "es-de"}
+    apps = {a["id"]: a for a in r.store()["apps"]}
+    assert apps["es-de"]["state"] == "waiting" and apps["es-de"]["progress"] is None
+
+
+def test_install_refuses_without_disk_space(r, env):
+    free = SimpleNamespace(f_bavail=1024, f_frsize=1024)  # 1 MB
+    r.installer = install.Installer(env, r.docker, run=FakeBuild(),
+                                    statvfs=lambda path: free, start=lambda fn: None)
+    with pytest.raises(install.InstallError) as e:
+        r.install("es-de")
+    assert e.value.code == 507 and "not enough disk space" in str(e.value)
+
+
+def test_install_of_an_unknown_or_storeless_app_is_a_runner_error(r):
+    with pytest.raises(runner_mod.RunnerError, match="no app 'nope'"):
+        r.install("nope")
+    with pytest.raises(runner_mod.RunnerError, match="Big is not in the Store"):
+        r.install("big")  # a recipe without a store block
+
+
+def test_remove_takes_the_image_and_the_app_leaves_the_home(r):
+    assert r.remove_app("es-de") == {"removed": "es-de"}
+    assert r.docker.named("remove_image") == [("remove_image", "couchdogs-es-de:local")]
+    # The image only: no container, volume, profile or household folder.
+    assert [c[0] for c in r.docker.calls if c[0] in ("stop", "remove")] == []
+    assert "es-de" not in {a["id"] for a in r.state()["apps"]}
+
+
+def test_remove_of_an_image_already_gone_is_not_an_error(r):
+    # It was removed on another screen between two polls of the store: what
+    # was asked for is true.
+    r.docker.images.discard("couchdogs-es-de:local")
+    assert r.remove_app("es-de") == {"removed": "es-de"}
+    assert r.docker.named("remove_image") == []
+
+
+def test_remove_refuses_while_the_app_runs_on_any_screen(r):
+    # A device screen, not the TV: the store is the household's, so an app
+    # running anywhere keeps its image.
+    r.docker.add("couchdogs-den-es-de", app_labels("es-de", 1000, screen="den"))
+    with pytest.raises(runner_mod.StoreBusy, match="EmulationStation is running on screen 'den'"):
+        r.remove_app("es-de")
+    assert "couchdogs-es-de:local" in r.docker.images
+    assert r.docker.named("remove_image") == []
+
+
+def test_remove_refuses_while_the_app_installs(r):
+    r.docker.images.discard("couchdogs-plex:local")
+    r.install("plex")
+    with pytest.raises(runner_mod.StoreBusy, match="Plex is installing"):
+        r.remove_app("plex")
+    assert r.docker.named("remove_image") == []
+
+
+def test_remove_of_an_unknown_or_storeless_app_is_a_runner_error(r):
+    with pytest.raises(runner_mod.RunnerError, match="no app 'nope'"):
+        r.remove_app("nope")
+    with pytest.raises(runner_mod.RunnerError, match="Big is not in the Store"):
+        r.remove_app("big")
+    assert r.docker.named("remove_image") == []
 
 
 # --- A screen restart (ADR 0016) -------------------------------------------
@@ -784,8 +953,8 @@ def test_a_failed_reopen_is_logged_not_raised(r, capsys):
     sync_reopen(r)
     r.launch("es-de")
     gpu_reset(r)
+    # Its image went away meanwhile (a Remove from the store).
     r.docker.images.discard("couchdogs-es-de:local")
-    r.docker.pull = lambda image: (_ for _ in ()).throw(runner_mod.DockerError(500, "no network"))
     screen_back(r)
     assert r.front() is None
     assert "could not open es-de again" in capsys.readouterr().err

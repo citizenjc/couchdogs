@@ -120,6 +120,17 @@ def _image(data: dict) -> str:
     return image
 
 
+def from_registry(image: str) -> bool:
+    """Whether a launch can pull this image.
+
+    Ours are built by the Store from stack/images/ (ADR 0020), and a pull of
+    `couchdogs-<name>:local` could only fail: a missing one is installed, not
+    pulled. A digest-pinned registry image has no build folder here, so a
+    launch gets it the old way.
+    """
+    return LOCAL_IMAGE_RE.match(image) is None
+
+
 def _size(data: dict, key: str) -> int:
     value = data.get(key)
     try:
