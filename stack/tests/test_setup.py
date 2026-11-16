@@ -51,21 +51,17 @@ def repo(tmp_path: Path) -> Path:
     r = tmp_path / "repo"
     (r / "stack").mkdir(parents=True)
     shutil.copy(REPO / "couchdogs", r / "couchdogs")
-    for d in ("roms", "bios"):
-        (tmp_path / d).mkdir()
     return r
 
 
-def run(repo: Path, sysroot: Path, stdin: str = "", **env) -> subprocess.CompletedProcess:
+def run(repo: Path, sysroot: Path, stdin: str = "", cwd=None, **env) -> subprocess.CompletedProcess:
     base = {
         "PATH": os.environ["PATH"],
         "SYSFS_ROOT": str(sysroot),
-        "ROMS_DIR": str(repo.parent / "roms"),
-        "BIOS_DIR": str(repo.parent / "bios"),
     }
     return subprocess.run(
         [str(repo / "couchdogs"), "setup"], input=stdin, text=True, capture_output=True,
-        env={**base, **env}, timeout=20,
+        env={**base, **env}, timeout=20, cwd=cwd,
     )
 
 
@@ -84,8 +80,6 @@ def test_skips_virtual_connector(repo, tmp_path):
     assert env["TV_RESOLUTION"] == "1920x1080"
     assert env["TV_FPS"] == "60"
     assert "COUCHDOGS_DIR" not in env
-    assert env["COUCHDOGS_DATA"] == str(repo / "stack/data/wolf")
-    assert env["ROMS_DIR"] == str(tmp_path / "roms")
 
 
 def two_gpus(tmp_path):
@@ -99,7 +93,7 @@ def two_gpus(tmp_path):
 
 def test_two_connected_gpus_asks(repo, tmp_path):
     sysroot = two_gpus(tmp_path)
-    r = run(repo, sysroot, stdin="2\ny\n")
+    r = run(repo, sysroot, stdin="2\n\n\ny\n")
     assert r.returncode == 0, r.stderr
     env = read_env(repo)
     assert env["DRI_CARD"] == "/dev/dri/card2"
@@ -119,13 +113,6 @@ def test_no_connected_gpu_fails(repo, tmp_path):
     assert not (repo / "stack/.env").exists()
 
 
-def test_missing_roms_dir_fails(repo, tmp_path):
-    r = run(repo, make_sys(tmp_path / "sys"), ASSUME_YES="1", ROMS_DIR=str(tmp_path / "nope"))
-    assert r.returncode == 1
-    assert "nope" in r.stderr
-    assert not (repo / "stack/.env").exists()
-
-
 def test_existing_env_not_overwritten(repo, tmp_path):
     sysroot = make_sys(tmp_path / "sys")
     (repo / "stack/.env").write_text("MINE=1\n")
@@ -134,7 +121,7 @@ def test_existing_env_not_overwritten(repo, tmp_path):
     assert (repo / "stack/.env").read_text() == "MINE=1\n"
     r = run(repo, sysroot, ASSUME_YES="1")
     assert (repo / "stack/.env").read_text() == "MINE=1\n"
-    r = run(repo, sysroot, stdin="rewrite\ny\n")
+    r = run(repo, sysroot, stdin="\n\nrewrite\ny\n")
     assert r.returncode == 0, r.stderr
     backup = repo / f"stack/.env.before-setup-{date.today():%Y%m%d}"
     assert backup.read_text() == "MINE=1\n"
@@ -166,13 +153,13 @@ def test_usage(repo):
 def test_rewrite_keeps_data_folders_and_backups(repo, tmp_path):
     sysroot = make_sys(tmp_path / "sys")
     (repo / "stack/.env").write_text(
-        "COUCHDOGS_DATA=/srv/wolf\nTV_RESOLUTION=1920x1080\nDRI_CARD=/dev/dri/card9\n"
+        f"DATA_DIR={tmp_path}/wolf\nLIBRARY_DIR={tmp_path}/lib\nTV_RESOLUTION=1920x1080\nDRI_CARD=/dev/dri/card9\n"
     )
     original = (repo / "stack/.env").read_text()
     assert run(repo, sysroot, stdin="rewrite\ny\n").returncode == 0
     env = read_env(repo)
-    assert env["COUCHDOGS_DATA"] == "/srv/wolf"
-    assert env["TV_RESOLUTION"] == "1920x1080"
+    assert env["DATA_DIR"] == f"{tmp_path}/wolf"
+    assert env["DATA_DIR"] == f"{tmp_path}/wolf"
     assert env["DRI_CARD"] == "/dev/dri/card1"
     assert run(repo, sysroot, stdin="rewrite\ny\n").returncode == 0
     backups = sorted((repo / "stack").glob(".env.before-setup-*"))
@@ -193,7 +180,7 @@ def test_rewrite_keeps_control_token_without_printing_it(repo, tmp_path):
     sysroot = make_sys(tmp_path / "sys")
     token = "a1b2c3d4" * 6
     (repo / "stack/.env").write_text(f"TV_CONTROL_TOKEN={token}\nTV_CONTROL_PORT=9000\n")
-    r = run(repo, sysroot, stdin="rewrite\ny\n")
+    r = run(repo, sysroot, stdin="\n\nrewrite\ny\n")
     assert r.returncode == 0, r.stderr
     env = read_env(repo)
     assert env["TV_CONTROL_TOKEN"] == token
@@ -224,7 +211,7 @@ def test_new_install_defaults(repo, tmp_path):
     assert r.returncode == 0, r.stderr
     env = read_env(repo)
     assert env["COUCHDOGS_MEM_BUDGET"] == "8g"
-    assert env["MEDIA_DIR"] == ""
+    assert "MEDIA_DIR" not in env
 
 
 # Settings of the old Wolf-driven TV path (removed 2026-11-14): one TV path,
@@ -238,7 +225,7 @@ def test_rewrite_drops_the_old_tv_path(repo, tmp_path):
         "COMPOSE_PROFILES=screen\nTV_MODE=direct\nTV_APP=Couchdogs\nTV_CLIENT_ID=123\nTV_KMS_CONNECTOR=94\n"
         "TV_DATA=/srv/tv\nSHELL_ENGINE=servo\nTV_KMS_CONNECTOR_NAME=HDMI-A-1\n"
         "COUCHDOGS_MEM_BUDGET=12g\nMEDIA_DIR=/srv/media\n")
-    assert run(repo, make_sys(tmp_path / "sys"), stdin="rewrite\ny\n").returncode == 0
+    assert run(repo, make_sys(tmp_path / "sys"), stdin="\n\nrewrite\ny\n").returncode == 0
     env = read_env(repo)
     for key in OLD_TV_PATH:
         assert key not in env, key
@@ -368,3 +355,148 @@ def test_gpu_vendor_is_detected_again_on_a_rewrite(repo, tmp_path):
     assert r.returncode == 0, r.stderr
     env = read_env(repo)
     assert env["GPU_VENDOR"] == "amd" and "COMPOSE_FILE" not in env
+
+
+# --- data and library folders (install-folders plan, task 5) -------------------------
+
+def test_defaults_beside_compose(repo, tmp_path):
+    r = run(repo, make_sys(tmp_path / "sys"), ASSUME_YES="1")
+    assert r.returncode == 0, r.stderr
+    env = read_env(repo)
+    assert env["DATA_DIR"] == str(repo / "stack/data")
+    assert env["LIBRARY_DIR"] == str(repo / "stack/library")
+    assert not {"ROMS_DIR", "BIOS_DIR", "MEDIA_DIR", "GAMES_DIR", "COUCHDOGS_DATA"} & set(env)
+    for sub in ("apps", "server", "runner"):
+        assert (repo / "stack/data" / sub).is_dir()
+    for sub in ("roms", "bios", "media", "games"):
+        assert (repo / "stack/library" / sub).is_dir()
+    assert (repo / "stack/data/server").stat().st_mode & 0o777 == 0o700
+    assert "roms -> " + str(repo / "stack/library/roms") + " (missing)" in r.stdout
+
+
+def test_install_folder_layout(tmp_path):
+    inst = tmp_path / "install"
+    inst.mkdir()
+    shutil.copy(REPO / "couchdogs", inst / "couchdogs")
+    (inst / "compose.yml").write_text("services: {}\n")
+    r = run(inst, make_sys(tmp_path / "sys"), ASSUME_YES="1")
+    assert r.returncode == 0, r.stderr
+    env = dict(l.split("=", 1) for l in (inst / ".env").read_text().splitlines() if l and l[0] != "#")
+    assert env["DATA_DIR"] == str(inst / "data")
+    assert not (inst / "stack").exists()
+    assert "wrote .env" in r.stdout
+    assert "next: docker compose pull && docker compose up -d" in r.stdout
+
+
+def test_clone_next_step_points_at_images_readme(repo, tmp_path):
+    r = run(repo, make_sys(tmp_path / "sys"), ASSUME_YES="1")
+    assert "stack/images/README.md" in r.stdout
+    assert "pull_policy" not in r.stdout
+
+
+def test_questions_ask_both_folders(repo, tmp_path):
+    data, lib = tmp_path / "d", tmp_path / "l"
+    r = run(repo, make_sys(tmp_path / "sys"), stdin=f"{data}\n{lib}\ny\nn\n")
+    assert r.returncode == 0, r.stderr
+    assert "data folder: " + str(data) in r.stdout
+    env = read_env(repo)
+    assert env["DATA_DIR"] == str(data) and env["LIBRARY_DIR"] == str(lib)
+    assert (data / "server").is_dir()
+    assert not lib.exists()  # said n to creating the library folders
+
+
+def test_relative_answer_becomes_absolute(repo, tmp_path):
+    r = run(repo, make_sys(tmp_path / "sys"), ASSUME_YES="1", DATA_DIR="rel/data", cwd=tmp_path)
+    assert r.returncode == 0, r.stderr
+    assert read_env(repo)["DATA_DIR"] == str(tmp_path / "rel/data")
+
+
+def test_override_kept_and_shown(repo, tmp_path):
+    (repo / "stack/.env").write_text(f"ROMS_DIR=/srv/r\nDATA_DIR={tmp_path / 'd'}\nLIBRARY_DIR={tmp_path / 'lib'}\n")
+    r = run(repo, make_sys(tmp_path / "sys"), stdin="rewrite\ny\nn\n", DRY="0")
+    assert r.returncode == 0, r.stderr
+    env = read_env(repo)
+    assert env["ROMS_DIR"] == "/srv/r" and env["DATA_DIR"] == str(tmp_path / "d")
+    assert "roms -> /srv/r (missing) (set by ROMS_DIR)" in r.stdout or "roms -> /srv/r (found) (set by ROMS_DIR)" in r.stdout
+
+
+def test_rerun_keeps_existing_data_dir(repo, tmp_path):
+    sysroot = make_sys(tmp_path / "sys")
+    assert run(repo, sysroot, ASSUME_YES="1", DATA_DIR=str(tmp_path / "mine")).returncode == 0
+    r = run(repo, sysroot, stdin="rewrite\ny\n")
+    assert r.returncode == 0, r.stderr
+    assert read_env(repo)["DATA_DIR"] == str(tmp_path / "mine")
+
+
+def test_path_with_space(repo, tmp_path):
+    lib = tmp_path / "my library"
+    r = run(repo, make_sys(tmp_path / "sys"), ASSUME_YES="1", LIBRARY_DIR=str(lib))
+    assert r.returncode == 0, r.stderr
+    assert f"LIBRARY_DIR={lib}\n" in (repo / "stack/.env").read_text()
+    assert (lib / "roms").is_dir() and (lib / "games").is_dir()
+
+
+def test_space_path_reads_back_through_compose(repo, tmp_path):
+    import shutil as sh
+    compose = Path("/home/paseo/.tmp/couchdogs/bin/docker-compose")
+    if not compose.exists():
+        pytest.skip("no standalone docker-compose")
+    lib = tmp_path / "my library"
+    data = tmp_path / "my data"
+    r = run(repo, make_sys(tmp_path / "sys"), ASSUME_YES="1", LIBRARY_DIR=str(lib), DATA_DIR=str(data))
+    assert r.returncode == 0, r.stderr
+    for f in ("compose.yml",):
+        sh.copy(REPO / "stack" / f, repo / "stack" / f)
+    out = subprocess.run([str(compose), "-f", str(repo / "stack/compose.yml"), "config"], capture_output=True,
+                         text=True, cwd=repo / "stack", env={"PATH": os.environ["PATH"]}, timeout=60)
+    assert out.returncode == 0, out.stderr
+    assert f"source: {lib}/roms" in out.stdout
+    assert f"source: {data}/apps" in out.stdout
+
+
+def test_existing_library_untouched(repo, tmp_path):
+    lib = tmp_path / "lib"
+    (lib / "roms").mkdir(parents=True)
+    f = lib / "roms/game.iso"
+    f.write_text("x")
+    os.utime(lib / "roms", (1000, 1000))
+    os.utime(f, (1000, 1000))
+    r = run(repo, make_sys(tmp_path / "sys"), ASSUME_YES="1", LIBRARY_DIR=str(lib))
+    assert r.returncode == 0, r.stderr
+    assert f.read_text() == "x"
+    assert (lib / "roms").stat().st_mtime == 1000 and f.stat().st_mtime == 1000
+    assert "roms -> " + str(lib / "roms") + " (found)" in r.stdout
+    assert (lib / "bios").is_dir()
+
+
+def test_dry_run_creates_no_folder(repo, tmp_path):
+    r = run(repo, make_sys(tmp_path / "sys"), DRY="1", ASSUME_YES="1")
+    assert r.returncode == 0, r.stderr
+    assert not (repo / "stack/data").exists() and not (repo / "stack/library").exists()
+
+
+def test_image_lines_and_build_compose_file_kept(repo, tmp_path):
+    (repo / "stack/.env").write_text(
+        "IMAGE_PREFIX=\nIMAGE_TAG=local\nCOMPOSE_FILE=compose.yml:compose.build.yml\nWOLF_DIR=/srv/wolf\n"
+        "COUCHDOGS_DATA=/old\n")
+    r = run(repo, make_sys(tmp_path / "sys"), stdin="\n\nrewrite\ny\nn\n")
+    assert r.returncode == 0, r.stderr
+    text = (repo / "stack/.env").read_text()
+    assert "\nIMAGE_PREFIX=\n" in text
+    env = read_env(repo)
+    assert env["IMAGE_TAG"] == "local" and env["WOLF_DIR"] == "/srv/wolf"
+    assert env["COMPOSE_FILE"] == "compose.yml:compose.build.yml"
+    assert "COUCHDOGS_DATA" not in env
+
+
+def test_nvidia_merges_with_build_compose_file(repo, tmp_path):
+    sysroot = make_sys(tmp_path / "sys")
+    set_vendor(sysroot, "0x10de")
+    set_modeset(sysroot, "Y")
+    (repo / "stack/.env").write_text("COMPOSE_FILE=compose.yml:compose.build.yml\n")
+    r = run(repo, sysroot, stdin="\n\nrewrite\ny\nn\n")
+    assert r.returncode == 0, r.stderr
+    assert read_env(repo)["COMPOSE_FILE"] == "compose.yml:compose.build.yml:compose.nvidia.yml"
+    set_vendor(sysroot, "0x1002")
+    r = run(repo, sysroot, stdin="rewrite\ny\nn\n")
+    assert read_env(repo)["COMPOSE_FILE"] == "compose.yml:compose.build.yml"
