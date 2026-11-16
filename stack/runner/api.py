@@ -14,8 +14,8 @@ RUNNER_HOST_PORT, for our own server on the host network):
   POST /join {screen}                 the TV shows that device's screen and
                                       its pads play there (M6c step 2)
   POST /settings {shared_control}     "everyone" | "starter" | "ask"; 400 otherwise
-  POST /shared {screen, action}       Home or Quit on a screen the TV joined or
-                                      shows: 200 done, 202 asked, 403, 409
+  POST /shared {screen, action}       Home or Quit on a screen offered to the actor
+                                      (joined or not): 200 done, 202 asked, 403, 409
   POST /answer {screen, id, yes}      padd: the starter's pad answered a prompt
   POST /launch {app_id, confirm_stop?, own?}
                                       {"started"} | {"front"} | {"needs_stop": [ids]};

@@ -18,7 +18,7 @@
 // on the home screen, and an app in front is not interrupted.
 // Shared screens (M6c step 3): the TV's Options also hold "Shared screens: ..."
 // (A cycles who may go Home or quit on a screen several devices share); the
-// header names the devices that joined the TV; a joined screen's tile has
+// header names the devices that joined the TV; every join tile has
 // Options "Home on ..." and "Quit ... on ..."; a launch refused because the app
 // runs on another screen opens a card offering to join it or start a copy.
 
@@ -168,7 +168,7 @@ function hints() {
     const app = apps[focus];
     if (app && app.join) {
       list = [["ok", "Join"]];
-      if (shared.setting || shared.joined === app.join) list.push(["menu", "Options"]);
+      list.push(["menu", "Options"]); // Home and Quit on that screen, always offered
     }
     else if (app && !stopping.has(app.id)) list = [["ok", app.running ? "Resume" : "Play"], ["menu", "Options"]];
   }
@@ -395,10 +395,10 @@ function controlItem() {
   return item;
 }
 
-// Home and Quit for a screen this device joined (the runner decides who may:
-// 403 names who can, 202 means the starter was asked).
+// Home and Quit on every screen this home offers to join, joined or not (a
+// join tile is only listed when the screen is offered). The runner decides who
+// may: 403 names who can, 202 means the starter was asked.
 function joinedItems(tile) {
-  if (shared.joined !== tile.join) return [];
   const name = screenName(tile.join);
   const items = [{ label: "Home on " + name, run: () => sharedAction(tile.join, "home") }];
   if (tile.frontTitle) {

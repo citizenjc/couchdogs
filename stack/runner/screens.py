@@ -545,8 +545,8 @@ class Screens:
     # --- Acting on a shared screen, and asking (M6c3) -------------------
 
     def shared(self, member: str, screen: str, action: str) -> dict:
-        """`member` (a device that joined `screen`, or "tv" when the TV shows
-        that device) wants Home or Quit on it. What happens follows the
+        """`member` (a device on `screen` or offered it as a join tile, or "tv"
+        for a device screen it shows or could show) wants Home or Quit on it. What happens follows the
         household's setting: `everyone` does it; `starter` only for the
         controller; `ask` for the controller too, and for anyone else puts a
         question to the starter. Answers {"done": action} or {"asked": True}."""
@@ -555,8 +555,8 @@ class Screens:
         for who in (member, screen):
             if who != "tv":
                 _check(who)
-        if member not in self.members(screen):
-            raise ScreenUnavailable(f"{self._display(member)} is not on {self._display(screen)}'s screen")
+        if not self._may_act_on(member, screen):
+            raise ScreenUnavailable(f"{self._display(screen)}'s screen is not offered to {self._display(member)}")
         controller = self.controller(screen)
         mode = self.settings.shared_control
         if mode == "everyone" or member == controller:
@@ -565,6 +565,19 @@ class Screens:
         if mode == "starter":
             raise SharedDenied(f"only {self._display(controller)} can {ACTIONS[action]} on this screen")
         return self._ask(member, screen, action)
+
+    def _may_act_on(self, actor: str, screen: str) -> bool:
+        """Whether `actor` may use the shared actions on `screen`: it is on it
+        already, or the screen is offered to it now (its join tile), so Home
+        and Quit work without joining first. A screen is never its own actor's
+        shared screen, and a device this runner never opened is nobody."""
+        if actor in self.members(screen):
+            return True
+        if actor != "tv":
+            with self._lock:
+                if actor not in self._runners:
+                    return False
+        return self._join_ok(actor, screen)
 
     def _runner_of(self, screen: str) -> Runner:
         return self._tv_runner() if screen == "tv" else self.runner(screen)

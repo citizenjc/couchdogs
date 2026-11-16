@@ -1115,8 +1115,46 @@ def test_the_controller_acts_directly_under_every_setting(screens, tv, docker):
     assert prompts(screens.padd) == []
 
 
+def test_a_device_that_never_joined_acts_by_the_setting(screens, tv):
+    # The TV has a picture and OTHER never joined it: it is offered the TV's
+    # join tile, so Home and Quit on the TV work without joining first.
+    screens.open(OTHER, 1280, 720, 60)
+    tv.launch("plex")
+    screens.set_shared_control("starter")
+    with pytest.raises(screens_mod.SharedDenied, match="only The TV can quit"):
+        screens.shared(OTHER, "tv", "quit")
+    screens.set_shared_control("ask")
+    assert screens.shared(OTHER, "tv", "quit") == {"asked": True}
+    assert tv.front() == "plex"
+    assert screens._ask_of(OTHER)["state"] == "waiting"
+    screens.set_shared_control("everyone")
+    screens._asks.clear()
+    assert screens.shared(OTHER, "tv", "quit") == {"done": "quit"}
+    assert tv.front() is None
+    assert screens.members("tv") == []  # acting does not join
+
+
+def test_the_tv_acts_on_a_device_it_has_not_joined(screens, tv):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.runner(DEVICE).launch("plex")
+    screens.set_shared_control("everyone")
+    assert screens.shared("tv", DEVICE, "quit") == {"done": "quit"}
+
+
+def test_a_device_the_tv_watches_cannot_act_on_the_tv(screens, tv):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.tv_join(DEVICE)
+    with pytest.raises(screens_mod.ScreenUnavailable, match="not offered"):
+        screens.shared(DEVICE, "tv", "home")
+
+
+def test_an_unopened_device_is_nobody(screens, tv):
+    with pytest.raises(screens_mod.ScreenUnavailable):
+        screens.shared(OTHER, "tv", "home")
+
+
 def test_the_starter_and_strangers_are_not_members(shared):
-    for who, screen in (("tv", "tv"), (OTHER, "tv"), ("tv", DEVICE)):
+    for who, screen in (("tv", "tv"), (OTHER, "tv"), ("tv", DEVICE), (DEVICE, DEVICE)):
         with pytest.raises(screens_mod.ScreenUnavailable):
             shared.shared(who, screen, "quit")
     with pytest.raises(screens_mod.ScreenError):
@@ -1360,7 +1398,7 @@ def test_shared_over_http(server, shared, tv):
     assert tv.front() is None
     shared.set_shared_control("everyone")
     assert request(server + f"/screens/{DEVICE}/shared", "POST", {"screen": "tv", "action": "home"})[0] == 200
-    assert request(server + f"/screens/{OTHER}/shared", "POST", {"screen": "tv", "action": "home"})[0] == 409  # not a member
+    assert request(server + f"/screens/{OTHER}/shared", "POST", {"screen": "tv", "action": "home"})[0] == 409  # never opened
 
 
 # --- a busy launch -----------------------------------------------------------

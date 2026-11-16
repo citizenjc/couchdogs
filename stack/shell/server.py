@@ -16,7 +16,7 @@ calls to the runner's internal API at RUNNER_URL:
   POST /api/pair   {id, pin}                {"ok": true} | 409 {"error": text}
   POST /api/join   {screen}                 the runner's home state, now joined
   POST /api/settings {shared_control}       TV only: "everyone" | "starter" | "ask"
-  POST /api/shared {screen, action}         "home" | "quit" on a joined screen:
+  POST /api/shared {screen, action}         "home" | "quit" on a screen offered to this home:
                                             200 done, 202 {"asked": true}, 403, 409
   POST /api/launch {.., own: true}          a second copy of an app that runs on
                                             another screen; a launch refused for
