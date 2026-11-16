@@ -62,12 +62,9 @@ main { display: grid; grid-template-columns: repeat(var(--cols, 5), 1fr); gap: 3
 #apps .srow { grid-column: 1 / -1; margin: 1vh 0 0; color: var(--dim);
               font: 700 3vh Quicksand, system-ui, sans-serif; }
 #apps .gbreak { grid-column: 1 / -1; height: 0; }
-/* The store page: the home's tiles. An installed app has a small check in the
-   corner, one that is not has nothing; a chip only for what needs a look
-   (Update, Waiting, N%, Failed); a bar on the bottom edge while it installs. */
-#apps.store .tile.installed::after { content: ""; position: absolute; top: 1.4vh; right: 2.2vh; width: 1.1vh;
-                                     height: 2.2vh; border: solid var(--dim); border-width: 0 .5vh .5vh 0;
-                                     transform: rotate(45deg); }
+/* The store page: the home's tiles. An installed app has an "Installed" chip
+   in the Running colour, one that is not has nothing; other chips (Update,
+   Waiting, N%, Failed) need a look; a bar on the bottom edge while it installs. */
 /* An empty home or store: plain dim text across the grid, no box. */
 #apps .empty { grid-column: 1 / -1; margin: 6vh 0 0; color: var(--dim); font-size: 2.6vh; text-align: center; }
 .tile.install .badge, .tile.waiting .badge { background: var(--dim); }

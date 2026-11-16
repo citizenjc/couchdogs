@@ -160,11 +160,11 @@ def test_the_details_card_offers_what_the_state_allows(offered, state, items, se
 
 
 @pytest.mark.parametrize("state,chip", [
-    ("install", ""), ("installed", ""), ("update", "Update"),
+    ("install", ""), ("installed", "Installed"), ("update", "Update"),
     ("waiting", "Waiting"), ("installing", "40%"), ("failed", "Failed"),
 ])
 def test_a_store_tile_has_a_chip_only_when_it_needs_a_look(offered, state, chip):
-    # Installed or not shows as a small CSS check (the tile's state class), no words.
+    # Installed says so (Running's colour); not installed has no chip.
     assert offered[state]["chip"] == chip
 
 
@@ -191,6 +191,8 @@ def test_the_header_names_the_page(offered):
     assert offered["home"]["page"] == "Home"
 
 
-def test_an_installed_store_tile_has_its_check_in_css():
+def test_an_installed_chip_has_the_running_colour():
+    # No per-state background for "installed": it keeps the default badge colour.
     css = (SHELL_JS.parent / "shell.css").read_text()
-    assert "#apps.store .tile.installed::after" in css
+    assert ".tile.installed .badge" not in css
+    assert "installed::after" not in css

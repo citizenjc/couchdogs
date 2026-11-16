@@ -494,9 +494,8 @@ function progressPct(app) {
 // The tile's chip, only for what needs a look.
 function chipText(app) {
   if (app.state === "installing") return progressPct(app) + "%";
-  // Installed or not needs no words: an installed tile carries a small check
-  // (CSS, from the tile's state class), one that is not has nothing.
-  const labels = { install: "", installed: "", update: "Update", waiting: "Waiting", failed: "Failed" };
+  // An installed app says so in the Running colour; one that is not has nothing.
+  const labels = { install: "", installed: "Installed", update: "Update", waiting: "Waiting", failed: "Failed" };
   return app.state in labels ? labels[app.state] : app.state;
 }
 
