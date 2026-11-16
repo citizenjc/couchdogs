@@ -69,12 +69,17 @@ function byId(id) { return apps.find((a) => a.id === id); }
 // A remote device's home also lists the screens it can join (M6c: the TV).
 // Each is a tile before the apps; A joins: the device then sees that screen and
 // its pad is a player there, until Home on the pad brings it back here.
-const JOIN_ICONS = { tv: "icons/join-tv.svg" };
+// A device's join tile on the TV (M6c2) titles itself with the paired name;
+// el() sets it as text, so a name can never become markup.
 function joinTiles(home) {
-  return (home.join || []).map((j) => ({
-    id: "join:" + j.screen, join: j.screen, icon: JOIN_ICONS[j.screen] || "",
-    title: j.screen === "tv" ? "Join the TV" : "Join " + j.title,
-  }));
+  return (home.join || []).map((j) => {
+    const tv = j.screen === "tv";
+    return {
+      id: "join:" + j.screen, join: j.screen,
+      icon: tv ? "icons/join-tv.svg" : "icons/join-device.svg",
+      title: tv ? "Join the TV" : "Join " + j.title,
+    };
+  });
 }
 
 // --- Tiles -----------------------------------------------------------------

@@ -244,6 +244,21 @@ def test_join_shows_why_the_tv_cannot_be_joined(http, runner_api):
     assert status >= 400 and reply == {"error": "the TV is not on"}
 
 
+def test_tv_join_of_a_device_forwards_to_the_runner(http, runner_api):
+    # On the TV the same call reaches the runner's TV /join (M6c2).
+    tv_home = {"apps": [], "errors": [], "join": [{"screen": "d00000000beef", "title": "Device beef"}],
+               "joined": "d00000000beef"}
+    runner_api["replies"][("POST", "/join")] = (200, tv_home)
+    assert post(http + "/api/join", {"screen": "d00000000beef"}) == (200, tv_home)
+    assert runner_api["posts"] == [("/join", {"screen": "d00000000beef"})]
+
+
+def test_tv_join_of_a_device_shows_the_runners_409(http, runner_api):
+    runner_api["replies"][("POST", "/join")] = (409, {"error": "that screen has no picture yet"})
+    status, reply = post(http + "/api/join", {"screen": "d00000000beef"})
+    assert status >= 400 and reply == {"error": "that screen has no picture yet"}
+
+
 @pytest.mark.parametrize("body", [{}, {"screen": 7}, {"screen": ""}, "tv"])
 def test_join_needs_a_screen(http, runner_api, body):
     status, reply = post(http + "/api/join", body)

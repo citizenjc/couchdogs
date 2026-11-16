@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke="#FAF7F2" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Couchdogs' own: a handheld with an arrow into it, for "Join <device>" on the TV (M6c2). -->
+  <rect x="4" y="16" width="56" height="32" rx="10"/>
+  <rect x="18" y="22" width="28" height="20" rx="2"/>
+  <path d="M24 32h14M33 27l5 5-5 5"/>
+</svg>
