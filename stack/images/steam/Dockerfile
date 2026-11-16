@@ -13,7 +13,7 @@ FROM couchdogs-base:local
 
 # What Steam needs from the system, 64- and 32-bit: the Requires of RPM
 # Fusion's steam-1.0.0.87-4.fc45 package, minus the desktop parts a pad-only
-# screen has no use for (zenity, polkit, xdg-desktop-portal, Xwayland,
+# screen has no use for (zenity, polkit, xdg-desktop-portal,
 # firewalld, steam-devices' udev rules: padd makes the pads). dbus-daemon for
 # dbus-run-session, pciutils because Steam reads the GPU with lspci.
 RUN dnf -y install \

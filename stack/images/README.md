@@ -23,7 +23,7 @@ NVIDIA: the userspace driver comes from the NVIDIA container toolkit at run time
 
 Apps with a `store` block in their recipe (ES-DE, Plex, YouTube, Jellyfin, Steam) are built by the Store on the TV: the runner runs the same buildx steps with its own builder `couchdogs-installer` and labels the image with a hash of its folder and the base, so a changed pin shows Update (ADR 0020). The commands below stay for the stack's own images and for building by hand.
 
-Build order: base first, then the others in any order. Every version and download is pinned, so a rebuild gives the same image; updating an app is a deliberate edit of its pin.
+Build order: base first, then the others in any order. Every version and download is pinned, so a rebuild gives the same image; updating an app is a deliberate edit of its pin. One exception: the Steam client updates itself inside its profile, as it does everywhere (only its launcher is pinned; ADR 0021).
 
 On the host, build with the capped buildx builder (`couchdogs-builder`, created with `docker buildx create --name couchdogs-builder --driver docker-container --driver-opt memory=7g`), never with the default builder. The shell image's first build compiles Servo (up to 7 GB RAM); keep the builder, its cache makes later builds fast. A docker-container builder cannot see local images, so the base goes out as an OCI layout and the other images take it as a named build context:
 

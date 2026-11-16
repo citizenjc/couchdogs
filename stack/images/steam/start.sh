@@ -39,5 +39,22 @@ export XDG_RUNTIME_DIR=$runtime
 # -e: Steam integration (Steam sets the focus atoms of this Gamescope). 1080p
 # inside; the screen's Gamescope scales the window to the TV.
 # steam.sh restarts itself when the client asks (exit code 42, an update).
-exec gamescope --backend sdl -e -f -W 1920 -H 1080 -w 1920 -h 1080 -- \
-    dbus-run-session -- ./steam.sh -gamepadui "$@"
+gamescope --backend sdl -e -f -W 1920 -H 1080 -w 1920 -h 1080 -- \
+    dbus-run-session -- ./steam.sh -gamepadui "$@" &
+gamescope_pid=$!
+# A stop (the runner allows 15 s) asks Steam to shut down, so a self-update,
+# a download or a cloud sync is not cut off when Gamescope goes; Steam's exit
+# then ends Gamescope. Only if Steam cannot be asked is Gamescope stopped.
+# shellcheck disable=SC2329 # called by the trap below
+shut_down() {
+    timeout 10 ./steam.sh -shutdown > /dev/null 2>&1 || kill -TERM "$gamescope_pid" 2> /dev/null || true
+}
+trap shut_down TERM INT
+status=0
+wait "$gamescope_pid" || status=$?
+# A trapped signal ends the first wait early; wait for Gamescope itself.
+if kill -0 "$gamescope_pid" 2> /dev/null; then
+    status=0
+    wait "$gamescope_pid" || status=$?
+fi
+exit "$status"

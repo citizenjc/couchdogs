@@ -257,4 +257,6 @@ def test_steam_runs_in_a_nested_gamescope_pinned_like_the_screen():
     assert pin.findall(steam) and set(pin.findall(steam)) == set(pin.findall(screen))
     assert "setcap -r /usr/bin/gamescope" in steam
     start = (IMAGES / "steam" / "start.sh").read_text()
-    assert "exec gamescope" in start and "XDG_RUNTIME_DIR=$runtime" in start
+    assert "XDG_RUNTIME_DIR=$runtime" in start
+    # A stop asks Steam to shut down first (an update is not cut off).
+    assert "trap shut_down TERM" in start and "./steam.sh -shutdown" in start

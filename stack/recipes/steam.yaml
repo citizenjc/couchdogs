@@ -8,8 +8,9 @@ image: couchdogs-steam:local
 # container.
 mem_limit: 6g
 devices: [gpu, sound]
-# The Steam client (downloaded on first start, about 1 GB), its settings, the
-# sign-in and the installed games.
+# The Steam client (downloaded on first start, about 1 GB, then updated by
+# itself), its settings, the sign-in and the installed games: games can fill
+# the data folder's disk (no check after the install; ADR 0021).
 home: CouchdogsSteam
 copies: one
 # Guide is Steam's own menu button: a tap passes through to Steam, holding it
