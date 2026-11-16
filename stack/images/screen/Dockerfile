@@ -10,10 +10,13 @@ FROM couchdogs-base:local
 # pins keep working after updates land. PipeWire is not pinned: its packages
 # must match the base's pipewire-libs exactly. pipewire-utils is pw-cli,
 # which the runner execs here to see that a device screen is streaming.
+# gtk3 and python3-gobject are the overlay (ADR 0019), unpinned: PyGObject
+# must match the distro GTK, and the overlay only uses stable GTK3 calls.
 RUN dnf -y install \
         gamescope-3.16.29-1.fc45 \
         pipewire wireplumber pipewire-pulseaudio pipewire-alsa pulseaudio-utils \
         pipewire-utils \
+        gtk3 python3-gobject \
         xprop-1.2.8-6.fc45 xwininfo-1.1.7-2.fc45 xhost-1.0.10-3.fc45 \
     && dnf clean all
 
@@ -24,3 +27,6 @@ ENV COUCHDOGS_RUN_AS=root
 # root's own home here.
 ENV HOME=/root
 WORKDIR /root
+
+# Messages over a running app (ADR 0019); the runner execs it.
+COPY --chmod=755 overlay.py /usr/local/bin/couchdogs-overlay

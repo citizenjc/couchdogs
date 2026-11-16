@@ -237,3 +237,11 @@ def test_screen_image_has_what_the_runner_execs_in_it():
     assert screens.NODE[0] == "pw-cli"
     text = (IMAGES / "screen" / "Dockerfile").read_text()
     assert "pipewire-utils" in text.split()
+
+
+def test_screen_image_installs_the_overlay():
+    # The runner execs `couchdogs-overlay` in the screen container (ADR 0019).
+    text = (IMAGES / "screen" / "Dockerfile").read_text()
+    assert "gtk3" in text.split() and "python3-gobject" in text.split()
+    assert "overlay.py /usr/local/bin/couchdogs-overlay" in text
+    assert (IMAGES / "screen" / "overlay.py").is_file()
