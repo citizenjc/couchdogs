@@ -5,17 +5,25 @@ Internal API, for the shell and padd inside the compose network (not
 published there, no token; also on the host's loopback only, as
 RUNNER_HOST_PORT, for our own server on the host network):
 
-  GET  /home                          the apps for the page (Runner.state)
-  POST /home                          shell in front (Guide, from padd)
+  GET  /home                          the apps for the page (Runner.state),
+                                      plus "join": the device screens with a
+                                      picture [{screen, title}], and "joined":
+                                      the device the TV shows, or null
+  POST /home                          shell in front (Guide, from padd); ends
+                                      showing a device
+  POST /join {screen}                 the TV shows that device's screen and
+                                      its pads play there (M6c step 2)
   POST /launch {app_id, confirm_stop?}  {"started"} | {"front"} | {"needs_stop": [ids]}
   POST /stop   {app_id}               the apps after the stop
 
 A remote device's own screen (M6a, screens.py; the server calls these):
 
-  POST /screens {device,width,height,fps}
+  POST /screens {device,width,height,fps,name?}
                                       {"screen", "pipewire"} once the screen
                                       streams (up to 30 s), else 503 with the
-                                      screen left running for a retry
+                                      screen left running for a retry; name
+                                      (the paired client's) titles it on the
+                                      TV
   POST /screens/<device>/release      stop it after SCREEN_IDLE_MINUTES unused
   GET  /screens/<device>/home         that screen's apps
   POST /screens/<device>/home|launch|stop
@@ -152,7 +160,8 @@ class _Handler(BaseHTTPRequestHandler):
                 or not _positive_int(fps, MAX_FPS)):
             return self.reply(400, {"error": 'expected {"device", "width", "height", "fps"}'})
         width, height = size
-        self.call(lambda: registry.open(device, width, height, fps))
+        name = body.get("name")  # odd values are dropped, not refused
+        self.call(lambda: registry.open(device, width, height, fps, name=name))
 
     def screen_action(self, registry: Screens, device: str, action: str):
         """POST /screens/<device>/release|home|launch|stop|join."""
@@ -184,13 +193,14 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
 
     def registry() -> Screens:
         if state["screens"] is None:
-            state["screens"] = Screens(runner.env, runner.docker, runner.padd, clock=runner.clock)
+            state["screens"] = Screens(runner.env, runner.docker, runner.padd, clock=runner.clock,
+                                       budget_lock=runner._budget_lock, tv=runner)
         return state["screens"]
 
     class Handler(_Handler):
         def do_GET(self):
             if self.path == "/home":
-                return self.call(runner.state)
+                return self.call(lambda: registry().tv_home())
             match = SCREEN_PATH.match(self.path)
             if match and match.group(2) in (None, "home"):
                 device = match.group(1)
@@ -202,17 +212,22 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
 
         def do_POST(self):
             if self.path == "/home":  # no body needed
-                return self.call(runner.go_home)
+                return self.call(lambda: registry().tv_go_home())
             if self.path == "/screens":
                 return self.open_screen(registry())
             match = SCREEN_PATH.match(self.path)
             if match and match.group(2) not in (None, "source"):
                 return self.screen_action(registry(), match.group(1), match.group(2))
-            if self.path not in ("/launch", "/stop"):
+            if self.path not in ("/launch", "/stop", "/join"):
                 return self.reply(404, {"error": "not found"})
             body = self.body()
             if body is None:
                 return
+            if self.path == "/join":
+                screen = body.get("screen")
+                if not isinstance(screen, str):
+                    return self.reply(400, {"error": 'expected {"screen": ...}'})
+                return self.call(lambda: registry().tv_join(screen))
             app_id = body.get("app_id")
             if not isinstance(app_id, (str, int)) or isinstance(app_id, bool) or app_id == "":
                 return self.reply(400, {"error": 'expected {"app_id": ...}'})
@@ -314,7 +329,7 @@ def main():
     try:
         runner = Runner(env, docker, Screen(env.get("DISPLAY") or ":0"), padd,
                         budget_lock=budget_lock)
-        screens = Screens(env, docker, padd, budget_lock=budget_lock)
+        screens = Screens(env, docker, padd, budget_lock=budget_lock, tv=runner)
     except RunnerError as e:
         log(f"cannot start: {e}")
         sys.exit(2)

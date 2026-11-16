@@ -72,6 +72,8 @@ def test_folder_path_from_env():
     ("devices: [/dev/dri/renderD128]", "devices"),
     ("home: ../etc", "home"),
     ("id: Bad Id", "id"),
+    # The TV's viewer of a device screen runs as app "watch" (M6c step 2).
+    ("id: watch", "reserved"),
     ("command: echo hi", "command"),
     ("env: {A: 1}", "env"),
     ("overlay: yes please", "overlay"),

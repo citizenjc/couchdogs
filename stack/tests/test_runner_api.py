@@ -100,9 +100,23 @@ def fake():
     return FakeRunner()
 
 
+class FakeScreens:
+    """The TV's side of screens.Screens, on top of a FakeRunner."""
+
+    def __init__(self, tv):
+        self.tv = tv
+
+    def tv_home(self):
+        return {**self.tv.state(), "join": [], "joined": None}
+
+    def tv_go_home(self):
+        self.tv.go_home()
+        return self.tv_home()
+
+
 @pytest.fixture
 def internal(fake):
-    srv = api.make_api(fake, "127.0.0.1", 0)
+    srv = api.make_api(fake, "127.0.0.1", 0, FakeScreens(fake))
     yield serve(srv)
     srv.shutdown()
     srv.server_close()
@@ -128,7 +142,7 @@ def control(fake, docker):
 # --- internal API (the shell) ------------------------------------------------
 
 def test_home_is_state(internal, fake):
-    assert request(internal + "/home") == (200, fake.state())
+    assert request(internal + "/home") == (200, {**fake.state(), "join": [], "joined": None})
     assert fake.calls == []  # polled by the page: no side effects
 
 

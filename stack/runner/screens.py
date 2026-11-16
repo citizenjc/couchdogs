@@ -25,12 +25,20 @@ live here; padd gets the whole map on every change and every second, and the
 server asks `source` once a second per stream, so a restart of either side
 converges instead of drifting. Home on the device or releasing its screen
 ends its join.
+
+The TV can join a device's screen too (M6c step 2): the TV's runner shows it
+through a viewer app (viewer.py), the TV's home lists the device screens that
+have a picture under the name the server sent, and padd's map gets
+`"tv": <device>` so the TV's pads play there. A device that joined the TV
+cannot be joined by the TV, and the reverse (no cycles). A watched screen is
+not stopped for being idle.
 """
 import re
 import socket
 import subprocess
 import threading
 import time
+import unicodedata
 from pathlib import Path
 from typing import Mapping
 
@@ -64,9 +72,26 @@ JOINABLE = {"tv": "TV"}
 TV_PIPEWIRE = "/run/couchdogs-tv/pipewire-0"
 NODE = ["pw-cli", "ls", "Node"]  # Gamescope's node.name is "gamescope" (session_manager.hpp)
 TV_SCREEN = "couchdogs-screen-tv-1"  # compose project couchdogs, service screen-tv
-# How long a "the TV has a picture" answer is reused: every device home and
+# How long a "this screen has a picture" answer is reused: every home poll and
 # join asks, and each check is a docker exec.
 TV_READY_CACHE = 2.0
+# A device's name as the server sends it (the paired client's name): shown on
+# the TV as text, kept as a container label.
+NAME_MAX = 64
+NAME_LABEL = "couchdogs.name"
+
+
+def clean_name(raw) -> str | None:
+    """The name to show, or None: control and format characters removed (a
+    newline, a bidi override), stripped, at most NAME_MAX characters."""
+    if not isinstance(raw, str):
+        return None
+    text = "".join(ch for ch in raw if unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Co", "Cn"))
+    return text.strip()[:NAME_MAX].strip() or None
+
+
+def _title(device: str, labels: dict) -> str:
+    return labels.get(NAME_LABEL) or f"Device {device[-4:]}"
 
 
 class ScreenError(Exception):
@@ -107,7 +132,7 @@ def _thread(fn):
 class Screens:
     def __init__(self, env: Mapping[str, str], docker: Docker, padd,
                  clock=time.time, sleep=time.sleep, spawn=_thread,
-                 budget_lock: threading.Lock | None = None):
+                 budget_lock: threading.Lock | None = None, tv: Runner | None = None):
         self.env = env
         self.docker = docker
         self.padd = padd
@@ -133,12 +158,21 @@ class Screens:
         self._seen: set[str] = set()
         self._network_name: str | None = None
         self._joins: dict[str, str] = {}  # device -> the screen it joined
-        self._tv_ready: tuple[float, bool] | None = None  # (checked at, answer)
+        # "tv" or a device -> (checked at, has a picture)
+        self._pictures: dict[str, tuple[float, bool]] = {}
+        # The TV's runner: it shows a device's screen (tv_join).
+        self.tv = tv
+        # A join either way checks the other way first: one at a time, so two
+        # at once cannot make a cycle.
+        self._cycle_lock = threading.Lock()
 
     # --- The API behind /screens -----------------------------------------
 
-    def open(self, device: str, width: int, height: int, fps: int) -> dict:
-        """Start (or reuse) the device's screen and shell; wait until streaming."""
+    def open(self, device: str, width: int, height: int, fps: int, name=None) -> dict:
+        """Start (or reuse) the device's screen and shell; wait until streaming.
+
+        `name` (the paired client's) is kept as the screen's label at create:
+        a reused screen keeps its first one."""
         _check(device)
         with self._open_lock(device):
             with self._lock:
@@ -146,7 +180,7 @@ class Screens:
             # Docker refuses a volume subpath that does not exist.
             (self.root / device / "x11").mkdir(parents=True, exist_ok=True)
             (self.root / device / "run").mkdir(parents=True, exist_ok=True)
-            self._ensure(*self._screen_spec(device, width, height, fps))
+            self._ensure(*self._screen_spec(device, width, height, fps, clean_name(name)))
             self._ensure(*self._shell_spec(device))
             # Builds the per-screen runner (front recovery) once the shell
             # exists: it may exec into the screen, which is now running.
@@ -194,8 +228,12 @@ class Screens:
         # own screen (the server cannot capture a TV with no picture).
         if not self._tv_has_picture():
             raise ScreenUnavailable(f"the {JOINABLE[screen]} is not on")
-        with self._lock:
-            self._joins[device] = screen
+        with self._cycle_lock:
+            if self._watching() == device:
+                # The TV would show this device showing the TV.
+                raise ScreenUnavailable("the TV shows this device's screen now")
+            with self._lock:
+                self._joins[device] = screen
         log(f"{device}: joined the {JOINABLE[screen]}")
         self._send_joins()
         return self.home(device)
@@ -229,22 +267,83 @@ class Screens:
 
     def _tv_has_picture(self) -> bool:
         """The TV's PipeWire publishes Gamescope's node, checked like a device
-        screen's (_ready) and cached for TV_READY_CACHE seconds."""
+        screen's (_ready)."""
+        def check() -> bool:
+            try:
+                code, out = self.docker.exec(TV_SCREEN, NODE, timeout=5)
+            except DockerError as e:
+                log(f"tv: {e}")
+                return False
+            return code == 0 and any("node.name" in line and "gamescope" in line
+                                     for line in out.splitlines())
+        return self._has_picture("tv", check)
+
+    def _has_picture(self, key: str, check) -> bool:
+        """check() for screen `key`, reused for TV_READY_CACHE seconds."""
         now = self.clock()
         with self._lock:
-            cached = self._tv_ready
+            cached = self._pictures.get(key)
         if cached is not None and 0 <= now - cached[0] < TV_READY_CACHE:
             return cached[1]
+        ready = check()
+        with self._lock:
+            self._pictures[key] = (now, ready)
+        return ready
+
+    # --- The TV joins a device's screen (M6c step 2) ---------------------
+
+    def _tv_runner(self) -> Runner:
+        if self.tv is None:
+            raise RunnerError("this runner has no TV")
+        return self.tv
+
+    def _watching(self) -> str | None:
+        """The device the TV shows, or None (also when Docker does not answer)."""
+        if self.tv is None:
+            return None
         try:
-            code, out = self.docker.exec(TV_SCREEN, NODE, timeout=5)
-            ready = code == 0 and any("node.name" in line and "gamescope" in line
-                                      for line in out.splitlines())
+            return self.tv.watching()
         except DockerError as e:
             log(f"tv: {e}")
-            ready = False
+            return None
+
+    def tv_home(self) -> dict:
+        """The TV shell's page: its apps, and the device screens it can show."""
+        tv = self._tv_runner()
+        state = tv.state()
         with self._lock:
-            self._tv_ready = (now, ready)
-        return ready
+            joined_tv = {d for d, s in self._joins.items() if s == "tv"}
+        offered = []
+        for device, labels in sorted(self._live_entries().items(),
+                                     key=lambda item: (_title(*item).lower(), item[0])):
+            if device in joined_tv:
+                continue  # it shows the TV: the TV would show itself
+            if self._has_picture(device, lambda d=device: self._ready(d)):
+                offered.append({"screen": device, "title": _title(device, labels)})
+        return {**state, "join": offered, "joined": self._watching()}
+
+    def tv_join(self, device: str) -> dict:
+        """The TV shows the device's screen, its pads play there, until TV Home."""
+        _check(device)
+        self._known(device)
+        tv = self._tv_runner()
+        with self._cycle_lock:
+            with self._lock:
+                joined = self._joins.get(device)
+            if joined == "tv":
+                raise ScreenUnavailable("this device has joined the TV: it shows the TV now")
+            if not self._has_picture(device, lambda: self._ready(device)):
+                raise ScreenUnavailable("that screen has no picture now")
+            tv.watch(device)
+        log(f"tv: showing {device}")
+        self._send_joins()
+        return self.tv_home()
+
+    def tv_go_home(self) -> dict:
+        """Home on the TV (Guide on a TV pad, the page's Back): ends watching."""
+        self._tv_runner().go_home()
+        self._send_joins()
+        return self.tv_home()
 
     def _leave(self, device: str):
         with self._lock:
@@ -256,6 +355,9 @@ class Screens:
     def _send_joins(self):
         with self._lock:
             joins = dict(self._joins)
+        watched = self._watching()
+        if watched is not None:
+            joins["tv"] = watched
         self.padd.joins(joins)
 
     def _known(self, device: str):
@@ -290,7 +392,19 @@ class Screens:
         """
         live = self._live()
         now = self.clock()
+        watched = self._watching()
+        if watched is not None and watched not in live:
+            # Its viewer ends with the screen's PipeWire; this is the net.
+            log(f"tv: {watched}'s screen stopped, back to the TV's home")
+            try:
+                self._tv_runner().go_home()
+            except DockerError as e:
+                log(f"tv: {e}")
+            watched = None
         with self._lock:
+            if watched is not None and watched in self._idle_at:
+                # Shown on the TV: in use even with no stream of its own.
+                self._idle_at[watched] = now + self.idle_seconds
             for device in live:
                 if device not in self._seen:
                     # A runner restart loses the in-memory deadline, so every
@@ -320,13 +434,17 @@ class Screens:
     def _live(self) -> list[str]:
         """Device screens whose screen container runs (found in Docker, so a
         runner restart picks them up again)."""
-        out = []
+        return list(self._live_entries())
+
+    def _live_entries(self) -> dict[str, dict]:
+        """_live() with each screen container's labels."""
+        out = {}
         for entry in self.docker.list({}):
             name = _name(entry)
             device = name.removeprefix("couchdogs-screen-")
             if (name.startswith("couchdogs-screen-") and entry.get("State") == "running"
                     and DEVICE_RE.fullmatch(device)):
-                out.append(device)
+                out[device] = entry.get("Labels") or {}
         return out
 
     # --- Containers ------------------------------------------------------
@@ -397,9 +515,13 @@ class Screens:
             self._network_name = name
         return name
 
-    def _screen_spec(self, device: str, width: int, height: int, fps: int) -> tuple[str, dict]:
+    def _screen_spec(self, device: str, width: int, height: int, fps: int,
+                     title: str | None = None) -> tuple[str, dict]:
         name = f"couchdogs-screen-{device}"
         stack = self._stack()
+        labels = {"couchdogs.screen": device, "couchdogs.role": "screen"}
+        if title is not None:
+            labels[NAME_LABEL] = title
         return name, {
             "Image": SCREEN_IMAGE,
             "Hostname": name,
@@ -414,7 +536,7 @@ class Screens:
                 f"XDG_RUNTIME_DIR={RUN_DIR}",
                 "DISPLAY=:0",
             ],
-            "Labels": {"couchdogs.screen": device, "couchdogs.role": "screen"},
+            "Labels": labels,
             "HostConfig": {
                 # Equal: no swap on top of the cap (shared host).
                 "Memory": SCREEN_MEM,

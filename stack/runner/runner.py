@@ -14,8 +14,14 @@ again whenever the screen lost it (a restarted screen starts with none and
 shows nothing), and tells padd the front again (a restarted padd knows none
 and routes the pads nowhere).
 
+The TV can show a device's screen (M6c step 2): a viewer container
+(viewer.py) runs on it as app "watch", put in front like an app. Home, any
+other front, or the viewer exiting ends it; which device it shows is read
+back from the container's label, so a restart converges.
+
 Memory: COUCHDOGS_MEM_BUDGET covers every app the runner starts; each
-running app counts its recipe's mem_limit, which is also its container cap.
+running app counts its recipe's mem_limit, which is also its container cap
+(the viewer its own fixed cap).
 Containers are stopped with a 15 s grace (apps write config on exit) and
 removed without their volumes.
 """
@@ -32,6 +38,7 @@ from focus import SHELL_APPID, Screen, assign
 from recipes import Recipe, RecipeError, load_recipes
 from sizes import ConfigError, parse_size
 from spec import container_spec
+from viewer import VIEWER_APP, VIEWER_IMAGE, WATCH_LABEL, viewer_spec
 
 SCREEN = "tv"
 FIRST_APPID = 1000
@@ -94,6 +101,10 @@ def _gb(size: int) -> str:
 
 def _name(entry: dict) -> str:
     return (entry.get("Names") or ["/"])[0].lstrip("/")
+
+
+def _free_appid(used: set[int]) -> int:
+    return next(i for i in range(FIRST_APPID, FIRST_APPID + len(used) + 1) if i not in used)
 
 
 def _int(value, default: int = 0) -> int:
@@ -216,6 +227,15 @@ class Runner:
         with self._lock:
             return self._front
 
+    def watching(self) -> str | None:
+        """The device whose screen the TV shows: its viewer is in front and runs."""
+        if self.front() != VIEWER_APP:
+            return None
+        info = self.docker.inspect(self._container(VIEWER_APP)) or {}
+        if not (info.get("State") or {}).get("Running"):
+            return None
+        return ((info.get("Config") or {}).get("Labels") or {}).get(WATCH_LABEL)
+
     def state(self) -> dict:
         """Apps for the shell's page. Reads only: the page polls it."""
         recipes, errors = self._recipes()
@@ -256,7 +276,19 @@ class Runner:
 
     def go_home(self) -> dict:
         self._show(None, self.shell_container, SHELL_APPID, "short")
+        self._drop_viewer()
         return self.state()
+
+    def _drop_viewer(self):
+        """Home ends watching a device: its sound must stop with its picture.
+        Reconcile removes a viewer left behind another front."""
+        name = self._container(VIEWER_APP)
+        try:
+            if self.docker.inspect(name) is not None:
+                log(f"removing {name}")
+                self._remove(name, stop=True)
+        except DockerError as e:  # the next pass tries again
+            log(f"could not remove {name}: {e}")
 
     # --- Launch and stop -------------------------------------------------
 
@@ -351,9 +383,8 @@ class Runner:
                 return {"needs_stop": stop}
 
             # Next free appid among the apps that stay running.
-            used = {_int(c["Labels"]["couchdogs.appid"]) for a, c in all_running.items()
-                    if a not in stop}
-            appid = next(i for i in range(FIRST_APPID, FIRST_APPID + len(used) + 1) if i not in used)
+            appid = _free_appid({_int(c["Labels"]["couchdogs.appid"])
+                                 for a, c in all_running.items() if a not in stop})
             try:
                 # Before stopping anything: a missing .env value must not cost a running app.
                 name, body = container_spec(recipe, self.screen_id, appid, self.env)
@@ -377,6 +408,44 @@ class Runner:
                 self._launched = (appid, self.clock())
         self._show(app_id, name, appid, recipe.home_gesture)
         return {"started": app_id}
+
+    def watch(self, device: str) -> dict:
+        """Shows `device`'s screen on this one (the TV): a viewer in front,
+        replacing any viewer of another device. `device` is checked by the
+        caller (screens.py)."""
+        with self._launch_lock:
+            try:
+                self._watch(device)
+            except DockerError as e:
+                raise RunnerError(str(e)) from None
+        return self.state()
+
+    def _watch(self, device: str):
+        if self.docker.image_inspect(VIEWER_IMAGE) is None:
+            # Local, never pulled: it is built with the stack (stack/images/README.md).
+            raise RunnerError(f"the viewer image {VIEWER_IMAGE} is missing: build it "
+                              "(stack/images/README.md)")
+        name = self._container(VIEWER_APP)
+        with self._budget_lock:
+            # No room check: a viewer must not ask to stop the game it would
+            # show. Its fixed cap counts toward the budget for later launches.
+            apps = self._apps()
+            used = {_int(c["Labels"]["couchdogs.appid"]) for c in apps
+                    if c.get("State") == "running" and _name(c) != name}
+            appid = _free_appid(used)
+            _, body = viewer_spec(device, appid)
+            if self.docker.inspect(name) is not None:  # another device's, or exited
+                self._remove(name, stop=True)
+            self.docker.create(name, body)
+            try:
+                self.docker.start(name)
+            except DockerError:
+                self.docker.remove(name)
+                raise
+            log(f"showing {device}'s screen, appid {appid}")
+            with self._lock:
+                self._launched = (appid, self.clock())
+        self._show(VIEWER_APP, name, appid, "short")
 
     def _stop_locked(self, name: str, app_id: str):
         self._remove(name, stop=True)
@@ -409,6 +478,7 @@ class Runner:
             apps = [c for c in self._apps() if c["Labels"]["couchdogs.screen"] == self.screen_id]
             if owner:
                 self._clean_up(apps)
+                self._drop_viewer_behind(apps)
             self._home_if_front_gone(self._running(apps))
         except DockerError as e:
             log(f"reconcile: {e}")
@@ -431,6 +501,19 @@ class Runner:
                     self._remove(_name(c), stop=False)
                 except DockerError as e:  # one stuck container must not keep the TV off Home
                     log(f"reconcile: {e}")
+
+    def _drop_viewer_behind(self, apps: list[dict]):
+        """A viewer that is not in front (an app was launched over it) shows
+        nobody anything but still plays the device's sound."""
+        name = self._container(VIEWER_APP)
+        if self.front() == VIEWER_APP or not any(
+                _name(c) == name and c.get("State") not in GONE_STATES for c in apps):
+            return
+        log(f"{name} is not in front, removing it")
+        try:
+            self._remove(name, stop=True)
+        except DockerError as e:
+            log(f"reconcile: {e}")
 
     def _home_if_front_gone(self, running: dict[str, dict]):
         front = self.front()
@@ -455,7 +538,7 @@ class Runner:
         log(f"{front} in front is gone, back to the shell"
             + (" (its screen restarted)" if restarted else ""))
         self.go_home()
-        if restarted:
+        if restarted and front != VIEWER_APP:  # a viewer is not a recipe to reopen
             with self._lock:
                 self._reopen = front
 

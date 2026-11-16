@@ -18,6 +18,8 @@ import yaml
 from sizes import ConfigError, parse_size
 
 FOLDER_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+# App ids the runner uses itself (viewer.py's VIEWER_APP).
+RESERVED_IDS = {"watch"}
 ID_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 # A folder name under ${COUCHDOGS_DATA}/profile-data/user/, never a path.
 HOME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -156,6 +158,8 @@ def _parse(data) -> Recipe:
     rid = _str(data, "id")
     if not ID_RE.match(rid):
         raise RecipeError(f"id: {rid!r} must be lowercase letters, digits and '-'")
+    if rid in RESERVED_IDS:
+        raise RecipeError(f"id: {rid!r} is reserved (the TV's viewer of a device screen)")
 
     command = data.get("command", [])
     if not isinstance(command, list) or not all(isinstance(c, str) for c in command):

@@ -18,6 +18,7 @@ import api
 import runner as runner_mod
 import screens as screens_mod
 import spec
+import viewer
 from test_runner import RECIPES, FakeDocker as BaseDocker, FakePadd, FakeScreen, app_labels
 
 DEVICE = "d0123456789ab"
@@ -49,6 +50,7 @@ class Docker(BaseDocker):
         self.execs = []
         self.networks = {}  # container name -> NetworkSettings.Networks
         self.no_picture = set()  # containers whose PipeWire has no Gamescope node
+        self.images.add("couchdogs-viewer:local")
 
     def inspect(self, name):
         info = super().inspect(name)
@@ -107,11 +109,16 @@ def padd():
 
 
 @pytest.fixture
-def screens(env, docker, padd, clock):
+def tv(env, docker, padd, clock):
+    return runner_mod.Runner(env, docker, FakeScreen(), padd, clock=clock)
+
+
+@pytest.fixture
+def screens(env, docker, padd, clock, tv):
     # Stops run inline here, so a test can assert the result of a reconcile;
     # production runs each idle stop on its own thread (screens.reconcile).
     return screens_mod.Screens(env, docker, padd, clock=clock, sleep=clock.sleep,
-                               spawn=lambda fn: fn())
+                               spawn=lambda fn: fn(), budget_lock=tv._budget_lock, tv=tv)
 
 
 def created(docker):
@@ -317,11 +324,6 @@ def request(url, method="GET", body=None):
             return r.status, json.loads(r.read())
     except urllib.error.HTTPError as e:
         return e.code, json.loads(e.read())
-
-
-@pytest.fixture
-def tv(env, docker, padd, clock):
-    return runner_mod.Runner(env, docker, FakeScreen(), padd, clock=clock)
 
 
 @pytest.fixture
@@ -653,3 +655,257 @@ def test_join_a_tv_without_a_picture_is_409_over_http(server, docker):
     docker.no_picture.add(TV_SCREEN)
     assert request(server + f"/screens/{DEVICE}/join", "POST", {"screen": "tv"}) == (
         409, {"error": "the TV is not on"})
+
+
+# --- the TV joins a device's screen (M6c step 2) -----------------------------
+
+OTHER = "d00000000beef"
+VIEWER = "couchdogs-tv-watch"
+MB = 1024**2
+
+
+def test_viewer_spec_body():
+    name, body = viewer.viewer_spec(DEVICE, 1003)
+    assert name == VIEWER
+    assert body["Image"] == "couchdogs-viewer:local"
+    assert body["Hostname"] == VIEWER  # windows are matched to containers by host name
+    labels = body["Labels"]
+    assert labels["couchdogs.screen"] == "tv" and labels["couchdogs.app"] == "watch"
+    assert labels["couchdogs.appid"] == "1003" and labels["couchdogs.watch"] == DEVICE
+    assert int(labels["couchdogs.started"]) > 0
+    hc = body["HostConfig"]
+    assert hc["Memory"] == hc["MemorySwap"] == 256 * MB
+    assert hc["IpcMode"] == "host"  # ximagesink's MIT-SHM, as every app
+    assert hc["Init"] is True
+    assert hc.get("Devices", []) == []
+    assert subpaths(body) == {
+        ("couchdogs-tv-x11", None, "/tmp/.X11-unix"),
+        ("couchdogs-tv-run", None, "/run/couchdogs"),
+        ("couchdogs-screens", f"{DEVICE}/run", "/run/watch"),
+    }
+    watched = [m for m in hc["Mounts"] if m["Target"] == "/run/watch"][0]
+    assert watched["ReadOnly"] is True
+    assert {"WATCH_PIPEWIRE=/run/watch/pipewire-0", "DISPLAY=:0",
+            "XDG_RUNTIME_DIR=/run/couchdogs",
+            "PULSE_SERVER=unix:/run/couchdogs/pulse/native"} <= set(body["Env"])
+
+
+def test_tv_home_lists_the_devices_with_a_picture(screens, docker, clock):
+    screens.open(DEVICE, 1280, 720, 60, name="Living room handheld")
+    screens.open(OTHER, 1280, 720, 60)
+    home = screens.tv_home()
+    assert "apps" in home and home["joined"] is None
+    assert home["join"] == [{"screen": OTHER, "title": "Device beef"},
+                            {"screen": DEVICE, "title": "Living room handheld"}]
+    docker.no_picture.add(f"couchdogs-screen-{OTHER}")
+    clock.now += 5  # past the cached answer
+    assert [j["screen"] for j in screens.tv_home()["join"]] == [DEVICE]
+
+
+def test_a_device_joined_to_the_tv_is_not_offered_to_the_tv(screens):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.open(OTHER, 1280, 720, 60)
+    screens.join(DEVICE, "tv")
+    assert [j["screen"] for j in screens.tv_home()["join"]] == [OTHER]
+
+
+def test_tv_join_shows_the_device_in_front(screens, tv, docker, padd):
+    screens.open(DEVICE, 1280, 720, 60)
+    home = screens.tv_join(DEVICE)
+    assert home["joined"] == DEVICE
+    assert docker.containers[VIEWER]["state"] == "running"
+    appid = int(docker.containers[VIEWER]["labels"]["couchdogs.appid"])
+    assert tv.screen.base == appid and tv.front() == "watch"
+    assert tv.watching() == DEVICE
+    assert ("front", "tv", VIEWER, "short") in padd.calls
+    # padd routes the TV's pads to the watched device's front.
+    assert joins_sent(padd)[-1] == {"tv": DEVICE}
+
+
+def test_the_viewer_gets_a_free_appid(screens, tv, docker):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.runner(DEVICE).launch("es-de")  # appid 1000
+    screens.tv_join(DEVICE)
+    assert docker.containers[VIEWER]["labels"]["couchdogs.appid"] == "1001"
+
+
+def test_the_viewer_counts_toward_the_budget(screens, tv, docker):
+    # 256 MB of viewer plus es-de (6 GB) leaves no room for Plex (4 GB) in 8 GB.
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.tv_join(DEVICE)
+    tv.launch("es-de")
+    assert tv.launch("plex")["needs_stop"]
+
+
+def test_a_full_budget_does_not_refuse_the_viewer(screens, tv, docker):
+    # A viewer must never ask to stop the game it would show.
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.runner(DEVICE).launch("es-de")
+    tv.budget = 6 * GB  # es-de fills it
+    screens.tv_join(DEVICE)
+    assert docker.containers[VIEWER]["state"] == "running"
+    assert docker.containers[f"couchdogs-{DEVICE}-es-de"]["state"] == "running"
+
+
+def test_tv_join_of_another_device_replaces_the_viewer(screens, tv, docker):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.open(OTHER, 1280, 720, 60)
+    screens.tv_join(DEVICE)
+    home = screens.tv_join(OTHER)
+    assert home["joined"] == OTHER
+    assert docker.containers[VIEWER]["labels"]["couchdogs.watch"] == OTHER
+    assert [c for c in docker.named("stop") if c[1] == VIEWER]
+
+
+def test_tv_join_refusals(screens, docker):
+    with pytest.raises(screens_mod.ScreenError):
+        screens.tv_join("tv")
+    with pytest.raises(screens_mod.NoSuchScreen):
+        screens.tv_join(DEVICE)
+    screens.open(DEVICE, 1280, 720, 60)
+    docker.no_picture.add(f"couchdogs-screen-{DEVICE}")
+    with pytest.raises(screens_mod.ScreenUnavailable, match="no picture"):
+        screens.tv_join(DEVICE)
+    assert VIEWER not in docker.containers
+
+
+def test_no_cycles(screens, docker):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.join(DEVICE, "tv")
+    with pytest.raises(screens_mod.ScreenUnavailable, match="joined the TV"):
+        screens.tv_join(DEVICE)
+    screens.go_home(DEVICE)
+    screens.tv_join(DEVICE)
+    with pytest.raises(screens_mod.ScreenUnavailable, match="TV shows"):
+        screens.join(DEVICE, "tv")
+    assert screens.source(DEVICE)["screen"] == DEVICE
+
+
+def test_tv_home_removes_the_viewer(screens, tv, docker, padd):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.tv_join(DEVICE)
+    home = screens.tv_go_home()
+    assert home["joined"] is None
+    assert VIEWER not in docker.containers
+    assert tv.front() is None and tv.screen.base == runner_mod.SHELL_APPID
+    assert joins_sent(padd)[-1] == {}
+    assert ("forget", VIEWER) in padd.calls
+
+
+def test_an_exited_viewer_brings_the_tv_home(screens, tv, docker):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.tv_join(DEVICE)
+    docker.containers[VIEWER]["state"] = "exited"  # the pipeline ended
+    assert tv.watching() is None
+    tv.reconcile()
+    assert VIEWER not in docker.containers
+    assert tv.front() is None and tv.screen.base == runner_mod.SHELL_APPID
+
+
+def test_the_tv_goes_home_when_the_watched_screen_stops(screens, tv, docker, padd):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.tv_join(DEVICE)
+    docker.containers[f"couchdogs-screen-{DEVICE}"]["state"] = "exited"
+    screens.reconcile()
+    assert tv.front() is None and VIEWER not in docker.containers
+    assert joins_sent(padd)[-1] == {}
+
+
+def test_launching_a_tv_app_ends_the_watch(screens, tv, docker):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.tv_join(DEVICE)
+    tv.launch("es-de")
+    assert tv.watching() is None
+    tv.reconcile()  # the viewer behind the app goes
+    assert VIEWER not in docker.containers
+
+
+def test_watching_comes_back_after_a_runner_restart(env, screens, tv, docker, padd, clock):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.tv_join(DEVICE)
+    again = runner_mod.Runner(env, docker, tv.screen, padd, clock=clock)
+    assert again.front() == "watch" and again.watching() == DEVICE
+    fresh = screens_mod.Screens(env, docker, padd, clock=clock, sleep=clock.sleep,
+                                spawn=lambda fn: fn(), tv=again)
+    padd.calls.clear()
+    fresh.reconcile()
+    assert joins_sent(padd)[-1] == {"tv": DEVICE}
+    assert fresh.tv_home()["joined"] == DEVICE
+
+
+def test_a_watched_screen_is_not_stopped_idle(screens, tv, docker, clock):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.tv_join(DEVICE)
+    screens.release(DEVICE)  # the handheld left; the TV still shows its screen
+    for _ in range(3):
+        clock.now += 20 * 60
+        screens.reconcile()
+    assert docker.containers[f"couchdogs-screen-{DEVICE}"]["state"] == "running"
+    screens.tv_go_home()
+    clock.now += 31 * 60
+    screens.reconcile()
+    assert docker.containers[f"couchdogs-screen-{DEVICE}"]["state"] == "exited"
+
+
+def test_a_missing_viewer_image_leaves_the_tv_home(screens, tv, docker):
+    screens.open(DEVICE, 1280, 720, 60)
+    docker.images.discard("couchdogs-viewer:local")
+    with pytest.raises(runner_mod.RunnerError, match="couchdogs-viewer:local"):
+        screens.tv_join(DEVICE)
+    assert VIEWER not in docker.containers
+    assert tv.front() is None
+
+
+def test_a_failed_viewer_start_leaves_no_container(screens, tv, docker):
+    screens.open(DEVICE, 1280, 720, 60)
+    real_start = docker.start
+
+    def failing(name):
+        if name == VIEWER:
+            raise runner_mod.DockerError(500, "cannot start")
+        return real_start(name)
+    docker.start = failing
+    with pytest.raises(runner_mod.RunnerError):
+        screens.tv_join(DEVICE)
+    assert VIEWER not in docker.containers
+    assert tv.front() is None
+
+
+@pytest.mark.parametrize("raw, label", [
+    ("Kid's handheld", "Kid's handheld"),
+    ('  "quoted"\nname\t ', '"quoted"name'),
+    ("x" * 500, "x" * 64),
+    ("‮evil", "evil"),  # a bidi override is not text to show
+    ("", None),
+    ("   ", None),
+    (42, None),
+    (None, None),
+])
+def test_screen_name_label(screens, docker, raw, label):
+    screens.open(DEVICE, 1280, 720, 60, name=raw)
+    labels = docker.containers[f"couchdogs-screen-{DEVICE}"]["labels"]
+    assert labels.get("couchdogs.name") == label
+
+
+def test_a_reused_screen_keeps_its_first_name(screens, docker):
+    screens.open(DEVICE, 1280, 720, 60, name="First")
+    screens.open(DEVICE, 1280, 720, 60, name="Second")
+    assert docker.containers[f"couchdogs-screen-{DEVICE}"]["labels"]["couchdogs.name"] == "First"
+
+
+def test_tv_join_over_http(server, docker):
+    assert request(server + "/screens", "POST", {"device": DEVICE, "width": 1280,
+                                                  "height": 720, "fps": 60,
+                                                  "name": "Handheld"})[0] == 200
+    code, home = request(server + "/home")
+    assert code == 200 and home["join"] == [{"screen": DEVICE, "title": "Handheld"}]
+    assert home["joined"] is None
+    assert request(server + "/join", "POST", {"screen": OTHER})[0] == 404
+    assert request(server + "/join", "POST", {"screen": "../x"})[0] == 400
+    assert request(server + "/join", "POST", {})[0] == 400
+    code, home = request(server + "/join", "POST", {"screen": DEVICE})
+    assert code == 200 and home["joined"] == DEVICE
+    assert request(server + f"/screens/{DEVICE}/join", "POST", {"screen": "tv"})[0] == 409
+    code, home = request(server + "/home", "POST", {})
+    assert code == 200 and home["joined"] is None
+    assert VIEWER not in docker.containers
