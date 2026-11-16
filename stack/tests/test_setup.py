@@ -290,3 +290,81 @@ def test_password_runs_household_set_in_the_runner_container(repo, tmp_path):
 def test_usage_names_password(repo):
     r = subprocess.run([str(repo / "couchdogs")], capture_output=True, text=True)
     assert "password" in r.stderr
+
+
+# --- GPU vendor (ADR 0023) ---------------------------------------------------------
+
+def set_vendor(sysroot: Path, vendor: str, pci: str = GPU + ".0"):
+    (sysroot / "devices" / pci / "vendor").write_text(vendor + "\n")
+
+
+def set_modeset(sysroot: Path, value: str):
+    param = sysroot / "module/nvidia_drm/parameters"
+    param.mkdir(parents=True)
+    (param / "modeset").write_text(value + "\n")
+
+
+@pytest.mark.parametrize("vendor,name", [("0x1002", "amd"), ("0x8086", "intel"), ("0x10DE", "nvidia"),
+                                         ("0x10de", "nvidia"), ("0x1234", "other")])
+def test_gpu_vendor_is_detected_from_the_card(repo, tmp_path, vendor, name):
+    sysroot = make_sys(tmp_path / "sys")
+    set_vendor(sysroot, vendor)
+    set_modeset(sysroot, "Y")
+    r = run(repo, sysroot, ASSUME_YES="1")
+    assert r.returncode == 0, r.stderr
+    assert read_env(repo)["GPU_VENDOR"] == name
+
+
+def test_gpu_vendor_without_a_vendor_file_is_other(repo, tmp_path):
+    r = run(repo, make_sys(tmp_path / "sys"), ASSUME_YES="1")
+    assert r.returncode == 0, r.stderr
+    assert read_env(repo)["GPU_VENDOR"] == "other"
+
+
+def test_amd_has_no_compose_file_and_no_nvidia_notes(repo, tmp_path):
+    sysroot = make_sys(tmp_path / "sys")
+    set_vendor(sysroot, "0x1002")
+    r = run(repo, sysroot, ASSUME_YES="1")
+    assert r.returncode == 0, r.stderr
+    env = read_env(repo)
+    assert env["GPU_VENDOR"] == "amd"
+    assert "COMPOSE_FILE" not in env
+    assert "Container Toolkit" not in r.stderr and "modeset" not in r.stderr
+
+
+def test_nvidia_with_modeset_writes_compose_file_and_names_the_toolkit(repo, tmp_path):
+    sysroot = make_sys(tmp_path / "sys")
+    set_vendor(sysroot, "0x10de")
+    set_modeset(sysroot, "Y")
+    r = run(repo, sysroot, ASSUME_YES="1")
+    assert r.returncode == 0, r.stderr
+    env = read_env(repo)
+    assert env["GPU_VENDOR"] == "nvidia"
+    assert env["COMPOSE_FILE"] == "compose.yml:compose.nvidia.yml"
+    assert "NVIDIA Container Toolkit" in r.stderr
+    assert "modeset" not in r.stderr
+
+
+@pytest.mark.parametrize("value", [None, "N"])
+def test_nvidia_without_modeset_warns(repo, tmp_path, value):
+    sysroot = make_sys(tmp_path / "sys")
+    set_vendor(sysroot, "0x10de")
+    if value is not None:
+        set_modeset(sysroot, value)
+    r = run(repo, sysroot, ASSUME_YES="1")
+    assert r.returncode == 0, r.stderr
+    assert "nvidia-drm.modeset=1" in r.stderr
+    assert "NVIDIA Container Toolkit" in r.stderr
+    assert read_env(repo)["COMPOSE_FILE"] == "compose.yml:compose.nvidia.yml"
+
+
+def test_gpu_vendor_is_detected_again_on_a_rewrite(repo, tmp_path):
+    sysroot = make_sys(tmp_path / "sys")
+    set_vendor(sysroot, "0x10de")
+    set_modeset(sysroot, "Y")
+    assert run(repo, sysroot, ASSUME_YES="1").returncode == 0
+    set_vendor(sysroot, "0x1002")
+    r = run(repo, sysroot, stdin="rewrite\ny\n")
+    assert r.returncode == 0, r.stderr
+    env = read_env(repo)
+    assert env["GPU_VENDOR"] == "amd" and "COMPOSE_FILE" not in env
