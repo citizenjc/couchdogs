@@ -13,6 +13,10 @@ HTTP API the runner calls:
 
   POST /front  {"screen", "container", "gesture"}   that container gets the pads
   POST /forget {"container"}                         the container stopped
+  POST /prompt {"screen", "id"}                      a question is up on that screen
+                                                     (id null: gone); its starter's
+                                                     A and B answer it (POST /answer
+                                                     to the runner)
 
 Remote pads (M6a Task 9): the Moonlight server's control channel decrypts the
 pads of a device streaming to it and forwards them here as JSON datagrams on
@@ -754,6 +758,16 @@ def go_home(screen: str, url: str = "http://runner:8980"):
         log(f"home on {screen} failed: {e!r}")
 
 
+def answer(screen: str, prompt_id: int, yes: bool, url: str = "http://runner:8980"):
+    """The starter's pad answered a prompt: tell the runner. Raises on a
+    failure (the router logs it, on its own job thread)."""
+    body = json.dumps({"screen": screen, "id": prompt_id, "yes": yes}).encode()
+    req = urllib.request.Request(url.rstrip("/") + "/answer", data=body, method="POST",
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=GO_HOME_TIMEOUT) as resp:
+        resp.read()
+
+
 class Fronts:
     """Pads are tracked by container name, but a name can outlive its
     container: recreated (the runner's remove failed before /forget, the
@@ -868,6 +882,19 @@ def make_api(router, host: str, port: int,
                     return self.reply(400, {"error": f"expected {usage}"})
                 router.set_joins(joins)
                 return self.reply(200, {"joins": joins})
+            if self.path == "/prompt":
+                # M6c3: a question is up on a screen (id), or gone (null).
+                usage = '{"screen", "id": <int> | null}'
+                body = self.body(usage)
+                if body is None:
+                    return
+                screen, prompt_id = body.get("screen"), body.get("id")
+                if (not isinstance(screen, str) or not screen or "id" not in body
+                        or (prompt_id is not None
+                            and (isinstance(prompt_id, bool) or not isinstance(prompt_id, int)))):
+                    return self.reply(400, {"error": f"expected {usage}"})
+                router.set_prompt(screen, prompt_id)
+                return self.reply(200, {"screen": screen, "id": prompt_id})
             self.reply(404, {"error": "not found"})
 
         def log_message(self, fmt, *args):
@@ -959,7 +986,8 @@ def main():
                     may_plug=backoff.ready,
                     on_plugged=lambda player, container, took:
                         log(f"pad for player {player} plugged into {container} in {took * 1000:.0f} ms"),
-                    on_guide=lambda player, message: log(f"pad player {player}: {message}"))
+                    on_guide=lambda player, message: log(f"pad player {player}: {message}"),
+                    on_answer=functools.partial(answer, url=env.get("RUNNER_URL") or "http://runner:8980"))
     pads = Pads(router, sdl_db=load_sdl_db(env.get("PADD_SDL_DB") or "/app/gamecontrollerdb.txt"))
     # The server's remote pads (M6a Task 9). A screen whose front is not the TV's
     # is a remote device's: its pads come from the control channel, so their

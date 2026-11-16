@@ -670,3 +670,44 @@ def test_go_home_names_the_screen():
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_api_prompt_takes_an_int_or_null_and_refuses_junk(server):
+    class R(RecRouter):
+        def set_prompt(self, screen, prompt_id):
+            self.calls.append(("prompt", screen, prompt_id))
+
+    router = R()
+    url = server(router)
+    for body in ({"screen": "tv", "id": 5}, {"screen": "tv", "id": None}):
+        assert post(url + "/prompt", json.dumps(body).encode())[0] == 200
+    for body in ({"screen": "tv", "id": "5"}, {"screen": "tv", "id": True}, {"screen": "tv"},
+                 {"screen": "", "id": 1}, {"screen": 3, "id": 1}, {"id": 1}, {"screen": "tv", "id": 1.5}):
+        assert post(url + "/prompt", json.dumps(body).encode())[0] == 400, body
+    assert post(url + "/prompt", b"[1]")[0] == 400
+    assert router.calls == [("prompt", "tv", 5), ("prompt", "tv", None)]
+
+
+def test_answer_posts_to_the_runner():
+    import http.server
+    got = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            got.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        padd.answer("tv", 4, False, url=f"http://127.0.0.1:{srv.server_address[1]}")
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert got == [("/answer", {"screen": "tv", "id": 4, "yes": False})]

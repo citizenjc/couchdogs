@@ -134,6 +134,8 @@ class _Real:
     guide_used: bool = False          # this press already went Home
     tap_until: float | None = None    # a passed-through Guide tap is down until
     sent: PadState = PadState()       # last state sent to the front app
+    ab_raw: int = 0                   # A and B as the pad last reported them (prompt edges)
+    ab_muted: int = 0                 # A and B kept from the app until the pad lets go of them
 
 
 @dataclass(eq=False)
@@ -151,7 +153,8 @@ class Router:
                  on_error: Callable[[str], None] = lambda message: None,
                  may_plug: Callable[[str], bool] = lambda container: True,
                  on_plugged: Callable[[int, str, float], None] = lambda player, container, took: None,
-                 on_guide: Callable[[int, str], None] = lambda player, message: None):
+                 on_guide: Callable[[int, str], None] = lambda player, message: None,
+                 on_answer: Callable[[str, int, bool], None] = lambda screen, prompt_id, yes: None):
         """spawn runs a plug job (default: a daemon thread). on_error gets a
         failed plug's message. may_plug(container) False skips plugging for
         now (padd's backoff after a failure); a later event or set_front
@@ -160,7 +163,10 @@ class Router:
         so the logs show how long plugging takes under a starting app.
         on_guide(player, message) on every Guide press and release, with how
         long it was held and what it did, to match "Home did nothing" reports
-        against what the pad sent. Called under the lock: keep it cheap."""
+        against what the pad sent. Called under the lock: keep it cheap.
+        on_answer(screen, prompt_id, yes): the starter's A (yes) or B (no)
+        answered the prompt set by set_prompt. It runs through spawn, off
+        the lock and off the pad's reader; an error from it is on_error's."""
         self.make_pad = make_pad
         self.inject = inject
         self.remove = remove
@@ -171,6 +177,7 @@ class Router:
         self.may_plug = may_plug
         self.on_plugged = on_plugged
         self.on_guide = on_guide
+        self.on_answer = on_answer
         self._lock = threading.Lock()
         self._reals: dict[str, _Real] = {}
         self._pads: dict[tuple[int, str], VirtualPad] = {}
@@ -190,6 +197,8 @@ class Router:
         self._container_screens: dict[str, str] = {}
         self._joins: dict[str, str] = {}  # device screen -> the screen it joined
         self._closed = False  # shutdown() ran: no new pads
+        # screen -> [prompt id, answered]: a question up on that screen (M6c3).
+        self._prompts: dict[str, list] = {}
 
     # -- runner side --
 
@@ -207,6 +216,38 @@ class Router:
             jobs = [self._plug_job(player, container, at_rest=True)
                     for player in self._players_on(screen)]
         self._spawn_all(jobs)
+
+    def set_prompt(self, screen: str, prompt_id: int | None):
+        """A question is up on `screen` (id), or gone (None, which clears
+        whatever is set there). While it is up, A and B from the pads that
+        arrived on `screen` never reach the app: the first press of either
+        (an edge, so a button already held when the prompt appeared does not
+        count until it is let go and pressed again) answers the prompt once,
+        A yes and B no (both in one report: no). The app is sent them
+        released at once, and a button held through the clear stays released
+        for the app until the pad lets go of it, so the press that answered
+        is never read as a press by the app. The same id again changes
+        nothing."""
+        with self._lock:
+            if prompt_id is None:
+                self._prompts.pop(screen, None)
+                return
+            current = self._prompts.get(screen)
+            if current is not None and current[0] == prompt_id:
+                return
+            self._prompts[screen] = [prompt_id, False]
+            for real in self._reals.values():
+                if real.home != screen:
+                    continue
+                real.ab_muted |= A | B
+                if real.sent.buttons & (A | B):
+                    real.sent = replace(real.sent, buttons=real.sent.buttons & ~(A | B))
+                    front = self._fronts.get(real.screen)
+                    if front is not None:
+                        self._latest[(real.player, front)] = real.sent
+                        pad = self._pads.get((real.player, front))
+                        if pad is not None:
+                            pad.set(real.sent)
 
     def screen_for(self, container: str) -> str | None:
         """The screen whose front is (or was, until it was forgotten)
@@ -348,11 +389,20 @@ class Router:
             real = self._reals.get(path)
             if real is None:  # late event from an unplugged pad
                 return
-            home, plug = self._route(real, state)
+            answers: list[tuple[str, int, bool]] = []
+            home, plug = self._route(real, state, answers)
+        for screen, prompt_id, yes in answers:
+            self.spawn(lambda a=(screen, prompt_id, yes): self._answer(*a))
         if plug is not None:
             self.spawn(plug)
         if home is not None:
             self.go_home(home)
+
+    def _answer(self, screen: str, prompt_id: int, yes: bool):
+        try:
+            self.on_answer(screen, prompt_id, yes)
+        except Exception as e:  # noqa: BLE001  a lost answer is the prompt's timeout
+            self.on_error(f"answer to prompt {prompt_id} on {screen}: {e}")
 
     def tick(self):
         """Notices Guide held still for LONG_HOLD (no events while still) and
@@ -471,11 +521,25 @@ class Router:
     def _held_ms(self, real: _Real) -> int:
         return round((self.clock() - real.guide_since) * 1000)
 
-    def _route(self, real: _Real, state: PadState) -> tuple[str | None, Callable[[], None] | None]:
+    def _route(self, real: _Real, state: PadState,
+               answers: list) -> tuple[str | None, Callable[[], None] | None]:
         """Sends state to the front app's pad. Returns the screen to send
         Home (if this event completed a Home gesture) and the plug job to
         spawn when the front app has no pad for this player yet."""
         app_state = _without_home(state)
+        raw_ab = state.buttons & (A | B)
+        prompt = self._prompts.get(real.home)
+        if prompt is not None:
+            real.ab_muted |= A | B
+            pressed = raw_ab & ~real.ab_raw
+            if pressed and not prompt[1]:
+                prompt[1] = True
+                answers.append((real.home, prompt[0], bool(pressed & A) and not pressed & B))
+        real.ab_raw = raw_ab
+        if prompt is None:
+            real.ab_muted &= raw_ab  # a muted button comes back once let go
+        if real.ab_muted:
+            app_state = replace(app_state, buttons=app_state.buttons & ~real.ab_muted)
         home = None
         gesture = self._gestures.get(real.screen, "short")
         if state.buttons & HOME:

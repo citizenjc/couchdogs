@@ -723,3 +723,140 @@ def test_remote_leave_keeps_tv_press(rig):
     rig.run_plugs()
 
     assert rig.pad("couchdogs-tv-shell").last == PadState(buttons=A)
+
+
+# -- prompts (M6c3): the starter's A and B answer a question on its screen --
+
+DEV = "d00000000000a"
+DEV2 = "d00000000000b"
+
+
+def prompt_rig():
+    rig = Rig()
+    rig.answers = []
+    rig.router.on_answer = lambda *a: rig.answers.append(a)
+    rig.router.set_front("tv", "app-tv", "short")
+    rig.router.set_front(DEV, "app-dev", "short")
+    return rig
+
+
+def test_a_answers_yes_and_b_no_once_per_prompt():
+    rig = prompt_rig()
+    r = rig.router
+    r.real_added(PAD1)
+    r.set_prompt("tv", 7)
+    r.update(PAD1, PadState(buttons=A))
+    r.update(PAD1, PadState())
+    r.update(PAD1, PadState(buttons=B))
+    r.update(PAD1, PadState())
+    r.update(PAD1, PadState(buttons=A))
+    assert rig.answers == [("tv", 7, True)]
+    r.set_prompt("tv", 8)
+    r.update(PAD1, PadState())
+    r.update(PAD1, PadState(buttons=B))
+    assert rig.answers == [("tv", 7, True), ("tv", 8, False)]
+
+
+def test_a_button_held_at_prompt_start_answers_only_after_a_new_press():
+    rig = prompt_rig()
+    r = rig.router
+    r.real_added(PAD1)
+    r.update(PAD1, PadState(buttons=A))
+    r.set_prompt("tv", 1)
+    r.update(PAD1, PadState(buttons=A))
+    assert rig.answers == []
+    r.update(PAD1, PadState())
+    assert rig.answers == []
+    r.update(PAD1, PadState(buttons=A))
+    assert rig.answers == [("tv", 1, True)]
+
+
+def test_pads_of_other_homes_pass_a_and_b_through():
+    rig = prompt_rig()
+    r = rig.router
+    r.real_added(PAD1)
+    r.real_added("remote:" + DEV + ":0", screen=DEV, player=1)
+    r.set_prompt("tv", 1)
+    r.update("remote:" + DEV + ":0", PadState(buttons=A | B))
+    assert rig.answers == []
+    assert rig.pad("app-dev").last == PadState(buttons=A | B)
+
+
+def test_starters_a_and_b_reach_the_app_released_while_prompt_is_up():
+    rig = prompt_rig()
+    r = rig.router
+    r.real_added(PAD1)
+    r.set_prompt("tv", 1)
+    r.update(PAD1, PadState(buttons=A | X))
+    pad = rig.pad("app-tv")
+    assert pad.last == PadState(buttons=X)
+    r.update(PAD1, PadState(buttons=B))
+    assert pad.last == PadState()
+
+
+def test_a_button_held_at_prompt_start_is_released_in_the_app_at_once():
+    rig = prompt_rig()
+    r = rig.router
+    r.real_added(PAD1)
+    r.update(PAD1, PadState(buttons=A | X))
+    pad = rig.pad("app-tv")
+    r.set_prompt("tv", 1)
+    assert pad.last == PadState(buttons=X)
+
+
+def test_clearing_restores_pass_through_and_a_held_press_waits_for_release():
+    rig = prompt_rig()
+    r = rig.router
+    r.real_added(PAD1)
+    r.set_prompt("tv", 1)
+    r.update(PAD1, PadState(buttons=A))  # answers
+    r.set_prompt("tv", None)
+    r.update(PAD1, PadState(buttons=A))  # still the answering press
+    pad = rig.pad("app-tv")
+    assert pad.last == PadState()
+    r.update(PAD1, PadState())
+    r.update(PAD1, PadState(buttons=A))
+    assert pad.last == PadState(buttons=A)
+    assert rig.answers == [("tv", 1, True)]
+
+
+def test_a_null_clears_whatever_is_set_and_a_stale_clear_is_harmless():
+    rig = prompt_rig()
+    r = rig.router
+    r.real_added(PAD1)
+    r.set_prompt("tv", 1)
+    r.set_prompt("tv", 2)  # replaces; the old id can no longer be answered
+    r.set_prompt("tv", None)
+    r.set_prompt("tv", None)
+    r.update(PAD1, PadState(buttons=A))
+    assert rig.answers == []
+
+
+def test_a_prompt_on_one_screen_leaves_another_alone():
+    rig = prompt_rig()
+    r = rig.router
+    r.real_added("remote:" + DEV + ":0", screen=DEV, player=1)
+    r.real_added("remote:" + DEV2 + ":0", screen=DEV2, player=1)
+    r.set_front(DEV2, "app-dev2", "short")
+    r.set_prompt(DEV, 3)
+    r.update("remote:" + DEV2 + ":0", PadState(buttons=A))
+    assert rig.answers == []
+    assert rig.pad("app-dev2").last == PadState(buttons=A)
+    r.update("remote:" + DEV + ":0", PadState(buttons=B))
+    assert rig.answers == [(DEV, 3, False)]
+
+
+def test_a_failing_answer_only_logs_and_runs_off_the_lock():
+    rig = prompt_rig()
+    r = rig.router
+
+    def boom(screen, prompt_id, yes):
+        assert r._lock.acquire(blocking=False), "answer ran under the router lock"
+        r._lock.release()
+        raise OSError("runner down")
+
+    r.on_answer = boom
+    r.real_added(PAD1)
+    r.set_prompt("tv", 1)
+    r.update(PAD1, PadState(buttons=A))
+    assert rig.errors == ["answer to prompt 1 on tv: runner down"]
