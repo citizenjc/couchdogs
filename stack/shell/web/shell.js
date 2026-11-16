@@ -7,7 +7,7 @@
 //   Options   Start / ContextMenu (remote Menu, "m" for testing)
 //   Back      B / Escape / Backspace (remote Back)
 // Options opens a small menu over the focused app: Play or Resume, and Stop
-// when it runs. A stop is two deliberate steps (Options, then Stop), so it
+// when it runs or Uninstall when it does not. A stop is two deliberate steps (Options, then Stop), so it
 // needs no second confirmation. When the runner must close other apps to
 // make room (memory budget), it asks first in the same kind of card.
 // Starting shows a card until the runner says the app's window is really on
@@ -501,28 +501,34 @@ function installApp(app) {
 
 function removeApp(app) {
   api("/api/store/remove", { app_id: app.id }).then(() => {
-    storePoll();
-  }, (e) => fail("Cannot remove " + app.title, e, app));
+    if (store) storePoll();
+    else refreshSoon(); // the tile leaves the home on the next poll
+  }, (e) => fail("Cannot uninstall " + app.title, e, app));
 }
 
 // Options on a card whose image is here - installed, or here from another
 // source (update), or the old image a failed build left (failed) - asks before
-// removing: the image goes, the household's folders and saves stay (the runner
-// removes nothing else). An app with no image (install) has nothing to remove,
-// and one that is waiting or installing has a build the runner will not
-// undercut. The selection starts on Keep, so a stray A after Options keeps the
-// app (a reinstall is a long build); Up then A deliberately removes it.
+// uninstalling: the image goes, the household's folders and saves stay (the
+// runner removes nothing else). An app with no image (install) has nothing to
+// remove, and one that is waiting or installing has a build the runner will
+// not undercut. The selection starts on Keep, so a stray A after Options keeps
+// the app (a reinstall is a long build); Up then A deliberately uninstalls it.
+// The home's Options offer the same card for an app that is not running.
 const REMOVABLE = ["installed", "update", "failed"];
 function canRemove(app) { return REMOVABLE.includes(app.state); }
+
+function askUninstall(app) {
+  open({
+    kind: "menu", app, title: "Uninstall " + app.title + "?", text: "Its settings and saves stay.",
+    items: [{ label: "Uninstall", run: () => removeApp(app) }, { label: "Keep", run: () => {} }],
+    sel: 1,
+  });
+}
 
 function storeOptions() {
   const app = storeCard();
   if (!app || !canRemove(app)) return;
-  open({
-    kind: "menu", app, title: "Remove " + app.title + "?", text: "Its settings and saves stay.",
-    items: [{ label: "Remove", run: () => removeApp(app) }, { label: "Keep", run: () => {} }],
-    sel: 1,
-  });
+  askUninstall(app);
 }
 
 function storeInput(action) {
@@ -868,6 +874,7 @@ function options(app) {
   } else if (app) {
     items.push({ label: app.running ? "Resume" : "Play", run: () => play(app) });
     if (app.running) items.push({ label: "Stop", note: "Unsaved progress is lost", run: () => stop(app) });
+    else items.push({ label: "Uninstall", run: () => askUninstall(app) });
   }
   // The household's setting lives on the TV's menus only (its home has the value).
   if (shared.setting) items.push(controlItem());

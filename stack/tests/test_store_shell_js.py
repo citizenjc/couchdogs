@@ -1,7 +1,7 @@
-"""stack/shell/web/shell.js: which store cards offer Options > Remove (M7a).
+"""stack/shell/web/shell.js: which cards offer Options > Uninstall (M7a).
 
-The store page is the TV's only way to take an app off the box, so the set of
-states that offer Options > Remove is worth a test. There is no DOM here, so
+The store page and the home's Options are the TV's only ways to take an app
+off the box, so the cards that offer Options > Uninstall are worth a test. There is no DOM here, so
 the page is run in Node with a stub document and its own functions are asked
 directly (the suite already needs node for `node --check`).
 """
@@ -77,6 +77,17 @@ const probe = `
         sel: card ? card.sel : null,
       };
     }
+    const home = (running) => {
+      shared = {};
+      card = null;
+      options({ id: "x", title: "X", running });
+      return card ? card.items.map((item) => item.label) : null;
+    };
+    out.home = { idle: home(false), running: home(true) };
+    card = null;
+    options({ id: "x", title: "X", running: false });
+    card.items.find((item) => item.label === "Uninstall").run();
+    out.home.ask = { title: card.title, items: card.items.map((item) => item.label), sel: card.sel };
     return out;
   })()
 `;
@@ -96,10 +107,10 @@ def offered(tmp_path_factory):
 
 
 @pytest.mark.parametrize("state", ["installed", "update", "failed"])
-def test_a_card_whose_image_is_here_offers_remove(offered, state):
+def test_a_card_whose_image_is_here_offers_uninstall(offered, state):
     card = offered[state]
-    # Options > Remove asks first, and starts on Keep.
-    assert card["items"] == ["Remove", "Keep"]
+    # Options > Uninstall asks first, and starts on Keep.
+    assert card["items"] == ["Uninstall", "Keep"]
     assert card["sel"] == 1
     assert "menu:Options" in card["hints"]
 
@@ -116,3 +127,16 @@ def test_update_and_failed_still_offer_their_own_action(offered):
     # A has to stay Update/Retry on those cards; Options is the extra.
     assert "ok:Update" in offered["update"]["hints"]
     assert "ok:Retry" in offered["failed"]["hints"]
+
+
+def test_home_options_offer_uninstall_on_an_app_that_is_not_running(offered):
+    assert offered["home"]["idle"] == ["Play", "Uninstall"]
+    # A running app has to be stopped first (the runner refuses anyway).
+    assert offered["home"]["running"] == ["Resume", "Stop"]
+
+
+def test_uninstall_from_home_asks_first_and_starts_on_keep(offered):
+    ask = offered["home"]["ask"]
+    assert ask["title"] == "Uninstall X?"
+    assert ask["items"] == ["Uninstall", "Keep"]
+    assert ask["sel"] == 1
