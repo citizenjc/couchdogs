@@ -300,3 +300,27 @@ def test_crash_dumps_are_not_copied_or_counted(wolf, data):
 
 def test_no_crash_dumps_no_line(wolf, data):
     assert "crash dumps" not in cli(wolf, data).stdout
+
+
+def test_sockets_and_pipes_are_not_copied_or_counted(wolf, data, monkeypatch):
+    # A Steam profile keeps steam.pipe (a FIFO) and ibus sockets: they cannot
+    # be copied and mean nothing once the app is gone.
+    import socket
+    steam = wolf / "profile-data/user/WolfSteam"
+    (steam / ".steam").mkdir()
+    os.mkfifo(steam / ".steam/steam.pipe")
+    (steam / ".cache").mkdir()
+    sock = socket.socket(socket.AF_UNIX)
+    monkeypatch.chdir(steam / ".cache")  # a full tmp path is too long for AF_UNIX
+    sock.bind("dbus-x")
+    try:
+        step = [s for s in wolf_profiles.plan(wolf, data) if s.kind == "copy" and s.source.name == "WolfSteam"][0]
+        assert (step.files, step.bytes) == (1, len("WolfSteam" * 10))
+        r = cli(wolf, data, dry="0")
+        assert r.returncode == 0, r.stderr
+        home = data / "apps/steam"
+        assert (home / "file.txt").exists()
+        assert (home / ".steam").is_dir() and not os.path.lexists(home / ".steam/steam.pipe")
+        assert not os.path.lexists(home / ".cache/dbus-x")
+    finally:
+        sock.close()
