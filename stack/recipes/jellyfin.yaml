@@ -22,5 +22,5 @@ security:
 store:
   about: "Jellyfin: your Jellyfin server's films, shows and music"
   kind: watch
-  size: 3g
+  size: 4g
   build: jellyfin

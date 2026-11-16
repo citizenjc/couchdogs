@@ -235,7 +235,7 @@ def test_shipped_stores():
     assert recipes["vacuumtube"].store == recipes_mod.Store(
         "YouTube's TV app, with controller support", "watch", 2 * 1024**3, "vacuumtube")
     assert recipes["jellyfin"].store == recipes_mod.Store(
-        "Jellyfin: your Jellyfin server's films, shows and music", "watch", 3 * 1024**3, "jellyfin")
+        "Jellyfin: your Jellyfin server's films, shows and music", "watch", 4 * 1024**3, "jellyfin")
     assert recipes["steam"].store == recipes_mod.Store(
         "Steam in Big Picture mode; games install into its profile folder", "play", 3 * 1024**3, "steam")
 
