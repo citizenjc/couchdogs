@@ -406,10 +406,13 @@ def test_compose_config_keeps_data_binds_from_creating_folders(tmp_path):
     import shutil
     import subprocess
     from pathlib import Path
-    compose = Path("/home/paseo/.tmp/couchdogs/bin/docker-compose")
-    if not compose.exists():
+    import os
+    # A standalone compose binary (COUCHDOGS_COMPOSE, else docker-compose on PATH).
+    found = os.environ.get("COUCHDOGS_COMPOSE") or shutil.which("docker-compose")
+    if not found:
         import pytest
         pytest.skip("no standalone docker-compose")
+    compose = Path(found)
     shutil.copy(STACK / "compose.yml", tmp_path / "compose.yml")
     (tmp_path / ".env").write_text(
         "DATA_DIR=/srv/d\nLIBRARY_DIR=/srv/l\nDRI_CARD=/dev/dri/card0\nRENDER_NODE=/dev/dri/renderD128\n")
@@ -422,3 +425,16 @@ def test_compose_config_keeps_data_binds_from_creating_folders(tmp_path):
                         (("runner", "/state"), "/srv/d/runner"), (("runner", "/couchdogs/apps"), "/srv/d/apps")):
         assert binds[key]["source"] == source
         assert not (binds[key].get("bind") or {}).get("create_host_path"), key
+    assert binds[("runner", "/library")]["source"] == "/srv/l"
+
+
+def test_runner_sees_the_library_read_only():
+    # The runner checks a library folder exists before an app gets it, so
+    # Docker never makes one inside the household's library.
+    svc = SERVICES["runner"]
+    assert "${LIBRARY_DIR:-./library-none}:/library:ro" in svc["volumes"]
+    # A ROMS_DIR override is listed there; unset, the same empty fallback.
+    assert "${ROMS_DIR:-./library-none}:/roms:ro" in svc["volumes"]
+    assert not any("LIBRARY_DIR:-}/roms" in str(v) for v in svc["volumes"])
+    assert svc["environment"]["LIBRARY_LIST_DIR"] == "/library"
+    assert svc["environment"]["ROMS_LIST_DIR"] == "/roms"

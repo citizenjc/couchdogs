@@ -1165,3 +1165,70 @@ def test_a_failed_xprop_is_not_a_screen_restart(r):
     r.screen.xprop_fails = False
     r.reconcile()
     assert r.front() is None and len(r.docker.named("create")) == 1
+
+
+LIB_RECIPE = """
+id: lib
+title: Library app
+image: couchdogs-es-de:local
+mem_limit: 1g
+mounts:
+  - {folder: bios, target: /bios}
+  - {folder: roms, target: /ROMs, systems: true}
+"""
+
+
+@pytest.fixture
+def lib_r(r, tmp_path):
+    """The runner with an app that mounts the library; gamecube is a link to
+    a folder outside the library that the runner cannot see."""
+    (Path(r.env["RECIPES_DIR"]) / "lib.yaml").write_text(LIB_RECIPE)
+    view = tmp_path / "library-view"
+    (view / "bios").mkdir(parents=True)
+    (view / "roms" / "n64").mkdir(parents=True)
+    (view / "roms" / "gamecube").symlink_to("/mnt/elsewhere/gc")
+    r.env.update({"LIBRARY_DIR": "/srv/library", "LIBRARY_LIST_DIR": str(view),
+                  "ALIASES": str(Path(__file__).parent.parent / "rom-aliases")})
+    return r
+
+
+def refuse(r, sources):
+    """docker create refuses the first listed bind source that is still mounted."""
+    real = r.docker.create
+
+    def create(name, body):
+        for m in body["HostConfig"]["Mounts"]:
+            if m["Type"] == "bind" and m["Source"] in sources:
+                r.docker.calls.append(("refused", name, m["Source"]))
+                raise runner_mod.DockerError(400, 'invalid mount config for type "bind": '
+                                             f'bind source path does not exist: {m["Source"]}')
+        return real(name, body)
+    r.docker.create = create
+
+
+def test_refused_system_link_is_dropped_and_the_app_starts(lib_r, capsys):
+    refuse(lib_r, {"/mnt/elsewhere/gc"})
+    assert lib_r.launch("lib") == {"started": "lib"}
+    body = lib_r.docker.named("create")[-1][2]
+    targets = [m["Target"] for m in body["HostConfig"]["Mounts"] if m["Type"] == "bind"]
+    assert "/ROMs/gc" not in targets and "/ROMs/n64" in targets and "/bios" in targets
+    assert len(lib_r.docker.named("refused")) == 1
+    err = capsys.readouterr().err
+    assert "roms/gc: /mnt/elsewhere/gc does not exist on the host, not mounted" in err
+
+
+def test_refused_required_override_names_the_setting(lib_r):
+    lib_r.env["BIOS_DIR"] = "/srv/bios-elsewhere"
+    refuse(lib_r, {"/srv/bios-elsewhere"})
+    with pytest.raises(runner_mod.RunnerError, match="BIOS_DIR is /srv/bios-elsewhere, which does not exist"):
+        lib_r.launch("lib")
+    assert lib_r.docker.named("create") == []
+    assert "couchdogs-tv-lib" not in lib_r.docker.containers
+
+
+def test_other_create_errors_still_fail_the_launch(lib_r):
+    def boom(name, body):
+        raise runner_mod.DockerError(400, "bind source path does not exist: /data/apps/lib")
+    lib_r.docker.create = boom
+    with pytest.raises(runner_mod.RunnerError, match="/data/apps/lib"):
+        lib_r.launch("lib")

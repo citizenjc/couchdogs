@@ -47,7 +47,7 @@ from household import MAX_LEN as MAX_PASSWORD, MIN_LEN as MIN_PASSWORD, Househol
 from install import DEFAULT_STATE_DIR, Installer
 from recipes import STORE_KINDS, Recipe, RecipeError, from_registry, load_recipes
 from sizes import ConfigError, parse_size
-from spec import GID, UID, USER, container_spec
+from spec import GID, UID, USER, container_spec, drop_missing_bind, missing_bind_source
 from images import core_image
 from viewer import VIEWER_APP, WATCH_LABEL, viewer_spec
 
@@ -695,17 +695,42 @@ class Runner:
 
             if self.docker.inspect(name) is not None:  # exited, not cleaned up yet
                 self.docker.remove(name)
-            self.docker.create(name, body)
-            try:
-                self.docker.start(name)
-            except DockerError:
-                self.docker.remove(name)
-                raise
+            self._create_and_start(recipe, name, body)
             log(f"started {app_id} as {name}, appid {appid}")
             with self._lock:
                 self._launched = (appid, self.clock())
         self._show(app_id, name, appid, recipe.home_gesture)
         return {"started": app_id}
+
+    def _create_and_start(self, recipe: Recipe, name: str, body: dict):
+        """Create and start the app; a library folder Docker refuses is dropped.
+
+        Library folders are Mounts binds, so a missing host folder is refused
+        rather than made empty (which would write into the household's
+        library). One missing ROM system or optional folder must not stop the
+        app: drop it, say so, try again. Each pass removes a mount, so this
+        ends. A required folder or anything else keeps the error.
+        """
+        while True:
+            try:
+                self.docker.create(name, body)
+                try:
+                    self.docker.start(name)
+                except DockerError:
+                    self.docker.remove(name)
+                    raise
+                return
+            except DockerError as e:
+                source = missing_bind_source(e.message)
+                if source is None:
+                    raise
+                try:
+                    dropped = drop_missing_bind(recipe, body, self.env, source)
+                except RecipeError as bad:
+                    raise RunnerError(f"{recipe.title}: {bad}") from None
+                if dropped is None:
+                    raise
+                log(f"{recipe.title}: {dropped}: {source} does not exist on the host, not mounted")
 
     def watch(self, device: str) -> dict:
         """Shows `device`'s screen on this one (the TV): a viewer in front,

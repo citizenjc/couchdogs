@@ -162,6 +162,8 @@ services:
       # The host port is TV_CONTROL_PORT; inside it is always 8960.
       TV_CONTROL_PORT: "8960"
       RECIPES_DIR: /couchdogs/recipes
+      # The runner's read-only views of the library and of a ROMS_DIR override.
+      LIBRARY_LIST_DIR: /library
       ROMS_LIST_DIR: /roms
       DISPLAY: ":0"
       PADD_URL: http://padd:8990
@@ -205,9 +207,12 @@ services:
         bind: {create_host_path: false}
       # Rebuildable state: the builder's base layout and Docker client state.
       - runner-cache:/cache
-      # Listed only, to match ROM folders to systems; apps get their own mounts.
-      # An old .env with ROMS_DIR and no LIBRARY_DIR keeps working.
-      - ${ROMS_DIR:-${LIBRARY_DIR:-}/roms}:/roms:ro
+      # Read-only views, never written: the runner checks a library folder
+      # exists before an app gets it (apps get Mounts binds, which Docker
+      # refuses to create) and lists ROM folders to match them to systems.
+      # Unset, both fall back to an empty ./library-none in the install folder.
+      - ${LIBRARY_DIR:-./library-none}:/library:ro
+      - ${ROMS_DIR:-./library-none}:/roms:ro
       # Docker's data root, read-only: the installer reads its free space
       # before a build and never writes there itself.
       - ${DOCKER_ROOT:-/var/lib/docker}:/couchdogs/docker-root:ro

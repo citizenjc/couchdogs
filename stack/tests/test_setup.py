@@ -438,9 +438,11 @@ def test_path_with_space(repo, tmp_path):
 
 def test_space_path_reads_back_through_compose(repo, tmp_path):
     import shutil as sh
-    compose = Path("/home/paseo/.tmp/couchdogs/bin/docker-compose")
-    if not compose.exists():
+    # A standalone compose binary (COUCHDOGS_COMPOSE, else docker-compose on PATH).
+    found = os.environ.get("COUCHDOGS_COMPOSE") or sh.which("docker-compose")
+    if not found:
         pytest.skip("no standalone docker-compose")
+    compose = Path(found)
     lib = tmp_path / "my library"
     data = tmp_path / "my data"
     r = run(repo, make_sys(tmp_path / "sys"), ASSUME_YES="1", LIBRARY_DIR=str(lib), DATA_DIR=str(data))
@@ -450,7 +452,7 @@ def test_space_path_reads_back_through_compose(repo, tmp_path):
     out = subprocess.run([str(compose), "-f", str(repo / "stack/compose.yml"), "config"], capture_output=True,
                          text=True, cwd=repo / "stack", env={"PATH": os.environ["PATH"]}, timeout=60)
     assert out.returncode == 0, out.stderr
-    assert f"source: {lib}/roms" in out.stdout
+    assert f"source: {lib}\n" in out.stdout  # the runner's read-only /library view
     assert f"source: {data}/apps" in out.stdout
 
 
