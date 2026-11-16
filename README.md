@@ -42,6 +42,14 @@ First user: the owner, on a home server with an AMD GPU wired to the TV, shared 
 
 Needs a Linux host with Docker Compose and a GPU wired to the TV over HDMI or DisplayPort: AMD, Intel or NVIDIA (NVIDIA needs the NVIDIA Container Toolkit, see [docs/host-setup.md](docs/host-setup.md)).
 
+Install folder (images come from ghcr.io, nothing is built):
+
+```
+curl -fsSL https://raw.githubusercontent.com/citizenjc/couchdogs/main/install.sh | DRY=0 bash -s -- ~/couchdogs
+```
+
+It downloads `compose.yml`, `.env.example` and `couchdogs` into the folder and runs `./couchdogs setup`; then `docker compose up -d` there. Without `DRY=0` it only prints the plan. By hand: save those three files (`stack/compose.yml`, `stack/.env.example`, `couchdogs`) into a folder, `chmod +x couchdogs`, run `./couchdogs setup`. This needs the repository and its packages to be public (CI publishes the images on a release tag). From a clone, instead:
+
 1. `git clone` this repo on the host.
 2. `./couchdogs setup` (finds the GPU, its HDMI sound and the TV's resolution; asks for a data folder and a library folder; writes `stack/.env` and creates the folders).
 3. Build the images with a capped buildx builder ([stack/images/README.md](stack/images/README.md)). `up` never builds: a missing image stops it with an error. After updating Couchdogs, rebuild the images whose folders changed.
