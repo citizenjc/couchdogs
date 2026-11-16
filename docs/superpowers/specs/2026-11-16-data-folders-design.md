@@ -1,4 +1,4 @@
-# Data folders: two roots (design)
+# Install folder, prebuilt images and data folders (design)
 
 Status: draft, waiting for the owner's review.
 
@@ -9,6 +9,17 @@ The owner wants Couchdogs' folders to be coherent and easy to set up and map, "a
 - App profiles and saves live under `COUCHDOGS_DATA/profile-data/user/<home>` (Wolf's old layout; the default path ends in `data/wolf`; ES-DE's home is still called `WolfES-DE`).
 - The library is three unrelated settings: `ROMS_DIR`, `BIOS_DIR`, `MEDIA_DIR`. Steam games go inside Steam's profile.
 - Pairing (`couchdogs-server` volume) and the household password plus runner settings (`couchdogs-runner-state` volume) are Docker volumes, so a backup of the data folder misses them.
+
+## Install (owner approved 2026-11-16)
+
+Owner: "most of the apps I run are a folder in internal/containers and a custom docker compose"; not keen on `/opt/couchdogs`. The model is Immich's and Paperless-ngx's: the install is a folder the user chooses, holding the compose file and its data.
+
+- **Install folder** (anywhere): `compose.yml`, `.env`, the `couchdogs` script, `data/`, `library/`. `cd` there and `docker compose up -d`.
+- **Install script, optional:** `curl ... | bash` downloads `compose.yml`, `.env.example` and `couchdogs` into the current folder (or a folder named on the command line) and runs `./couchdogs setup`. By hand it is the same downloads plus setup. No fixed path, never `/opt`.
+- **Prebuilt images** (owner's pick over building on the box): published to GitHub's container registry by CI, tagged per release; the install compose pulls them (`pull_policy` back to the default), updates are `docker compose pull && docker compose up -d`. This also settles the Store's "registry or host builds" question for the base images; Store apps follow in their own design.
+- **A clone keeps working:** the repo keeps a developer compose that builds the images locally from `stack/`, which stays the source folder; the user-facing compose and the developer one share one service definition (builder decides how: an override file or `include`).
+- **The owner's host:** today's `internal/containers/couchdogs/` (a `git archive`) becomes the install folder in the one-time copy below.
+- The file is `compose.yml`, the Compose spec's current default name; `docker-compose.yml` is still read for old setups, so a user may rename it.
 
 ## Goals
 
@@ -37,12 +48,11 @@ The owner wants Couchdogs' folders to be coherent and easy to set up and map, "a
 
 ## The layout
 
-Both folders sit in the project's own folder, next to the compose file, by default (owner: "the project lives in its own folder and both folders are inside it next to a docker compose"):
+Both folders sit in the install folder, next to the compose file, by default (owner: "the project lives in its own folder and both folders are inside it next to a docker compose"):
 
 ```
-couchdogs/stack/
-  compose.yml
-  .env
+<install folder>/
+  compose.yml  .env  couchdogs
   data/        DATA_DIR default
   library/     LIBRARY_DIR default
 ```
@@ -75,7 +85,7 @@ LIBRARY_DIR/
 
 ## Setup (`./couchdogs setup`)
 
-- Asks two folders, each defaulting to the folder beside the compose file: "Couchdogs data folder" (`stack/data`) and "Library folder" (`stack/library`). Enter accepts the default.
+- Asks two folders, each defaulting to the folder beside the compose file: "Couchdogs data folder" (`./data`) and "Library folder" (`./library`), written to `.env` as absolute paths. Enter accepts the default.
 - For each library subfolder it prints where it points and whether it exists, e.g. `roms -> /srv/library/roms (missing)`; with the user's OK it creates the missing ones (empty), never touching existing ones. An override set in the environment or kept from `.env` is shown as `(set by ROMS_DIR)`.
 - Keeps `DATA_DIR`, `LIBRARY_DIR` and any override on a rewrite, as it keeps `COUCHDOGS_DATA` today.
 
