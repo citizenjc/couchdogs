@@ -25,6 +25,8 @@ SCREENS_VOLUME = "couchdogs-screens"
 SOUND = "/dev/snd"
 # The runner's read-only view of LIBRARY_DIR (compose.yml).
 LIBRARY_LIST_DIR = "/library"
+# Folders with a read-only view of their own in the runner (compose.yml).
+OWN_VIEWS = {"roms": "/roms"}
 # What the daemon answers when a Mounts bind source is missing on the host.
 MISSING_SOURCE_RE = re.compile(r"bind source path does not exist: (.+)$")
 
@@ -101,13 +103,17 @@ def bind_mount(source: str, target: str, read_only: bool) -> dict:
 def _view(folder: str, env: Mapping[str, str]) -> Path | None:
     """Where the runner itself sees a household folder, or None when it cannot.
 
-    Under LIBRARY_DIR it is LIBRARY_LIST_DIR/<folder>. An override
-    (<FOLDER>_DIR) can be anywhere on the host: only ROMS_DIR has a view of
-    its own (ROMS_LIST_DIR, for the system names); others go to Docker unchecked.
+    roms always has a view of its own (ROMS_LIST_DIR, compose's /roms, from
+    ROMS_DIR or LIBRARY_DIR/roms): Docker resolves a host symlink there, so a
+    roms folder linked to a share outside the library still lists its
+    systems (in /library that link would dangle). Other folders under
+    LIBRARY_DIR are LIBRARY_LIST_DIR/<folder>; their overrides (<FOLDER>_DIR)
+    can be anywhere on the host and go to Docker unchecked.
     """
+    if folder in OWN_VIEWS:
+        return Path(env.get(f"{folder.upper()}_LIST_DIR") or OWN_VIEWS[folder])
     if env.get(f"{folder.upper()}_DIR", "").rstrip("/"):
-        listing = env.get(f"{folder.upper()}_LIST_DIR")
-        return Path(listing) if listing else None
+        return None
     return Path(env.get("LIBRARY_LIST_DIR") or LIBRARY_LIST_DIR) / folder
 
 

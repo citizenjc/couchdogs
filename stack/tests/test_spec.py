@@ -1,3 +1,4 @@
+import shutil
 from pathlib import Path
 
 import pytest
@@ -346,9 +347,15 @@ def test_override_is_not_checked_by_the_runner(recipes, env):
     assert "/nowhere/games:/home/retro/.local/share/Steam/steamapps:rw" in lib(body)
 
 
-def test_roms_listed_from_the_library_view_without_override(recipes, env):
+def test_roms_always_listed_through_the_roms_view(recipes, env, tmp_path):
+    # LIBRARY_DIR/roms is a host symlink to a share outside the library (the
+    # README allows it): in the runner's /library view it dangles, but
+    # Docker followed it for the /roms view, which holds the systems.
     view = Path(env["LIBRARY_LIST_DIR"])
-    env = dict(env, LIBRARY_DIR="/lib", ROMS_LIST_DIR=str(view / "nothing-here"))
+    roms_view = tmp_path / "roms-view"
+    shutil.move(str(view / "roms"), roms_view)
+    (view / "roms").symlink_to("/mnt/share/roms")
+    env = dict(env, LIBRARY_DIR="/lib", ROMS_LIST_DIR=str(roms_view))
     del env["ROMS_DIR"]
     _, body = spec.container_spec(recipes["es-de"], "tv", 1000, env)
     assert "/lib/roms/gamecube:/ROMs/gc:ro" in lib(body)

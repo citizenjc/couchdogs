@@ -1188,6 +1188,7 @@ def lib_r(r, tmp_path):
     (view / "roms" / "n64").mkdir(parents=True)
     (view / "roms" / "gamecube").symlink_to("/mnt/elsewhere/gc")
     r.env.update({"LIBRARY_DIR": "/srv/library", "LIBRARY_LIST_DIR": str(view),
+                  "ROMS_LIST_DIR": str(view / "roms"),
                   "ALIASES": str(Path(__file__).parent.parent / "rom-aliases")})
     return r
 

@@ -210,9 +210,11 @@ services:
       # Read-only views, never written: the runner checks a library folder
       # exists before an app gets it (apps get Mounts binds, which Docker
       # refuses to create) and lists ROM folders to match them to systems.
-      # Unset, both fall back to an empty ./library-none in the install folder.
+      # /roms is its own mount so Docker follows a host symlink at
+      # LIBRARY_DIR/roms (it would dangle inside /library). Unset, both fall
+      # back to an empty ./library-none in the install folder.
       - ${LIBRARY_DIR:-./library-none}:/library:ro
-      - ${ROMS_DIR:-./library-none}:/roms:ro
+      - ${ROMS_DIR:-${LIBRARY_DIR:-./library-none}/roms}:/roms:ro
       # Docker's data root, read-only: the installer reads its free space
       # before a build and never writes there itself.
       - ${DOCKER_ROOT:-/var/lib/docker}:/couchdogs/docker-root:ro

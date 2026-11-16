@@ -426,6 +426,7 @@ def test_compose_config_keeps_data_binds_from_creating_folders(tmp_path):
         assert binds[key]["source"] == source
         assert not (binds[key].get("bind") or {}).get("create_host_path"), key
     assert binds[("runner", "/library")]["source"] == "/srv/l"
+    assert binds[("runner", "/roms")]["source"] == "/srv/l/roms"
 
 
 def test_runner_sees_the_library_read_only():
@@ -433,8 +434,9 @@ def test_runner_sees_the_library_read_only():
     # Docker never makes one inside the household's library.
     svc = SERVICES["runner"]
     assert "${LIBRARY_DIR:-./library-none}:/library:ro" in svc["volumes"]
-    # A ROMS_DIR override is listed there; unset, the same empty fallback.
-    assert "${ROMS_DIR:-./library-none}:/roms:ro" in svc["volumes"]
+    # ROMs are always listed through /roms: Docker follows a host symlink at
+    # LIBRARY_DIR/roms, which would dangle inside /library.
+    assert "${ROMS_DIR:-${LIBRARY_DIR:-./library-none}/roms}:/roms:ro" in svc["volumes"]
     assert not any("LIBRARY_DIR:-}/roms" in str(v) for v in svc["volumes"])
     assert svc["environment"]["LIBRARY_LIST_DIR"] == "/library"
     assert svc["environment"]["ROMS_LIST_DIR"] == "/roms"
