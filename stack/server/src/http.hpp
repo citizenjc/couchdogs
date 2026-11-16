@@ -134,8 +134,7 @@ public:
   PinResult enter_pin(const std::string &id, const std::string &pin);
 
   /// The requests waiting for a PIN, oldest first, with the ids the shell names
-  /// them by. Requests past `pin_timeout` are left out (the next begin or
-  /// enter_pin answers them).
+  /// them by. Requests past `pin_timeout` are left out (expire() answers them).
   std::vector<Waiting> list() const;
 
   /// GET /unpair: a device that gave up on pairing drops every request from
@@ -147,6 +146,11 @@ public:
 
   /// How many requests are waiting for a PIN.
   std::size_t waiting() const;
+
+  /// Answers every request whose PIN did not come within the timeout and drops
+  /// it; returns how many. Http calls it every second, so Moonlight gets its
+  /// failure on time instead of when the next request happens to arrive.
+  std::size_t expire();
 
   /// Phases 2 to 4. A phase whose predecessor has not run is refused, and any
   /// failure drops the pairing: a failed attempt never leaves a half-paired
@@ -183,6 +187,9 @@ private:
 
   /// Requests whose PIN never came, removed from pending_. Requires mutex_.
   std::vector<Pending> take_expired();
+
+  /// Answers and logs requests take_expired() removed. Call outside mutex_.
+  static void answer_expired(std::vector<Pending> &expired);
 
   /// A fresh id no waiting request has. Requires mutex_.
   std::string new_id() const;

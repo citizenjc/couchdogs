@@ -434,6 +434,23 @@ std::vector<Pairing::Pending> Pairing::take_expired() {
   return expired;
 }
 
+void Pairing::answer_expired(std::vector<Pending> &expired) {
+  for (auto &old : expired) {
+    logs::log(logs::info, "pairing: no PIN in time for the device at {}", old.request.client_ip);
+    old.reply({Status::bad_request, fail_pair("No PIN was entered in time")});
+  }
+}
+
+std::size_t Pairing::expire() {
+  std::vector<Pending> expired;
+  {
+    std::lock_guard lock(mutex_);
+    expired = take_expired();
+  }
+  answer_expired(expired);
+  return expired.size();
+}
+
 std::string Pairing::new_id() const {
   static std::random_device random;
   std::uniform_int_distribution<std::uint32_t> distribution;
@@ -458,11 +475,12 @@ void Pairing::begin(const Request &request, std::function<void(Result)> reply) {
   Request resolved = request;
   resolved.name = device_name(request.client_ip, resolver_);
 
+  std::vector<Pending> expired;
   std::vector<Pending> superseded;
   std::optional<Result> refused;
   {
     std::lock_guard lock(mutex_);
-    superseded = take_expired();
+    expired = take_expired();
 
     if (cache_.contains(request.cache_key)) {
       // Wolf's out-of-order check: a client already past phase 1 that asks for
@@ -488,6 +506,7 @@ void Pairing::begin(const Request &request, std::function<void(Result)> reply) {
   }
 
   // Answer outside the lock: writing to those connections is not pairing state.
+  answer_expired(expired);
   for (auto &old : superseded) {
     old.reply({Status::bad_request, fail_pair("Superseded by a newer pair request")});
   }
@@ -509,7 +528,7 @@ std::vector<Pairing::Waiting> Pairing::list() const {
   for (const auto &pending : pending_) {
     const auto age = now - pending.started;
     if (age >= pin_timeout_) {
-      continue; // expired: the next begin or enter_pin answers it
+      continue; // expired: Http's expiry tick answers it within a second
     }
     waiting.push_back(Waiting{.id = pending.id,
                               .name = pending.request.name,
@@ -543,9 +562,7 @@ PinResult Pairing::enter_pin(const std::string &id, const std::string &pin) {
     }
   }
 
-  for (auto &old : expired) {
-    old.reply({Status::bad_request, fail_pair("No PIN was entered in time")});
-  }
+  answer_expired(expired);
   if (!next || !answer) {
     return PinResult::no_such_request;
   }
@@ -809,6 +826,14 @@ struct Http::Impl {
   std::mutex io_mutex;
   std::condition_variable io_done;
   int io_running = 0;
+
+  /// Answers pairing requests at their PIN timeout (Pairing::expire, once a
+  /// second). Without it an expired request waited for the next one, and
+  /// Moonlight showed that as "Error transferring" on the next tap.
+  std::thread expiry_thread;
+  std::mutex expiry_mutex;
+  std::condition_variable expiry_wake;
+  bool expiry_stop = false;
 
   std::mutex lifecycle; // start() and stop() never overlap
   std::mutex wait_mutex; // wait()'s condition
@@ -1187,6 +1212,14 @@ void Http::start() {
     impl_->http_threads.emplace_back(run_loop, impl_->http->io_service);
     impl_->https_threads.emplace_back(run_loop, impl_->https->io_service);
   }
+  impl_->expiry_thread = std::thread([impl] {
+    std::unique_lock lock(impl->expiry_mutex);
+    while (!impl->expiry_wake.wait_for(lock, std::chrono::seconds(1), [impl] { return impl->expiry_stop; })) {
+      lock.unlock();
+      impl->pairing.expire();
+      lock.lock();
+    }
+  });
   impl_->started = true;
 }
 
@@ -1201,6 +1234,15 @@ void Http::stop() {
       return;
     }
     impl_->stopped = true;
+  }
+
+  {
+    std::lock_guard expiry_lock(impl_->expiry_mutex);
+    impl_->expiry_stop = true;
+  }
+  impl_->expiry_wake.notify_all();
+  if (impl_->expiry_thread.joinable()) {
+    impl_->expiry_thread.join();
   }
 
   if (impl_->http) {

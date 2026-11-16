@@ -897,6 +897,50 @@ TEST_CASE("a PIN that nobody enters expires", "[HTTP]") {
   REQUIRE(pairing.list().empty());
 }
 
+TEST_CASE("an expired request is answered without waiting for another", "[HTTP]") {
+  // Seen with a real handheld: the expired request stayed parked until the next
+  // tap, which then ended it, so Moonlight showed "Error transferring" at once.
+  TempDir dir;
+  auto state = wolf_fixture_state();
+  std::mutex clients_mutex;
+  couchdogs::Pairing pairing(
+      state, dir.path, clients_mutex, std::chrono::milliseconds(1), no_dns());
+
+  std::optional<couchdogs::Pairing::Result> answer;
+  pairing.begin({.cache_key = "1234@10.0.0.2",
+                 .name = "1234",
+                 .client_ip = "10.0.0.2",
+                 .client_cert = kClientCertHex,
+                 .salt = kSalt},
+                [&answer](couchdogs::Pairing::Result result) { answer = std::move(result); });
+  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+
+  REQUIRE(pairing.expire() == 1);
+  REQUIRE(answer.has_value());
+  REQUIRE(answer->status == Status::bad_request);
+  REQUIRE(answer->xml.get<std::string>("root.<xmlattr>.status_message") == "No PIN was entered in time");
+  REQUIRE(pairing.waiting() == 0);
+  REQUIRE(pairing.expire() == 0);
+}
+
+TEST_CASE("a fresh request is not expired", "[HTTP]") {
+  TempDir dir;
+  auto state = wolf_fixture_state();
+  std::mutex clients_mutex;
+  couchdogs::Pairing pairing(state, dir.path, clients_mutex, std::chrono::minutes(2), no_dns());
+
+  std::optional<couchdogs::Pairing::Result> answer;
+  pairing.begin({.cache_key = "1234@10.0.0.2",
+                 .name = "1234",
+                 .client_ip = "10.0.0.2",
+                 .client_cert = kClientCertHex,
+                 .salt = kSalt},
+                [&answer](couchdogs::Pairing::Result result) { answer = std::move(result); });
+  REQUIRE(pairing.expire() == 0);
+  REQUIRE_FALSE(answer.has_value());
+  REQUIRE(pairing.waiting() == 1);
+}
+
 TEST_CASE("two concurrent pairings both end up in clients.json", "[HTTP]") {
   TempDir dir;
   auto state = wolf_fixture_state();
