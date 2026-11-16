@@ -8,6 +8,9 @@ Every image Couchdogs runs an app in is built on our own base. Upstream images a
 | `couchdogs-screen:local` | `screen/` | Gamescope, PipeWire with WirePlumber, `pactl`, `xprop`/`xwininfo`, GTK3 and `couchdogs-overlay` (messages over a running app, ADR 0019); runs as root with `HOME=/root` (it drives the TV); compose's `screen-tv` mounts `stack/screen/entry.sh` as its command |
 | `couchdogs-es-de:local` | `es-de/` | ES-DE 3.5.0, Dolphin 2609a, PCSX2 2.8.2, Cemu 2.6 (AppImages, extracted), RetroArch from Fedora |
 | `couchdogs-plex:local` | `plex/` | Plex HTPC from Flathub, app and runtime pinned to a commit |
+| `couchdogs-vacuumtube:local` | `vacuumtube/` | VacuumTube 2.1.0 (YouTube's TV interface in Electron), release tarball pinned by hash |
+| `couchdogs-jellyfin:local` | `jellyfin/` | Jellyfin Desktop from Flathub, app and KDE runtime pinned to a commit |
+| `couchdogs-steam:local` | `steam/` | Steam's 32- and 64-bit libraries, Gamescope at the screen's version (Steam runs nested in it, ADR 0021) and Valve's launcher 1.0.0.87 (pinned by hash); the client itself downloads into the profile on first start. Never published: Valve's terms allow no redistribution |
 | `couchdogs-viewer:local` | `viewer/` | GStreamer with PipeWire's plugin and `view.sh`, which shows a device screen on the TV (ADR 0018); the runner starts it |
 
 ## Entrypoint
@@ -18,9 +21,9 @@ NVIDIA: the userspace driver comes from the NVIDIA container toolkit at run time
 
 ## Building
 
-Apps with a `store` block in their recipe (ES-DE, Plex) are built by the Store on the TV: the runner runs the same buildx steps with its own builder `couchdogs-installer` and labels the image with a hash of its folder and the base, so a changed pin shows Update (ADR 0020). The commands below stay for the stack's own images and for building by hand.
+Apps with a `store` block in their recipe (ES-DE, Plex, YouTube, Jellyfin, Steam) are built by the Store on the TV: the runner runs the same buildx steps with its own builder `couchdogs-installer` and labels the image with a hash of its folder and the base, so a changed pin shows Update (ADR 0020). The commands below stay for the stack's own images and for building by hand.
 
-Build order: base first, then the others in any order. Every version and download is pinned, so a rebuild gives the same image; updating an app is a deliberate edit of its pin.
+Build order: base first, then the others in any order. Every version and download is pinned, so a rebuild gives the same image; updating an app is a deliberate edit of its pin. One exception: the Steam client updates itself inside its profile, as it does everywhere (only its launcher is pinned; ADR 0021).
 
 On the host, build with the capped buildx builder (`couchdogs-builder`, created with `docker buildx create --name couchdogs-builder --driver docker-container --driver-opt memory=7g`), never with the default builder. The shell image's first build compiles Servo (up to 7 GB RAM); keep the builder, its cache makes later builds fast. A docker-container builder cannot see local images, so the base goes out as an OCI layout and the other images take it as a named build context:
 
@@ -58,5 +61,5 @@ The runner and padd copy files from several `stack/` folders, so their context i
 ## Credits
 
 - Base entrypoint and device groups: modelled on the Wildlife base image (Games on Whales, MIT, github.com/games-on-whales/gow `images/base` at `c6f3f3d`).
-- ES-DE, emulator and Plex install methods: after the Wildlife app images (Games on Whales, MIT, github.com/games-on-whales/gow `apps/es-de`, `images/base-emu`, `apps/plex` at `c6f3f3d`).
-- The apps themselves keep their own licences: ES-DE (MIT), Dolphin (GPL-2.0+), PCSX2 (GPL-3.0+), Cemu (MPL-2.0), RetroArch (GPL-3.0), Gamescope (BSD-2-Clause), Plex HTPC (proprietary, from Flathub).
+- ES-DE, emulator and Plex install methods: after the Wildlife app images (Games on Whales, MIT, github.com/games-on-whales/gow `apps/es-de`, `images/base-emu`, `apps/plex` at `c6f3f3d`). Jellyfin follows the Plex method; Steam's after `apps/steam` at the same commit.
+- The apps themselves keep their own licences: ES-DE (MIT), Dolphin (GPL-2.0+), PCSX2 (GPL-3.0+), Cemu (MPL-2.0), RetroArch (GPL-3.0), Gamescope (BSD-2-Clause), Plex HTPC (proprietary, from Flathub), VacuumTube (MIT), Jellyfin Desktop (GPL-2.0), Steam (proprietary, Valve; downloaded by its own launcher).

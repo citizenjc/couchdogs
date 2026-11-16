@@ -1,0 +1,26 @@
+# Jellyfin Desktop in TV mode, on our own base image (stack/images/jellyfin/).
+id: jellyfin
+title: Jellyfin
+# Jellyfin Desktop's own icon (GPL-2.0), shipped with the shell:
+# stack/shell/web/icons/.
+icon: /icons/jellyfin.svg
+image: couchdogs-jellyfin:local
+mem_limit: 2g
+devices: [gpu, sound]
+# Settings and the server sign-in (Flatpak keeps them under ~/.var/app).
+home: CouchdogsJellyfin
+# Qt WebEngine locks its profile folder: one copy.
+copies: one
+mounts:
+  # Local media is optional: Jellyfin streams from the server; skipped when
+  # MEDIA_DIR is not set in .env.
+  - {folder: media, target: /media, optional: true}
+# Flatpak sandboxes the app with bwrap, unprivileged: the same three as Plex
+# (recipes/plex.yaml says why each one).
+security:
+  security_opt: [seccomp=unconfined, apparmor=unconfined, systempaths=unconfined]
+store:
+  about: "Jellyfin: your Jellyfin server's films, shows and music"
+  kind: watch
+  size: 4g
+  build: jellyfin

@@ -27,7 +27,8 @@ def is_comment(line: str) -> bool:
 
 
 def test_images_exist():
-    assert {p.parent.name for p in DOCKERFILES} >= {"base", "screen", "es-de", "plex", "viewer"}
+    assert {p.parent.name for p in DOCKERFILES} >= {
+        "base", "screen", "es-de", "plex", "viewer", "vacuumtube", "jellyfin", "steam"}
 
 
 def test_every_image_is_built_on_our_base():
@@ -78,7 +79,7 @@ def test_every_download_is_checked():
                         if re.search(r"\b(curl|wget)\b|sha256sum -c", later)), "")
             assert "sha256sum -c" in nxt, f"{path}: {line.strip()}"
             assert re.search(r"\b[0-9a-f]{64}\b", nxt), f"{path}: no hash in {nxt.strip()}"
-    assert downloads >= 4  # ES-DE, Dolphin, PCSX2, Cemu
+    assert downloads >= 6  # ES-DE, Dolphin, PCSX2, Cemu, VacuumTube, Steam
 
 
 def test_build_services_in_compose():
@@ -245,3 +246,17 @@ def test_screen_image_installs_the_overlay():
     assert "gtk3" in text.split() and "python3-gobject" in text.split()
     assert "overlay.py /usr/local/bin/couchdogs-overlay" in text
     assert (IMAGES / "screen" / "overlay.py").is_file()
+
+
+def test_steam_runs_in_a_nested_gamescope_pinned_like_the_screen():
+    # Big Picture tags its windows 769 (the shell's appid) and sets Gamescope's
+    # focus atoms itself; in its own Gamescope that stays inside (ADR 0021).
+    pin = re.compile(r"gamescope-\d[\w.]*")
+    steam = (IMAGES / "steam" / "Dockerfile").read_text()
+    screen = (IMAGES / "screen" / "Dockerfile").read_text()
+    assert pin.findall(steam) and set(pin.findall(steam)) == set(pin.findall(screen))
+    assert "setcap -r /usr/bin/gamescope" in steam
+    start = (IMAGES / "steam" / "start.sh").read_text()
+    assert "XDG_RUNTIME_DIR=$runtime" in start
+    # A stop asks Steam to shut down first (an update is not cut off).
+    assert "trap shut_down TERM" in start and "./steam.sh -shutdown" in start

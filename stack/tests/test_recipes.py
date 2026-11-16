@@ -232,3 +232,25 @@ def test_shipped_stores():
         "Retro games from your ROM folder, with the emulators", "play", 6 * 1024**3, "es-de")
     assert recipes["plex"].store == recipes_mod.Store(
         "Plex HTPC: your Plex server's films, shows and music", "watch", 2 * 1024**3, "plex")
+    assert recipes["vacuumtube"].store == recipes_mod.Store(
+        "YouTube's TV app, with controller support", "watch", 2 * 1024**3, "vacuumtube")
+    assert recipes["jellyfin"].store == recipes_mod.Store(
+        "Jellyfin: your Jellyfin server's films, shows and music", "watch", 4 * 1024**3, "jellyfin")
+    assert recipes["steam"].store == recipes_mod.Store(
+        "Steam in Big Picture mode; games install into its profile folder", "play", 3 * 1024**3, "steam")
+
+
+def test_new_app_recipes():
+    recipes, errors = recipes_mod.load_recipes(STACK / "recipes")
+    assert errors == []
+    for rid, home in (("vacuumtube", "CouchdogsYouTube"), ("jellyfin", "CouchdogsJellyfin"),
+                      ("steam", "CouchdogsSteam")):
+        r = recipes[rid]
+        assert r.image == f"couchdogs-{rid}:local" and r.copies == "one" and r.home == home
+        # Every icon a recipe names ships with the shell.
+        assert (STACK / "shell/web" / r.icon.lstrip("/")).is_file(), r.icon
+    # Steam uses Guide for its own menu: only a hold goes Home.
+    assert recipes["steam"].home_gesture == "long"
+    assert recipes["vacuumtube"].security_opt == []
+    sandbox = ["seccomp=unconfined", "apparmor=unconfined", "systempaths=unconfined"]
+    assert recipes["jellyfin"].security_opt == recipes["steam"].security_opt == sandbox

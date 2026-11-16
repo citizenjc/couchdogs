@@ -56,6 +56,8 @@ Pairing from a phone or laptop browser on the LAN, behind a household password t
 
 Status: M7a (the store) is built, not yet rolled out: the TV home and every device's home end with a Store tile; the Store lists the catalogue in Watch and Play rows, A installs or updates an app with progress on its card, Options removes one (its settings and saves stay), and Home lists only installed apps. The runner builds each image on the host with its own capped builder, one at a time, and refuses when the disk is nearly full (ADR 0020). Not yet checked on the host or the TV.
 
+M7b (new apps) is built: YouTube (VacuumTube), Jellyfin Desktop and Steam Big Picture have images on our base and Store recipes. Steam's Guide passes through as a tap; a 1 s hold goes Home. Steam runs in its own nested Gamescope (ADR 0021). Tried on the host in a throwaway headless screen: YouTube's TV interface, Jellyfin's server address page and Steam's sign-in page, each full screen. Not yet checked: pads, sound, sign-in, a game.
+
 Gap carried from M5, due here: NVIDIA GPUs are not wired. Apps and the screen get only the render node (no Docker `DeviceRequests`, no `/dev/nvidia*`), so only AMD and Intel GPUs work today.
 
 ## M8: Moonlight fork
