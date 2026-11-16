@@ -1,0 +1,19 @@
+# YouTube's TV interface through VacuumTube, on our own base image
+# (stack/images/vacuumtube/).
+id: vacuumtube
+title: YouTube
+# VacuumTube's own icon (MIT), shipped with the shell: stack/shell/web/icons/.
+icon: /icons/vacuumtube.svg
+image: couchdogs-vacuumtube:local
+mem_limit: 2g
+devices: [gpu, sound]
+# Settings and the YouTube sign-in (~/.config/VacuumTube).
+home: CouchdogsYouTube
+# Chromium locks its profile folder: a second copy on the same folder would
+# not start.
+copies: one
+store:
+  about: "YouTube's TV app, with controller support"
+  kind: watch
+  size: 2g
+  build: vacuumtube

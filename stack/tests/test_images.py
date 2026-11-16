@@ -27,7 +27,8 @@ def is_comment(line: str) -> bool:
 
 
 def test_images_exist():
-    assert {p.parent.name for p in DOCKERFILES} >= {"base", "screen", "es-de", "plex", "viewer"}
+    assert {p.parent.name for p in DOCKERFILES} >= {
+        "base", "screen", "es-de", "plex", "viewer", "vacuumtube", "jellyfin", "steam"}
 
 
 def test_every_image_is_built_on_our_base():
@@ -78,7 +79,7 @@ def test_every_download_is_checked():
                         if re.search(r"\b(curl|wget)\b|sha256sum -c", later)), "")
             assert "sha256sum -c" in nxt, f"{path}: {line.strip()}"
             assert re.search(r"\b[0-9a-f]{64}\b", nxt), f"{path}: no hash in {nxt.strip()}"
-    assert downloads >= 4  # ES-DE, Dolphin, PCSX2, Cemu
+    assert downloads >= 6  # ES-DE, Dolphin, PCSX2, Cemu, VacuumTube, Steam
 
 
 def test_build_services_in_compose():

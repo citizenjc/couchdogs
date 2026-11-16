@@ -1,0 +1,26 @@
+# Steam in Big Picture mode, on our own base image (stack/images/steam/).
+id: steam
+title: Steam
+# Valve's icon from its launcher, shipped with the shell: stack/shell/web/icons/.
+icon: /icons/steam.png
+image: couchdogs-steam:local
+# Steam's web helper alone takes a gigabyte or more; games run in the same
+# container.
+mem_limit: 6g
+devices: [gpu, sound]
+# The Steam client (downloaded on first start, about 1 GB), its settings, the
+# sign-in and the installed games.
+home: CouchdogsSteam
+copies: one
+# Guide is Steam's own menu button: a tap passes through to Steam, holding it
+# goes Home.
+home_gesture: long
+# Games run in pressure-vessel, Steam's bwrap container: unprivileged, the
+# same three as Plex (recipes/plex.yaml says why each one).
+security:
+  security_opt: [seccomp=unconfined, apparmor=unconfined, systempaths=unconfined]
+store:
+  about: "Steam in Big Picture mode; games install into its profile folder"
+  kind: play
+  size: 3g
+  build: steam

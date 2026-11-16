@@ -76,9 +76,9 @@ Code copied or ported into this repo keeps its licence and says where it came fr
 | Reading real pads in `padd` | [python-evdev](https://github.com/gvalkov/python-evdev) | BSD |
 | Which button is which on each pad, in `padd` (`stack/padd/sdlmap.py` reads it, ADR 0014) | [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) `9d63598`, SDL community | zlib |
 | Base image entrypoint and device groups (`stack/images/base/`) | Wildlife base image ([gow](https://github.com/games-on-whales/gow) `c6f3f3d`), Games on Whales | MIT |
-| App icons on the home screen (`stack/shell/web/icons/`) | Each app's own icon: ES-DE's from its AppImage ([ES-DE](https://es-de.org), MIT), Plex's from the Plex HTPC Flatpak (Plex trademark, shown only to open Plex) | as the app |
+| App icons on the home screen (`stack/shell/web/icons/`) | Each app's own icon: ES-DE's from its AppImage ([ES-DE](https://es-de.org), MIT), Plex's from the Plex HTPC Flatpak (Plex trademark, shown only to open Plex), VacuumTube's from its app ([VacuumTube](https://github.com/shy1132/VacuumTube), MIT), Jellyfin's from Jellyfin Desktop ([jellyfin-desktop](https://github.com/jellyfin/jellyfin-desktop), GPL-2.0), Steam's from Valve's launcher (Valve trademark, shown only to open Steam) | as the app |
 | The Store icon (`stack/shell/web/icons/store.svg`) | **Couchdogs**' own drawing in the style of the join icons | ours |
-| How the ES-DE, emulator and Plex HTPC images install their apps (`stack/images/es-de/`, `stack/images/plex/`) | Wildlife app images ([gow](https://github.com/games-on-whales/gow) `c6f3f3d`), Games on Whales | MIT |
+| How the ES-DE, emulator, Plex HTPC, Jellyfin and Steam images install their apps (`stack/images/es-de/`, `plex/`, `jellyfin/`, `steam/`) | Wildlife app images ([gow](https://github.com/games-on-whales/gow) `c6f3f3d`), Games on Whales | MIT |
 
 ## Docs
 
