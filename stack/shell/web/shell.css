@@ -78,7 +78,11 @@ main { display: grid; grid-template-columns: repeat(var(--cols, 5), 1fr); gap: 3
 /* The password card's words, read from the couch. */
 #card .words { margin: 0; font: 700 6vh Quicksand, system-ui, sans-serif; text-align: center; }
 
-#bottom { display: flex; flex-direction: column; gap: 1.5vh; }
+/* Messages float over the cards just above the bar: in the page flow they
+   pushed the bar off the bottom of a full Store page. */
+#bottom { position: relative; }
+#notes { position: absolute; z-index: 2; bottom: 100%; left: 0; right: 0; display: flex;
+         flex-direction: column; gap: 1.5vh; padding-bottom: 1.5vh; }
 #errors, #status, #ask { margin-left: 6vw; margin-right: 6vw; }
 #errors { margin-top: 0; margin-bottom: 0; color: var(--dim); font-size: 1.8vh; }
 #errors:empty, #status:empty, #ask:empty { display: none; }
