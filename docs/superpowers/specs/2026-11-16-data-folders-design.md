@@ -91,24 +91,25 @@ LIBRARY_DIR/
 
 ## Moving an existing install (the owner's host)
 
-`./couchdogs migrate-data`, DRY by default, `DRY=0` to act, refuses while an app runs or a device streams:
+Not shipped (owner, 2026-11-16: "I wouldn't ship it, unless it can be used for current wolf users"). Only the owner's host has the old layout, so the move is a one-off rollout script outside the repo (DRY by default, backups, the owner's OK), which:
 
-1. Copies (never moves) `COUCHDOGS_DATA/profile-data/user/<old home>` to `DATA_DIR/apps/<id>/` for each recipe with a home (the old `home:` names are the mapping), keeping owners and modes.
-2. Copies the `couchdogs-server` and `couchdogs-runner-state` volumes into `DATA_DIR/server` and `DATA_DIR/runner`.
-3. Rewrites `.env`: `DATA_DIR`, `LIBRARY_DIR` (asked; the owner's ROM and BIOS folders become `ROMS_DIR`/`BIOS_DIR` override lines as they are now), drops `COUCHDOGS_DATA`, backs the old file up.
-4. Prints the counts (files and bytes per folder, source and copy) so the copy can be checked before the stack restarts.
+1. Copies (never moves) `COUCHDOGS_DATA/profile-data/user/<old home>` to `DATA_DIR/apps/<id>/` (old `home:` names are the mapping), keeping owners and modes.
+2. Copies `settings.json` and `household.json` from the `couchdogs-runner-state` volume to `DATA_DIR/runner`, and the `couchdogs-server` volume to `DATA_DIR/server`.
+3. Writes the new `.env` (`DATA_DIR`, `LIBRARY_DIR`, the ROM and BIOS folders as override lines), backing up the old one.
+4. Prints file and byte counts per folder, source and copy, before the stack restarts.
 
-The old folders and volumes are left in place as the rollback.
+The old folders and volumes stay as the rollback.
+
+**Wolf users:** only what already exists stays: with `WOLF_DIR` set, the server imports Wolf's certificate and pairings on first start, so paired devices need no new PIN (small, tested, no extra command). Wolf's app profiles are not migrated: a Wolf user moves saves by hand if they want them. (My call: cheap to keep, drop it if nobody uses it.)
 
 ## Calls made after the builder check (mine, correct me)
 
-- **Docker's client config stays out of the data folder.** `/state/docker` (`DOCKER_CONFIG`, the buildx client state) moves to its own volume `couchdogs-runner-docker`; it is a cache, not data. `migrate-data` copies only `settings.json` and `household.json` into `DATA_DIR/runner`.
+- **Docker's client config stays out of the data folder.** `/state/docker` (`DOCKER_CONFIG`, the buildx client state) moves to its own volume `couchdogs-runner-docker`; it is a cache, not data. the host move copies only `settings.json` and `household.json` into `DATA_DIR/runner`.
 - **Setup always writes absolute paths** to `.env`, because the runner builds Docker binds from those strings. `DATA_DIR/server` and `DATA_DIR/runner` replace the `couchdogs-server` and `couchdogs-runner-state` volumes as plain bind mounts.
 - **Docker never creates our folders** (it would make them root-owned). Setup creates `DATA_DIR/{apps,server,runner}` and missing library subfolders; the runner creates `apps/<id>/` owned by uid 1000 before an app's first start; `server/` is 0700, owned by the user the server runs as. A container that starts with its folder missing exits with a message naming the folder.
-- **Wolf import:** `WOLF_DIR` is optional; compose mounts `${WOLF_DIR:-./wolf-none}/cfg` read-only (an empty folder in the repo when unset), and `import_wolf.py` keeps skipping once its done-marker exists in `server/`, so a migrated host never re-imports. `migrate-data` leaves `WOLF_DIR` unset.
+- **Wolf import:** `WOLF_DIR` is optional; compose mounts `${WOLF_DIR:-./wolf-none}/cfg` read-only (an empty folder when unset), and `import_wolf.py` keeps skipping once its done-marker exists in `server/`, so the owner's migrated host never re-imports. The host's new `.env` leaves `WOLF_DIR` unset.
 - **`_home_in_use` and `home:` go**, with their Wolf-path tests (no Wolf fallback).
 - **Steam games:** Steam is not on the owner's host yet, so nothing to move; `games` is an optional mount, as `media` already is for Plex and Jellyfin.
-- **`migrate-data` is a subcommand of `./couchdogs`** (bash, runs on the host with the Docker CLI; the volume copy goes through a throwaway capped container).
 
 ## What the builder decides
 
