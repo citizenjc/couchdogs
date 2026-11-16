@@ -156,8 +156,46 @@ function showAsk(ask) {
 // --- Tiles -----------------------------------------------------------------
 
 function render() {
-  if (wizard) return renderWizard();
-  if (store) return renderStore();
+  if (wizard) renderWizard();
+  else if (store) renderStore();
+  else renderHome();
+  keepInView();
+}
+
+// The page is exactly one screen tall and the grid scrolls inside its own
+// box, so the bottom bar never leaves the screen (the Store's two rows
+// pushed it off). There is no scroll bar: the focus moves the grid.
+// scrollFor gives the grid's new scrollTop for a focused element from `top`
+// to `bottom` (the grid's own coordinates) in a box `view` tall that is
+// scrolled to `scroll`; it moves only as far as needed.
+function scrollFor(top, bottom, scroll, view) {
+  if (top < scroll) return Math.max(top, 0);
+  if (bottom > scroll + view) return Math.max(bottom - view, 0);
+  return scroll;
+}
+
+function keepInView() {
+  const box = $("apps");
+  if (!box.querySelector) return; // the tests' stub document
+  const focused = box.querySelector(".focus");
+  if (!focused) { box.scrollTop = 0; return; }
+  // Room for the focus ring and the 5% zoom of a focused tile.
+  const pad = window.innerHeight * 0.03;
+  let top = focused.offsetTop - pad;
+  if (focused === box.querySelector(".tile, .wrow")) {
+    top = 0; // the first card shows everything above it (title, heading)
+  } else {
+    // A tile on the first line under a Store heading brings the heading along.
+    const heads = [...box.querySelectorAll("h2.srow")].filter((h) => h.offsetTop < focused.offsetTop);
+    const head = heads[heads.length - 1];
+    if (head && focused.offsetTop - (head.offsetTop + head.offsetHeight) < focused.offsetHeight / 2) {
+      top = head.offsetTop - pad;
+    }
+  }
+  box.scrollTop = scrollFor(top, focused.offsetTop + focused.offsetHeight + pad, box.scrollTop, box.clientHeight);
+}
+
+function renderHome() {
   const key = JSON.stringify([apps, focus, [...stopping]]);
   if (key !== drawn) {
     drawn = key;
@@ -339,10 +377,16 @@ function cardInput(action) {
 
 // --- The store page (M7a) ---------------------------------------------------
 
-// The runner's catalogue is sorted Watch then Play. The page keeps the same
-// two rows, and the pad moves between them (Up/Down) and along one (Left/Right).
+// The runner's catalogue is sorted Watch then Play, and each recipe keeps its
+// kind. With STORE_BY_KIND the page shows two rows under Watch and Play
+// headings; it is off while there are only a handful of apps (the home has no
+// such split, so the Store should not either). Off, the Store is one row like
+// the home. Up/Down move a line within a row, then to the next row.
+const STORE_BY_KIND = false;
+const STORE_HEADINGS = ["Watch", "Play"];
 function storeRows() {
   const list = (store && store.apps) || [];
+  if (!STORE_BY_KIND) return [list];
   return [list.filter((a) => a.kind === "watch"), list.filter((a) => a.kind === "play")];
 }
 
@@ -399,8 +443,8 @@ function renderStore() {
     drawn = key;
     $("apps").className = "store";
     const kids = [];
-    [["Watch", rows[0]], ["Play", rows[1]]].forEach(([title, list], r) => {
-      kids.push(el("h2", "srow", title));
+    rows.forEach((list, r) => {
+      if (STORE_BY_KIND) kids.push(el("h2", "srow", STORE_HEADINGS[r]));
       list.forEach((app, i) => {
         // The home's tile (icon, name) with one chip in the home's badge place;
         // the about line, size and actions are on the card A opens.
@@ -565,15 +609,23 @@ function storeInput(action) {
   if (!rows.some((row) => row.length)) return;
   if (action === "ok") return storePlay();
   if (action === "menu") return storeOptions();
+  const row = rows[store.row] || [];
   if (action === "left" || action === "right") {
-    const row = rows[store.row] || [];
+    // Along one line, as on the home: the end of a line does not wrap.
     const col = store.col + (action === "left" ? -1 : 1);
-    if (col >= 0 && col < row.length) {
+    if (col >= 0 && col < row.length && Math.floor(col / COLS) === Math.floor(store.col / COLS)) {
       store.col = col;
       render();
     }
   } else if (action === "up" || action === "down") {
     const step = action === "up" ? -1 : 1;
+    // A row longer than a line wraps: first move a line within it.
+    const col = store.col + step * COLS;
+    if (col >= 0 && col < row.length) {
+      store.col = col;
+      render();
+      return;
+    }
     // Skip an empty row (a store with nothing to watch still has Play).
     for (let r = store.row + step; r >= 0 && r < rows.length; r += step) {
       if (!rows[r].length) continue;
