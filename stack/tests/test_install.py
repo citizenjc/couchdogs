@@ -176,7 +176,7 @@ def test_first_install_creates_the_builder_then_base_then_app(tmp_path):
         # The builder's cache is trimmed after every install: it shares the
         # host's Docker disk with every other service.
         ["docker", "buildx", "prune", "--builder", builder, "--force",
-         "--keep-storage", "10g"],
+         "--all", "--keep-storage", "10g"],
     ]
     for argv in run.calls:
         assert argv[0] == "docker"
@@ -595,7 +595,7 @@ def test_the_builder_cache_is_trimmed_after_a_failed_build(tmp_path):
                                ("build", "es-de"): (1, ["boom"])})
     b.inst.request(recipe("es-de"))
     assert b.run.calls[-1] == ["docker", "buildx", "prune", "--builder", install.BUILDER,
-                               "--force", "--keep-storage", "10g"]
+                               "--force", "--all", "--keep-storage", "10g"]
     assert b.inst.status(recipe("es-de"))[0] == "failed"
 
 

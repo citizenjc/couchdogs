@@ -377,10 +377,12 @@ class Installer:
 
         BuildKit's own GC is generous on a large disk, so the cache could hold
         tens of GB that the household's other services need. A prune that
-        fails is logged and ignored: the install is already done.
+        fails is logged and ignored: the install is already done. `--all`
+        because without it BuildKit prunes only dangling records and the
+        RUN/COPY layer cache, the bulk, would stay whatever the cap.
         """
         argv = ["docker", "buildx", "prune", "--builder", BUILDER, "--force",
-                "--keep-storage", self.install_cache]
+                "--all", "--keep-storage", self.install_cache]
         try:
             # Its output is not the build's: it must not reach the card.
             code = self.run(argv, lambda line: None)
