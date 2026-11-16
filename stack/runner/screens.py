@@ -46,6 +46,7 @@ from dockerapi import Docker, DockerError
 from focus import TIMEOUT, Screen
 from sizes import ConfigError, parse_size
 from runner import Runner, RunnerError, log
+from viewer import VIEWER_APP
 from settings import Settings
 from spec import RUN_DIR, SCREENS_VOLUME, volume_mount
 
@@ -87,6 +88,11 @@ STATE_DIR = "/state"
 # bounded so a stuck screen cannot hold a join or leave for long.
 TOAST_SECONDS = 4
 TOAST_TIMEOUT = 5
+# The "ask the starter" prompt: how long it stays up, and how long the member's
+# home keeps showing the outcome.
+ASK_SECONDS = 20
+ASK_OUTCOME_SECONDS = 10
+ACTIONS = {"home": "go Home", "quit": "quit"}
 
 
 def clean_name(raw) -> str | None:
@@ -109,6 +115,28 @@ class ScreenError(Exception):
 class ScreenUnavailable(Exception):
     """A join to a screen that has no picture now (the TV's Gamescope is
     down): 409, the device stays home."""
+
+
+class SharedDenied(Exception):
+    """A member may not do that on the shared screen (shared_control is
+    "starter" and it is not the controller): 403, the message names who may."""
+
+
+class _Ask:
+    """One member's request to the starter. `state` is waiting, then allowed
+    or refused; the outcome stays visible until `until`."""
+
+    def __init__(self, ident: int, member: str, screen: str, action: str,
+                 front: str | None, title: str | None, deadline: float):
+        self.id = ident
+        self.member = member
+        self.screen = screen
+        self.action = action
+        self.front = front  # the app asked about; a different front later is left alone
+        self.title = title
+        self.deadline = deadline
+        self.state = "waiting"
+        self.until = 0.0
 
 
 class NoSuchScreen(Exception):
@@ -175,6 +203,14 @@ class Screens:
         # A join either way checks the other way first: one at a time, so two
         # at once cannot make a cycle.
         self._cycle_lock = threading.Lock()
+        # Asks by the screen they are about (one at a time per screen), and the
+        # numbering of prompts. A prompt goes up and comes down on spawned
+        # threads; _prompt_lock keeps a late "up" from outliving its "clear".
+        self._asks: dict[str, _Ask] = {}
+        self._ask_seq = 0
+        self._prompt_lock = threading.Lock()
+        if tv is not None:
+            tv.join_ok = lambda on: self._join_ok("tv", on)
 
     # --- The API behind /screens -----------------------------------------
 
@@ -220,9 +256,11 @@ class Screens:
         self._leave(device)
         info = self.docker.inspect(f"couchdogs-screen-{device}")
         if info is None:
+            self._starter_gone(device)
             return {"screen": device}
         with self._lock:
             self._idle_at[device] = self.clock() + self.idle_seconds
+        self._starter_gone(device)
         log(f"{device}: released, stopping the screen after {self.idle_seconds / 60:g} min unused")
         return {"screen": device}
 
@@ -361,6 +399,7 @@ class Screens:
         """Home on the TV (Guide on a TV pad, the page's Back): ends watching."""
         watched = self._watching()
         self._tv_runner().go_home()
+        self._drop_asks_by("tv")
         self._send_joins()
         if watched is not None:
             self.toast(watched, f"{TV_NAME} left")
@@ -369,6 +408,7 @@ class Screens:
     def _leave(self, device: str):
         with self._lock:
             left = self._joins.pop(device, None)
+        self._drop_asks_by(device)
         if left is not None:
             log(f"{device}: left the {JOINABLE.get(left, left)}")
             self._send_joins()
@@ -381,6 +421,19 @@ class Screens:
         if watched is not None:
             joins["tv"] = watched
         self.padd.joins(joins)
+
+    def _join_ok(self, frm: str, on: str) -> bool:
+        """Whether `frm` could join `on` now, for a busy launch: the TV and a
+        device with a picture can join each other; device to device is not a
+        thing (M6c3)."""
+        try:
+            if frm == "tv" and on != "tv":
+                return bool(DEVICE_RE.fullmatch(on)) and self._has_picture(on, lambda: self._ready(on))
+            if frm != "tv" and on == "tv":
+                return self._tv_has_picture()
+        except Exception as e:  # noqa: BLE001  a refusal's detail must not turn into a 500
+            log(f"join check {frm} -> {on}: {e}")
+        return False
 
     def _known(self, device: str):
         """A device screen this runner opened or found running."""
@@ -397,6 +450,7 @@ class Screens:
             return found
         runner = Runner(self.env, self.docker, self._screen(device), self.padd,
                         clock=self.clock, screen_id=device, budget_lock=self.budget_lock)
+        runner.join_ok = lambda on, d=device: self._join_ok(d, on)
         with self._lock:
             # Two opens at once may both build one: they read the same Docker
             # state, and the first one stays the one padd hears from.
@@ -429,14 +483,14 @@ class Screens:
 
     def _sharing(self, screen: str, with_setting: bool = True) -> dict:
         """The shared-screen part of a home. `ask` is the pending control
-        request (null until the ask behaviour fills it); `shared_control` is
+        request of this screen as a member (see _ask_of); `shared_control` is
         the household's setting and only the TV's home carries it."""
         runner = self.tv if screen == "tv" else self.runner(screen)
         out = {"members": [{"screen": m, "title": self._display(m)}
                            for m in self.members(screen)],
                "controller": self.controller(screen),
                "front_title": runner.front_title() if runner else None,
-               "ask": None}
+               "ask": self._ask_of(screen)}
         if with_setting:
             out["shared_control"] = self.settings.shared_control
         return out
@@ -460,16 +514,20 @@ class Screens:
         self.spawn(lambda: self._toast(screen, text))
 
     def _toast(self, screen: str, text: str):
+        self._overlay(screen, ["toast", text, str(TOAST_SECONDS)], "toast")
+
+    def _overlay(self, screen: str, args: list[str], what: str):
+        """Run `couchdogs-overlay <args>` in that screen's container (argv, so
+        no text is ever a shell string). Never raises: the overlay is a
+        courtesy, and what it announces has already happened."""
         name = TV_SCREEN if screen == "tv" else f"couchdogs-screen-{screen}"
         try:
-            code, out = self.docker.exec(
-                name, ["couchdogs-overlay", "toast", text, str(TOAST_SECONDS)],
-                timeout=TOAST_TIMEOUT)
-        except Exception as e:  # noqa: BLE001  nothing may undo a join
-            log(f"{screen}: toast failed: {e}")
+            code, out = self.docker.exec(name, ["couchdogs-overlay", *args], timeout=TOAST_TIMEOUT)
+        except Exception as e:  # noqa: BLE001  nothing may undo a join or an action
+            log(f"{screen}: {what} failed: {e}")
             return
         if code != 0:
-            log(f"{screen}: toast exited {code}: {out.strip()[:200]}")
+            log(f"{screen}: {what} exited {code}: {out.strip()[:200]}")
 
     def set_shared_control(self, value) -> dict:
         try:
@@ -481,6 +539,170 @@ class Screens:
         log(f"shared_control set to {value}")
         return self.tv_home()
 
+    # --- Acting on a shared screen, and asking (M6c3) -------------------
+
+    def shared(self, member: str, screen: str, action: str) -> dict:
+        """`member` (a device that joined `screen`, or "tv" when the TV shows
+        that device) wants Home or Quit on it. What happens follows the
+        household's setting: `everyone` does it; `starter` only for the
+        controller; `ask` for the controller too, and for anyone else puts a
+        question to the starter. Answers {"done": action} or {"asked": True}."""
+        if action not in ACTIONS:
+            raise ScreenError(f"unknown action: {action!r} (expected home or quit)")
+        for who in (member, screen):
+            if who != "tv":
+                _check(who)
+        if member not in self.members(screen):
+            raise ScreenUnavailable(f"{self._display(member)} is not on {self._display(screen)}'s screen")
+        controller = self.controller(screen)
+        mode = self.settings.shared_control
+        if mode == "everyone" or member == controller:
+            self._act(screen, action)
+            return {"done": action}
+        if mode == "starter":
+            raise SharedDenied(f"only {self._display(controller)} can {ACTIONS[action]} on this screen")
+        return self._ask(member, screen, action)
+
+    def _runner_of(self, screen: str) -> Runner:
+        return self._tv_runner() if screen == "tv" else self.runner(screen)
+
+    def _act(self, screen: str, action: str):
+        """Home brings the screen to its home; Quit stops the app in front (the
+        viewer counts: the TV watching a device goes home)."""
+        runner = self._runner_of(screen)
+        if action == "quit":
+            front = runner.front()
+            if front is None:
+                return
+            if front == VIEWER_APP:
+                return self.tv_go_home()
+            runner.stop(front)
+        elif screen == "tv":
+            self.tv_go_home()
+        else:
+            runner.go_home()
+
+    def _ask(self, member: str, screen: str, action: str) -> dict:
+        runner = self._runner_of(screen)
+        front = runner.front()
+        if action == "quit" and front is None:
+            return {"done": action}  # nothing to quit, nobody to ask
+        title = runner.front_title()
+        with self._lock:
+            current = self._asks.get(screen)
+            if current is not None and current.state == "waiting":
+                raise ScreenUnavailable("already asking: the starter has a question to answer first")
+            self._ask_seq += 1
+            ask = _Ask(self._ask_seq, member, screen, action, front, title,
+                       self.clock() + ASK_SECONDS)
+            self._asks[screen] = ask
+        text = f"{self._display(member)} wants to {ACTIONS[action]}"
+        if action == "quit" and title:
+            text += f" {title}"
+        log(f"{member} asks to {action} on {screen} (ask {ask.id})")
+        self.spawn(lambda: self._prompt_up(ask, text))
+        return {"asked": True}
+
+    def _prompt_up(self, ask: _Ask, text: str):
+        # Under the prompt lock and only while still waiting: an answer that
+        # came first has already queued the clear, which must come last.
+        with self._prompt_lock:
+            with self._lock:
+                if ask.state != "waiting":
+                    return
+            try:
+                self.padd.prompt(ask.screen, ask.id)
+            except Exception as e:  # noqa: BLE001
+                log(f"{ask.screen}: padd prompt failed: {e}")
+            self._overlay(ask.screen, ["prompt", text, str(ASK_SECONDS)], "prompt")
+
+    def _prompt_down(self, screen: str):
+        def clear():
+            with self._prompt_lock:
+                try:
+                    self.padd.prompt(screen, None)
+                except Exception as e:  # noqa: BLE001
+                    log(f"{screen}: padd prompt clear failed: {e}")
+                self._overlay(screen, ["clear"], "prompt clear")
+        self.spawn(clear)
+
+    def _finish(self, screen: str, ident: int | None, state: str) -> _Ask | None:
+        """End the waiting ask on `screen` (the one with id `ident`, or any):
+        None when there is none, or the id is another's (a late answer)."""
+        with self._lock:
+            ask = self._asks.get(screen)
+            if ask is None or ask.state != "waiting" or (ident is not None and ask.id != ident):
+                return None
+            ask.state = state
+            ask.until = self.clock() + ASK_OUTCOME_SECONDS
+        self._prompt_down(screen)
+        log(f"ask {ask.id} on {screen}: {state}")
+        return ask
+
+    def answer(self, screen: str, ident, yes: bool) -> None:
+        """The starter's pad answered the prompt (padd's POST /answer). A stale
+        or wrong id, or an answer for a screen with no prompt, does nothing."""
+        if isinstance(ident, bool) or not isinstance(ident, int):
+            return
+        ask = self._finish(screen, ident, "allowed" if yes else "refused")
+        if ask is not None and yes:
+            self.spawn(lambda: self._run_ask(ask))
+
+    def _run_ask(self, ask: _Ask):
+        try:
+            if ask.action == "quit" and self._runner_of(ask.screen).front() != ask.front:
+                log(f"ask {ask.id}: the front changed meanwhile, nothing to quit")
+                return
+            self._act(ask.screen, ask.action)
+        except Exception as e:  # noqa: BLE001  the answer was given: log, never raise
+            log(f"ask {ask.id}: {ask.action} failed: {e}")
+
+    def _starter_gone(self, screen: str):
+        """The screen's starter was released. If the member that asked is the
+        controller now, the action runs without a prompt; otherwise nobody
+        who could answer is left. Either way the prompt comes down."""
+        with self._lock:
+            ask = self._asks.get(screen)
+            member = ask.member if ask is not None and ask.state == "waiting" else None
+        if member is None:
+            return
+        if self.controller(screen) == member:
+            ask = self._finish(screen, ask.id, "allowed")
+            if ask is not None:
+                self.spawn(lambda: self._run_ask(ask))
+        else:
+            self._finish(screen, ask.id, "refused")
+
+    def _drop_asks_by(self, member: str):
+        """A member that left asks nothing: its question comes down."""
+        with self._lock:
+            gone = [s for s, a in self._asks.items() if a.member == member and a.state == "waiting"]
+            for screen in gone:
+                del self._asks[screen]
+        for screen in gone:
+            log(f"{member} left while asking on {screen}")
+            self._prompt_down(screen)
+
+    def _expire_asks(self):
+        now = self.clock()
+        with self._lock:
+            late = [(s, a.id) for s, a in self._asks.items()
+                    if a.state == "waiting" and now >= a.deadline]
+            for screen in [s for s, a in self._asks.items() if a.state != "waiting" and now >= a.until]:
+                del self._asks[screen]
+        for screen, ident in late:
+            self._finish(screen, ident, "refused")
+
+    def _ask_of(self, member: str) -> dict | None:
+        """The member's own request as its home shows it: waiting, then the
+        outcome for ASK_OUTCOME_SECONDS."""
+        now = self.clock()
+        with self._lock:
+            for ask in self._asks.values():
+                if ask.member == member and (ask.state == "waiting" or now < ask.until):
+                    return {"screen": ask.screen, "action": ask.action, "state": ask.state}
+        return None
+
     # --- The 1 s loop ----------------------------------------------------
 
     def reconcile(self):
@@ -491,6 +713,7 @@ class Screens:
         idle stop waits up to 15 s per container, and the TV's pass is what
         brings the shell back and keeps padd's front fresh.
         """
+        self._expire_asks()
         live = self._live()
         now = self.clock()
         watched = self._watching()

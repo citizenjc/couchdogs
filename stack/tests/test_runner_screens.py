@@ -1058,3 +1058,346 @@ def test_a_toast_runs_on_its_own_thread(env, docker, padd, clock, tv):
     assert len(started) == 1 and toasts(docker) == []  # queued, not run
     started[0]()
     assert toasts(docker) == [("couchdogs-screen-tv-1", "hello", "4")]
+
+
+# --- Shared actions, asking, busy launches (M6c3 Task 3) ---------------------
+
+def overlay_calls(docker, kind):
+    return [(n, c[2:]) for n, c in docker.execs if c[:2] == ["couchdogs-overlay", kind]]
+
+
+def prompts(padd):
+    return [c[1:] for c in padd.calls if c[0] == "prompt"]
+
+
+@pytest.fixture
+def shared(screens, tv):
+    """DEVICE ("Handheld") joined the TV, which runs Plex."""
+    screens.open(DEVICE, 1280, 720, 60, name="Handheld")
+    screens.join(DEVICE, "tv")
+    tv.launch("plex")
+    return screens
+
+
+@pytest.mark.parametrize("mode,member_may", [("everyone", True), ("starter", False)])
+def test_a_member_quits_by_the_setting(shared, tv, mode, member_may):
+    shared.set_shared_control(mode)
+    if member_may:
+        assert shared.shared(DEVICE, "tv", "quit") == {"done": "quit"}
+        assert tv.front() is None
+        assert "couchdogs-tv-plex" not in shared.docker.containers
+    else:
+        with pytest.raises(screens_mod.SharedDenied, match="only The TV can quit"):
+            shared.shared(DEVICE, "tv", "quit")
+        assert tv.front() == "plex"
+
+
+def test_a_member_goes_home_by_the_setting(shared, tv):
+    shared.set_shared_control("starter")
+    with pytest.raises(screens_mod.SharedDenied, match="only The TV can go Home"):
+        shared.shared(DEVICE, "tv", "home")
+    shared.set_shared_control("everyone")
+    assert shared.shared(DEVICE, "tv", "home") == {"done": "home"}
+    assert tv.front() is None
+    assert {a["id"]: a["running"] for a in tv.state()["apps"]}["plex"]  # Home leaves Plex running
+
+
+def test_the_controller_acts_directly_under_every_setting(screens, tv, docker):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.tv_join(DEVICE)
+    screens.runner(DEVICE).launch("plex")
+    screens.release(DEVICE)  # the starter is gone: the TV controls its screen
+    for mode in ("starter", "ask"):
+        screens.set_shared_control(mode)
+        screens.runner(DEVICE).launch("plex")
+        assert screens.shared("tv", DEVICE, "quit") == {"done": "quit"}
+        assert screens.runner(DEVICE).front() is None
+    assert prompts(screens.padd) == []
+
+
+def test_the_starter_and_strangers_are_not_members(shared):
+    for who, screen in (("tv", "tv"), (OTHER, "tv"), ("tv", DEVICE)):
+        with pytest.raises((screens_mod.ScreenUnavailable, screens_mod.NoSuchScreen)):
+            shared.shared(who, screen, "quit")
+    with pytest.raises(screens_mod.ScreenError):
+        shared.shared(DEVICE, "tv", "reboot")
+    with pytest.raises(screens_mod.ScreenError):
+        shared.shared("nope", "tv", "quit")
+
+
+def test_quit_on_a_tv_that_watches_a_device_brings_the_tv_home(screens, tv, docker):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.open(OTHER, 1280, 720, 60)
+    screens.tv_join(DEVICE)
+    screens.join(OTHER, "tv")
+    assert tv.front() == "watch"
+    assert screens.shared(OTHER, "tv", "quit") == {"done": "quit"}
+    assert tv.front() is None and tv.watching() is None
+    assert VIEWER not in docker.containers
+
+
+def test_quit_with_nothing_in_front_is_done_without_asking(screens):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.join(DEVICE, "tv")
+    screens.set_shared_control("ask")
+    assert screens.shared(DEVICE, "tv", "quit") == {"done": "quit"}
+    assert prompts(screens.padd) == []
+
+
+def ask_quit(shared):
+    shared.set_shared_control("ask")
+    return shared.shared(DEVICE, "tv", "quit")
+
+
+def test_an_ask_puts_a_prompt_on_the_screen_and_on_padd(shared, docker, padd, tv):
+    assert ask_quit(shared) == {"asked": True}
+    assert prompts(padd) == [("tv", 1)]
+    assert overlay_calls(docker, "prompt") == [("couchdogs-screen-tv-1", ["Handheld wants to quit Plex", "20"])]
+    assert tv.front() == "plex"  # nothing happens until the starter answers
+
+
+def test_the_home_prompt_has_its_own_words(shared, docker):
+    shared.set_shared_control("ask")
+    shared.shared(DEVICE, "tv", "home")
+    assert overlay_calls(docker, "prompt")[0][1][0] == "Handheld wants to go Home"
+
+
+def test_yes_runs_the_action_and_takes_the_prompt_down(shared, docker, padd, tv):
+    ask_quit(shared)
+    assert shared.answer("tv", 1, True) is None
+    assert tv.front() is None
+    assert prompts(padd) == [("tv", 1), ("tv", None)]
+    assert overlay_calls(docker, "clear") == [("couchdogs-screen-tv-1", [])]
+    assert shared.home(DEVICE)["ask"] == {"screen": "tv", "action": "quit", "state": "allowed"}
+
+
+def test_no_refuses_and_takes_the_prompt_down(shared, docker, padd, tv):
+    ask_quit(shared)
+    shared.answer("tv", 1, False)
+    assert tv.front() == "plex"
+    assert prompts(padd)[-1] == ("tv", None) and len(overlay_calls(docker, "clear")) == 1
+    assert shared.home(DEVICE)["ask"]["state"] == "refused"
+
+
+def test_twenty_seconds_refuse_on_the_reconcile_pass(shared, docker, padd, tv, clock):
+    ask_quit(shared)
+    clock.now += 19
+    shared.reconcile()
+    assert shared.home(DEVICE)["ask"]["state"] == "waiting"
+    clock.now += 2
+    shared.reconcile()
+    assert tv.front() == "plex"
+    assert shared.home(DEVICE)["ask"]["state"] == "refused"
+    assert prompts(padd)[-1] == ("tv", None) and len(overlay_calls(docker, "clear")) == 1
+    # A late answer to the old prompt changes nothing.
+    shared.answer("tv", 1, True)
+    assert tv.front() == "plex"
+
+
+def test_the_members_ask_field_lasts_ten_seconds_after_the_outcome(shared, clock):
+    assert shared.home(DEVICE)["ask"] is None
+    ask_quit(shared)
+    assert shared.home(DEVICE)["ask"] == {"screen": "tv", "action": "quit", "state": "waiting"}
+    shared.answer("tv", 1, False)
+    clock.now += 9
+    assert shared.home(DEVICE)["ask"]["state"] == "refused"
+    clock.now += 2
+    assert shared.home(DEVICE)["ask"] is None
+    shared.reconcile()
+    assert shared._asks == {}
+    # The TV's own home never shows a member's ask.
+    assert shared.tv_home()["ask"] is None
+
+
+def test_a_second_ask_while_one_is_up_is_409_and_one_prompt(shared, docker, padd):
+    shared.open(OTHER, 1280, 720, 60, name="Phone")
+    shared.join(OTHER, "tv")
+    ask_quit(shared)
+    with pytest.raises(screens_mod.ScreenUnavailable, match="already asking"):
+        shared.shared(OTHER, "tv", "home")
+    with pytest.raises(screens_mod.ScreenUnavailable, match="already asking"):
+        shared.shared(DEVICE, "tv", "quit")
+    assert prompts(padd) == [("tv", 1)] and len(overlay_calls(docker, "prompt")) == 1
+    assert shared.home(OTHER)["ask"] is None
+    # After the answer a new ask is fine, with a new id.
+    shared.answer("tv", 1, False)
+    assert shared.shared(OTHER, "tv", "home") == {"asked": True}
+    assert prompts(padd)[-1] == ("tv", 2)
+
+
+def test_two_asks_at_once_make_one_prompt(shared, docker, padd):
+    shared.open(OTHER, 1280, 720, 60)
+    shared.join(OTHER, "tv")
+    shared.set_shared_control("ask")
+    results = []
+    gate = threading.Barrier(2)
+
+    def go(member):
+        gate.wait()
+        try:
+            results.append(shared.shared(member, "tv", "home"))
+        except screens_mod.ScreenUnavailable as e:
+            results.append(str(e))
+
+    threads = [threading.Thread(target=go, args=(m,)) for m in (DEVICE, OTHER)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert sum(1 for r in results if r == {"asked": True}) == 1
+    assert len(overlay_calls(docker, "prompt")) == 1
+
+
+def test_stale_or_wrong_answers_are_ignored(shared, padd, tv):
+    ask_quit(shared)
+    for bad in (7, 0, None, "1", True, 1.0, -1):
+        shared.answer("tv", bad, True)
+    shared.answer(DEVICE, 1, True)  # another screen's
+    assert tv.front() == "plex" and shared.home(DEVICE)["ask"]["state"] == "waiting"
+    shared.answer("tv", 1, True)
+    assert tv.front() is None
+    shared.answer("tv", 1, False)  # answered already: nothing again
+    assert shared.home(DEVICE)["ask"]["state"] == "allowed"
+
+
+def test_the_starter_released_during_an_ask_runs_the_action_and_clears_the_prompt(
+        screens, docker, padd, tv):
+    screens.open(DEVICE, 1280, 720, 60, name="Handheld")
+    screens.tv_join(DEVICE)
+    screens.runner(DEVICE).launch("plex")
+    screens.set_shared_control("ask")
+    assert screens.shared("tv", DEVICE, "quit") == {"asked": True}
+    assert prompts(padd) == [(DEVICE, 1)]
+    assert overlay_calls(docker, "prompt")[0][0] == f"couchdogs-screen-{DEVICE}"
+    screens.release(DEVICE)
+    # The TV controls that screen now: its action ran with no prompt left up.
+    assert screens.runner(DEVICE).front() is None
+    assert prompts(padd)[-1] == (DEVICE, None)
+    assert overlay_calls(docker, "clear") == [(f"couchdogs-screen-{DEVICE}", [])]
+    assert screens.tv_home()["ask"]["state"] == "allowed"
+
+
+def test_the_asker_leaving_takes_its_prompt_down(shared, padd, docker):
+    ask_quit(shared)
+    shared.go_home(DEVICE)
+    assert prompts(padd)[-1] == ("tv", None)
+    assert shared.home(DEVICE)["ask"] is None
+
+
+def test_a_prompt_that_comes_up_late_is_not_shown_after_its_clear(env, docker, padd, clock, tv):
+    queued = []
+    s = screens_mod.Screens(env, docker, padd, clock=clock, tv=tv, spawn=queued.append)
+    s._joins[DEVICE] = "tv"
+    s._runners[DEVICE] = object()
+    s._present = lambda d: True
+    tv.launch("plex")
+    s.set_shared_control("ask")
+    s.shared(DEVICE, "tv", "quit")
+    s.answer("tv", 1, False)  # answered before the prompt thread ran
+    for fn in queued:
+        fn()
+    assert overlay_calls(docker, "prompt") == [] and prompts(padd)[-1] == ("tv", None)
+
+
+@pytest.mark.parametrize("what", ["padd", "overlay-raise", "overlay-nonzero"])
+def test_a_failing_overlay_or_padd_never_changes_the_outcome(shared, docker, padd, tv, capsys, what):
+    real = docker.exec
+
+    def exec_(name, cmd, user="root", timeout=30):
+        if cmd[0] == "couchdogs-overlay":
+            if what == "overlay-raise":
+                raise screens_mod.DockerError("no such container")
+            if what == "overlay-nonzero":
+                return 1, "no display"
+        return real(name, cmd, user, timeout)
+
+    docker.exec = exec_
+    if what == "padd":
+        def boom(screen, ident):
+            raise OSError("padd down")
+        padd.prompt = boom
+    shared.set_shared_control("starter")
+    with pytest.raises(screens_mod.SharedDenied):
+        shared.shared(DEVICE, "tv", "quit")
+    shared.set_shared_control("ask")
+    assert shared.shared(DEVICE, "tv", "quit") == {"asked": True}
+    shared.answer("tv", 1, True)
+    assert tv.front() is None
+    assert "prompt" in capsys.readouterr().err
+
+
+def test_a_failing_action_after_yes_is_logged(shared, tv, capsys, monkeypatch):
+    ask_quit(shared)
+    monkeypatch.setattr(tv, "stop", lambda app: (_ for _ in ()).throw(runner_mod.RunnerError("stuck")))
+    shared.answer("tv", 1, True)
+    assert "stuck" in capsys.readouterr().err
+
+
+def test_a_front_that_changed_before_yes_is_left_alone(shared, tv):
+    ask_quit(shared)
+    tv.stop("plex")
+    tv.launch("es-de")
+    shared.answer("tv", 1, True)
+    assert tv.front() == "es-de"
+
+
+# --- over HTTP ---------------------------------------------------------------
+
+def test_shared_over_http(server, shared, tv):
+    assert request(server + "/shared", "POST", {"screen": "tv", "action": "quit"})[0] == 409  # the TV is no member of itself
+    assert request(server + f"/screens/{DEVICE}/shared", "POST", {"screen": "tv", "action": "x"})[0] == 400
+    assert request(server + f"/screens/{DEVICE}/shared", "POST", {"screen": "tv"})[0] == 400
+    shared.set_shared_control("starter")
+    code, body = request(server + f"/screens/{DEVICE}/shared", "POST", {"screen": "tv", "action": "quit"})
+    assert code == 403 and "The TV" in body["error"]
+    shared.set_shared_control("ask")
+    code, body = request(server + f"/screens/{DEVICE}/shared", "POST", {"screen": "tv", "action": "quit"})
+    assert (code, body) == (202, {"asked": True})
+    assert request(server + f"/screens/{DEVICE}/shared", "POST", {"screen": "tv", "action": "home"})[0] == 409
+    assert request(server + f"/screens/{DEVICE}/home")[1]["ask"]["state"] == "waiting"
+    assert request(server + "/answer", "POST", {"screen": "tv", "id": 99, "yes": True}) == (200, {})
+    assert tv.front() == "plex"
+    assert request(server + "/answer", "POST", {"screen": "tv", "id": 1}) [0] == 400
+    assert request(server + "/answer", "POST", {"screen": "tv", "id": 1, "yes": True}) == (200, {})
+    assert tv.front() is None
+    shared.set_shared_control("everyone")
+    assert request(server + f"/screens/{DEVICE}/shared", "POST", {"screen": "tv", "action": "home"})[0] == 200
+    assert request(server + f"/screens/{OTHER}/shared", "POST", {"screen": "tv", "action": "home"})[0] == 409  # not a member
+
+
+# --- a busy launch -----------------------------------------------------------
+
+def test_busy_join_is_true_between_the_tv_and_a_device_but_not_two_devices(screens, tv):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.open(OTHER, 1280, 720, 60)
+    tv.launch("plex")
+    with pytest.raises(runner_mod.RunnerBusy) as e:
+        screens.runner(DEVICE).launch("plex")
+    assert e.value.busy == {"screen": "tv", "title": "Plex", "join": True, "own": False}
+    tv.stop("plex")  # the budget fits one of the two
+    screens.runner(OTHER).launch("es-de")
+    with pytest.raises(runner_mod.RunnerBusy) as e:
+        tv.launch("es-de")
+    assert e.value.busy == {"screen": OTHER, "title": "EmulationStation", "join": True, "own": False}
+    with pytest.raises(runner_mod.RunnerBusy) as e:
+        screens.runner(DEVICE).launch("es-de")
+    assert e.value.busy["join"] is False and e.value.busy["screen"] == OTHER
+
+
+def test_busy_join_needs_a_picture(screens, tv, docker):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.runner(DEVICE).launch("es-de")
+    docker.no_picture.add(f"couchdogs-screen-{DEVICE}")
+    with pytest.raises(runner_mod.RunnerBusy) as e:
+        tv.launch("es-de")
+    assert e.value.busy["join"] is False
+
+
+def test_busy_over_http_and_own(server, screens, tv, env):
+    (Path(env["RECIPES_DIR"]) / "calc.yaml").write_text(
+        "id: calc\ntitle: Calc\nimage: couchdogs-es-de:local\nmem_limit: 1g\ncopies: many\n")
+    screens.open(DEVICE, 1280, 720, 60)
+    tv.launch("calc")
+    code, body = request(server + f"/screens/{DEVICE}/launch", "POST", {"app_id": "calc"})
+    assert code == 409
+    assert body["busy"] == {"screen": "tv", "title": "Calc", "join": True, "own": True}
+    code, body = request(server + f"/screens/{DEVICE}/launch", "POST", {"app_id": "calc", "own": True})
+    assert (code, body) == (200, {"started": "calc"})

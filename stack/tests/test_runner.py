@@ -159,6 +159,9 @@ class FakePadd:
     def joins(self, joins):
         self.calls.append(("joins", dict(joins)))
 
+    def prompt(self, screen, prompt_id):
+        self.calls.append(("prompt", screen, prompt_id))
+
 
 class Clock:
     def __init__(self):
@@ -329,6 +332,30 @@ def test_copies_one_never_second_container(r):
     with pytest.raises(runner_mod.RunnerError, match="already running"):
         r.launch("es-de")
     assert len(r.docker.named("create")) == 1
+
+
+def test_a_busy_app_says_where_and_that_a_one_copy_app_has_no_own(r):
+    r.docker.add("couchdogs-den-es-de", app_labels("es-de", 1000, screen="den"))
+    with pytest.raises(runner_mod.RunnerBusy) as e:
+        r.launch("es-de")
+    assert e.value.busy == {"screen": "den", "title": "EmulationStation", "join": False, "own": False}
+    # copies: one is refused even when a copy of its own is asked for.
+    with pytest.raises(runner_mod.RunnerBusy):
+        r.launch("es-de", own=True)
+    assert r.docker.named("create") == []
+
+
+def test_a_many_copies_app_needs_own_for_a_second_copy(r, env):
+    (Path(env["RECIPES_DIR"]) / "calc.yaml").write_text(
+        "id: calc\ntitle: Calc\nimage: couchdogs-es-de:local\nmem_limit: 1g\ncopies: many\n")
+    r.docker.add("couchdogs-den-calc", app_labels("calc", 1000, screen="den"))
+    r.join_ok = lambda screen: screen == "den"
+    with pytest.raises(runner_mod.RunnerBusy) as e:
+        r.launch("calc")
+    assert e.value.busy == {"screen": "den", "title": "Calc", "join": True, "own": True}
+    assert r.docker.named("create") == []
+    assert r.launch("calc", own=True) == {"started": "calc"}
+    assert [c[1] for c in r.docker.named("create")] == ["couchdogs-tv-calc"]
 
 
 def test_recovers_from_labels(env):

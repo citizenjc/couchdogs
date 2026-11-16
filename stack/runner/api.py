@@ -13,8 +13,14 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       showing a device
   POST /join {screen}                 the TV shows that device's screen and
                                       its pads play there (M6c step 2)
-  POST /settings {shared_control}     "everyone" | "starter"; 400 otherwise
-  POST /launch {app_id, confirm_stop?}  {"started"} | {"front"} | {"needs_stop": [ids]}
+  POST /settings {shared_control}     "everyone" | "starter" | "ask"; 400 otherwise
+  POST /shared {screen, action}       Home or Quit on a screen the TV joined or
+                                      shows: 200 done, 202 asked, 403, 409
+  POST /answer {screen, id, yes}      padd: the starter's pad answered a prompt
+  POST /launch {app_id, confirm_stop?, own?}
+                                      {"started"} | {"front"} | {"needs_stop": [ids]};
+                                      409 {"error", "busy": {screen, title, join, own}}
+                                      when the app runs on another screen
   POST /stop   {app_id}               the apps after the stop
 
 A remote device's own screen (M6a, screens.py; the server calls these):
@@ -64,8 +70,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from dockerapi import Docker, DockerError
 from focus import Screen
-from runner import PaddClient, Runner, RunnerError, log
-from screens import TV_SCREEN, NoSuchScreen, ScreenError, ScreenNotReady, Screens, ScreenUnavailable
+from runner import PaddClient, Runner, RunnerBusy, RunnerError, log
+from screens import TV_SCREEN, NoSuchScreen, ScreenError, ScreenNotReady, Screens, ScreenUnavailable, SharedDenied
 
 MIN_TOKEN = 16
 SCREEN_CONTAINER = TV_SCREEN
@@ -76,7 +82,7 @@ MAX_BODY = 64 * 1024
 MAX_DIM = 8192
 MAX_FPS = 240
 # /screens/<device>/<action>; the bare paths are the TV's.
-SCREEN_PATH = re.compile(r"^/screens/([^/]+)(?:/(release|home|launch|stop|join|source))?$")
+SCREEN_PATH = re.compile(r"^/screens/([^/]+)(?:/(release|home|launch|stop|join|source|shared))?$")
 
 
 def reconcile_forever(runner: Runner, stop: threading.Event, every: float = RECONCILE_EVERY):
@@ -134,7 +140,13 @@ class _Handler(BaseHTTPRequestHandler):
 
     def call(self, fn, code: int = 200):
         try:
-            self.reply(code, fn())
+            body = fn()
+            # A question put to the starter is accepted, not done: 202.
+            self.reply(202 if body.get("asked") is True else code, body)
+        except RunnerBusy as e:
+            self.reply(409, {"error": str(e), "busy": e.busy})
+        except SharedDenied as e:
+            self.reply(403, {"error": str(e)})
         except NoSuchScreen as e:
             self.reply(404, {"error": str(e)})
         except ScreenUnavailable as e:
@@ -173,6 +185,11 @@ class _Handler(BaseHTTPRequestHandler):
         body = self.body()
         if body is None:
             return
+        if action == "shared":
+            screen, what = body.get("screen"), body.get("action")
+            if not isinstance(screen, str) or not isinstance(what, str):
+                return self.reply(400, {"error": 'expected {"screen": ..., "action": "home"|"quit"}'})
+            return self.call(lambda: registry.shared(device, screen, what))
         if action == "join":
             screen = body.get("screen")
             if not isinstance(screen, str):
@@ -183,7 +200,8 @@ class _Handler(BaseHTTPRequestHandler):
             return self.reply(400, {"error": 'expected {"app_id": ...}'})
         if action == "launch":
             confirm = body.get("confirm_stop") is True
-            return self.call(lambda: registry.runner(device).launch(str(app_id), confirm_stop=confirm))
+            own = body.get("own") is True
+            return self.call(lambda: registry.runner(device).launch(str(app_id), confirm_stop=confirm, own=own))
         self.call(lambda: registry.runner(device).stop(str(app_id)))
 
 
@@ -219,7 +237,7 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
             match = SCREEN_PATH.match(self.path)
             if match and match.group(2) not in (None, "source"):
                 return self.screen_action(registry(), match.group(1), match.group(2))
-            if self.path not in ("/launch", "/stop", "/join", "/settings"):
+            if self.path not in ("/launch", "/stop", "/join", "/settings", "/shared", "/answer"):
                 return self.reply(404, {"error": "not found"})
             body = self.body()
             if body is None:
@@ -228,6 +246,16 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 # The household's setting: the TV's API only (a device's
                 # paths never reach it).
                 return self.call(lambda: registry().set_shared_control(body.get("shared_control")))
+            if self.path == "/shared":
+                screen, what = body.get("screen"), body.get("action")
+                if not isinstance(screen, str) or not isinstance(what, str):
+                    return self.reply(400, {"error": 'expected {"screen": ..., "action": "home"|"quit"}'})
+                return self.call(lambda: registry().shared("tv", screen, what))
+            if self.path == "/answer":  # padd: the starter's pad answered a prompt
+                screen, yes = body.get("screen"), body.get("yes")
+                if not isinstance(screen, str) or not isinstance(yes, bool):
+                    return self.reply(400, {"error": 'expected {"screen", "id", "yes"}'})
+                return self.call(lambda: (registry().answer(screen, body.get("id"), yes), {})[1])
             if self.path == "/join":
                 screen = body.get("screen")
                 if not isinstance(screen, str):
@@ -238,7 +266,8 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 return self.reply(400, {"error": 'expected {"app_id": ...}'})
             if self.path == "/launch":
                 confirm = body.get("confirm_stop") is True
-                return self.call(lambda: runner.launch(str(app_id), confirm_stop=confirm))
+                own = body.get("own") is True
+                return self.call(lambda: runner.launch(str(app_id), confirm_stop=confirm, own=own))
             self.call(lambda: runner.stop(str(app_id)))
 
         def log_message(self, fmt, *args):

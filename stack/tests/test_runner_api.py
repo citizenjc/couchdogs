@@ -23,6 +23,7 @@ class FakeRunner:
         self._front = None
         self.launch_reply = {"started": "es-de"}
         self.fail = None  # RunnerError message for launch/stop
+        self.busy = None  # RunnerBusy detail for launch
         self.reconcile_error = None
 
     def state(self):
@@ -39,8 +40,10 @@ class FakeRunner:
         self._front = None
         return self.state()
 
-    def launch(self, app_id, confirm_stop=False):
-        self.calls.append(("launch", app_id, confirm_stop))
+    def launch(self, app_id, confirm_stop=False, own=False):
+        self.calls.append(("launch", app_id, confirm_stop) + (("own",) if own else ()))
+        if self.busy:
+            raise runner_mod.RunnerBusy("Plex is already running on screen 'tv'", self.busy)
         if self.fail:
             raise runner_mod.RunnerError(self.fail)
         return self.launch_reply
@@ -352,3 +355,16 @@ def test_screens_loop_does_not_hold_the_tv_tick(fake):
         tv_stop.set()
         tv.join(2)
         loop.join(2)
+
+
+def test_a_busy_launch_is_409_with_where_and_what_to_offer(internal, fake):
+    fake.busy = {"screen": "d0123456789ab", "title": "Plex", "join": True, "own": False}
+    code, body = request(internal + "/launch", "POST", {"app_id": "plex"})
+    assert code == 409
+    assert body["busy"] == fake.busy and "already running" in body["error"]
+
+
+def test_launch_own_is_passed_only_when_true(internal, fake):
+    request(internal + "/launch", "POST", {"app_id": "plex", "own": True})
+    request(internal + "/launch", "POST", {"app_id": "plex", "own": "yes"})
+    assert fake.calls == [("launch", "plex", False, "own"), ("launch", "plex", False)]

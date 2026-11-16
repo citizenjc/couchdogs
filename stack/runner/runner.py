@@ -65,6 +65,15 @@ class RunnerError(Exception):
     """A launch or stop the shell should explain to the person on the couch."""
 
 
+class RunnerBusy(RunnerError):
+    """The app runs on another screen. `busy` says where, and what the shell
+    can offer: join that screen, or (copies: many) start a copy of its own."""
+
+    def __init__(self, message: str, busy: dict):
+        super().__init__(message)
+        self.busy = busy
+
+
 class PaddClient:
     """Tells padd which container gets the pads. Never raises: if padd is
     down the picture must still switch, the pads follow once it is back."""
@@ -89,6 +98,11 @@ class PaddClient:
 
     def forget(self, container: str):
         self._post("/forget", {"container": container})
+
+    def prompt(self, screen: str, prompt_id: int | None):
+        """A question is up on `screen` (its starter's pads answer it), or none
+        (None)."""
+        self._post("/prompt", {"screen": screen, "id": prompt_id})
 
     def joins(self, joins: dict[str, str]):
         """The whole device -> joined screen map (M6c step 1)."""
@@ -164,6 +178,9 @@ class Runner:
         # How a reopen runs: on its own thread, since a launch may pull for
         # minutes and the 1 s loop must not wait (tests run it inline).
         self._start = lambda fn: threading.Thread(target=fn, daemon=True).start()
+        # Whether this screen could join `screen` (set by screens.py, which
+        # knows the pictures): the shell offers it in a busy answer.
+        self.join_ok = lambda screen: False
         self._recover()
 
     # --- Reading state ---------------------------------------------------
@@ -340,14 +357,14 @@ class Runner:
         self.docker.remove(name)
         self.padd.forget(name)
 
-    def launch(self, app_id: str, confirm_stop: bool = False) -> dict:
+    def launch(self, app_id: str, confirm_stop: bool = False, own: bool = False) -> dict:
         with self._launch_lock:
             try:
-                return self._launch(app_id, confirm_stop)
+                return self._launch(app_id, confirm_stop, own)
             except DockerError as e:
                 raise RunnerError(str(e)) from None
 
-    def _launch(self, app_id: str, confirm_stop: bool) -> dict:
+    def _launch(self, app_id: str, confirm_stop: bool, own: bool) -> dict:
         recipes, _ = self._recipes()
         recipe = recipes.get(app_id)
         if recipe is None:
@@ -361,12 +378,16 @@ class Runner:
             self._show(app_id, name, _int(running[app_id]["Labels"]["couchdogs.appid"]), recipe.home_gesture)
             return {"front": app_id}
 
-        if recipe.copies == "one":
-            elsewhere = [c for c in apps if c.get("State") == "running"
-                         and c["Labels"]["couchdogs.app"] == app_id]
-            if elsewhere:
-                screen = elsewhere[0]["Labels"]["couchdogs.screen"]
-                raise RunnerError(f"{recipe.title} is already running on screen {screen!r}")
+        # Running on another screen: say where (the shell offers to join it).
+        # An app that allows many copies starts one here only when asked to
+        # (`own`); a "one" app never does.
+        elsewhere = [c for c in apps if c.get("State") == "running"
+                     and c["Labels"]["couchdogs.app"] == app_id]
+        if elsewhere and (recipe.copies == "one" or not own):
+            screen = elsewhere[0]["Labels"]["couchdogs.screen"]
+            raise RunnerBusy(f"{recipe.title} is already running on screen {screen!r}",
+                             {"screen": screen, "title": recipe.title,
+                              "join": bool(self.join_ok(screen)), "own": recipe.copies == "many"})
         if recipe.home:
             other = self._home_in_use(recipe, containers)
             if other:
@@ -622,7 +643,7 @@ class Runner:
                     log(f"not opening {app_id} again: {front} is in front")
                     return
                 try:
-                    self._launch(app_id, False)
+                    self._launch(app_id, False, False)
                 except (RunnerError, DockerError) as e:
                     log(f"could not open {app_id} again: {e}")
         self._start(reopen)
