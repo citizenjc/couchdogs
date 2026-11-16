@@ -239,15 +239,18 @@ services:
       - pair-sock:/run/couchdogs-pair
 
   # Starts app containers from recipes/ within COUCHDOGS_MEM_BUDGET, sets the
-  # app in front, and serves Home Assistant's control API on 8960 (off while
-  # TV_CONTROL_TOKEN is empty). Internal API for shell and padd on 8980.
+  # app in front, installs the store's apps with buildx, and serves Home
+  # Assistant's control API on 8960 (off while TV_CONTROL_TOKEN is empty).
+  # Internal API for shell and padd on 8980.
   runner:
     image: couchdogs-runner:local
     pull_policy: never
     restart: unless-stopped
     init: true
-    mem_limit: 256m
-    memswap_limit: 256m
+    # 384m, not 256m: the buildx client streams a loaded image through itself,
+    # so an install needs room for that traffic beside the runner's own work.
+    mem_limit: 384m
+    memswap_limit: 384m
     # Published on the host's TV_CONTROL_PORT, but always 8960 inside. The
     # internal API (8980, no token) goes on the host's loopback only, for our
     # own server: it runs on the host network, where the name `runner` does not
@@ -266,6 +269,13 @@ services:
       PADD_URL: http://padd:8990
       SCREEN_IDLE_MINUTES: ${SCREEN_IDLE_MINUTES:-30}
       STATE_DIR: /state
+      # The store (ADR 0020): the image folders it builds from, Docker's data
+      # root whose free space it checks, and the builder's client state, which
+      # lives in the state volume so a restart keeps the build cache.
+      IMAGES_DIR: /couchdogs/images
+      DOCKER_ROOT_MOUNT: /couchdogs/docker-root
+      DOCKER_CONFIG: /state/docker
+      INSTALL_MEM: ${INSTALL_MEM:-4g}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - tv-x11:/tmp/.X11-unix
@@ -277,6 +287,12 @@ services:
       - ${COUCHDOGS_DIR:?run ./couchdogs setup}/recipes:/couchdogs/recipes:ro
       # Listed only, to match ROM folders to systems; apps get their own mounts.
       - ${ROMS_DIR:?run ./couchdogs setup}:/roms:ro
+      # The app build contexts the store installs from, read-only: the
+      # installer only reads them (ADR 0020).
+      - ${COUCHDOGS_DIR:?run ./couchdogs setup}/images:/couchdogs/images:ro
+      # Docker's data root, read-only: the installer reads its free space
+      # before a build and never writes there itself.
+      - ${DOCKER_ROOT:-/var/lib/docker}:/couchdogs/docker-root:ro
 
   # The pad daemon (ADR 0013): grabs every real pad and feeds a virtual pad
   # per player into the app in front.

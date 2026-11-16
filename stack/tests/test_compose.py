@@ -15,6 +15,11 @@ def test_every_service_has_memory_limit():
         assert svc["memswap_limit"] == svc["mem_limit"], name
 
 
+def test_env_example_lists_the_store_vars():
+    for name in ("INSTALL_MEM", "DOCKER_ROOT"):
+        assert re.search(rf"^{name}=.", ENV_EXAMPLE, re.M), name
+
+
 def test_env_example_lists_all_vars():
     used = set(re.findall(r"\$\{([A-Z_]+)", COMPOSE_TEXT))
     listed = set(re.findall(r"^([A-Z_]+)=", ENV_EXAMPLE, re.M))
@@ -143,7 +148,9 @@ def test_shell_on_the_screen():
 
 def test_runner():
     svc = SERVICES["runner"]
-    assert svc["image"] == "couchdogs-runner:local" and svc["mem_limit"] == "256m"
+    # 384m: the buildx client streams a loaded image through itself, so the
+    # runner needs room for a build's traffic beside its own work.
+    assert svc["image"] == "couchdogs-runner:local" and svc["mem_limit"] == "384m"
     # Published on the host's TV_CONTROL_PORT, but always 8960 inside.
     assert svc["ports"] == ["${TV_CONTROL_PORT:-8960}:8960", "127.0.0.1:${RUNNER_HOST_PORT:-8980}:8980"]
     assert svc["environment"]["TV_CONTROL_PORT"] == "8960"
@@ -153,6 +160,33 @@ def test_runner():
     assert volume_name(volume_targets("runner")["/tmp/.X11-unix"]) == "couchdogs-tv-x11"
     # Every <NAME>_DIR household folder in .env reaches the runner.
     assert svc["env_file"] == [".env"]
+
+
+def test_runner_builds_app_images():
+    # The store's install (install.py) runs buildx inside the runner, so the
+    # runner needs the CLI, the image folders and a read-only view of Docker's
+    # disk for the free-space check (ADR 0020).
+    svc = SERVICES["runner"]
+    vols = volume_targets("runner")
+    assert vols["/couchdogs/images"] == "${COUCHDOGS_DIR:?run ./couchdogs setup}/images"
+    assert vols["/couchdogs/docker-root"] == "${DOCKER_ROOT:-/var/lib/docker}"
+    # Read-only on both: the installer only reads them.
+    assert "${COUCHDOGS_DIR:?run ./couchdogs setup}/images:/couchdogs/images:ro" in svc["volumes"]
+    assert "${DOCKER_ROOT:-/var/lib/docker}:/couchdogs/docker-root:ro" in svc["volumes"]
+    env = svc["environment"]
+    assert env["IMAGES_DIR"] == "/couchdogs/images"
+    assert env["DOCKER_ROOT_MOUNT"] == "/couchdogs/docker-root"
+    assert env["DOCKER_CONFIG"] == "/state/docker"
+    assert env["INSTALL_MEM"] == "${INSTALL_MEM:-4g}"
+
+
+def test_runner_image_has_buildx():
+    # Debian trixie's names: docker-cli, docker-buildx (a CLI plugin in the
+    # default plugin dir, so `docker buildx` works with no extra setup).
+    text = (STACK / "runner" / "Dockerfile").read_text()
+    install = [line for line in text.splitlines() if "apt-get install" in line]
+    assert len(install) == 1, install
+    assert "docker-cli" in install[0] and "docker-buildx" in install[0]
 
 
 def test_padd():

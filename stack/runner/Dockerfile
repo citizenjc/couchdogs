@@ -7,8 +7,12 @@
 ARG PYTHON=python:3.13-slim@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90
 FROM ${PYTHON}
 # xprop and xwininfo (x11-utils) and xdotool: focus on the screen's Gamescope.
+# docker-cli and docker-buildx: the store's installs are buildx builds driven
+# from inside the runner (ADR 0020). The daemon itself is the host's, through
+# the mounted socket; these are only the client and its buildx plugin
+# (Debian's names, and the plugin lands where docker finds it).
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends x11-utils xdotool \
+    && apt-get install -y --no-install-recommends x11-utils xdotool docker-cli docker-buildx \
     && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir PyYAML==6.0.3
 COPY runner/*.py /app/
