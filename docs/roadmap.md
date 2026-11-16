@@ -58,6 +58,8 @@ Status: M7a (the store) is built, not yet rolled out: the TV home and every devi
 
 M7b (new apps) is built: YouTube (VacuumTube), Jellyfin Desktop and Steam Big Picture have images on our base and Store recipes. Steam's Guide passes through as a tap; a 1 s hold goes Home. Steam runs in its own nested Gamescope (ADR 0021). Tried on the host in a throwaway headless screen: YouTube's TV interface, Jellyfin's server address page and Steam's sign-in page, each full screen. Not yet checked: pads, sound, sign-in, a game.
 
+M7c (wizard and LAN page) is built, not rolled out: a fresh install opens a first-run wizard on the TV (pick what the household watches and plays, see the household password, install), the TV's Options can make a new password, and a phone or laptop on the LAN can open a page on port 8970 behind that password to pair a Moonlight device, use the store and change the password. `./couchdogs password` sets it from a host shell (ADR 0022). Not checked on a TV or a phone.
+
 Gap carried from M5, due here: NVIDIA GPUs are not wired. Apps and the screen get only the render node (no Docker `DeviceRequests`, no `/dev/nvidia*`), so only AMD and Intel GPUs work today.
 
 ## M8: Moonlight fork

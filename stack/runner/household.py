@@ -219,3 +219,46 @@ class Household:
             except OSError:
                 pass
             raise
+
+
+def _fail(message: str):
+    print(f"couchdogs: {message}", file=sys.stderr)
+    sys.exit(1)
+
+
+def _cli_set(state_dir: str) -> int:
+    """`./couchdogs password`: set the password from a host shell, into the very
+    file the runner reads (STATE_DIR/household.json)."""
+    household = Household(Path(state_dir) / "household.json")
+    had_one = household.password_set
+    if sys.stdin.isatty():
+        import getpass
+        typed = getpass.getpass("New household password (empty: make three words): ")
+        if typed and getpass.getpass("Again: ") != typed:
+            _fail("the two passwords differ; nothing changed")
+    else:
+        typed = sys.stdin.readline().rstrip("\r\n")
+    words = None
+    if not typed.strip():
+        words = " ".join(household.suggest())
+        typed = words
+    try:
+        household.set_password(typed)
+    except ValueError as e:
+        _fail(f"{e}; nothing changed")
+    if words:
+        print(f"Household password: {words}")
+    else:
+        print("Household password set.")
+    if had_one:
+        print("Signed-in phones must sign in again.")
+    return 0
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] != ["set"]:
+        print("usage: household.py set", file=sys.stderr)
+        sys.exit(2)
+    # The runner's own default (install.DEFAULT_STATE_DIR); this module imports
+    # nothing from the runner.
+    sys.exit(_cli_set(os.environ.get("STATE_DIR") or "/state"))

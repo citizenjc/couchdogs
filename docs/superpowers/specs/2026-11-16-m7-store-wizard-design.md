@@ -71,8 +71,8 @@ The owner's goal: "the go-to tool for a living-room server on HDMI plus devices 
 
 ### LAN page
 
-- **(my call)** A new compose service `web`: the shell backend's plain HTML idea, but for touch and mouse, from the runner's image (Python stdlib) with a different command, no Docker socket. It talks to the runner's internal API and to the server's pair socket, like the shell. Port `WEB_PORT` (default 8990) on the LAN.
-- Login with the household password. Stored as scrypt hash in the `web` service's own volume, mode 0600. A session is a random token in an `HttpOnly`, `SameSite=Strict` cookie, valid 30 days. Five failed logins from one address lock that address for a minute.
+- **(my call)** A new compose service `web`: the shell backend's plain HTML idea, but for touch and mouse, from the runner's image (Python stdlib) with a different command, no Docker socket. It talks to the runner's internal API and to the server's pair socket, like the shell. Port `WEB_PORT` (default 8970; 8990 is padd) on the LAN.
+- Login with the household password. Stored as a scrypt hash in the runner's state (`household.json`, mode 0600): the runner is the one source of truth, and the page asks it to check logins and sessions. A session is a random token in an `HttpOnly`, `SameSite=Strict` cookie, valid 30 days. Five failed logins from one address lock that address for a minute.
 - Pages: Pair (devices waiting, PIN box; the same pair socket the TV and `./couchdogs pair` use), Store (same states and actions as the TV), Wizard (when not done), Password.
 - No password yet (a host without a TV, wizard never run): the page says to run `./couchdogs password` on the host, which sets it. **(my call)** No first-come "set a password" form: anyone on the LAN would win that race.
 - **(my call) Plain HTTP.** A self-signed certificate makes every phone warn, and the page sits on the household LAN like the Moonlight pairing itself. Documented as a known limit.

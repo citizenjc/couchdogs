@@ -47,6 +47,7 @@ Needs a Linux host with Docker Compose and a GPU wired to the TV over HDMI or Di
 3. Build the images with a capped buildx builder ([stack/images/README.md](stack/images/README.md)). `up` never builds: a missing image stops it with an error. After updating Couchdogs, rebuild the images whose folders changed.
 4. `cd stack && docker compose up -d`. Gamescope takes the TV, the home screen comes up on it, and our server answers remote Moonlight devices ([docs/architecture.md](docs/architecture.md)).
 5. Pair a remote Moonlight device (phone, handheld): add the host in Moonlight. The TV's home screen shows a "Pair <name>?" card; type the PIN the device shows with the pad (Up/Down change a digit, Left/Right move, A sends). Without a TV, run `./couchdogs pair` on the host: it lists the devices waiting and asks for the PIN (or `./couchdogs pair 1234`, or `./couchdogs pair ID 1234` when several wait).
+6. Set the household password (for the LAN page: pairing and the store from a phone or laptop). The TV's first-run wizard shows three words as the password; on a host with no TV, run `./couchdogs password` (type one, or leave it empty to get three words). The page is at `http://<host address>:8970` (`WEB_PORT` in `stack/.env`) and uses plain HTTP on the LAN (ADR 0022).
 
 ### Coming from Wolf
 
@@ -73,6 +74,7 @@ Code copied or ported into this repo keeps its licence and says where it came fr
 | `stack/server/src/stream.{hpp,cpp}` (Wolf's RTP ping socket and its paced video send, on our capture and packetizer) | [Wolf](https://github.com/games-on-whales/wolf) `src/moonlight-server/rtp`, `src/moonlight-server/streaming` `dfbcda0`, Games on Whales | MIT |
 | `stack/server/src/control.{hpp,cpp}` (Wolf's ENet control channel: the encrypted input stream, IDR requests and the termination packet, with the pads handed to padd) | [Wolf](https://github.com/games-on-whales/wolf) `src/moonlight-server/control` `dfbcda0`, Games on Whales | MIT |
 | Virtual pads in `padd` (Python bindings built from source) | [inputtino](https://github.com/games-on-whales/inputtino) `d28ec79`, Games on Whales | MIT |
+| `stack/runner/words.txt` (the household password word list) | [EFF short wordlist 1](https://www.eff.org/dice), Electronic Frontier Foundation | CC BY 3.0 |
 | Reading real pads in `padd` | [python-evdev](https://github.com/gvalkov/python-evdev) | BSD |
 | Which button is which on each pad, in `padd` (`stack/padd/sdlmap.py` reads it, ADR 0014) | [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) `9d63598`, SDL community | zlib |
 | Base image entrypoint and device groups (`stack/images/base/`) | Wildlife base image ([gow](https://github.com/games-on-whales/gow) `c6f3f3d`), Games on Whales | MIT |
