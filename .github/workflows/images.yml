@@ -39,7 +39,7 @@ jobs:
           images: ${{ env.REGISTRY }}/couchdogs-base
           tags: |
             type=semver,pattern={{version}}
-            type=raw,value=latest,enable=${{ github.event_name == 'push' }}
+            type=raw,value=latest,enable=${{ github.event_name == 'push' && !contains(github.ref_name, '-') }}
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: stack/images/base
@@ -94,7 +94,7 @@ jobs:
           images: ${{ env.REGISTRY }}/couchdogs-${{ matrix.name }}
           tags: |
             type=semver,pattern={{version}}
-            type=raw,value=latest,enable=${{ github.event_name == 'push' }}
+            type=raw,value=latest,enable=${{ github.event_name == 'push' && !contains(github.ref_name, '-') }}
       # A dispatch run pushes no base, so build it here into an OCI layout the
       # screen and viewer builds can read.
       - name: Build the base locally (dispatch only)
@@ -102,14 +102,14 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: stack/images/base
-          outputs: type=oci,tar=false,dest=${{ runner.temp }}/base-oci
+          outputs: type=oci,tar=false,name=couchdogs-base:dispatch,dest=${{ runner.temp }}/base-oci
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
           build-contexts: |
             ${{ matrix.needs_base && github.event_name == 'push' && format('couchdogs-base:local=docker-image://{0}/couchdogs-base:{1}', env.REGISTRY, steps.meta.outputs.version) || '' }}
-            ${{ matrix.needs_base && github.event_name != 'push' && format('couchdogs-base:local=oci-layout://{0}/base-oci', runner.temp) || '' }}
+            ${{ matrix.needs_base && github.event_name != 'push' && format('couchdogs-base:local=oci-layout://{0}/base-oci:dispatch', runner.temp) || '' }}
             ${{ matrix.hooks && 'hooks=stack/images/base' || '' }}
           push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta.outputs.tags }}

@@ -60,3 +60,17 @@ def test_contexts_match_compose_build():
         df = b.get("dockerfile") if isinstance(b, dict) else None
         assert entry.get("file") == (f"{entry['context']}/{df}" if df else None), name
     assert inc["shell"]["hooks"] is True
+
+
+def test_dispatch_base_layout_is_tagged_and_referenced_by_tag():
+    text = WORKFLOW.read_text()
+    assert "type=oci,tar=false,name=couchdogs-base:dispatch" in text
+    assert "base-oci:dispatch" in text
+
+
+def test_latest_not_for_prerelease_tags():
+    text = WORKFLOW.read_text()
+    lines = [ln for ln in text.splitlines() if "value=latest" in ln]
+    assert len(lines) == 2
+    for ln in lines:
+        assert "!contains(github.ref_name, '-')" in ln

@@ -202,6 +202,9 @@ setup() {
     done
     # Lines kept as they are when present, even empty (a clone sets them).
     local kept=""
+    # IMAGE_TAG may also come from the environment (install.sh pins a release);
+    # a value already in .env wins.
+    if ! has_key IMAGE_TAG && [[ -n "${IMAGE_TAG:-}" ]]; then kept+=$'\n'"IMAGE_TAG=$IMAGE_TAG"; fi
     for key in IMAGE_PREFIX IMAGE_TAG WOLF_DIR; do
         if has_key "$key"; then kept+=$'\n'"$key=$(keep "$key" "")"; fi
     done

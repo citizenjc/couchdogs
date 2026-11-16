@@ -556,3 +556,17 @@ def test_import_wolf_runs_dry_in_the_server_image(repo, tmp_path, env_lines, ima
     log.unlink()
     r = import_wolf(repo, tmp_path, fake_docker(tmp_path, "", log), DRY="0")
     assert "DRY=0" in log.read_text() and f"{tmp_path}/data:/data\n" in log.read_text()
+
+
+def test_image_tag_from_environment_is_written(repo, tmp_path):
+    # install.sh passes IMAGE_TAG so a pinned release installs its own images.
+    r = run(repo, make_sys(tmp_path / "sys"), DRY="0", ASSUME_YES="1", IMAGE_TAG="1.2.0")
+    assert r.returncode == 0, r.stderr
+    assert read_env(repo)["IMAGE_TAG"] == "1.2.0"
+
+
+def test_env_file_image_tag_wins_over_environment(repo, tmp_path):
+    (repo / "stack/.env").write_text("IMAGE_TAG=local\n")
+    r = run(repo, make_sys(tmp_path / "sys"), stdin="\n\nrewrite\ny\nn\n", IMAGE_TAG="1.2.0")
+    assert r.returncode == 0, r.stderr
+    assert read_env(repo)["IMAGE_TAG"] == "local"
