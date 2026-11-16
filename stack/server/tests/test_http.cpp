@@ -592,6 +592,8 @@ TEST_CASE("launch passes mode and rikey", "[HTTP]") {
   REQUIRE(server.sessions.requests.size() == 1);
   const auto &request = server.sessions.requests[0];
   REQUIRE(request.device == client.device);
+  // M6c2: the paired client's name, so the TV can list its screen by it.
+  REQUIRE(request.name == "phone");
   REQUIRE(request.width == 1280);
   REQUIRE(request.height == 720);
   REQUIRE(request.fps == 30);

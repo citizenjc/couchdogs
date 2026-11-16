@@ -97,7 +97,7 @@ int free_port() {
 /// screen calls are recorded so a case can see a release (Critical C1).
 class FakeRunner final : public couchdogs::RunnerClient {
 public:
-  couchdogs::ScreenInfo open_screen(const std::string &device, int, int, int) override {
+  couchdogs::ScreenInfo open_screen(const std::string &device, int, int, int, const std::string &) override {
     std::lock_guard lock(mutex_);
     opens_.push_back(device);
     return {device, std::filesystem::path("/run/couchdogs-screens") / device / "run/pipewire-0"};

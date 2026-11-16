@@ -777,6 +777,21 @@ struct Http::Impl {
 
   /// Whether this certificate is one we paired with. The list is copied under
   /// the lock: x509::is_paired walks it while pairing may append to it.
+  /// The name the device with this id paired under, or "" (no such client).
+  std::string paired_name(const std::string &device) {
+    std::lock_guard lock(clients_mutex);
+    for (const auto &client : state.clients) {
+      try {
+        if (device_id(client.pem) == device) {
+          return client.name;
+        }
+      } catch (const std::runtime_error &) {
+        // A record whose certificate does not parse names nobody.
+      }
+    }
+    return "";
+  }
+
   bool is_paired(X509 *certificate) {
     std::vector<std::string> paired;
     {
@@ -1095,6 +1110,7 @@ void Http::start() {
 
     LaunchRequest launch_request;
     launch_request.device = device;
+    launch_request.name = impl->paired_name(device);
     // Both addresses are normalised (an IPv6 socket reports an IPv4 peer as
     // ::ffff:a.b.c.d): the client's so RTSP finds this launch again, the server's
     // so the url it gets is one it can dial.

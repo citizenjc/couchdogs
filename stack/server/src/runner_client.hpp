@@ -34,10 +34,12 @@ public:
   virtual ~RunnerClient() = default;
 
   /// Opens the device's screen at the resolution and rate the client asked for,
-  /// or reuses the one that is still running. A new screen takes up to 30 s to
+  /// or reuses the one that is still running. `name` (the paired client's, may
+  /// be empty) titles the screen on the TV; a reused screen keeps its first. A new screen takes up to 30 s to
   /// come up, so a real implementation waits longer than that. Throws
   /// std::runtime_error when the runner refuses or does not answer.
-  virtual ScreenInfo open_screen(const std::string &device, int width, int height, int fps) = 0;
+  virtual ScreenInfo open_screen(const std::string &device, int width, int height, int fps,
+                                 const std::string &name) = 0;
 
   /// Releases the device's screen: the runner stops it once it has been idle for
   /// its own time (Task 10), so a relaunch can reuse it.
@@ -65,7 +67,8 @@ public:
                             std::chrono::milliseconds timeout = std::chrono::seconds(35),
                             std::chrono::milliseconds source_timeout = std::chrono::seconds(2));
 
-  ScreenInfo open_screen(const std::string &device, int width, int height, int fps) override;
+  ScreenInfo open_screen(const std::string &device, int width, int height, int fps,
+                         const std::string &name) override;
   void release_screen(const std::string &device) override;
   std::optional<ScreenInfo> source(const std::string &device) override;
 

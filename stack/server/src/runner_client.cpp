@@ -72,12 +72,17 @@ HttpRunnerClient::HttpRunnerClient(std::string url,
   }
 }
 
-ScreenInfo HttpRunnerClient::open_screen(const std::string &device, int width, int height, int fps) {
+ScreenInfo HttpRunnerClient::open_screen(const std::string &device, int width, int height, int fps,
+                                         const std::string &name) {
   boost::json::object request;
   request["device"] = device;
   request["width"] = width;
   request["height"] = height;
   request["fps"] = fps;
+  if (!name.empty()) {
+    // The runner keeps only text from it (it is a client's own choice).
+    request["name"] = name;
+  }
 
   return parse_screen(post("/screens", boost::json::serialize(request)));
 }

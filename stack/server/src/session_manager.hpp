@@ -151,6 +151,8 @@ private:
   /// opened, and the stream once the client announced.
   struct Launch {
     std::string device;
+    /// The paired client's name, passed on every open_screen.
+    std::string name;
     /// The client that launched, normalised. RTSP's target and the legacy 4-byte
     /// ping's fallback match on it.
     std::string client_ip;

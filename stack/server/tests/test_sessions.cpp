@@ -51,12 +51,14 @@ public:
     int width = 0;
     int height = 0;
     int fps = 0;
+    std::string name;
   };
 
-  couchdogs::ScreenInfo open_screen(const std::string &device, int width, int height, int fps) override {
+  couchdogs::ScreenInfo open_screen(const std::string &device, int width, int height, int fps,
+                                    const std::string &name) override {
     {
       std::lock_guard lock(mutex_);
-      opens_.push_back({device, width, height, fps});
+      opens_.push_back({device, width, height, fps, name});
     }
     block_if_held(device);
     // Recorded after the hold: a case can tell open_screen's return from its
@@ -229,6 +231,7 @@ couchdogs::LaunchRequest launch_request(const std::string &device = "dtest") {
   request.audio_channels = 2;
   request.client_ip = "127.0.0.1";
   request.server_ip = "127.0.0.1";
+  request.name = "Living room handheld";
   return request;
 }
 
@@ -259,6 +262,7 @@ TEST_CASE("stream starts only after the ping", "[sessions]") {
   CHECK(manager.runner.opens()[0].width == 1280);
   CHECK(manager.runner.opens()[0].height == 720);
   CHECK(manager.runner.opens()[0].fps == 30);
+  CHECK(manager.runner.opens()[0].name == "Living room handheld");
 
   manager.sessions.announce("dtest", stream_config());
   REQUIRE(manager.sessions.streaming("dtest"));
@@ -518,6 +522,7 @@ TEST_CASE("a running stream keeps its screen alive", "[sessions]") {
   CHECK(opens.back().width == 1280);
   CHECK(opens.back().height == 720);
   CHECK(opens.back().fps == 30);
+  CHECK(opens.back().name == "Living room handheld");
 
   // A cancel ends the launch: no keepalive for a device nobody streams from.
   manager.sessions.cancel("dtest");
@@ -546,6 +551,7 @@ TEST_CASE("a stream that lost its screen asks the runner for it again", "[sessio
   CHECK(again.width == 1280);
   CHECK(again.height == 720);
   CHECK(again.fps == 30);
+  CHECK(again.name == "Living room handheld");
   CHECK(manager.sessions.streaming("dtest"));
   manager.sessions.cancel("dtest");
 }
@@ -726,7 +732,7 @@ TEST_CASE("the runner client opens and releases a screen over HTTP", "[sessions]
   std::optional<couchdogs::ScreenInfo> screen;
   std::string open_error;
   try {
-    screen = client.open_screen("dtest", 1280, 720, 30);
+    screen = client.open_screen("dtest", 1280, 720, 30, "Hand\"held\n<b>");
   } catch (const std::exception &error) {
     open_error = error.what();
   }
@@ -753,5 +759,14 @@ TEST_CASE("the runner client opens and releases a screen over HTTP", "[sessions]
     CHECK(body.at("width").as_int64() == 1280);
     CHECK(body.at("height").as_int64() == 720);
     CHECK(body.at("fps").as_int64() == 30);
+    // The paired client's name, escaped by the JSON writer.
+    CHECK(body.at("name").as_string() == "Hand\"held\n<b>");
+  }
+
+  // No name (a pairing without one): the runner falls back to its own title.
+  client.open_screen("dtest", 1280, 720, 30, "");
+  {
+    std::lock_guard lock(mutex);
+    CHECK_FALSE(boost::json::parse(open_body).as_object().contains("name"));
   }
 }

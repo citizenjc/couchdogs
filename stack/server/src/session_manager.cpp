@@ -127,10 +127,11 @@ std::string SessionManager::launch(const LaunchRequest &request) {
 
   // Outside the member lock: up to 30 s on a cold screen, and pings for other
   // devices keep arriving while it runs.
-  auto screen = runner_.open_screen(request.device, request.width, request.height, request.fps);
+  auto screen = runner_.open_screen(request.device, request.width, request.height, request.fps, request.name);
 
   auto launch = std::make_shared<Launch>();
   launch->device = request.device;
+  launch->name = request.name;
   launch->client_ip = normalize_peer_ip(request.client_ip);
   launch->ping_payload = random_ping_payload();
   launch->connect_data = random_connect_data();
@@ -394,8 +395,8 @@ StreamSettings SessionManager::stream_settings(const Launch &launch, const Strea
   // by the runner's open_screen, at the same socket path (ADR 0016). No device
   // lock here: cancel holds it while it joins this stream's threads.
   settings.reopen_screen = [&runner = runner_, device = launch.device, width = launch.width,
-                            height = launch.height, fps = launch.fps] {
-    runner.open_screen(device, width, height, fps);
+                            height = launch.height, fps = launch.fps, name = launch.name] {
+    runner.open_screen(device, width, height, fps, name);
   };
   return settings;
 }
@@ -480,6 +481,7 @@ void SessionManager::keepalive_once() {
     int width = 0;
     int height = 0;
     int fps = 0;
+    std::string name;
   };
 
   std::vector<Running> running;
@@ -487,7 +489,7 @@ void SessionManager::keepalive_once() {
     std::lock_guard lock(mutex_);
     for (const auto &[device, launch] : launches_) {
       if (launch->stream && !launch->stream->failed()) {
-        running.push_back({device, launch->width, launch->height, launch->fps});
+        running.push_back({device, launch->width, launch->height, launch->fps, launch->name});
       }
     }
   }
@@ -511,7 +513,7 @@ void SessionManager::keepalive_once() {
 
     std::optional<std::string> failure;
     try {
-      runner_.open_screen(entry.device, entry.width, entry.height, entry.fps);
+      runner_.open_screen(entry.device, entry.width, entry.height, entry.fps, entry.name);
     } catch (const std::exception &error) {
       // Never fatal: the stream keeps running on the screen it already captured.
       failure = error.what();

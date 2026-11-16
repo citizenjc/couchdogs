@@ -21,6 +21,9 @@ struct LaunchRequest {
   /// device_id() of the client certificate: the screen and containers this
   /// launch owns are named after it.
   std::string device;
+  /// The paired client's name (its pairing record's), empty when it has none:
+  /// the runner titles the device's screen with it on the TV (M6c step 2).
+  std::string name;
   int width = 0;
   int height = 0;
   int fps = 0;
