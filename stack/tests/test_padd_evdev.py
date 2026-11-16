@@ -715,3 +715,27 @@ def test_answer_posts_to_the_runner():
         srv.shutdown()
         srv.server_close()
     assert got == [("/answer", {"screen": "tv", "id": 4, "yes": False})]
+
+
+def test_announce_sends_add_again_for_nodes_still_there(tmp_path):
+    # The kiosk's gilrs enumerates pads, then starts its hotplug monitor on
+    # another thread: a pad plugged in between is never seen. A second "add"
+    # closes that gap; gilrs ignores an add for a node it already holds.
+    docker = FakeDocker()
+    injector(tmp_path, docker).announce("couchdogs-tv-shell", NodePad())
+    cmds = [c for _, c, _ in docker.calls]
+    assert len(cmds) == 2
+    assert cmds[0].startswith("if [ -e /dev/input/event40 ]; then " + FAKE_UDEV + " -m ")
+    assert cmds[0].endswith("; fi")
+    msg = base64.b64decode(cmds[0].split(" -m ")[1].split(";")[0]).decode()
+    assert "ACTION=add\0" in msg and "DEVNAME=/dev/input/event40\0" in msg
+    assert "mknod" not in cmds[0] and "rm " not in cmds[0]
+    assert cmds[1].startswith("if [ -e /dev/input/js3 ]; then ")
+
+
+def test_only_shells_get_the_second_add():
+    assert padd.needs_second_add("couchdogs-tv-shell")
+    assert padd.needs_second_add("couchdogs-d9c68b515d77b-shell")
+    # Apps are plugged once they are in front: their pad library is listening.
+    assert not padd.needs_second_add("couchdogs-tv-es-de")
+    assert not padd.needs_second_add("couchdogs-d9c68b515d77b-vacuumtube")

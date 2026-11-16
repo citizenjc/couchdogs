@@ -119,6 +119,13 @@ def plug_cmd(event: dict[str, str]) -> str:
             f" && chmod 777 {name} && {FAKE_UDEV} -m {_message(event)}")
 
 
+def announce_cmd(event: dict[str, str]) -> str:
+    """The "add" uevent again for a node already made, only if it is still
+    there (the pad may have gone meanwhile). No mknod: the node exists."""
+    name = _devname(event)
+    return f"if [ -e {name} ]; then {FAKE_UDEV} -m {_message(event)}; fi"
+
+
 def unplug_cmd(event: dict[str, str]) -> str:
     if "DEVNAME" not in event:
         return f"{FAKE_UDEV} -m {_message(event)}"

@@ -53,7 +53,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import sdlmap
 from dockerapi import Docker, DockerError
-from hotplug import clear_cmd, hwdb_remove_cmd, hwdb_write_cmd, plug_cmd, udev_events, unplug_cmd
+from hotplug import announce_cmd, clear_cmd, hwdb_remove_cmd, hwdb_write_cmd, plug_cmd, udev_events, unplug_cmd
 from router import (A, B, BACK, DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT, DPAD_UP, HOME, LEFT_BUTTON,
                     LEFT_STICK, RIGHT_BUTTON, RIGHT_STICK, SCREEN_TV, START, X, Y, PadState, Router)
 
@@ -88,6 +88,7 @@ TICK_EVERY = 0.02  # s, router.tick(): Guide holds and taps
 EXEC_TIMEOUT = 5   # s per Docker API call
 RETRY_AFTER = 2.0  # s before a container whose pad plug failed is tried again
 LOG_REPEAT = 5.0   # s: the same error is logged at most this often
+SECOND_ADD_AFTER = 3.0  # s after a plug into a shell: its "add" uevent again (needs_second_add)
 GO_HOME_TIMEOUT = 2
 MAX_BODY = 64 * 1024
 GESTURES = ("short", "long")
@@ -516,6 +517,13 @@ class Injector:
         except Exception as e:  # noqa: BLE001  the first error is the one to report
             log(f"undo in {container}: {e}")
 
+    def announce(self, container: str, pad):
+        """The "add" uevent again for each of the pad's nodes still in the
+        container (see needs_second_add)."""
+        for node, major, minor, syspath in self._nodes(pad):
+            for event in udev_events(node, major, minor, syspath, "add"):
+                self._run(container, announce_cmd(event))
+
     def remove(self, container: str, pad):
         try:
             for node, major, minor, syspath in self._nodes(pad):
@@ -526,6 +534,19 @@ class Injector:
             if e.status in (404, 409):  # gone or stopped: nothing left to unplug
                 return
             raise
+
+
+def needs_second_add(container: str) -> bool:
+    """Whether a pad plugged into `container` gets its "add" uevent again
+    SECOND_ADD_AFTER s later. Shells only (the TV's and each device's): the
+    kiosk's gilrs lists the pads present, then starts its hotplug monitor on
+    another thread, so a pad plugged while the shell starts (padd plugs it
+    again within a second of a shell restart) lands in that gap and is never
+    seen: the pad is dead on the home until the next replug. gilrs ignores an
+    "add" for a node it already holds, so the repeat costs nothing when the
+    first one was seen. Apps are plugged once they are in front, when their
+    pad library is already listening."""
+    return container.endswith("-shell")
 
 
 class Backoff:
@@ -968,12 +989,22 @@ def main():
         backoff.check(container)
         return make_inputtino_pad(lambda low, high: rumble(container, player, low, high))
 
+    def announce_later(container: str, pad):
+        time.sleep(SECOND_ADD_AFTER)
+        try:
+            injector.announce(container, pad)
+        except Exception as e:  # noqa: BLE001  the pad is gone or the shell restarted: a new plug follows
+            log(f"second add in {container}: {e}")
+
     def inject(container: str, pad):
         try:
             injector.inject(container, pad)
         except Exception:
             backoff.failed(container)
             raise
+        if needs_second_add(container):
+            threading.Thread(target=announce_later, args=(container, pad),
+                             name="second-add", daemon=True).start()
 
     # Plugs run on their own threads (router.py says why); their errors are
     # logged rate-limited like the readers' own.
