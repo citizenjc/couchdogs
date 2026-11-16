@@ -138,6 +138,44 @@ def subpaths(body):
             for m in body["HostConfig"]["Mounts"]}
 
 
+
+def test_a_reconnect_replaces_a_shell_on_an_old_image(screens, docker):
+    # Device shells live across reconnects, so a new shell image reached only
+    # the TV (the handheld kept the old home, 2026-11-16). A reconnect now
+    # swaps the shell; the screen and its apps stay.
+    screens.open(DEVICE, 1280, 720, 60)
+    docker.images.add("couchdogs-shell:local")
+    docker.image_ids["couchdogs-shell:local"] = "sha256:new"
+    docker.calls.clear()
+    screens.open(DEVICE, 1280, 720, 60)
+    shell = f"couchdogs-{DEVICE}-shell"
+    assert ("stop", shell, 15) in docker.calls
+    assert [c[1] for c in docker.named("create")] == [shell]
+    assert docker.containers[shell]["image"] == "sha256:new"
+    assert ("stop", f"couchdogs-screen-{DEVICE}", 15) not in docker.calls
+
+
+def test_a_running_screen_on_an_old_image_is_kept(screens, docker):
+    screens.open(DEVICE, 1280, 720, 60)
+    docker.images.add("couchdogs-screen:local")
+    docker.image_ids["couchdogs-screen:local"] = "sha256:new"
+    docker.calls.clear()
+    screens.open(DEVICE, 1280, 720, 60)
+    assert docker.named("create") == [] and docker.named("stop") == []
+
+
+def test_a_stopped_screen_on_an_old_image_is_made_again(screens, docker):
+    screens.open(DEVICE, 1280, 720, 60)
+    name = f"couchdogs-screen-{DEVICE}"
+    docker.containers[name]["state"] = "exited"
+    docker.images.add("couchdogs-screen:local")
+    docker.image_ids["couchdogs-screen:local"] = "sha256:new"
+    docker.calls.clear()
+    screens.open(DEVICE, 1280, 720, 60)
+    assert [c[1] for c in docker.named("create")] == [name]
+    assert docker.containers[name]["image"] == "sha256:new"
+
+
 def test_open_screen_starts_screen_and_shell(screens, docker, env):
     got = screens.open(DEVICE, 1280, 720, 60)
     assert got == {"screen": DEVICE, "pipewire": f"{SOCKET}/{DEVICE}/run/pipewire-0"}

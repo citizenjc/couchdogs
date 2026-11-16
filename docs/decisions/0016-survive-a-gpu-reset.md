@@ -11,7 +11,7 @@ On 2026-11-15 an N64 game made the GPU fault and reset. Everything that touched 
 
 - The server encodes video in a child process (`couchdogs-server encode-helper`, `src/encode_process.*`), fed frames over a socket pair. A dead, hung (2 s per frame) or failing helper is killed and built again 1 s later, and the next frame is an IDR; ten failures in a row end the stream.
 - A capture whose PipeWire daemon went away is reopened: the stream asks the runner for its screen again (which starts a stopped screen container) and reconnects, repeating the last picture meanwhile; after 60 s it gives up.
-- The runner reopens the app that was in front when a screen restart took it away (seen as the app gone while the screen is down or answers with no baselayer, or within 30 s of a fresh one; an xprop that fails is no answer), at the app's own start (ES-DE's menu, never the game), once per app per 10 minutes, and only if the player has not picked something else meanwhile (checked again under the launch lock).
+- The runner reopens the app that was in front when a screen restart took it away (seen as the app gone while the screen is down or answers with no baselayer, or within 30 s of a fresh one; an xprop that fails is no answer), at the app's own start (ES-DE's menu, never the game), once per app per 10 minutes, and only if the player has not picked something else meanwhile (checked again under the launch lock). An app still running when a fresh screen comes up (one that did not die with Gamescope, as Plex did not on 2026-11-16, leaving a black screen) is stopped first, then reopened the same way; an app launched onto that fresh screen is left alone.
 
 ## Consequences
 

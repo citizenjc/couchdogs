@@ -234,7 +234,7 @@ class Screens:
             (self.root / device / "x11").mkdir(parents=True, exist_ok=True)
             (self.root / device / "run").mkdir(parents=True, exist_ok=True)
             self._ensure(*self._screen_spec(device, width, height, fps, clean_name(name)))
-            self._ensure(*self._shell_spec(device))
+            self._ensure(*self._shell_spec(device), replace_old=True)
             # Builds the per-screen runner (front recovery) once the shell
             # exists: it may exec into the screen, which is now running.
             self.runner(device)
@@ -1030,17 +1030,37 @@ class Screens:
             mounts.append(volume_mount("couchdogs-tools", "/opt/couchdogs-tools", read_only=True))
         return mounts
 
-    def _ensure(self, name: str, body: dict):
-        """Create the container, or start the stopped one: never recreate it,
-        so a restarted runner reuses the screen and its volumes."""
+    def _ensure(self, name: str, body: dict, replace_old: bool = False):
+        """Create the container, or start the stopped one, so a restarted
+        runner reuses the screen and its volumes (they live outside it).
+
+        One on an older image than its tag is made again when it is stopped,
+        or when `replace_old` says it can go while running (the shell: its
+        loop and padd attach to a new one). A running screen is never
+        replaced: the apps on it would lose their display."""
         info = self.docker.inspect(name)
+        running = info is not None and (info.get("State") or {}).get("Running")
+        if info is not None and (replace_old or not running) and self._old_image(info, body):
+            log(f"{name} runs an older {body['Image']}, making it again")
+            if running:
+                self.docker.stop(name, 15)
+            self.docker.remove(name)
+            self.padd.forget(name)
+            info = None
         if info is None:
             self.docker.create(name, body)
             self.docker.start(name)
             log(f"started {name}")
-        elif not (info.get("State") or {}).get("Running"):
+        elif not running:
             self.docker.start(name)
             log(f"started {name} again")
+
+    def _old_image(self, info: dict, body: dict) -> bool:
+        """The container's image is not the one its tag names now. Unknown
+        (no tag here, nothing in the container's record) is not old."""
+        image = self.docker.image_inspect(body["Image"])
+        have, want = info.get("Image"), (image or {}).get("Id")
+        return bool(have and want and have != want)
 
     def _stop_if_still_idle(self, device: str, deadline: float):
         """The idle stop, under the device's open lock.

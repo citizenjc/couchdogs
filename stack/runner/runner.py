@@ -222,6 +222,10 @@ class Runner:
         self._screen_fresh_at: float | None = None
         self._reopen: str | None = None
         self._reopened: dict[str, float] = {}
+        # Apps still running when a fresh Gamescope came up: they lost their
+        # display but did not die with it (Plex did not), so they are stopped
+        # on the next pass that owns the containers.
+        self._stale: set[str] = set()
         # How a reopen runs: on its own thread, since a launch may pull for
         # minutes and the 1 s loop must not wait (tests run it inline).
         self._start = lambda fn: threading.Thread(target=fn, daemon=True).start()
@@ -802,6 +806,7 @@ class Runner:
         try:
             apps = [c for c in self._apps() if c["Labels"]["couchdogs.screen"] == self.screen_id]
             if owner:
+                self._stop_stale(apps)
                 self._clean_up(apps)
                 self._drop_viewer_behind(apps)
             self._home_if_front_gone(self._running(apps), owner)
@@ -817,6 +822,22 @@ class Runner:
             # per pass: one HTTP call to padd, one container inspect in padd.
             self._send_front()
         self._sync_screen(self._running(apps))
+
+    def _stop_stale(self, apps: list[dict]):
+        """Stops the apps that outlived their screen. Removing one leaves its
+        front gone, so _home_if_front_gone reopens it like one a GPU reset
+        took (the screen came up fresh a moment ago)."""
+        with self._lock:
+            stale, self._stale = self._stale, set()
+        for c in apps:
+            name = _name(c)
+            if name in stale and c.get("State") == "running":
+                log(f"{name} started before its screen, stopping it")
+                try:
+                    self._remove(name, stop=True)
+                except DockerError as e:
+                    log(f"reconcile: {e}")
+                c["State"] = "removed"  # this pass must not see it running
 
     def _clean_up(self, apps: list[dict]):
         for c in apps:
@@ -902,6 +923,10 @@ class Runner:
             base = self.screen.baselayer()
             if base is None:  # a Gamescope that never had one set: just started
                 self._screen_fresh_at = self.clock()
+                # Every app here started before this Gamescope, except one
+                # launched onto it just now.
+                self._stale = {name for name, appid in hosts.items()
+                               if name != self.shell_container and appid != starting}
             if base != self._front_appid:
                 log(f"baselayer is {base}, setting {self._front_appid}")
                 self._set_baselayer(self._front_appid)
