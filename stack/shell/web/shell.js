@@ -207,10 +207,7 @@ function hints() {
   else if (wizard) list = wizardView().hints;
   else if (store) {
     const app = storeCard();
-    if (app && (app.state === "install" || app.state === "update" || app.state === "failed")) {
-      const label = app.state === "update" ? "Update" : app.state === "failed" ? "Retry" : "Install";
-      list = [["ok", label]];
-    }
+    if (app) list = [["ok", "Details"]];
     if (app && canRemove(app)) list.push(["menu", "Options"]);
     list.push(["back", "Home"]);
   } else {
@@ -260,6 +257,7 @@ function open(next) {
   if (card.what) parts.push(el("p", "what", card.what));
   parts.push(el("h2", "", card.title));
   if (card.text) parts.push(el("p", "text", card.text));
+  if (card.meta) parts.push(el("p", "meta", card.meta));
   if (card.kind === "password") {
     const words = el("p", "words", wordsText(card.words));
     words.id = "words";
@@ -359,17 +357,30 @@ function sizeText(bytes) {
   return "about " + String(Math.round(gb * 10) / 10) + " GB";
 }
 
-// The percent is the step within the current stage. The base stage runs once
-// for every app, so "preparing" says more there than a build line would.
+// The percent is the step within the current stage (0 before the first step).
+function progressPct(app) {
+  const p = app.progress;
+  return p && p.steps ? Math.round(100 * p.step / p.steps) : 0;
+}
+
+// The tile's chip: every card says whether the app is here.
+function chipText(app) {
+  if (app.state === "installing") return progressPct(app) + "%";
+  const labels = { install: "Not installed", installed: "Installed", update: "Update", waiting: "Waiting",
+                   failed: "Failed" };
+  return labels[app.state] || app.state;
+}
+
+// The details card's state line. The base stage runs once for every app, so
+// "preparing" says more there than a build line would.
 function stateText(app) {
   if (app.state === "installing") {
     const p = app.progress;
     if (!p || !p.steps) return "Installing";
-    const pct = Math.round(100 * p.step / p.steps);
-    return "Installing " + pct + "% (" + (p.stage === "base" ? "preparing" : (p.line || "building")) + ")";
+    return "Installing " + progressPct(app) + "% (" + (p.stage === "base" ? "preparing" : (p.line || "building")) + ")";
   }
-  if (app.state === "failed") return "Failed: A to retry";
-  const labels = { install: "Install", installed: "Installed", update: "Update", waiting: "Waiting" };
+  if (app.state === "failed") return "Failed" + (noteText(app) ? ": " + noteText(app) : "");
+  const labels = { install: "Not installed", installed: "Installed", update: "Update ready", waiting: "Waiting" };
   return labels[app.state] || app.state;
 }
 
@@ -391,7 +402,9 @@ function renderStore() {
     [["Watch", rows[0]], ["Play", rows[1]]].forEach(([title, list], r) => {
       kids.push(el("h2", "srow", title));
       list.forEach((app, i) => {
-        const tile = el("div", "tile store" + (r === store.row && i === store.col ? " focus" : ""));
+        // The home's tile (icon, name) with one chip in the home's badge place;
+        // the about line, size and actions are on the card A opens.
+        const tile = el("div", "tile " + app.state + (r === store.row && i === store.col ? " focus" : ""));
         if (app.icon) {
           const img = el("img");
           img.src = app.icon;
@@ -399,10 +412,12 @@ function renderStore() {
           img.onerror = () => img.remove(); // the name still shows
           tile.append(img);
         }
-        tile.append(el("span", "name", app.title), el("span", "about", app.about),
-                    el("span", "meta", sizeText(app.size)), el("span", "state", stateText(app)));
-        const note = noteText(app);
-        if (note) tile.append(el("span", "note", note));
+        tile.append(el("span", "badge", chipText(app)), el("span", "name", app.title));
+        if (app.state === "installing") {
+          const bar = el("span", "progress");
+          bar.style.setProperty("--done", progressPct(app) + "%");
+          tile.append(bar);
+        }
         // A click is the page's own testing path (the TV has no mouse).
         tile.onclick = () => { store.row = r; store.col = i; render(); storePlay(); };
         kids.push(tile);
@@ -487,10 +502,23 @@ async function storePoll() {
   }
 }
 
+// A on a store tile opens its card, in the same shape as every other menu:
+// icon, name, about line, then size and state, then what the state allows.
+// Installing is a deliberate second A, never the click that opened the card.
 function storePlay() {
   const app = storeCard();
   if (!app) return;
-  if (app.state === "install" || app.state === "update" || app.state === "failed") installApp(app);
+  const items = [];
+  const build = { install: "Install", update: "Update", failed: "Retry" }[app.state];
+  if (build) items.push({ label: build, run: () => installApp(app) });
+  if (canRemove(app)) items.push({ label: "Uninstall", run: () => askUninstall(app) });
+  items.push({ label: "Close", run: () => {} });
+  open({
+    kind: "menu", app, title: app.title, text: app.about,
+    meta: sizeText(app.size) + " · " + stateText(app), items,
+    // Installed: Close first, so A twice never starts an uninstall.
+    sel: build ? 0 : items.length - 1,
+  });
 }
 
 function installApp(app) {

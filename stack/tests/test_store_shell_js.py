@@ -64,17 +64,26 @@ const probe = `
   (() => {
     const out = {};
     for (const state of ["install", "waiting", "installing", "update", "failed", "installed"]) {
-      store = { apps: [{ id: "x", title: "X", kind: "play", state }], row: 1, col: 0 };
+      const app = { id: "x", title: "X", kind: "play", state, about: "About X", size: 6 * 1024 ** 3,
+                    progress: { stage: "app", step: 2, steps: 5, line: "building" }, error: "one\\nlast line" };
+      store = { apps: [app], row: 1, col: 0 };
       card = null;
       hinted = "";
       hints();
       const hintList = JSON.parse(hinted);
       card = null;
       storeOptions();
+      const options = card && card.items ? card.items.map((item) => item.label) : null;
+      const optionsSel = card ? card.sel : null;
+      card = null;
+      storePlay();
       out[state] = {
         hints: hintList.map(([key, label]) => key + ":" + label),
-        items: card && card.items ? card.items.map((item) => item.label) : null,
-        sel: card ? card.sel : null,
+        items: options,
+        sel: optionsSel,
+        chip: chipText(app),
+        detail: card && { title: card.title, text: card.text, meta: card.meta,
+                          items: card.items.map((item) => item.label), sel: card.sel },
       };
     }
     const home = (running) => {
@@ -123,10 +132,40 @@ def test_a_card_that_has_no_image_to_remove_offers_no_options(offered, state):
     assert "menu:Options" not in offered[state]["hints"]
 
 
-def test_update_and_failed_still_offer_their_own_action(offered):
-    # A has to stay Update/Retry on those cards; Options is the extra.
-    assert "ok:Update" in offered["update"]["hints"]
-    assert "ok:Retry" in offered["failed"]["hints"]
+@pytest.mark.parametrize("state", ["install", "waiting", "installing", "update", "failed", "installed"])
+def test_a_on_any_store_tile_opens_its_details_never_installs(offered, state):
+    # One click never installs: A opens a card, the action is picked there.
+    assert offered[state]["hints"][0] == "ok:Details"
+    detail = offered[state]["detail"]
+    assert detail["title"] == "X"
+    assert detail["text"] == "About X"
+    assert detail["meta"].startswith("about 6 GB")
+
+
+@pytest.mark.parametrize("state,items,sel", [
+    ("install", ["Install", "Close"], 0),
+    ("update", ["Update", "Uninstall", "Close"], 0),
+    ("failed", ["Retry", "Uninstall", "Close"], 0),
+    ("installed", ["Uninstall", "Close"], 1),
+    ("waiting", ["Close"], 0),
+    ("installing", ["Close"], 0),
+])
+def test_the_details_card_offers_what_the_state_allows(offered, state, items, sel):
+    assert offered[state]["detail"]["items"] == items
+    assert offered[state]["detail"]["sel"] == sel
+
+
+@pytest.mark.parametrize("state,chip", [
+    ("install", "Not installed"), ("installed", "Installed"), ("update", "Update"),
+    ("waiting", "Waiting"), ("installing", "40%"), ("failed", "Failed"),
+])
+def test_every_store_tile_shows_whether_the_app_is_installed(offered, state, chip):
+    assert offered[state]["chip"] == chip
+
+
+def test_the_details_card_shows_progress_and_the_last_log_line(offered):
+    assert offered["installing"]["detail"]["meta"] == "about 6 GB · Installing 40% (building)"
+    assert offered["failed"]["detail"]["meta"] == "about 6 GB · Failed: last line"
 
 
 def test_home_options_offer_uninstall_on_an_app_that_is_not_running(offered):
