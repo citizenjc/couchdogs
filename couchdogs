@@ -105,10 +105,17 @@ gpu_vendor_for() {
 # Value of KEY in the existing .env, else DEFAULT. A rewrite re-detects the
 # hardware but keeps choices setup cannot detect (the data folder points at the
 # existing pairing and saves; changing it silently means re-pairing).
+# One pair of surrounding quotes is dropped, as compose does: a hand-written
+# DATA_DIR="/srv/data" read raw would become <cwd>/"/srv/data", a new empty
+# server/ folder, and every device would have to pair again.
 keep() {  # keep KEY DEFAULT
-    local line
+    local line value
     if [[ -f "$ENV_FILE" ]] && line=$(grep -m1 "^$1=" "$ENV_FILE"); then
-        printf '%s\n' "${line#*=}"
+        value=${line#*=}
+        if [[ ${#value} -ge 2 && ( "$value" == \"*\" || "$value" == \'*\' ) ]]; then
+            value=${value:1:-1}
+        fi
+        printf '%s\n' "$value"
     else
         printf '%s\n' "$2"
     fi
@@ -117,9 +124,17 @@ keep() {  # keep KEY DEFAULT
 has_key() { [[ -f "$ENV_FILE" ]] && grep -q "^$1=" "$ENV_FILE"; }
 
 # Absolute form of a path that need not exist yet (no symlink resolution, so
-# what the user typed is what lands in .env).
-abs_path() {
-    [[ -n "$1" ]] || die "empty folder"
+# what the user typed is what lands in .env). .env is written unquoted and
+# compose expands `$` and cuts at ` #`, so a folder name with those (or a quote
+# or backtick, which compose and a shell read differently) would point
+# somewhere else than the folder setup made.
+abs_path() {  # abs_path PATH [SETTING]
+    local name=${2:-folder}
+    [[ -n "$1" ]] || die "$name: empty folder"
+    case $1 in
+        *'$'* | *'`'* | *\"* | *\'* | *' #'*)
+            die "$name: cannot use '$1' (a \$, backtick, quote or ' #' in a folder name; rename the folder or use a symlink)" ;;
+    esac
     realpath -m -s -- "$1"
 }
 
@@ -134,7 +149,7 @@ folder_setting() {
             [[ -n "$value" ]] || value=$2
         fi
     fi
-    abs_path "$value"
+    abs_path "$value" "$1"
 }
 
 setup() {
@@ -196,7 +211,7 @@ setup() {
         v=${!key:-}
         if [[ -z "$v" ]] && has_key "$key"; then v=$(keep "$key" ""); fi
         [[ -n "$v" ]] || continue
-        v=$(abs_path "$v")
+        v=$(abs_path "$v" "$key")
         printf -v "$key" %s "$v"
         overrides+=$'\n'"$key=$v"
     done
@@ -297,6 +312,13 @@ VALUES
         if ((ASSUME_YES == 1)) || [[ "$(ask "Create the missing library folders? [y/N] ")" == [yY]* ]]; then
             for sub in "${missing[@]}"; do mkdir -p "$library/$sub"; done
             echo "created: ${missing[*]} under $library"
+            # Run as root, the new folders are root's, and Steam (uid 1000)
+            # could not install games into `games`. Only that one, only when
+            # just made here: the others are read-only for apps, and an
+            # existing folder's owner is the household's choice.
+            if [[ " ${missing[*]} " == *" games "* && "$(id -u)" == 0 ]]; then
+                chown 1000:1000 "$library/games"
+            fi
         fi
     fi
     if [[ -f "$HERE/compose.yml" ]]; then
@@ -333,7 +355,7 @@ import_wolf() {  # import_wolf WOLF_DIR
     [[ -n "${1:-}" ]] || usage
     [[ -d "$1" ]] || die "$1 is not a folder"
     local wolf data prefix tag image mode=
-    wolf=$(abs_path "$1")
+    wolf=$(abs_path "$1" "the Wolf folder")
     data=$(keep DATA_DIR "")
     [[ -n "$data" ]] || die "DATA_DIR is not set in $ENV_NAME: run ./couchdogs setup first"
     [[ -z "$(docker ps --filter label=couchdogs.app -q)" ]] \

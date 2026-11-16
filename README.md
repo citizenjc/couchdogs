@@ -65,7 +65,7 @@ Without `DRY=0` it only prints the plan. It downloads `compose.yml`, `compose.nv
     roms/  bios/  media/  games/
 ```
 
-Back up `DATA_DIR` and you have every pairing, setting and save. Move any folder with `DATA_DIR`, `LIBRARY_DIR` or a per-folder override (`ROMS_DIR`, `BIOS_DIR`, `MEDIA_DIR`, `GAMES_DIR`), or leave a symlink in its place. A symlinked per-system folder inside `roms` is mounted by its target. Docker never creates these folders (it would make them root-owned): setup makes them, and a container whose folder is missing stops with a message naming it. Every variable is in [stack/.env.example](stack/.env.example). Rebuildable state (Docker's client config, the store's base-image cache) is in the volume `couchdogs-runner-cache`, not in `DATA_DIR`.
+Back up `DATA_DIR` and you have every pairing, setting and save. Move any folder with `DATA_DIR`, `LIBRARY_DIR` or a per-folder override (`ROMS_DIR`, `BIOS_DIR`, `MEDIA_DIR`, `GAMES_DIR`), or leave a symlink in its place. A symlinked per-system folder inside `roms` is mounted by its target. Docker never creates these folders (it would make them root-owned): setup makes them (run as root, it gives a `games` folder it creates to uid 1000, the app user, so Steam can install there), and a container whose folder is missing stops with a message naming it. Every variable is in [stack/.env.example](stack/.env.example). Rebuildable state (Docker's client config, the store's base-image cache) is in the volume `couchdogs-runner-cache`, not in `DATA_DIR`.
 
 ### From a clone
 

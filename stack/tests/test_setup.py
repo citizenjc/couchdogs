@@ -570,3 +570,74 @@ def test_env_file_image_tag_wins_over_environment(repo, tmp_path):
     r = run(repo, make_sys(tmp_path / "sys"), stdin="\n\nrewrite\ny\nn\n", IMAGE_TAG="1.2.0")
     assert r.returncode == 0, r.stderr
     assert read_env(repo)["IMAGE_TAG"] == "local"
+
+
+# --- Final review: quoted values, unsafe folder names, library owner ---------------
+
+@pytest.mark.parametrize("quote", ['"', "'"])
+def test_quoted_data_dir_survives_a_rerun(repo, tmp_path, quote):
+    # Compose reads DATA_DIR="/srv/data" as /srv/data; setup must too, or a
+    # rerun writes <cwd>/"/srv/data", a new empty server/ and every device re-pairs.
+    data, lib = tmp_path / "mine", tmp_path / "lib"
+    (repo / "stack/.env").write_text(f"DATA_DIR={quote}{data}{quote}\nLIBRARY_DIR={quote}{lib}{quote}\n")
+    r = run(repo, make_sys(tmp_path / "sys"), stdin="rewrite\ny\nn\n", cwd=tmp_path)
+    assert r.returncode == 0, r.stderr
+    env = read_env(repo)
+    assert env["DATA_DIR"] == str(data) and env["LIBRARY_DIR"] == str(lib)
+    assert (data / "server").is_dir()
+
+
+@pytest.mark.parametrize("value", ["/srv/$USER/data", "/srv/`id`/data", "/srv/da\"ta", "/srv/data # mine"])
+def test_unsafe_folder_value_is_refused(repo, tmp_path, value):
+    r = run(repo, make_sys(tmp_path / "sys"), ASSUME_YES="1", DATA_DIR=value)
+    assert r.returncode != 0
+    assert "DATA_DIR" in r.stderr and "cannot" in r.stderr
+    assert not (repo / "stack/.env").exists()
+
+
+def test_unsafe_kept_value_is_refused_and_env_kept(repo, tmp_path):
+    (repo / "stack/.env").write_text("DATA_DIR=/srv/data # mine\n")
+    r = run(repo, make_sys(tmp_path / "sys"), stdin="rewrite\ny\nn\n")
+    assert r.returncode != 0 and "DATA_DIR" in r.stderr
+    assert (repo / "stack/.env").read_text() == "DATA_DIR=/srv/data # mine\n"
+
+
+def fake_root(tmp_path):
+    """`id -u` says 0 and chown only records: setup run as root, without root."""
+    bin_dir = tmp_path / "rootbin"
+    bin_dir.mkdir()
+    (bin_dir / "id").write_text('#!/bin/bash\n[[ "$1" == -u ]] && { echo 0; exit 0; }\nexec /usr/bin/id "$@"\n')
+    (bin_dir / "chown").write_text(f'#!/bin/bash\nprintf "%s\\n" "$*" >> {tmp_path / "chown.log"}\n')
+    for f in ("id", "chown"):
+        (bin_dir / f).chmod(0o755)
+    return bin_dir
+
+
+def test_root_setup_gives_new_games_folder_to_the_app_user(repo, tmp_path):
+    lib = tmp_path / "lib"
+    (lib / "roms").mkdir(parents=True)
+    r = run(repo, make_sys(tmp_path / "sys"), ASSUME_YES="1", LIBRARY_DIR=str(lib),
+            PATH=f"{fake_root(tmp_path)}:{os.environ['PATH']}")
+    assert r.returncode == 0, r.stderr
+    # Steam writes its games there as uid 1000; the other folders are read-only for apps.
+    assert (tmp_path / "chown.log").read_text().splitlines() == [f"1000:1000 {lib}/games"]
+
+
+def test_root_setup_never_chowns_an_existing_games_folder(repo, tmp_path):
+    lib = tmp_path / "lib"
+    (lib / "games").mkdir(parents=True)
+    r = run(repo, make_sys(tmp_path / "sys"), ASSUME_YES="1", LIBRARY_DIR=str(lib),
+            PATH=f"{fake_root(tmp_path)}:{os.environ['PATH']}")
+    assert r.returncode == 0, r.stderr
+    assert not (tmp_path / "chown.log").exists()
+
+
+def test_setup_not_root_chowns_nothing(repo, tmp_path):
+    lib = tmp_path / "lib"
+    bin_dir = fake_root(tmp_path)
+    (bin_dir / "id").unlink()
+    r = run(repo, make_sys(tmp_path / "sys"), ASSUME_YES="1", LIBRARY_DIR=str(lib),
+            PATH=f"{bin_dir}:{os.environ['PATH']}")
+    assert r.returncode == 0, r.stderr
+    assert (lib / "games").is_dir()
+    assert not (tmp_path / "chown.log").exists()
