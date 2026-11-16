@@ -4,6 +4,7 @@ import json
 import socket
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -43,6 +44,7 @@ def runner():
                 return self.reply(200, {"password_set": state["password_set"], "wizard": True,
                                         "watch": [], "play": [], "web_port": 8970})
             if self.path == "/household/login":
+                time.sleep(state.get("login_delay", 0))
                 if not state["password_set"]:
                     return self.reply(409, {"error": "no household password yet"})
                 if body.get("password") == PASSWORD:
@@ -179,6 +181,22 @@ def test_sixth_try_is_429_and_runner_saw_five(lan, runner):
     status, body, _ = lan.json("POST", "/api/login", {"password": PASSWORD})
     assert status == 429 and body == {"error": "too many tries, wait a minute"}
     assert len(login_calls(runner)) == 5
+
+
+def test_parallel_tries_from_one_address_reach_the_runner_five_times(lan, runner):
+    # Final review C1: the lockout was check-then-act around the runner call,
+    # so tries sent at once all passed the check before the first failure was
+    # counted (each one an scrypt, 16 MiB, in the runner).
+    runner["login_delay"] = 0.2
+    codes = []
+    threads = [threading.Thread(target=lambda: codes.append(
+        lan.json("POST", "/api/login", {"password": "wrong wrong"})[0])) for _ in range(30)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(login_calls(runner)) == 5
+    assert sorted(codes) == [401] * 5 + [429] * 25
 
 
 def test_lock_ends_after_a_minute(lan, runner):
@@ -364,3 +382,36 @@ def test_no_secret_is_logged(lan, runner, pair_socket, capsys):
     text = out.out + out.err
     for secret in (PASSWORD, "wrong secret words", TOKEN, "4321", "brand new secret"):
         assert secret not in text
+
+
+# --- Host check (final review I2: DNS rebinding) --------------------------------
+
+@pytest.mark.parametrize("host", ["evil.example", "evil.example:8970", "box.lan:8970", "", "[::1]x"])
+def test_a_foreign_host_name_is_refused(lan, runner, host):
+    for method, path in (("GET", "/"), ("GET", "/api/me"), ("POST", "/api/login")):
+        resp, _ = lan.call(method, path, {"password": PASSWORD}, {**JSON, "Host": host})
+        assert resp.status == 421, (host, method, path)
+    assert login_calls(runner) == []
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1:8970", "10.0.0.2", "[::1]:8970", "[fe80::1]", "localhost:8970",
+                                  "LocalHost", "couch.home:8970", "Box.Lan"])
+def test_an_address_or_a_known_name_is_served(runner, pair_socket, tmp_path, host):
+    static = tmp_path / "static"
+    static.mkdir()
+    (static / "index.html").write_text("<h1>page</h1>")
+    shell = server.RunnerShell({"RUNNER_URL": runner["url"], "PAIR_SOCKET": pair_socket[1]})
+    srv = web.make_server(shell, static, "127.0.0.1", 0, hosts={"couch.home", "box.lan"})
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        resp, _ = Web(srv.server_address[1], None).call("GET", "/", headers={"Host": host})
+        assert resp.status == 200, host
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_allowed_names_come_from_web_url_and_web_hosts():
+    assert web.allowed_hosts({"WEB_URL": "http://Couch.Home:8970/", "WEB_HOSTS": "box.lan, tv.lan"}) == {
+        "couch.home", "box.lan", "tv.lan"}
+    assert web.allowed_hosts({}) == set()

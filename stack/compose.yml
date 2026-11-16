@@ -281,6 +281,7 @@ services:
       # Where the household page lives, for the TV's wizard card to say.
       WEB_PORT: ${WEB_PORT:-8970}
       WEB_URL: ${WEB_URL:-}
+      WEB_HOSTS: ${WEB_HOSTS:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - tv-x11:/tmp/.X11-unix

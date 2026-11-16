@@ -156,6 +156,7 @@ SHELL_MEM_LIMIT=$(keep SHELL_MEM_LIMIT 2g)
 SCREEN_IDLE_MINUTES=$(keep SCREEN_IDLE_MINUTES 30)
 WEB_PORT=$(keep WEB_PORT 8970)
 WEB_URL=$(keep WEB_URL "")
+WEB_HOSTS=$(keep WEB_HOSTS "")
 VALUES
 )
     echo "TV output: $card $conn"

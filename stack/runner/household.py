@@ -30,6 +30,10 @@ SESSION_SECONDS = 30 * 86400
 # scrypt cost kept in the file so a later change does not lock out old hashes.
 SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1}
 WORDS_PATH = Path(__file__).resolve().parent / "words.txt"
+# Each scrypt run holds 16 MiB and hashlib lets them run in parallel. Logins
+# come from the LAN, so without a bound a burst of them would push the runner
+# past its memory cap and Docker would kill it (and the TV's home with it).
+SCRYPT_SLOTS = threading.BoundedSemaphore(2)
 
 
 def _log(message: str):
@@ -45,8 +49,9 @@ def _normal(password: str) -> str:
 def _scrypt(password: str, salt: bytes, n: int, r: int, p: int) -> bytes:
     # maxmem: OpenSSL's default limit (32 MB) is just under n=2**14, r=8 plus overhead
     # on some builds, so say what we need (16 MiB for the table, with headroom).
-    return hashlib.scrypt(_normal(password).encode(), salt=salt, n=n, r=r, p=p,
-                          dklen=32, maxmem=64 * 1024 * 1024)
+    with SCRYPT_SLOTS:
+        return hashlib.scrypt(_normal(password).encode(), salt=salt, n=n, r=r, p=p,
+                              dklen=32, maxmem=64 * 1024 * 1024)
 
 
 class Household:

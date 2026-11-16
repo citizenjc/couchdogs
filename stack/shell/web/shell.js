@@ -706,9 +706,22 @@ function wizardStart() {
   api("/api/household/wizard", { apps, password })
     .then(() => wizardDone(picked ? "Installing your picks: watch the Store" : "All set"), (e) => {
       if (wizard) { wizard.busy = false; render(); }
-      if (/already done/.test(e.message)) wizardDone("");
-      else say("Cannot finish: " + e.message);
+      if (/already done/.test(e.message)) return wizardDone("");
+      say("Cannot finish: " + e.message);
+      wizardRecheckPassword();
     });
+}
+
+// After a refusal the password may have been set meanwhile (./couchdogs
+// password, or another screen): ask again, so the words on screen are never
+// ones the runner did not keep.
+function wizardRecheckPassword() {
+  api("/api/household").then((data) => {
+    if (!wizard || data.password_set !== true || wizard.passwordSet) return;
+    wizard.passwordSet = true;
+    wizard.words = null;
+    render();
+  }, () => {});
 }
 
 function wizardDone(text) {

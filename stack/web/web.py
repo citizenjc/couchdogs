@@ -20,12 +20,16 @@ come from the shell's code (mounted read-only), not a copy.
   POST /api/password {password}  sets it, then signs this browser in again
 
 Every POST needs Content-Type: application/json: with SameSite=Strict that
-keeps another site's form from acting. Nothing secret is ever logged or put in
+keeps another site's form from acting. Every request needs a Host that is an
+IP address, localhost, WEB_URL's name or a name in WEB_HOSTS (421 otherwise):
+without that check a website a household member opens could rebind its own
+name to this machine and drive the page from their browser. Nothing secret is ever logged or put in
 a URL; the token lives only in an HttpOnly cookie.
 """
+import ipaddress
 import json
-import threading
 import os
+import threading
 import sys
 import time
 import traceback
@@ -50,12 +54,56 @@ LOCKOUT_MAX_ADDRESSES = 1024
 CSP = "default-src 'self'"
 
 
+def allowed_hosts(env) -> set[str]:
+    """Host names the page answers to besides IP addresses and localhost."""
+    names = set()
+    web_url = env.get("WEB_URL") or ""
+    if web_url:
+        name = urllib.parse.urlsplit(web_url).hostname
+        if name:
+            names.add(name.lower())
+    names.update(n.lower() for n in (env.get("WEB_HOSTS") or "").replace(",", " ").split())
+    return names
+
+
+def host_ok(header: str | None, names: set[str]) -> bool:
+    """The Host header names this machine: an IP literal, localhost or a known name."""
+    if not header:
+        return False
+    if header.startswith("["):
+        end = header.find("]")
+        rest = header[end + 1:]
+        if end < 0 or (rest and not (rest.startswith(":") and rest[1:].isdigit())):
+            return False
+        try:
+            ipaddress.IPv6Address(header[1:end])
+            return True
+        except ValueError:
+            return False
+    name, _, port = header.partition(":")
+    if port and not port.isdigit():
+        return False
+    try:
+        ipaddress.IPv4Address(name)
+        return True
+    except ValueError:
+        pass
+    name = name.lower()
+    return name == "localhost" or name in names
+
+
 class Lockout:
-    """Failed logins per client address: five inside a minute lock that address."""
+    """Failed logins per client address: five inside a minute lock that address.
+
+    A try is reserved before the runner is asked and counted until it answers,
+    so tries sent at once cannot slip past the check while the first ones are
+    still being checked.
+    """
 
     def __init__(self, clock=time.monotonic):
         self.clock = clock
         self.failures: dict[str, list[float]] = {}
+        self.in_flight: dict[str, int] = {}
 
     def _prune(self) -> None:
         cutoff = self.clock() - LOCKOUT_SECONDS
@@ -64,7 +112,21 @@ class Lockout:
 
     def locked(self, addr: str) -> bool:
         self._prune()
-        return len(self.failures.get(addr, ())) >= LOCKOUT_TRIES
+        return len(self.failures.get(addr, ())) + self.in_flight.get(addr, 0) >= LOCKOUT_TRIES
+
+    def start(self, addr: str) -> bool:
+        """Reserve a try; False when the address is locked."""
+        if self.locked(addr):
+            return False
+        self.in_flight[addr] = self.in_flight.get(addr, 0) + 1
+        return True
+
+    def done(self, addr: str) -> None:
+        left = self.in_flight.get(addr, 0) - 1
+        if left > 0:
+            self.in_flight[addr] = left
+        else:
+            self.in_flight.pop(addr, None)
 
     def fail(self, addr: str) -> None:
         self._prune()
@@ -85,8 +147,9 @@ def session_cookie(token: str | None) -> str:
 
 
 def make_server(shell: RunnerShell, static: Path, host: str, port: int,
-                clock=time.monotonic) -> ThreadingHTTPServer:
+                clock=time.monotonic, hosts: set[str] = frozenset()) -> ThreadingHTTPServer:
     root = Path(static).resolve()
+    names = {n.lower() for n in hosts}
     lockout = Lockout(clock)
     lock_guard = threading.Lock()
 
@@ -177,7 +240,16 @@ def make_server(shell: RunnerShell, static: Path, host: str, port: int,
                 return 502, {"error": "the runner answered something unexpected"}, None
             return 200, {}, session_cookie(token)
 
+        def foreign(self) -> bool:
+            """Answer 421 (and say True) when the Host is not this machine."""
+            if host_ok(self.headers.get("Host"), names):
+                return False
+            self.send(421, b"open this page by the machine's address", "text/plain", page=True)
+            return True
+
         def do_GET(self):
+            if self.foreign():
+                return
             path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
             if path == "/api/me":
                 def me():
@@ -209,6 +281,8 @@ def make_server(shell: RunnerShell, static: Path, host: str, port: int,
             self.send(200, file.read_bytes(), ctype, page=True)
 
         def do_POST(self):
+            if self.foreign():
+                return
             path = urllib.parse.urlsplit(self.path).path
             open_routes = ("/api/login", "/api/logout")
             signed_routes = ("/api/pair", "/api/store/install", "/api/store/remove", "/api/password",
@@ -260,10 +334,16 @@ def make_server(shell: RunnerShell, static: Path, host: str, port: int,
             if not isinstance(password, str):
                 return self.reply(400, {"error": 'expected {"password": "..."}'})
             with lock_guard:
-                if lockout.locked(addr):
+                if not lockout.start(addr):
                     return self.reply(429, {"error": "too many tries, wait a minute"})
-            code, answer, cookie = self.login(password)
+            try:
+                code, answer, cookie = self.login(password)
+            except BaseException:
+                with lock_guard:
+                    lockout.done(addr)
+                raise
             with lock_guard:
+                lockout.done(addr)
                 if code == 401:
                     lockout.fail(addr)
                 elif code == 200:
@@ -291,7 +371,7 @@ def main() -> None:
     env = dict(os.environ)
     static = Path(env.get("WEB_STATIC", Path(__file__).parent / "static"))
     port = int(env.get("WEB_LISTEN_PORT", "8970"))
-    srv = make_server(RunnerShell(env), static, "0.0.0.0", port)
+    srv = make_server(RunnerShell(env), static, "0.0.0.0", port, hosts=allowed_hosts(env))
     print(f"web: serving {static} on 0.0.0.0:{port}", flush=True)
     srv.serve_forever()
 

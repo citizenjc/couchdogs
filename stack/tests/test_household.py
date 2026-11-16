@@ -180,3 +180,32 @@ def test_concurrent_writes_lose_nothing(tmp_path):
         for t in threads:
             t.join()
         assert h.password_set is True and h.wizard_done is True
+
+
+def test_at_most_two_scrypt_runs_at_once(tmp_path, monkeypatch):
+    # Final review C1: each check costs 16 MiB; parallel logins must not add up
+    # past the runner's memory cap.
+    import threading
+    import time
+    h = household.Household(tmp_path / "household.json")
+    h.set_password("acid acorn acre")
+    real = household.hashlib.scrypt
+    state = {"now": 0, "most": 0}
+    guard = threading.Lock()
+
+    def slow(*a, **kw):
+        with guard:
+            state["now"] += 1
+            state["most"] = max(state["most"], state["now"])
+        time.sleep(0.05)
+        with guard:
+            state["now"] -= 1
+        return real(*a, **kw)
+
+    monkeypatch.setattr(household.hashlib, "scrypt", slow)
+    threads = [threading.Thread(target=h.check, args=("wrong words here",)) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert state["most"] == 2

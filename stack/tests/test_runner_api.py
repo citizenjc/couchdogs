@@ -4,6 +4,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from types import SimpleNamespace
 
 import pytest
 
@@ -613,13 +614,33 @@ def test_wizard_sets_password_queues_in_order_and_runs_once(hh):
     assert view["wizard"] is False and view["watch"] == [] and view["play"] == []
 
 
-def test_wizard_ignores_a_password_when_one_is_set(hh):
+def test_wizard_with_a_password_when_one_is_set_is_409(hh):
+    # Final review I1: the TV showed words that were silently not stored.
     run, url = hh
     run.household.set_password("first long password")
-    assert request(url + "/household/wizard", "POST",
-                   {"apps": [], "password": "second long password"}) == (200, {"queued": []})
+    status, reply = request(url + "/household/wizard", "POST",
+                            {"apps": ["plex"], "password": "second long password"})
+    assert status == 409 and reply == {"error": "a household password is already set"}
     assert run.household.check("first long password")
-    assert not run.household.check("second long password")
+    assert run.installer._queue == [] and run.household.wizard_done is False
+    # Without a password it goes through.
+    assert request(url + "/household/wizard", "POST", {"apps": [], "password": None}) == (
+        200, {"queued": []})
+
+
+def test_wizard_refuses_everything_when_the_picks_do_not_fit_on_disk(tmp_path):
+    # Final review I1: the password was stored before a later pick hit the
+    # disk check. 12 GB free: Plex alone fits (2 x 2 + 5), both do not (2 x 6 + 5).
+    run = household_runner(tmp_path)
+    run.installer.statvfs = lambda path: SimpleNamespace(f_bavail=12 * 1024**2, f_frsize=1024)
+    with pytest.raises(install.InstallError) as e:
+        run.household_wizard(["plex", "es-de"], "acid acorn acre")
+    assert e.value.code == install.DISK_CODE
+    assert run.household.password_set is False and run.household.wizard_done is False
+    assert run.installer._queue == []
+    # A retry with fewer picks and other words stores the new words.
+    assert run.household_wizard(["plex"], "other long words") == {"queued": ["plex"]}
+    assert run.household.check("other long words") and run.household.wizard_done
 
 
 def test_two_wizard_posts_at_once_queue_installs_once(hh):

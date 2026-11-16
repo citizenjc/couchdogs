@@ -42,7 +42,7 @@ from typing import Mapping
 import catalogue
 from dockerapi import Docker, DockerError
 from focus import SHELL_APPID, Screen, assign
-from household import Household
+from household import MAX_LEN as MAX_PASSWORD, MIN_LEN as MIN_PASSWORD, Household
 from install import DEFAULT_STATE_DIR, Installer
 from recipes import STORE_KINDS, Recipe, RecipeError, from_registry, load_recipes
 from sizes import ConfigError, parse_size
@@ -435,7 +435,11 @@ class Runner:
         """Finish the wizard: set the password when given, queue the installs.
 
         Everything that can be refused is refused before anything changes: a
-        bad id or password is a 400 with the wizard still due.
+        bad id or password is a 400, a pick that cannot build or does not fit
+        on the disk (all picks together) is the installer's answer, and a
+        password sent when one is already set (the CLI or another screen set
+        it meanwhile) is a 409, so the TV never shows words that were not
+        stored. The wizard stays due after any refusal.
         """
         if (not isinstance(apps, list) or not all(isinstance(a, str) for a in apps)
                 or not (password is None or isinstance(password, str))):
@@ -444,9 +448,14 @@ class Runner:
         with self._wizard_lock:
             if not self._wizard_due():
                 raise HouseholdConflict("the wizard is already done")
-            for app_id in ids:
-                self._store_recipe(app_id)
-            if password is not None and not self.household.password_set:
+            recipes = [self._store_recipe(app_id) for app_id in ids]
+            if password is not None:
+                if self.household.password_set:
+                    raise HouseholdConflict("a household password is already set")
+                if not MIN_PASSWORD <= len(password.strip()) <= MAX_PASSWORD:
+                    raise RunnerError(f"password must be {MIN_PASSWORD} to {MAX_PASSWORD} characters")
+            self.installer.check(recipes)
+            if password is not None:
                 try:
                     self.household.set_password(password)
                 except ValueError as e:

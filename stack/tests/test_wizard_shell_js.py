@@ -39,12 +39,14 @@ function node() {
 const posts = [];
 let household = { status: 404, body: {} }; // the page's own first poll must not decide
 let wordsCall = 0;
+let wizardReply = { status: 200, body: {} };
 function reply(status, body) { return Promise.resolve({ ok: status === 200, status, json: async () => body }); }
 function fakeFetch(path, opts) {
   if (opts && opts.body) posts.push([path, JSON.parse(opts.body)]);
   if (path === "/api/household") return reply(household.status, household.body);
   if (path === "/api/household/words") { wordsCall += 1; return reply(200, { words: ["w" + wordsCall, "x" + wordsCall, "y" + wordsCall] }); }
-  if (path === "/api/household/wizard" || path === "/api/household/password") return reply(200, {});
+  if (path === "/api/household/wizard") return reply(wizardReply.status, wizardReply.body);
+  if (path === "/api/household/password") return reply(200, {});
   return new Promise(() => {}); // /api/home never answers: nothing else matters here
 }
 
@@ -118,6 +120,26 @@ const CARDS = {
   out.setView = view();
   await press("ok"); await press("ok");
   out.setPosts = posts.slice();
+
+  // Final review I1: the CLI set a password while the TV showed words. The
+  // runner refuses (409); the page reads the household again and stops
+  // showing words that were never stored.
+  posts.length = 0;
+  run("wizardDecided = false");
+  household = { status: 200, body: { password_set: false, wizard: true, web_port: 8970, watch: [], play: [] } };
+  run("checkWizard()"); await tick(); await tick();
+  for (let i = 0; i < 3; i += 1) await press("ok");          // to the password page, words shown
+  out.raceWordsShown = view().words;
+  await press("ok");                                       // install page
+  wizardReply = { status: 409, body: { error: "a household password is already set" } };
+  household = { status: 200, body: { password_set: true, wizard: true, web_port: 8970, watch: [], play: [] } };
+  await press("ok"); await tick(); await tick();           // Start: refused
+  out.raceAfter = { open: run("wizard !== null"), passwordSet: run("wizard.passwordSet") };
+  await press("back");
+  out.raceView = view();
+  wizardReply = { status: 200, body: {} };
+  await press("ok"); await press("ok");                    // Start again
+  out.racePosts = posts.filter((p) => p[0] === "/api/household/wizard");
 
   // wizard:false decides for good.
   run("wizardDecided = false");
@@ -232,3 +254,12 @@ def test_options_holds_household_password_and_the_card_saves(seen):
 def test_no_em_dashes_in_the_page():
     for name in ("shell.js", "shell.css"):
         assert chr(0x2014) not in (STACK / "shell" / "web" / name).read_text()
+
+
+def test_a_password_set_meanwhile_is_read_again_after_a_refused_start(seen):
+    assert seen["raceWordsShown"]
+    assert seen["raceAfter"] == {"open": True, "passwordSet": True}
+    assert seen["raceView"]["text"] == "A household password is set" and seen["raceView"]["words"] is None
+    first, second = seen["racePosts"]
+    assert first[1]["password"] == seen["raceWordsShown"]
+    assert second == ["/api/household/wizard", {"apps": [], "password": None}]
