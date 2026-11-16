@@ -260,3 +260,22 @@ def test_steam_runs_in_a_nested_gamescope_pinned_like_the_screen():
     assert "XDG_RUNTIME_DIR=$runtime" in start
     # A stop asks Steam to shut down first (an update is not cut off).
     assert "trap shut_down TERM" in start and "./steam.sh -shutdown" in start
+
+
+def test_files_baked_in():
+    # Nothing is bound from the repo at run time (COUCHDOGS_DIR is gone): each
+    # file is copied into the image that runs it.
+    base = (IMAGES / "base" / "Dockerfile").read_text()
+    assert re.search(r"COPY .*40-couchdogs-udev\.sh /etc/cont-init\.d/40-couchdogs-udev\.sh", base)
+    screen = (IMAGES / "screen" / "Dockerfile").read_text()
+    assert re.search(r"COPY .*entry\.sh /usr/local/bin/couchdogs-screen", screen)
+    es = (IMAGES / "es-de" / "Dockerfile").read_text()
+    assert "COPY --chmod=644 overlay/50-couchdogs.sh /etc/cont-init.d/50-couchdogs.sh" in es
+    assert "overlay/dolphin-emu/ /couchdogs/overlay/dolphin-emu/" in es
+    runner = (STACK / "runner" / "Dockerfile").read_text()
+    for folder in ("recipes", "images", "web", "shell"):
+        assert re.search(rf"^COPY {folder} /couchdogs/{folder}$", runner, re.M), folder
+    kiosk = (STACK / "shell/kiosk/Dockerfile").read_text()
+    for src in ("server.py", "screen-entry.sh", "web/"):
+        assert re.search(rf"^COPY (--chmod=\d+ )?{re.escape(src)} /couchdogs/shell/", kiosk, re.M), src
+    assert "COPY --from=hooks --chmod=644 40-couchdogs-udev.sh /etc/cont-init.d/" in kiosk

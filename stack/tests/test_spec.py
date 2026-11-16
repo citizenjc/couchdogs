@@ -24,7 +24,6 @@ def env(tmp_path: Path):
         "ROMS_DIR": "/srv/library/roms",
         "BIOS_DIR": "/srv/library/bios/",
         "COUCHDOGS_DATA": "/srv/couchdogs/data",
-        "COUCHDOGS_DIR": "/srv/couchdogs/stack",
         "RENDER_NODE": "/dev/dri/renderD128",
         "ROMS_LIST_DIR": str(roms),
         "ALIASES": str(STACK / "rom-aliases"),
@@ -78,23 +77,15 @@ def test_spec_rom_systems(recipes, env):
     ]
 
 
-def test_spec_overlay_mounts(recipes, env):
-    _, body = spec.container_spec(recipes["es-de"], "tv", 1000, env)
-    binds = body["HostConfig"]["Binds"]
-    stack = env["COUCHDOGS_DIR"]
-    assert f"{stack}/overlays/cont-init/50-couchdogs.sh:/etc/cont-init.d/50-couchdogs.sh:ro" in binds
-    assert f"{stack}/overlays:/couchdogs/overlay:ro" in binds
-    assert f"{stack}/overlays/cont-init/40-couchdogs-udev.sh:/etc/cont-init.d/40-couchdogs-udev.sh:ro" in binds
-    # Our images ship their own start.sh; Wolf's ES-DE launcher is not for them.
-    assert not any("startup-app.sh" in b for b in binds)
-
-
-def test_spec_without_overlay_still_gets_udev_hook(recipes, env):
-    # padd hot-plugs pads into every app, so every app needs the udev hook.
-    _, body = spec.container_spec(recipes["plex"], "tv", 1000, env)
-    binds = body["HostConfig"]["Binds"]
-    assert any(b.endswith(":/etc/cont-init.d/40-couchdogs-udev.sh:ro") for b in binds)
-    assert not any("/couchdogs/overlay" in b or "50-couchdogs.sh" in b for b in binds)
+def test_spec_binds_nothing_from_the_stack(recipes, env):
+    # The cont-init hooks and the ES-DE overlay are baked into the images, so
+    # an install folder needs no copy of the repo.
+    assert "COUCHDOGS_DIR" not in env
+    for recipe in recipes.values():
+        _, body = spec.container_spec(recipe, "tv", 1000, env)
+        for bind in body["HostConfig"]["Binds"]:
+            assert "overlays" not in bind and "cont-init" not in bind, bind
+            assert "/couchdogs/overlay" not in bind and "startup-app.sh" not in bind, bind
 
 
 def test_spec_optional_folder_unset_is_skipped(recipes, env):
@@ -125,8 +116,7 @@ def test_spec_command_and_env(env):
     assert body["Cmd"] == ["demo", "--tv"]
     assert body["Env"][-1] == "DEMO=1"
     hc = body["HostConfig"]
-    assert hc["Binds"] == ["/srv/saves:/saves:rw", f"{env['COUCHDOGS_DIR']}/overlays/cont-init/"
-                           "40-couchdogs-udev.sh:/etc/cont-init.d/40-couchdogs-udev.sh:ro"]
+    assert hc["Binds"] == ["/srv/saves:/saves:rw"]
     assert hc["Devices"] == []
 
 

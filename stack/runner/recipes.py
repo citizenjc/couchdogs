@@ -32,7 +32,7 @@ HOME_GESTURES = ("short", "long")
 # Store rows: what the app is for, and a rough disk size for the free-space check.
 STORE_KINDS = ("watch", "play")
 KEYS = {"id", "title", "icon", "image", "command", "env", "mem_limit", "devices",
-        "mounts", "home", "copies", "home_gesture", "overlay", "security", "store"}
+        "mounts", "home", "copies", "home_gesture", "security", "store"}
 MOUNT_KEYS = {"folder", "target", "read_only", "systems", "optional"}
 STORE_KEYS = {"about", "kind", "size", "build"}
 SECURITY_KEYS = {"cap_add", "security_opt"}
@@ -81,7 +81,6 @@ class Recipe:
     home: str | None
     copies: str
     home_gesture: str
-    overlay: bool
     # Extra privileges the app needs (Docker CapAdd / SecurityOpt), e.g. a
     # Flatpak sandbox. Empty for most apps.
     cap_add: list[str] = field(default_factory=list)
@@ -275,7 +274,6 @@ def _parse(data) -> Recipe:
         home=home,
         copies=_choice(data, "copies", COPIES),
         home_gesture=_choice(data, "home_gesture", HOME_GESTURES),
-        overlay=_bool(data, "overlay", False),
         cap_add=cap_add,
         security_opt=security_opt,
         store=_store(data, image),

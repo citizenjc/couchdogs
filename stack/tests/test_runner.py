@@ -211,7 +211,6 @@ def env(tmp_path: Path):
     return {
         "RECIPES_DIR": str(rdir),
         "COUCHDOGS_DATA": "/srv/couchdogs/data",
-        "COUCHDOGS_DIR": "/srv/couchdogs/stack",
         "COUCHDOGS_MEM_BUDGET": "8g",
         "IMAGES_DIR": str(images),
         "STATE_DIR": str(tmp_path / "state"),

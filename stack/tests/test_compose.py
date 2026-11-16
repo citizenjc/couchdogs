@@ -29,7 +29,8 @@ def test_env_example_lists_all_vars():
 
 def test_shell_image_built_by_compose():
     svc = COMPOSE["services"]["shell-image"]
-    assert svc["build"] == "./shell/kiosk"
+    assert svc["build"] == {"context": "./shell", "dockerfile": "kiosk/Dockerfile",
+                            "additional_contexts": {"hooks": "./images/base"}}
     assert svc["image"] == "couchdogs-shell:local"
     assert svc["restart"] == "no"
     assert svc["profiles"] == ["build"]
@@ -156,7 +157,6 @@ def test_runner():
     assert svc["ports"] == ["${TV_CONTROL_PORT:-8960}:8960", "127.0.0.1:${RUNNER_HOST_PORT:-8980}:8980"]
     assert svc["environment"]["TV_CONTROL_PORT"] == "8960"
     assert "/var/run/docker.sock:/var/run/docker.sock" in svc["volumes"]
-    assert "${COUCHDOGS_DIR:?run ./couchdogs setup}/recipes:/couchdogs/recipes:ro" in svc["volumes"]
     assert "${ROMS_DIR:?run ./couchdogs setup}:/roms:ro" in svc["volumes"]
     assert volume_name(volume_targets("runner")["/tmp/.X11-unix"]) == "couchdogs-tv-x11"
     # Every <NAME>_DIR household folder in .env reaches the runner.
@@ -169,10 +169,10 @@ def test_runner_builds_app_images():
     # disk for the free-space check (ADR 0020).
     svc = SERVICES["runner"]
     vols = volume_targets("runner")
-    assert vols["/couchdogs/images"] == "${COUCHDOGS_DIR:?run ./couchdogs setup}/images"
+    # The image folders are baked into the runner image, not mounted.
+    assert "/couchdogs/images" not in vols
     assert vols["/couchdogs/docker-root"] == "${DOCKER_ROOT:-/var/lib/docker}"
     # Read-only on both: the installer only reads them.
-    assert "${COUCHDOGS_DIR:?run ./couchdogs setup}/images:/couchdogs/images:ro" in svc["volumes"]
     assert "${DOCKER_ROOT:-/var/lib/docker}:/couchdogs/docker-root:ro" in svc["volumes"]
     env = svc["environment"]
     assert env["IMAGES_DIR"] == "/couchdogs/images"
@@ -210,7 +210,8 @@ def test_runner_and_padd_images_build_from_stack():
     # what the two Dockerfiles copy.
     rules = [l for l in (STACK / ".dockerignore").read_text().splitlines() if l and not l.startswith("#")]
     assert rules[0] == "*"
-    assert "!rom-aliases" in rules and "!runner/*.py" in rules and "!padd/*.py" in rules
+    for rule in ("!rom-aliases", "!runner/*.py", "!padd/*.py", "!recipes", "!images", "!web", "!shell"):
+        assert rule in rules, rule
 
 
 def test_screen_tv_render_node_guarded():
@@ -282,6 +283,17 @@ def test_runner_internal_api_on_loopback_only():
 
 # --- The household LAN page (M7c) ------------------------------------------------
 
+def test_no_service_binds_repo_files():
+    # Prebuilt images: every file a container needs from the repo is baked into
+    # its image, so an install folder holds no clone.
+    for name, svc in SERVICES.items():
+        for vol in svc.get("volumes", []):
+            assert not str(vol).startswith("./"), (name, vol)
+            assert "COUCHDOGS_DIR" not in str(vol), (name, vol)
+    assert "COUCHDOGS_DIR" not in ENV_EXAMPLE
+    assert "COUCHDOGS_DIR" not in COMPOSE_TEXT
+
+
 def test_web_service_is_small_and_has_no_docker_socket():
     web = SERVICES["web"]
     assert web["image"] == "couchdogs-runner:local"
@@ -291,8 +303,7 @@ def test_web_service_is_small_and_has_no_docker_socket():
     assert web["ports"] == ["${WEB_PORT:-8970}:8970"]
     assert web["environment"]["RUNNER_URL"] == "http://runner:8980"
     assert web["depends_on"] == ["runner"]
-    assert set(web["volumes"]) == {"./web:/couchdogs/web:ro", "./shell:/couchdogs/shell:ro",
-                                   "pair-sock:/run/couchdogs-pair"}
+    assert set(web["volumes"]) == {"pair-sock:/run/couchdogs-pair"}
     assert "docker.sock" not in json.dumps(web)
 
 

@@ -28,5 +28,7 @@ ENV COUCHDOGS_RUN_AS=root
 ENV HOME=/root
 WORKDIR /root
 
+# The screen's command (compose `screen-tv`, and the runner's device screens).
+COPY --chmod=755 entry.sh /usr/local/bin/couchdogs-screen
 # Messages over a running app (ADR 0019); the runner execs it.
 COPY --chmod=755 overlay.py /usr/local/bin/couchdogs-overlay

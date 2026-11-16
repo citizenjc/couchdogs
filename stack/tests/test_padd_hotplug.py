@@ -96,7 +96,7 @@ def test_refuses_devname_that_is_not_a_plain_path(bad):
         unplug_cmd(dict(EVENT, DEVNAME=bad))
 
 
-UDEV_HOOK = Path(__file__).resolve().parent.parent / "overlays" / "cont-init" / "40-couchdogs-udev.sh"
+UDEV_HOOK = Path(__file__).resolve().parent.parent / "images" / "base" / "40-couchdogs-udev.sh"
 
 
 def test_udev_hook_prepares_run_udev_when_sourced(tmp_path):

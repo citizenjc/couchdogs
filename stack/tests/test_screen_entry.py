@@ -1,4 +1,4 @@
-"""stack/screen/entry.sh (compose `screen-tv`) in DRY mode, on a fake /sys."""
+"""stack/images/screen/entry.sh (compose `screen-tv`) in DRY mode, on a fake /sys."""
 import os
 import subprocess
 from pathlib import Path
@@ -7,7 +7,7 @@ import pytest
 
 from conftest import STACK
 
-ENTRY = STACK / "screen/entry.sh"
+ENTRY = STACK / "images/screen/entry.sh"
 SHELL_ENTRY = STACK / "shell/screen-entry.sh"
 
 

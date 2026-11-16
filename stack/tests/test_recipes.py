@@ -25,7 +25,6 @@ def test_es_de_recipe_loads():
     assert es.image == "couchdogs-es-de:local" and es.copies == "one" and es.home == "WolfES-DE"
     assert es.mem_limit == 6 * 1024**3 and "gpu" in es.devices
     assert any(m.folder == "roms" and m.systems for m in es.mounts)
-    assert es.overlay is True
 
 
 def test_plex_recipe_loads():
@@ -41,7 +40,7 @@ def test_defaults():
     assert r == recipes_mod.Recipe(
         id="demo", title="Demo", icon="", image="couchdogs-demo:local", command=[],
         env={}, mem_limit=1024**3, devices=[], mounts=[], home=None, copies="one",
-        home_gesture="short", overlay=False,
+        home_gesture="short",
     )
 
 
@@ -76,7 +75,8 @@ def test_folder_path_from_env():
     ("id: watch", "reserved"),
     ("command: echo hi", "command"),
     ("env: {A: 1}", "env"),
-    ("overlay: yes please", "overlay"),
+    # The overlay is baked into the ES-DE image now; the key is gone.
+    ("overlay: true", "overlay"),
     ("colour: red", "colour"),
 ])
 def test_rejects(bad, msg):

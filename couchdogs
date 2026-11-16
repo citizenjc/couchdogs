@@ -157,7 +157,6 @@ setup() {
 
     local values
     values=$(cat <<VALUES
-COUCHDOGS_DIR=$STACK
 COUCHDOGS_DATA=$(keep COUCHDOGS_DATA "$STACK/data/wolf")
 DRI_CARD=/dev/dri/$card
 RENDER_NODE=/dev/dri/$render

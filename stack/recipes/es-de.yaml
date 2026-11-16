@@ -16,8 +16,6 @@ mounts:
   - {folder: bios, target: /bios}
   # Each ROM subfolder mounted under its ES-DE system name (rom-aliases).
   - {folder: roms, target: /ROMs, systems: true}
-# Our cont-init hook and config overlay (ADR 0005).
-overlay: true
 # The TV's Store card; `build` is the folder under stack/images/.
 store:
   about: Retro games from your ROM folder, with the emulators

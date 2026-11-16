@@ -7,7 +7,7 @@
 # The picture is letterboxed to the TV's X root size: drawn at the device's
 # own size, the spike showed it offset and cropped. Gamescope then shows the
 # window full screen. Sound comes from the device screen's sink monitor
-# ("couchdogs", stack/screen/entry.sh) and plays on the TV's PulseAudio.
+# ("couchdogs", stack/images/screen/entry.sh) and plays on the TV's PulseAudio.
 #
 # gst-launch does not exit when the device screen stops (the host check saw it
 # still running 30 s later): the runner brings the TV home when the watched

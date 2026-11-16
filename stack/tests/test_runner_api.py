@@ -233,7 +233,7 @@ def test_internal_api_with_the_real_runner(tmp_path):
     rdir.mkdir()
     (rdir / "es-de.yaml").write_text("id: es-de\ntitle: EmulationStation\nimage: couchdogs-es-de:local\n"
                                      "mem_limit: 6g\nhome: WolfES-DE\ncopies: one\n")
-    env = {"RECIPES_DIR": str(rdir), "COUCHDOGS_DATA": "/srv/d", "COUCHDOGS_DIR": "/srv/s",
+    env = {"RECIPES_DIR": str(rdir), "COUCHDOGS_DATA": "/srv/d",
            "COUCHDOGS_MEM_BUDGET": "8g"}
     run = runner_mod.Runner(env, FakeDocker(), FakeScreen(), FakePadd())
     srv = api.make_api(run, "127.0.0.1", 0)

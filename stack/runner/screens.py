@@ -58,8 +58,6 @@ from spec import RUN_DIR, SCREENS_VOLUME, gpu_requests, volume_mount
 DEVICE_RE = re.compile(r"^d[0-9a-f]{12}$")
 SCREEN_IMAGE = "couchdogs-screen:local"
 SHELL_IMAGE = "couchdogs-shell:local"
-SHELL_HOOK = "overlays/cont-init/40-couchdogs-udev.sh"
-ENTRY = "screen/entry.sh"
 # Where the runner mounts the shared volume; the server sees the same paths
 # under /run/couchdogs-screens (compose mounts it into both).
 SCREENS_DIR = "/run/couchdogs-screens"
@@ -882,12 +880,6 @@ class Screens:
 
     # --- Containers ------------------------------------------------------
 
-    def _stack(self) -> str:
-        stack = (self.env.get("COUCHDOGS_DIR") or "").rstrip("/")
-        if not stack:
-            raise RunnerError("set COUCHDOGS_DIR in .env (the screen's entry script lives there)")
-        return stack
-
     def _render_node(self) -> str:
         node = self.env.get("RENDER_NODE") or ""
         if not node:
@@ -951,7 +943,6 @@ class Screens:
     def _screen_spec(self, device: str, width: int, height: int, fps: int,
                      title: str | None = None) -> tuple[str, dict]:
         name = f"couchdogs-screen-{device}"
-        stack = self._stack()
         labels = {"couchdogs.screen": device, "couchdogs.role": "screen"}
         if title is not None:
             labels[NAME_LABEL] = title
@@ -982,8 +973,7 @@ class Screens:
                 # headless Gamescope needs a card node to exist as well. Audio
                 # is a null sink inside the screen and no output is used.
                 "Devices": [_device(self._render_node()), _device(self._card_node())],
-                "Binds": [f"{stack}/{ENTRY}:/usr/local/bin/couchdogs-screen:ro",
-                          "/run/udev:/run/udev:ro"],
+                "Binds": ["/run/udev:/run/udev:ro"],
                 "Mounts": self._mounts(device),
                 "Init": True,
                 # The screen never calls the runner: the default bridge is fine.
@@ -996,7 +986,6 @@ class Screens:
     def _shell_spec(self, device: str) -> tuple[str, dict]:
         """The screen's shell: the home screen padd plugs a remote pad into."""
         name = f"couchdogs-{device}-shell"
-        stack = self._stack()
         mem = self._shell_mem()
         body = {
             "Image": SHELL_IMAGE,
@@ -1015,8 +1004,6 @@ class Screens:
                 # netlink socket (compose's `shell` gets this too).
                 "CapAdd": ["NET_ADMIN"],
                 "Tmpfs": {"/run/udev": "mode=755"},
-                "Binds": [f"{stack}/shell:/couchdogs/shell:ro",
-                          f"{stack}/{SHELL_HOOK}:/etc/cont-init.d/40-couchdogs-udev.sh:ro"],
                 "Mounts": self._mounts(device, tools=True),
                 "Init": True,
                 # The shell's page calls the runner: it must be on the compose

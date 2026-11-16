@@ -83,7 +83,7 @@ def test_skips_virtual_connector(repo, tmp_path):
     assert env["SOUND_CARD"] == "1"
     assert env["TV_RESOLUTION"] == "1920x1080"
     assert env["TV_FPS"] == "60"
-    assert env["COUCHDOGS_DIR"] == str(repo / "stack")
+    assert "COUCHDOGS_DIR" not in env
     assert env["COUCHDOGS_DATA"] == str(repo / "stack/data/wolf")
     assert env["ROMS_DIR"] == str(tmp_path / "roms")
 

@@ -20,8 +20,6 @@ TV = "tv"
 RUN_DIR = "/run/couchdogs"
 # One volume for every device screen, one subpath per screen (screens.py).
 SCREENS_VOLUME = "couchdogs-screens"
-UDEV_HOOK = "40-couchdogs-udev.sh"
-OVERLAY_HOOK = "50-couchdogs.sh"
 SOUND = "/dev/snd"
 
 
@@ -127,15 +125,8 @@ def container_spec(recipe: Recipe, screen: str, appid: int,
         data = _required(env, "COUCHDOGS_DATA", f"{recipe.id} keeps its settings there")
         binds.append(f"{data}/profile-data/user/{recipe.home}:/home/{USER}:rw")
 
-    stack = _required(env, "COUCHDOGS_DIR", "the app hooks live there")
-    if recipe.overlay:
-        binds += [
-            f"{stack}/overlays/cont-init/{OVERLAY_HOOK}:/etc/cont-init.d/{OVERLAY_HOOK}:ro",
-            f"{stack}/overlays:/couchdogs/overlay:ro",
-        ]
-    # Every app: padd hot-plugs virtual pads into it, and libudev in the app
-    # only sees fake-udev's events once this hook has made /run/udev.
-    binds.append(f"{stack}/overlays/cont-init/{UDEV_HOOK}:/etc/cont-init.d/{UDEV_HOOK}:ro")
+    # The cont-init hooks (udev for padd's pads, the ES-DE overlay) are baked
+    # into the app images; nothing is bound from the stack folder.
 
     devices = []
     requests = []

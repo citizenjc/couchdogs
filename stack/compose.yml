@@ -18,7 +18,13 @@ services:
   # Servo (up to 7 GB RAM); later builds reuse its BuildKit cache, so keep
   # the builder that holds it.
   shell-image:
-    build: ./shell/kiosk
+    # Context stack/shell: the image carries the backend and page too. The
+    # udev hook is shared with the base image, through a named context.
+    build:
+      context: ./shell
+      dockerfile: kiosk/Dockerfile
+      additional_contexts:
+        hooks: ./images/base
     image: couchdogs-shell:local
     profiles: [build]
     restart: "no"
@@ -177,7 +183,7 @@ services:
   # --- The TV ------------------------------------------------------------------
 
   # Gamescope as DRM master of the TV output, plus the PipeWire every app on
-  # this screen plays through (screen/entry.sh). No container_name: the
+  # this screen plays through (images/screen/entry.sh). No container_name: the
   # runner restarts it by compose's name, couchdogs-screen-tv-1.
   screen-tv:
     image: couchdogs-screen:local
@@ -204,7 +210,6 @@ services:
       - /run/udev:/run/udev:ro
       - tv-x11:/tmp/.X11-unix
       - tv-run:/run/couchdogs
-      - ./screen/entry.sh:/usr/local/bin/couchdogs-screen:ro
 
   # The home screen: backend plus Servo kiosk, an X11 client of screen-tv.
   # Hostname: the runner finds the shell's windows by it (appid 769); padd
@@ -232,15 +237,13 @@ services:
       RUNNER_URL: http://runner:8980
       DISPLAY: ":0"
     volumes:
-      - ./shell:/couchdogs/shell:ro
-      - ./overlays/cont-init/40-couchdogs-udev.sh:/etc/cont-init.d/40-couchdogs-udev.sh:ro
       - tv-x11:/tmp/.X11-unix
       - tools:/opt/couchdogs-tools:ro
       # A waiting device and its PIN cross to the server here (M6b), because the
       # shell cannot reach the server's loopback port.
       - pair-sock:/run/couchdogs-pair
 
-  # Starts app containers from recipes/ within COUCHDOGS_MEM_BUDGET, sets the
+  # Starts app containers from the recipes baked into its image within COUCHDOGS_MEM_BUDGET, sets the
   # app in front, installs the store's apps with buildx, and serves Home
   # Assistant's control API on 8960 (off while TV_CONTROL_TOKEN is empty).
   # Internal API for shell and padd on 8980.
@@ -292,12 +295,8 @@ services:
       - screens:/run/couchdogs-screens
       # The household's settings (settings.json), kept across restarts.
       - runner-state:/state
-      - ${COUCHDOGS_DIR:?run ./couchdogs setup}/recipes:/couchdogs/recipes:ro
       # Listed only, to match ROM folders to systems; apps get their own mounts.
       - ${ROMS_DIR:?run ./couchdogs setup}:/roms:ro
-      # The app build contexts the store installs from, read-only: the
-      # installer only reads them (ADR 0020).
-      - ${COUCHDOGS_DIR:?run ./couchdogs setup}/images:/couchdogs/images:ro
       # Docker's data root, read-only: the installer reads its free space
       # before a build and never writes there itself.
       - ${DOCKER_ROOT:-/var/lib/docker}:/couchdogs/docker-root:ro
@@ -321,8 +320,6 @@ services:
       RUNNER_URL: http://runner:8980
     depends_on: [runner]
     volumes:
-      - ./web:/couchdogs/web:ro
-      - ./shell:/couchdogs/shell:ro
       - pair-sock:/run/couchdogs-pair
 
   # The pad daemon (ADR 0013): grabs every real pad and feeds a virtual pad

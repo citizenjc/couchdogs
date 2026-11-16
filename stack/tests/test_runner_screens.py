@@ -81,7 +81,6 @@ def env(tmp_path: Path):
     return {
         "RECIPES_DIR": str(rdir),
         "COUCHDOGS_DATA": "/srv/couchdogs/data",
-        "COUCHDOGS_DIR": "/srv/couchdogs/stack",
         "COUCHDOGS_MEM_BUDGET": "8g",
         "RENDER_NODE": "/dev/dri/renderD128",
         "SHELL_MEM_LIMIT": "2g",
@@ -188,6 +187,17 @@ def test_open_screen_starts_screen_and_shell(screens, docker, env):
         ("couchdogs-tools", None, "/opt/couchdogs-tools"),
     }
     assert shell["Labels"]["couchdogs.screen"] == DEVICE
+
+
+def test_screen_and_shell_bodies_have_no_stack_binds(env, docker, padd, clock):
+    # entry.sh and the shell's code live in the images, not in COUCHDOGS_DIR.
+    assert "COUCHDOGS_DIR" not in env
+    s = Screens0(env, docker, padd, clock=clock, sleep=clock.sleep, spawn=lambda fn: fn())
+    for body in (s._screen_spec(DEVICE, 1280, 720, 60)[1], s._shell_spec(DEVICE)[1]):
+        binds = body["HostConfig"].get("Binds", [])
+        assert not any("entry.sh" in b or "/couchdogs/shell" in b or "cont-init" in b
+                       or "couchdogs-screen" in b for b in binds), binds
+    assert body["Entrypoint"] == ["bash", "/couchdogs/shell/screen-entry.sh"]
 
 
 def test_device_screen_card_node_follows_the_env(env, docker, padd, clock):
