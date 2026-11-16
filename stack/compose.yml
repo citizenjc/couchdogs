@@ -68,8 +68,13 @@ services:
       # install.
       - ${WOLF_DIR:-./wolf-none}/cfg:/wolf-cfg:ro
       # The server's cert, key and pairings: a plain folder in DATA_DIR, so a
-      # backup or a move of that folder keeps every pairing.
-      - ${DATA_DIR:?run ./couchdogs setup}/server:/var/lib/couchdogs-server
+      # backup or a move of that folder keeps every pairing. Long syntax so
+      # Docker refuses a missing folder instead of making an empty root-owned
+      # one (a new identity: every device would pair again). Setup makes it.
+      - type: bind
+        source: ${DATA_DIR:?run ./couchdogs setup}/server
+        target: /var/lib/couchdogs-server
+        bind: {create_host_path: false}
 
   # --- The TV ------------------------------------------------------------------
 
@@ -187,10 +192,17 @@ services:
       # subpath per device and mounts it into that screen's containers.
       - screens:/run/couchdogs-screens
       # The household's settings (settings.json, household.json): a plain
-      # folder in DATA_DIR.
-      - ${DATA_DIR:?run ./couchdogs setup}/runner:/state
+      # folder in DATA_DIR. Both DATA_DIR binds refuse a missing folder, as the
+      # server's does: setup makes them, Docker never does.
+      - type: bind
+        source: ${DATA_DIR:?run ./couchdogs setup}/runner
+        target: /state
+        bind: {create_host_path: false}
       # The apps' home folders (saves, profiles), one per app.
-      - ${DATA_DIR:?run ./couchdogs setup}/apps:/couchdogs/apps
+      - type: bind
+        source: ${DATA_DIR:?run ./couchdogs setup}/apps
+        target: /couchdogs/apps
+        bind: {create_host_path: false}
       # Rebuildable state: the builder's base layout and Docker client state.
       - runner-cache:/cache
       # Listed only, to match ROM folders to systems; apps get their own mounts.

@@ -15,3 +15,7 @@ stack/data/
 
 # Python bytecode
 __pycache__/
+# a clone's own library (ROMs) and the empty fallback folders compose makes
+stack/library/
+stack/library-none/
+stack/wolf-none/

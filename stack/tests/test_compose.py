@@ -117,9 +117,12 @@ def test_screen_volumes_have_fixed_names():
 
 
 def volume_targets(name: str) -> dict[str, str]:
-    """Container path -> source for one service's volumes (short syntax)."""
+    """Container path -> source for one service's volumes (short or long syntax)."""
     out = {}
     for v in SERVICES[name].get("volumes", []):
+        if isinstance(v, dict):
+            out[v["target"]] = v["source"]
+            continue
         # A source can be ${VAR:-default}, whose ":-" is not a separator.
         src, dst = re.match(r"((?:\$\{[^}]*\}|[^:$])+):([^:]+)", v).groups()
         out[dst] = src
@@ -179,7 +182,6 @@ def test_runner():
     assert svc["ports"] == ["${TV_CONTROL_PORT:-8960}:8960", "127.0.0.1:${RUNNER_HOST_PORT:-8980}:8980"]
     assert svc["environment"]["TV_CONTROL_PORT"] == "8960"
     assert "/var/run/docker.sock:/var/run/docker.sock" in svc["volumes"]
-    assert "${ROMS_DIR:-${LIBRARY_DIR:-}/roms}:/roms:ro" in svc["volumes"]
     assert volume_name(volume_targets("runner")["/tmp/.X11-unix"]) == "couchdogs-tv-x11"
     # Every <NAME>_DIR household folder in .env reaches the runner.
     assert svc["env_file"] == [".env"]
@@ -273,12 +275,17 @@ def test_wolf_left_the_stack():
     assert "games-on-whales/wolf" not in COMPOSE_TEXT
 
 
+def data_bind(service: str, target: str) -> dict:
+    (entry,) = [v for v in SERVICES[service]["volumes"] if isinstance(v, dict) and v["target"] == target]
+    return entry
+
+
 def test_state_lives_in_data_dir():
     data = "${DATA_DIR:?run ./couchdogs setup}"
-    assert f"{data}/server:/var/lib/couchdogs-server" in SERVICES["server"]["volumes"]
+    assert data_bind("server", "/var/lib/couchdogs-server")["source"] == f"{data}/server"
+    assert data_bind("runner", "/state")["source"] == f"{data}/runner"
+    assert data_bind("runner", "/couchdogs/apps")["source"] == f"{data}/apps"
     runner = SERVICES["runner"]["volumes"]
-    assert f"{data}/runner:/state" in runner
-    assert f"{data}/apps:/couchdogs/apps" in runner
     assert "runner-cache:/cache" in runner
     assert "server-state" not in COMPOSE["volumes"] and "runner-state" not in COMPOSE["volumes"]
     assert volume_name("runner-cache") == "couchdogs-runner-cache"
@@ -367,3 +374,51 @@ def test_nvidia_override_keeps_the_dri_nodes_of_the_base_file():
     for name in NVIDIA_OVERRIDE["services"]:
         assert "devices" in SERVICES[name], name
         assert "devices" not in NVIDIA_OVERRIDE["services"][name], name
+
+
+# --- Final review: Docker never creates our folders, the runner sees the library ----
+
+def test_data_dir_binds_never_create_the_host_folder():
+    # Short syntax makes a missing source (root-owned), so the "folder missing"
+    # guards in entry.sh and the runner would never fire.
+    for service, target in (("server", "/var/lib/couchdogs-server"), ("runner", "/state"),
+                            ("runner", "/couchdogs/apps")):
+        entry = data_bind(service, target)
+        assert entry["type"] == "bind", (service, target)
+        assert entry["bind"] == {"create_host_path": False}, (service, target)
+
+
+def test_env_example_leaves_folders_to_setup():
+    # Copied as .env, live placeholder paths would be kept by setup.
+    assert not re.search(r"^(DATA_DIR|LIBRARY_DIR)=", ENV_EXAMPLE, re.M)
+    assert re.search(r"^# DATA_DIR=", ENV_EXAMPLE, re.M)
+    assert re.search(r"^# LIBRARY_DIR=", ENV_EXAMPLE, re.M)
+
+
+def test_clone_runtime_folders_are_ignored():
+    # A clone's library (ROMs) must never reach a public repo.
+    ignored = (STACK.parent / ".gitignore").read_text().splitlines()
+    for line in ("stack/library/", "stack/wolf-none/", "stack/library-none/"):
+        assert line in ignored, line
+
+
+def test_compose_config_keeps_data_binds_from_creating_folders(tmp_path):
+    import shutil
+    import subprocess
+    from pathlib import Path
+    compose = Path("/home/paseo/.tmp/couchdogs/bin/docker-compose")
+    if not compose.exists():
+        import pytest
+        pytest.skip("no standalone docker-compose")
+    shutil.copy(STACK / "compose.yml", tmp_path / "compose.yml")
+    (tmp_path / ".env").write_text(
+        "DATA_DIR=/srv/d\nLIBRARY_DIR=/srv/l\nDRI_CARD=/dev/dri/card0\nRENDER_NODE=/dev/dri/renderD128\n")
+    out = subprocess.run([str(compose), "config", "--format", "json"], cwd=tmp_path, capture_output=True,
+                         text=True, timeout=60, env={"PATH": "/usr/bin:/bin"})
+    assert out.returncode == 0, out.stderr
+    services = json.loads(out.stdout)["services"]
+    binds = {(name, v["target"]): v for name, svc in services.items() for v in svc.get("volumes", [])}
+    for key, source in ((("server", "/var/lib/couchdogs-server"), "/srv/d/server"),
+                        (("runner", "/state"), "/srv/d/runner"), (("runner", "/couchdogs/apps"), "/srv/d/apps")):
+        assert binds[key]["source"] == source
+        assert not (binds[key].get("bind") or {}).get("create_host_path"), key
