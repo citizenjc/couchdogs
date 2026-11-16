@@ -311,14 +311,30 @@ def test_the_same_joins_twice_change_nothing(rig):
     assert rig.pad(TV_SHELL, 1).states == states  # A still held, no release
 
 
-def test_joins_to_an_unknown_screen_are_ignored(rig):
-    # c1 joins only the TV; a device "joining" another device stays home.
+def test_a_device_joining_another_device_plays_there(rig):
+    # ADR 0025: two devices may join each other, since a device's screen only
+    # ever shows its own apps (no loop). The pads move to the joined screen.
+    rig.router.set_front(OTHER, OTHER_SHELL, "short")
     remote = Remote(rig.router)
     remote.remote_message(arrive())
-    rig.router.set_joins({DEVICE: "d000000000001"})
+    rig.router.set_joins({DEVICE: OTHER})
     remote.remote_message(state(buttons=A))
 
-    assert rig.pad(DEVICE_SHELL, 1).last == PadState(buttons=A)
+    assert rig.pad(OTHER_SHELL, 1).last == PadState(buttons=A)
+    assert rig.pad(DEVICE_SHELL, 1).last == PadState()  # let go of at home
+
+
+def test_a_device_that_joined_a_device_stops_there(rig):
+    # ADR 0025: only the TV is followed one hop further. A device that joined
+    # another device plays on that screen's own apps, whatever its owner is
+    # watching on the TV.
+    rig.router.set_front(OTHER, OTHER_SHELL, "short")
+    remote = Remote(rig.router)
+    remote.remote_message(arrive())
+    rig.router.set_joins({OTHER: "tv", DEVICE: OTHER})
+    remote.remote_message(state(buttons=A))
+
+    assert rig.pad(OTHER_SHELL, 1).last == PadState(buttons=A)
 
 
 def test_tv_physical_pad_never_moves(rig):
@@ -468,7 +484,8 @@ def test_a_device_joined_to_the_tv_plays_on_the_watched_device(rig):
     {"tv": "tv"},
     {"tv": "../x"},
     {"dabc": "tv"},
-    {DEVICE: OTHER},             # device to device: not yet
+    {DEVICE: "dabc"},           # not a device id
+    {"dabc": OTHER},             # not a device id either
 ])
 def test_odd_join_maps_are_ignored(rig, joins):
     rig.router.real_added(LOCAL_PAD)

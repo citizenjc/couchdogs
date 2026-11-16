@@ -57,23 +57,25 @@ as a press there. It gets real state from the player's next event; an
 event that arrives while the plug is pending makes the finished pad get
 the latest state, as a plug started by an event does.
 
-Joining (M6c): a remote device can join the TV. The runner owns who joined
-what and sends the whole map (set_joins) on every change and every second.
-A joined device's pads move to the TV screen as extra players: each takes
-the lowest player number free there, so the TV's own pad 1 keeps its
-number, and back on its own screen it is Moonlight's number again. A move
-lets go of the pad in the app left behind and plugs one at rest in the
-TV's front. Guide on a joined pad goes Home on the pad's own screen, the
-device's: only that device leaves the TV (the runner then clears its join),
-the game on the TV goes on. Rumble follows the real pad (owner()), not the
-screen of the container that rumbles.
+Joining (M6c, ADR 0025): a remote device can join the TV or another device's
+screen. The runner owns who joined what and sends the whole map (set_joins)
+on every change and every second. A joined device's pads move to the screen it
+joined as extra players: each takes the lowest player number free there, so
+that screen's own pad 1 keeps its number, and back on its own screen it is
+Moonlight's number again. A move lets go of the pad in the app left behind
+and plugs one at rest in the new screen's front. Guide on a joined pad goes
+Home on the pad's own screen, the device's: only that device leaves (the
+runner then clears its join), the game on the joined screen goes on. Rumble
+follows the real pad (owner()), not the screen of the container that rumbles.
 
 The TV can show a device's screen too (M6c step 2): the map's "tv" entry
 names that device, and the TV's pads play there as its guests, the same way
 (the device's own pads keep their numbers). A device that joined the TV
-follows one level further, to the device the TV shows. The TV's front is
-then the viewer (VIEWER), which never gets a pad: it only shows a picture.
-Guide on a TV pad still goes Home on the TV, which ends the watching.
+follows one level further, to the device the TV shows; a device that joined
+another device stops there, since that screen only ever shows its own apps.
+The TV's front is then the viewer (VIEWER), which never gets a pad: it only
+shows a picture. Guide on a TV pad still goes Home on the TV, which ends the
+watching.
 """
 import re
 import threading
@@ -269,16 +271,21 @@ class Router:
             return self._container_screens.get(container)
 
     def set_joins(self, joins: dict[str, str]):
-        """The runner's whole join map: a device -> "tv" (it joined the TV),
-        "tv" -> a device (the TV shows it). Pads of a screen in the map move
-        to where it points; pads of one no longer in it go back to their own
-        screen. Any other entry is ignored, and so is a cycle (the runner
-        refuses those): those screens stay home. The same map again changes
-        nothing."""
+        """The runner's whole join map: a device -> "tv" or another device (it
+        joined that screen), "tv" -> a device (the TV shows it). Pads of a
+        screen in the map move to where it points; pads of one no longer in it
+        go back to their own screen. Any other entry is ignored (a screen or
+        target that is neither the TV nor a device, joining yourself), and so
+        is the TV/device cycle (the runner refuses those): those screens stay
+        home. The same map again changes nothing."""
         with self._lock:
-            kept = {screen: target for screen, target in joins.items()
-                    if (target == SCREEN_TV and _is_device(screen))
-                    or (screen == SCREEN_TV and _is_device(target))}
+            kept = {}
+            for screen, target in joins.items():
+                if screen == SCREEN_TV:
+                    if _is_device(target):
+                        kept[screen] = target
+                elif _is_device(screen) and (_is_device(target) or target == SCREEN_TV):
+                    kept[screen] = target
             watched = kept.get(SCREEN_TV)
             if watched is not None and kept.get(watched) == SCREEN_TV:
                 del kept[SCREEN_TV], kept[watched]
@@ -369,7 +376,7 @@ class Router:
             real = _Real(own, screen, home=screen, own_player=own)
             self._reals[path] = real
             jobs = [self._renumber(guest)] if guest is not None else []
-            # A pad of a device that already joined the TV goes straight there.
+            # A pad of a device that already joined a screen goes straight there.
             target = self._target(screen)
             if target != screen:
                 real.screen, real.player = target, self._free_player(target)
@@ -479,11 +486,15 @@ class Router:
         return self._plug_job(guest.player, front, at_rest=True) if front is not None else None
 
     def _target(self, home: str) -> str:
-        """The screen a pad that arrived on `home` plays on: the joined one,
-        and if that one shows another (the TV showing a device), that one;
-        else home."""
+        """The screen a pad that arrived on `home` plays on: the one it joined,
+        and one hop further when that is the TV (a device on the TV plays on
+        the device the TV shows). A device that joined another device stops
+        there, even if that device joined someone else: its screen shows its
+        own apps, and its owner is the one looking at the TV."""
         target = self._joins.get(home, home)
-        return self._joins.get(target, target) if target != home else home
+        if target == SCREEN_TV and home != SCREEN_TV:
+            return self._joins.get(SCREEN_TV, target)
+        return target
 
     def _move(self, real: _Real, target: str) -> list[Callable[[], None] | None]:
         """Moves `real` to `target`'s screen: the pad left behind is let go of,
