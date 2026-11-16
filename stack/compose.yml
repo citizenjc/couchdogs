@@ -265,12 +265,15 @@ services:
       DISPLAY: ":0"
       PADD_URL: http://padd:8990
       SCREEN_IDLE_MINUTES: ${SCREEN_IDLE_MINUTES:-30}
+      STATE_DIR: /state
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - tv-x11:/tmp/.X11-unix
       # One volume for every remote device's screen; the runner creates a
       # subpath per device and mounts it into that screen's containers.
       - screens:/run/couchdogs-screens
+      # The household's settings (settings.json), kept across restarts.
+      - runner-state:/state
       - ${COUCHDOGS_DIR:?run ./couchdogs setup}/recipes:/couchdogs/recipes:ro
       # Listed only, to match ROM folders to systems; apps get their own mounts.
       - ${ROMS_DIR:?run ./couchdogs setup}:/roms:ro
@@ -308,6 +311,9 @@ volumes:
   # (runner/screens.py). Subpaths need Docker Engine 26+ (API 1.45).
   screens:
     name: couchdogs-screens
+  # The runner's settings file (shared-screen control, M6c3).
+  runner-state:
+    name: couchdogs-runner-state
   # The remote pad sockets padd and the server share.
   padd-sock:
     name: couchdogs-padd

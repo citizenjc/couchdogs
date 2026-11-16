@@ -227,6 +227,16 @@ class Runner:
         with self._lock:
             return self._front
 
+    def front_title(self) -> str | None:
+        """The title of the app in front, or None while the shell is."""
+        front = self.front()
+        if front is None:
+            return None
+        recipes, _ = self._recipes()
+        if front in recipes:
+            return recipes[front].title
+        return front  # the viewer, or a recipe edited away meanwhile
+
     def watching(self) -> str | None:
         """The device whose screen the TV shows: its viewer is in front and runs."""
         if self.front() != VIEWER_APP:

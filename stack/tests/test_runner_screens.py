@@ -87,6 +87,7 @@ def env(tmp_path: Path):
         "SHELL_MEM_LIMIT": "2g",
         "SCREEN_IDLE_MINUTES": "30",
         "SCREENS_DIR": str(tmp_path / "screens"),
+        "STATE_DIR": str(tmp_path / "state"),
         # The compose network a device shell's page reaches the runner on.
         # In compose it is found on the runner's own container (see below).
         "COUCHDOGS_NETWORK": "couchdogs_default",
@@ -923,3 +924,102 @@ def test_a_pass_during_a_watch_switch_leaves_the_viewer_alone(screens, tv, docke
         assert tv.front() == "watch"
     tv.reconcile()
     assert tv.front() is None and tv.screen.base == runner_mod.SHELL_APPID
+
+
+# --- Shared screens (M6c3): members, controller, toasts, the setting -------
+
+def toasts(docker):
+    return [(n, c[2], c[3]) for n, c in docker.execs if c[:2] == ["couchdogs-overlay", "toast"]]
+
+
+def test_members_of_the_tv_in_join_order(screens):
+    screens.open(DEVICE, 1280, 720, 60, name="Handheld")
+    screens.open(OTHER, 1280, 720, 60, name="Phone")
+    assert screens.members("tv") == []
+    screens.join(OTHER, "tv")
+    screens.join(DEVICE, "tv")
+    assert screens.members("tv") == [OTHER, DEVICE]
+    assert screens.members(DEVICE) == []
+    home = screens.tv_home()
+    assert [m["title"] for m in home["members"]] == ["Phone", "Handheld"]
+    assert home["controller"] == "tv" and home["shared_control"] == "everyone"
+    assert home["front_title"] is None
+
+
+def test_members_of_a_watched_device_is_the_tv(screens):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.tv_join(DEVICE)
+    assert screens.members(DEVICE) == ["tv"]
+    home = screens.home(DEVICE)
+    assert home["members"] == [{"screen": "tv", "title": "The TV"}]
+    assert home["controller"] == DEVICE
+
+
+def test_the_starter_controls_then_the_first_member_after_its_release(screens):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.tv_join(DEVICE)
+    assert screens.controller(DEVICE) == DEVICE
+    screens.release(DEVICE)  # idle timer running: the starter is gone
+    assert screens.controller(DEVICE) == "tv"
+    assert screens.controller("tv") == "tv"
+
+
+def test_a_join_and_a_leave_each_toast_the_shared_screen(screens, docker):
+    screens.open(DEVICE, 1280, 720, 60, name="Handheld")
+    screens.join(DEVICE, "tv")
+    assert toasts(docker) == [("couchdogs-screen-tv-1", "Handheld joined", "4")]
+    screens.go_home(DEVICE)
+    assert toasts(docker)[1:] == [("couchdogs-screen-tv-1", "Handheld left", "4")]
+
+
+def test_the_tv_joining_a_device_toasts_that_device(screens, docker):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.tv_join(DEVICE)
+    screens.tv_go_home()
+    assert toasts(docker) == [(f"couchdogs-screen-{DEVICE}", "The TV joined", "4"),
+                              (f"couchdogs-screen-{DEVICE}", "The TV left", "4")]
+
+
+def test_toast_argv_keeps_the_text_as_one_element(screens, docker):
+    screens.open(DEVICE, 1280, 720, 60, name="Bob's; rm -rf /")
+    screens.join(DEVICE, "tv")
+    cmd = [c for n, c in docker.execs if c[0] == "couchdogs-overlay"][0]
+    assert cmd == ["couchdogs-overlay", "toast", "Bob's; rm -rf / joined", "4"]
+
+
+@pytest.mark.parametrize("failure", ["raise", "nonzero"])
+def test_a_failing_toast_is_logged_and_the_join_still_succeeds(screens, docker, capsys, failure):
+    screens.open(DEVICE, 1280, 720, 60)
+    real = docker.exec
+
+    def exec_(name, cmd, user="root", timeout=30):
+        if cmd[0] == "couchdogs-overlay":
+            if failure == "raise":
+                raise screens_mod.DockerError("no such container")
+            return 1, "no display"
+        return real(name, cmd, user, timeout)
+
+    docker.exec = exec_
+    assert screens.join(DEVICE, "tv")["joined"] == "tv"
+    assert screens.source(DEVICE)["screen"] == "tv"
+    assert "toast" in capsys.readouterr().err
+
+
+def test_settings_over_http_are_the_tvs_only(server, screens):
+    assert request(server + "/settings", "POST", {"shared_control": "starter"})[0] == 200
+    code, home = request(server + "/home")
+    assert home["shared_control"] == "starter"
+    assert request(server + "/settings", "POST", {"shared_control": "nobody"})[0] == 400
+    assert request(server + "/settings", "POST", {})[0] == 400
+    assert request(server + "/home")[1]["shared_control"] == "starter"
+    assert request(server + f"/screens/{DEVICE}/settings", "POST",
+                   {"shared_control": "everyone"})[0] == 404
+    assert screens.settings.shared_control == "starter"
+
+
+def test_front_title_is_the_app_in_front(screens, tv):
+    assert tv.front_title() is None
+    tv.launch("es-de")
+    assert tv.front_title() == "EmulationStation"
+    tv.go_home()
+    assert tv.front_title() is None

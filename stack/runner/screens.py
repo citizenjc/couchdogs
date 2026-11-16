@@ -46,6 +46,7 @@ from dockerapi import Docker, DockerError
 from focus import TIMEOUT, Screen
 from sizes import ConfigError, parse_size
 from runner import Runner, RunnerError, log
+from settings import Settings
 from spec import RUN_DIR, SCREENS_VOLUME, volume_mount
 
 # d + the first 12 hex chars of sha256 of the client certificate's DER
@@ -79,6 +80,13 @@ TV_READY_CACHE = 2.0
 # the TV as text, kept as a container label.
 NAME_MAX = 64
 NAME_LABEL = "couchdogs.name"
+TV_NAME = "The TV"
+# Where the runner keeps its settings (the `runner-state` volume in compose).
+STATE_DIR = "/state"
+# A toast is one short exec (the overlay returns once its window shows);
+# bounded so a stuck screen cannot hold a join or leave for long.
+TOAST_SECONDS = 4
+TOAST_TIMEOUT = 5
 
 
 def clean_name(raw) -> str | None:
@@ -132,8 +140,10 @@ def _thread(fn):
 class Screens:
     def __init__(self, env: Mapping[str, str], docker: Docker, padd,
                  clock=time.time, sleep=time.sleep, spawn=_thread,
-                 budget_lock: threading.Lock | None = None, tv: Runner | None = None):
+                 budget_lock: threading.Lock | None = None, tv: Runner | None = None,
+                 settings: Settings | None = None):
         self.env = env
+        self.settings = settings or Settings(Path(env.get("STATE_DIR") or STATE_DIR) / "settings.json")
         self.docker = docker
         self.padd = padd
         self.clock = clock
@@ -236,6 +246,8 @@ class Screens:
                 self._joins[device] = screen
         log(f"{device}: joined the {JOINABLE[screen]}")
         self._send_joins()
+        # After the locks are released: the toast is an exec.
+        self.toast(screen, f"{self._display(device)} joined")
         return self.home(device)
 
     def source(self, device: str) -> dict:
@@ -263,7 +275,7 @@ class Screens:
             joined = self._joins.get(device)
         offered = JOINABLE.items() if self._tv_has_picture() else ()
         return {**state, "join": [{"screen": s, "title": t} for s, t in offered],
-                "joined": joined}
+                "joined": joined, **self._sharing(device)}
 
     def _tv_has_picture(self) -> bool:
         """The TV's PipeWire publishes Gamescope's node, checked like a device
@@ -320,7 +332,7 @@ class Screens:
                 continue  # it shows the TV: the TV would show itself
             if self._has_picture(device, lambda d=device: self._ready(d)):
                 offered.append({"screen": device, "title": _title(device, labels)})
-        return {**state, "join": offered, "joined": self._watching()}
+        return {**state, "join": offered, "joined": self._watching(), **self._sharing("tv")}
 
     def tv_join(self, device: str) -> dict:
         """The TV shows the device's screen, its pads play there, until TV Home."""
@@ -337,12 +349,16 @@ class Screens:
             tv.watch(device)
         log(f"tv: showing {device}")
         self._send_joins()
+        self.toast(device, f"{TV_NAME} joined")
         return self.tv_home()
 
     def tv_go_home(self) -> dict:
         """Home on the TV (Guide on a TV pad, the page's Back): ends watching."""
+        watched = self._watching()
         self._tv_runner().go_home()
         self._send_joins()
+        if watched is not None:
+            self.toast(watched, f"{TV_NAME} left")
         return self.tv_home()
 
     def _leave(self, device: str):
@@ -351,6 +367,7 @@ class Screens:
         if left is not None:
             log(f"{device}: left the {JOINABLE.get(left, left)}")
             self._send_joins()
+            self.toast(left, f"{self._display(device)} left")
 
     def _send_joins(self):
         with self._lock:
@@ -379,6 +396,73 @@ class Screens:
             # Two opens at once may both build one: they read the same Docker
             # state, and the first one stays the one padd hears from.
             return self._runners.setdefault(device, runner)
+
+    # --- Shared screens (M6c3) -------------------------------------------
+
+    def _present(self, device: str) -> bool:
+        """A device is there until its screen is released (the TV always is)."""
+        with self._lock:
+            return device == "tv" or device not in self._idle_at
+
+    def members(self, screen: str) -> list[str]:
+        """Who else is on `screen` ("tv" or a device), in join order: the
+        devices that joined the TV and have not left it, or ["tv"] for a device
+        screen the TV shows. The starter is not a member."""
+        if screen == "tv":
+            with self._lock:
+                joined = [d for d, s in self._joins.items() if s == "tv"]
+            return [d for d in joined if self._present(d)]
+        return ["tv"] if self._watching() == screen else []
+
+    def controller(self, screen: str) -> str:
+        """Who may act on `screen` now: the one that opened it (the TV for its
+        own), and after the starter's release the first member."""
+        if self._present(screen):
+            return screen
+        members = self.members(screen)
+        return members[0] if members else screen
+
+    def _sharing(self, screen: str) -> dict:
+        runner = self.tv if screen == "tv" else self.runner(screen)
+        return {"members": [{"screen": m, "title": self._display(m)}
+                            for m in self.members(screen)],
+                "controller": self.controller(screen),
+                "shared_control": self.settings.shared_control,
+                "front_title": runner.front_title() if runner else None}
+
+    def _display(self, screen: str) -> str:
+        """The name shown for a screen: the TV's, or the device's label."""
+        if screen == "tv":
+            return TV_NAME
+        try:
+            info = self.docker.inspect(f"couchdogs-screen-{screen}")
+        except DockerError as e:
+            log(f"{screen}: {e}")
+            info = None
+        return _title(screen, ((info or {}).get("Config") or {}).get("Labels") or {})
+
+    def toast(self, screen: str, text: str):
+        """Show `text` over the app on that screen for a few seconds. Never
+        raises: a toast is a courtesy, and the join or leave it announces has
+        already happened."""
+        name = TV_SCREEN if screen == "tv" else f"couchdogs-screen-{screen}"
+        try:
+            code, out = self.docker.exec(
+                name, ["couchdogs-overlay", "toast", text, str(TOAST_SECONDS)],
+                timeout=TOAST_TIMEOUT)
+        except Exception as e:  # noqa: BLE001  nothing may undo a join
+            log(f"{screen}: toast failed: {e}")
+            return
+        if code != 0:
+            log(f"{screen}: toast exited {code}: {out.strip()[:200]}")
+
+    def set_shared_control(self, value) -> dict:
+        try:
+            self.settings.set_shared_control(value)
+        except ValueError as e:
+            raise ScreenError(str(e)) from None
+        log(f"shared_control set to {value}")
+        return self.tv_home()
 
     # --- The 1 s loop ----------------------------------------------------
 

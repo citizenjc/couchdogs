@@ -13,6 +13,7 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       showing a device
   POST /join {screen}                 the TV shows that device's screen and
                                       its pads play there (M6c step 2)
+  POST /settings {shared_control}     "everyone" | "starter"; 400 otherwise
   POST /launch {app_id, confirm_stop?}  {"started"} | {"front"} | {"needs_stop": [ids]}
   POST /stop   {app_id}               the apps after the stop
 
@@ -218,11 +219,15 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
             match = SCREEN_PATH.match(self.path)
             if match and match.group(2) not in (None, "source"):
                 return self.screen_action(registry(), match.group(1), match.group(2))
-            if self.path not in ("/launch", "/stop", "/join"):
+            if self.path not in ("/launch", "/stop", "/join", "/settings"):
                 return self.reply(404, {"error": "not found"})
             body = self.body()
             if body is None:
                 return
+            if self.path == "/settings":
+                # The household's setting: the TV's API only (a device's
+                # paths never reach it).
+                return self.call(lambda: registry().set_shared_control(body.get("shared_control")))
             if self.path == "/join":
                 screen = body.get("screen")
                 if not isinstance(screen, str):
