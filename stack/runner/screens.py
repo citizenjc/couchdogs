@@ -243,11 +243,13 @@ class Screens:
                 # The TV would show this device showing the TV.
                 raise ScreenUnavailable("the TV shows this device's screen now")
             with self._lock:
+                changed = self._joins.get(device) != screen
                 self._joins[device] = screen
         log(f"{device}: joined the {JOINABLE[screen]}")
         self._send_joins()
         # After the locks are released: the toast is an exec.
-        self.toast(screen, f"{self._display(device)} joined")
+        if changed:  # a double press in the shell must not announce twice
+            self.toast(screen, f"{self._display(device)} joined")
         return self.home(device)
 
     def source(self, device: str) -> dict:
@@ -274,8 +276,10 @@ class Screens:
         with self._lock:
             joined = self._joins.get(device)
         offered = JOINABLE.items() if self._tv_has_picture() else ()
-        return {**state, "join": [{"screen": s, "title": t} for s, t in offered],
-                "joined": joined, **self._sharing(device)}
+        tv_front = self.tv.front_title() if self.tv else None
+        return {**state,
+                "join": [{"screen": s, "title": t, "front_title": tv_front} for s, t in offered],
+                "joined": joined, **self._sharing(device, with_setting=False)}
 
     def _tv_has_picture(self) -> bool:
         """The TV's PipeWire publishes Gamescope's node, checked like a device
@@ -331,7 +335,8 @@ class Screens:
             if device in joined_tv:
                 continue  # it shows the TV: the TV would show itself
             if self._has_picture(device, lambda d=device: self._ready(d)):
-                offered.append({"screen": device, "title": _title(device, labels)})
+                offered.append({"screen": device, "title": _title(device, labels),
+                                "front_title": self.runner(device).front_title()})
         return {**state, "join": offered, "joined": self._watching(), **self._sharing("tv")}
 
     def tv_join(self, device: str) -> dict:
@@ -422,13 +427,19 @@ class Screens:
         members = self.members(screen)
         return members[0] if members else screen
 
-    def _sharing(self, screen: str) -> dict:
+    def _sharing(self, screen: str, with_setting: bool = True) -> dict:
+        """The shared-screen part of a home. `ask` is the pending control
+        request (null until the ask behaviour fills it); `shared_control` is
+        the household's setting and only the TV's home carries it."""
         runner = self.tv if screen == "tv" else self.runner(screen)
-        return {"members": [{"screen": m, "title": self._display(m)}
-                            for m in self.members(screen)],
-                "controller": self.controller(screen),
-                "shared_control": self.settings.shared_control,
-                "front_title": runner.front_title() if runner else None}
+        out = {"members": [{"screen": m, "title": self._display(m)}
+                           for m in self.members(screen)],
+               "controller": self.controller(screen),
+               "front_title": runner.front_title() if runner else None,
+               "ask": None}
+        if with_setting:
+            out["shared_control"] = self.settings.shared_control
+        return out
 
     def _display(self, screen: str) -> str:
         """The name shown for a screen: the TV's, or the device's label."""
@@ -442,9 +453,13 @@ class Screens:
         return _title(screen, ((info or {}).get("Config") or {}).get("Labels") or {})
 
     def toast(self, screen: str, text: str):
-        """Show `text` over the app on that screen for a few seconds. Never
-        raises: a toast is a courtesy, and the join or leave it announces has
-        already happened."""
+        """Show `text` over the app on that screen for a few seconds, on its own
+        thread (as the idle stops): a stuck screen must not hold up a join, a
+        leave or the 1 s pass. Never raises: a toast is a courtesy, and the
+        join or leave it announces has already happened."""
+        self.spawn(lambda: self._toast(screen, text))
+
+    def _toast(self, screen: str, text: str):
         name = TV_SCREEN if screen == "tv" else f"couchdogs-screen-{screen}"
         try:
             code, out = self.docker.exec(
@@ -461,6 +476,8 @@ class Screens:
             self.settings.set_shared_control(value)
         except ValueError as e:
             raise ScreenError(str(e)) from None
+        except OSError as e:
+            raise ScreenNotReady(f"cannot save the setting: {e}") from None
         log(f"shared_control set to {value}")
         return self.tv_home()
 

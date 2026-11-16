@@ -2,7 +2,9 @@
 
 One setting so far: `shared_control`, who may act on a screen that several
 devices share. `everyone` means every member; `starter` means only the device
-that opened the screen (the TV, for its own). The file lives on the
+that opened the screen (the TV, for its own); `ask` lets a member request control
+and the starter answer (the behaviour is the shell's and the runner's, this file
+only stores it). The file lives on the
 `runner-state` volume so a restart keeps the choice.
 
 A missing, unreadable or junk file, or a value we do not know, is never a
@@ -15,7 +17,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-SHARED_CONTROL = ("everyone", "starter")
+SHARED_CONTROL = ("everyone", "starter", "ask")
 DEFAULT_SHARED_CONTROL = "everyone"
 
 
@@ -27,6 +29,15 @@ def _log(message: str):
 class Settings:
     def __init__(self, path):
         self.path = Path(path)
+        # The last bad content logged: the value is read on every home poll, so
+        # one bad file must cost one log line, not one per second.
+        self._logged = None
+
+    def _bad(self, key, message: str) -> str:
+        if key != self._logged:
+            self._logged = key
+            _log(f"{message}; using {DEFAULT_SHARED_CONTROL}")
+        return DEFAULT_SHARED_CONTROL
 
     @property
     def shared_control(self) -> str:
@@ -37,16 +48,14 @@ class Settings:
         except FileNotFoundError:
             return DEFAULT_SHARED_CONTROL
         except OSError as e:
-            _log(f"cannot read {self.path}: {e}; using {DEFAULT_SHARED_CONTROL}")
-            return DEFAULT_SHARED_CONTROL
+            return self._bad(("os", str(e)), f"cannot read {self.path}: {e}")
         try:
             value = json.loads(raw).get("shared_control")
         except (ValueError, AttributeError):
-            _log(f"{self.path} is not a JSON object; using {DEFAULT_SHARED_CONTROL}")
-            return DEFAULT_SHARED_CONTROL
+            return self._bad(("junk", raw), f"{self.path} is not a JSON object")
         if value not in SHARED_CONTROL:
-            _log(f"unknown shared_control {value!r}; using {DEFAULT_SHARED_CONTROL}")
-            return DEFAULT_SHARED_CONTROL
+            return self._bad(("value", raw), f"unknown shared_control {value!r}")
+        self._logged = None  # a good file again: a later bad one is news
         return value
 
     def set_shared_control(self, value) -> None:

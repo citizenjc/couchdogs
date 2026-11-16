@@ -44,3 +44,23 @@ def test_bad_value_is_refused_and_changes_nothing(tmp_path, value):
     with pytest.raises(ValueError):
         s.set_shared_control(value)
     assert s.shared_control == "starter"
+
+
+def test_every_value_is_storable(tmp_path):
+    s = Settings(tmp_path / "settings.json")
+    for value in ("everyone", "starter", "ask"):
+        s.set_shared_control(value)
+        assert Settings(tmp_path / "settings.json").shared_control == value
+
+
+def test_a_bad_file_logs_once_per_content_not_per_read(tmp_path, capsys):
+    path = tmp_path / "settings.json"
+    s = Settings(path)
+    path.write_text("junk")
+    for _ in range(5):
+        assert s.shared_control == "everyone"
+    assert capsys.readouterr().err.count("\n") == 1
+    path.write_text('{"shared_control": "nobody"}')
+    s.shared_control
+    s.shared_control
+    assert capsys.readouterr().err.count("\n") == 1

@@ -560,7 +560,7 @@ def test_a_device_joins_the_tv(screens, padd):
 def test_a_device_home_offers_the_tv_and_the_tv_home_does_not(screens, tv):
     screens.open(DEVICE, 1280, 720, 60)
     home = screens.home(DEVICE)
-    assert home["join"] == [{"screen": "tv", "title": "TV"}]
+    assert home["join"] == [{"screen": "tv", "title": "TV", "front_title": None}]
     assert home["joined"] is None
     assert "apps" in home
     assert "join" not in tv.state() and "joined" not in tv.state()
@@ -639,7 +639,7 @@ def test_a_tv_without_a_picture_is_not_offered(screens, docker, clock):
     assert screens.source(DEVICE)["screen"] == DEVICE
     docker.no_picture.clear()
     clock.now += 5  # past the cached answer
-    assert screens.home(DEVICE)["join"] == [{"screen": "tv", "title": "TV"}]
+    assert screens.home(DEVICE)["join"] == [{"screen": "tv", "title": "TV", "front_title": None}]
     assert screens.join(DEVICE, "tv")["joined"] == "tv"
 
 
@@ -696,8 +696,8 @@ def test_tv_home_lists_the_devices_with_a_picture(screens, docker, clock):
     screens.open(OTHER, 1280, 720, 60)
     home = screens.tv_home()
     assert "apps" in home and home["joined"] is None
-    assert home["join"] == [{"screen": OTHER, "title": "Device beef"},
-                            {"screen": DEVICE, "title": "Living room handheld"}]
+    assert home["join"] == [{"screen": OTHER, "title": "Device beef", "front_title": None},
+                            {"screen": DEVICE, "title": "Living room handheld", "front_title": None}]
     docker.no_picture.add(f"couchdogs-screen-{OTHER}")
     clock.now += 5  # past the cached answer
     assert [j["screen"] for j in screens.tv_home()["join"]] == [DEVICE]
@@ -899,7 +899,7 @@ def test_tv_join_over_http(server, docker):
                                                   "height": 720, "fps": 60,
                                                   "name": "Handheld"})[0] == 200
     code, home = request(server + "/home")
-    assert code == 200 and home["join"] == [{"screen": DEVICE, "title": "Handheld"}]
+    assert code == 200 and home["join"] == [{"screen": DEVICE, "title": "Handheld", "front_title": None}]
     assert home["joined"] is None
     assert request(server + "/join", "POST", {"screen": OTHER})[0] == 404
     assert request(server + "/join", "POST", {"screen": "../x"})[0] == 400
@@ -943,7 +943,7 @@ def test_members_of_the_tv_in_join_order(screens):
     home = screens.tv_home()
     assert [m["title"] for m in home["members"]] == ["Phone", "Handheld"]
     assert home["controller"] == "tv" and home["shared_control"] == "everyone"
-    assert home["front_title"] is None
+    assert home["front_title"] is None and home["ask"] is None
 
 
 def test_members_of_a_watched_device_is_the_tv(screens):
@@ -1023,3 +1023,38 @@ def test_front_title_is_the_app_in_front(screens, tv):
     assert tv.front_title() == "EmulationStation"
     tv.go_home()
     assert tv.front_title() is None
+
+
+def test_join_entries_carry_the_front_title_and_homes_have_ask(screens, tv):
+    screens.open(DEVICE, 1280, 720, 60, name="Handheld")
+    tv.launch("plex")
+    tv_home = screens.tv_home()
+    assert tv_home["join"] == [{"screen": DEVICE, "title": "Handheld", "front_title": None}]
+    home = screens.home(DEVICE)
+    assert home["join"] == [{"screen": "tv", "title": "TV", "front_title": "Plex"}]
+    tv.stop("plex")  # the budget fits one of the two
+    screens.runner(DEVICE).launch("es-de")
+    assert screens.tv_home()["join"][0]["front_title"] == "EmulationStation"
+    assert tv_home["ask"] is None and home["ask"] is None
+
+
+def test_shared_control_is_in_the_tv_home_only(screens):
+    screens.open(DEVICE, 1280, 720, 60)
+    assert "shared_control" in screens.tv_home()
+    assert "shared_control" not in screens.home(DEVICE)
+
+
+def test_all_three_values_are_storable_and_a_restart_reads_them(screens, env, tv, docker, padd, clock):
+    for value in ("starter", "ask", "everyone", "ask"):
+        assert screens.set_shared_control(value)["shared_control"] == value
+    fresh = screens_mod.Screens(env, docker, padd, clock=clock, tv=tv)
+    assert fresh.settings.shared_control == "ask"
+
+
+def test_a_toast_runs_on_its_own_thread(env, docker, padd, clock, tv):
+    started = []
+    s = screens_mod.Screens(env, docker, padd, clock=clock, tv=tv, spawn=started.append)
+    s.toast("tv", "hello")
+    assert len(started) == 1 and toasts(docker) == []  # queued, not run
+    started[0]()
+    assert toasts(docker) == [("couchdogs-screen-tv-1", "hello", "4")]
