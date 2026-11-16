@@ -7,7 +7,9 @@ calls to the runner's internal API at RUNNER_URL:
   GET  /api/home                            {"apps": [{id, title, icon, running, front, shown}],
                                             "errors"?: [...],
                                             "pairing"?: [{id, name, address}],
-                                            "join"?: [{screen, title}], "joined"?: screen|null}
+                                            "join"?: [{screen, title, front_title,
+                                                       away_minutes}],
+                                            "joined"?: screen|null}
   POST /api/launch {app_id, confirm_stop?}  {"started"} | {"front"} | {"needs_stop": [ids]}
                                             (ask, then send again with confirm_stop: true)
   POST /api/stop   {app_id}                 the runner's answer
@@ -43,9 +45,10 @@ calls to the runner's internal API at RUNNER_URL:
                                             here: the TV is in the room. The page treats
                                             any non-200 from GET as "no wizard".
 
-A remote device's shell (M6c) gets `join` and `joined` in its home: the screens
-it can join (the TV) and the one it has joined. Joining shows the device that
-screen and makes its pad a player there; Home on the pad brings it back.
+A remote device's shell (M6c, ADR 0025) gets `join` and `joined` in its home:
+the screens it can join (the TV and the other devices) and the one it has
+joined. Joining shows the device that screen and makes its pad a player there;
+Home on the pad brings it back. A screen opened as a test is never listed.
 
 A device that asks the server to pair waits there for a PIN; the server lists it
 on a Unix socket it shares with this container (M6b), because the shell cannot
@@ -159,6 +162,7 @@ class RunnerShell:
         return self._runner("POST", "/home", {})
 
     def join(self, screen: str) -> dict:
+        """Join `screen` ("tv" or another device's): the runner's home, joined."""
         return self._runner("POST", "/join", {"screen": screen})
 
     def store(self) -> dict:
