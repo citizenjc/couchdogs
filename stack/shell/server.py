@@ -26,10 +26,12 @@ calls to the runner's internal API at RUNNER_URL:
 
   GET  /api/store                           the catalogue, with each app's state,
                                             install progress and last error
-  POST /api/store/install {app_id}          202 {"queued"}; 507 (no disk space)
-                                            and 400 keep the runner's text
+  POST /api/store/install {app_id}          202 {"queued"}; any refusal or failure
+                                            keeps the runner's status and body
+                                            (507 no disk space, 400 cannot build,
+                                            503 docker down)
   POST /api/store/remove  {app_id}          {"removed"}; 409 while it runs or
-                                            installs, with the runner's text
+                                            installs, other codes as sent
 
 A remote device's shell (M6c) gets `join` and `joined` in its home: the screens
 it can join (the TV) and the one it has joined. Joining shows the device that
@@ -85,7 +87,8 @@ class RunnerShell:
         self.pair = PairSocket(env)
 
     def _runner(self, method: str, path: str, body: dict | None = None,
-                timeout: float = RUNNER_TIMEOUT, relay: tuple = ()) -> dict:
+                timeout: float = RUNNER_TIMEOUT, relay: tuple = (),
+                relay_all: bool = False) -> dict:
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(self.url + path, data=data, method=method,
                                      headers={"Content-Type": "application/json"} if data else {})
@@ -104,6 +107,10 @@ class RunnerShell:
             # what the busy card offers; it must reach the page as sent.
             if e.code == 409 and isinstance(answer, dict) and isinstance(answer.get("busy"), dict):
                 raise ShellError(text, 409, answer) from None
+            if relay_all:
+                # The store's answers go as the runner sent them: status and
+                # body (the page reads "error"; other fields ride along).
+                raise ShellError(text, e.code, answer if isinstance(answer, dict) else None) from None
             if e.code in relay:
                 raise ShellError(text, e.code) from None
             raise ShellError(text) from None
@@ -145,16 +152,17 @@ class RunnerShell:
         return self._runner("POST", "/join", {"screen": screen})
 
     def store(self) -> dict:
-        return self._runner("GET", "/store")
+        return self._runner("GET", "/store", relay_all=True)
 
     def install(self, app_id: str) -> dict:
-        # 507 (not enough disk) and 400 (a recipe that cannot build) carry text
-        # written for the couch; the page shows it as it is.
-        return self._runner("POST", "/store/install", {"app_id": app_id}, relay=(507,))
+        # A build refused for no disk (507) or a recipe that cannot build (400)
+        # carries text written for the couch: status and body go as sent.
+        return self._runner("POST", "/store/install", {"app_id": app_id}, relay_all=True)
 
     def remove_app(self, app_id: str) -> dict:
-        # 409 while the app runs on a screen or is installing: text for the couch.
-        return self._runner("POST", "/store/remove", {"app_id": app_id}, relay=(409,))
+        # 409 while the app runs on a screen or is installing; any other status
+        # the runner answers (404, 503) reaches the page the same way.
+        return self._runner("POST", "/store/remove", {"app_id": app_id}, relay_all=True)
 
 
 class PairSocket:

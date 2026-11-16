@@ -377,6 +377,22 @@ function renderStore() {
 
 // Keep the focus on a card when the catalogue changes under it (an app
 // installed or removed).
+// Keep the focus on the same card when the catalogue changes under it: an
+// app that installs moves from Install to Installed, and a card before the
+// focused one may appear or leave the row.
+function focusStoreApp(id) {
+  const rows = storeRows();
+  for (let r = 0; r < rows.length; r += 1) {
+    const i = rows[r].findIndex((a) => a.id === id);
+    if (i >= 0) {
+      store.row = r;
+      store.col = i;
+      return true;
+    }
+  }
+  return false;
+}
+
 function clampStore() {
   const rows = storeRows();
   if (!rows[store.row] || !rows[store.row].length) {
@@ -388,14 +404,24 @@ function clampStore() {
   store.col = Math.min(store.col, Math.max(row.length - 1, 0));
 }
 
+// The store page's own notes stay on screen (unlike a toast), so they must be
+// taken down when they stop being true, and B must not leave one on the home.
+const STORE_NOTES = ["Loading the Store...", "Nothing in the Store yet."];
+function clearStoreNote() {
+  if (STORE_NOTES.includes($("status").textContent)) say("", true);
+}
+
 function openStore() {
   if (store) return;
   store = { apps: null, row: 0, col: 0 };
-  clearTimeout(pollTimer); // the home poll would redraw the home under this page
   drawn = "";
   hinted = "";
   render();
   say("Loading the Store...", true);
+  // The home poll keeps running while this page is open (see refresh): a
+  // device waiting to pair raises its PIN card here too, and it gives up
+  // after 2 minutes, so browsing the store must not hide it.
+  refreshSoon();
   storePoll();
 }
 
@@ -405,7 +431,7 @@ function closeStore() {
   clearTimeout(storeTimer);
   drawn = "";
   hinted = "";
-  if ($("status").textContent === "Loading the Store...") say("", true);
+  clearStoreNote();
   render(); // the home from the last poll; refreshSoon brings it up to date
   refreshSoon();
 }
@@ -419,10 +445,12 @@ async function storePoll() {
   try {
     const data = await api("/api/store");
     if (!store) return;
+    const focused = (storeCard() || {}).id;
     store.apps = data.apps || [];
-    clampStore();
+    // Keep the focus on the same app id, not the same row and column.
+    if (!focused || !focusStoreApp(focused)) clampStore();
     if (!store.apps.length) say("Nothing in the Store yet.", true);
-    else if ($("status").textContent === "Loading the Store...") say("", true);
+    else clearStoreNote();
     render();
   } catch (e) {
     if (store) say("Cannot load the Store: " + e.message);
@@ -454,13 +482,15 @@ function removeApp(app) {
 
 // Options on an installed card asks before removing: the image goes, the
 // household's folders and saves stay (the runner removes nothing else).
+// The selection starts on Keep, so a stray A after Options keeps the app (a
+// reinstall is a long build); Up then A deliberately removes it.
 function storeOptions() {
   const app = storeCard();
   if (!app || app.state !== "installed") return;
   open({
     kind: "menu", app, title: "Remove " + app.title + "?", text: "Its settings and saves stay.",
     items: [{ label: "Remove", run: () => removeApp(app) }, { label: "Keep", run: () => {} }],
-    sel: 0,
+    sel: 1,
   });
 }
 
@@ -802,13 +832,20 @@ let pollTimer;
 let polling = false;
 async function refresh() {
   clearTimeout(pollTimer);
-  if (polling || store) return; // the store page runs its own poll
+  if (polling) return;
   polling = true;
   try {
     const home = await api("/api/home");
-    if (!store) update(home);
+    // The store page is drawn by its own poll. This one keeps running while
+    // it is open only for the pairing card: a device waits 2 minutes for its
+    // PIN, and someone browsing the store must not make it expire unseen.
+    if (store) {
+      if (home.pairing) syncPairing(home.pairing);
+    } else {
+      update(home);
+    }
   } catch (e) {
-    say("Cannot load the apps: " + e.message);
+    if (!store) say("Cannot load the apps: " + e.message);
   } finally {
     polling = false;
     const fast = (card && card.kind === "start") || stopping.size;

@@ -513,6 +513,18 @@ def test_store_remove_shows_why_not(http, runner_api):
     assert post(http + "/api/store/remove", {"app_id": "plex"}) == (409, refusal)
 
 
+def test_store_relays_any_runners_code_and_body(http, runner_api):
+    # The brief says pass code and body through: a 400's text, a 503 (docker
+    # down), and any other status the runner answers must arrive as sent.
+    runner_api["replies"][("POST", "/store/install")] = (400, {"error": "es-de cannot build"})
+    assert post(http + "/api/store/install", {"app_id": "es-de"}) == (400, {"error": "es-de cannot build"})
+    runner_api["replies"][("POST", "/store/remove")] = (503, {"error": "docker is not reachable"})
+    assert post(http + "/api/store/remove", {"app_id": "plex"}) == (503, {"error": "docker is not reachable"})
+    runner_api["replies"][("GET", "/store")] = (503, {"error": "docker is not reachable"})
+    assert get(http + "/api/store")[0] == 503
+    assert json.loads(get(http + "/api/store")[2]) == {"error": "docker is not reachable"}
+
+
 @pytest.mark.parametrize("path", ["/api/store/install", "/api/store/remove"])
 @pytest.mark.parametrize("body", [{}, {"app_id": ""}, {"app_id": None}, "not an object"])
 def test_store_needs_an_app_id(http, runner_api, path, body):
@@ -543,6 +555,11 @@ def test_device_shell_store_uses_its_screen_paths(runner_api, tmp_path):
         assert post(url + "/api/store/remove", {"app_id": "es-de"}) == (409, refusal)
         assert runner_api["posts"] == [(prefix + "/store/install", {"app_id": "plex"}),
                                        (prefix + "/store/remove", {"app_id": "es-de"})]
+        runner_api["replies"][("GET", prefix + "/store")] = (404, {"error": "no such screen"})
+        assert get(url + "/api/store")[0] == 404
+        assert json.loads(get(url + "/api/store")[2]) == {"error": "no such screen"}
+        runner_api["replies"][("POST", prefix + "/store/install")] = (503, {"error": "screen not ready"})
+        assert post(url + "/api/store/install", {"app_id": "plex"}) == (503, {"error": "screen not ready"})
     finally:
         srv.shutdown()
         srv.server_close()
