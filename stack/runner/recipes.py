@@ -29,9 +29,12 @@ LOCAL_IMAGE_RE = re.compile(r"^couchdogs-[a-z0-9][a-z0-9-]*:local$")
 DEVICES = ("gpu", "sound")  # render node, /dev/snd
 COPIES = ("one", "many")
 HOME_GESTURES = ("short", "long")
+# Store rows: what the app is for, and a rough disk size for the free-space check.
+STORE_KINDS = ("watch", "play")
 KEYS = {"id", "title", "icon", "image", "command", "env", "mem_limit", "devices",
-        "mounts", "home", "copies", "home_gesture", "overlay", "security"}
+        "mounts", "home", "copies", "home_gesture", "overlay", "security", "store"}
 MOUNT_KEYS = {"folder", "target", "read_only", "systems", "optional"}
+STORE_KEYS = {"about", "kind", "size", "build"}
 SECURITY_KEYS = {"cap_add", "security_opt"}
 # Docker capability names without the CAP_ prefix; ALL is as good as privileged.
 CAP_RE = re.compile(r"^(?!CAP_)(?!ALL$)[A-Z][A-Z_]*$")
@@ -57,6 +60,14 @@ class Mount:
 
 
 @dataclass(frozen=True)
+class Store:
+    about: str  # one line, shown on the store card
+    kind: str  # a STORE_KINDS row
+    size: int  # approximate disk use after install, for the free-space check
+    build: str | None = None  # folder under stack/images/, for our own images
+
+
+@dataclass(frozen=True)
 class Recipe:
     id: str
     title: str
@@ -75,6 +86,7 @@ class Recipe:
     # Flatpak sandbox. Empty for most apps.
     cap_add: list[str] = field(default_factory=list)
     security_opt: list[str] = field(default_factory=list)
+    store: Store | None = None
 
 
 def _str(data: dict, key: str, default: str | None = None) -> str:
@@ -106,6 +118,57 @@ def _image(data: dict) -> str:
             "or be one of ours (couchdogs-<name>:local)"
         )
     return image
+
+
+def _size(data: dict, key: str) -> int:
+    value = data.get(key)
+    try:
+        size = parse_size(str(value)) if value is not None else None
+    except ConfigError:
+        size = None
+    if not size:
+        raise RecipeError(f"{key}: cannot read size {value!r} (use e.g. 2g)")
+    return size
+
+
+def _build(store: dict, image: str) -> str | None:
+    """The build folder, which must be the name in couchdogs-<name>:local.
+
+    A digest-pinned image from a registry is pulled, so it has no folder here;
+    a name that does not match the image would build one app and run another.
+    """
+    build = store.get("build")
+    if build is None:
+        return None
+    match = LOCAL_IMAGE_RE.match(image)
+    name = match.group(0)[len("couchdogs-"):-len(":local")] if match else None
+    if build != name:
+        raise RecipeError(
+            f"build: {build!r} must be the folder of the image, couchdogs-<build>:local "
+            f"(the image is {image!r})"
+        )
+    return build
+
+
+def _store(data: dict, image: str) -> Store | None:
+    store = data.get("store")
+    if store is None:
+        return None
+    if not isinstance(store, dict):
+        raise RecipeError(f"store: expected {{about, kind, size, build}}, got {store!r}")
+    unknown = set(store) - STORE_KEYS
+    if unknown:
+        raise RecipeError(f"store: unknown key(s) {', '.join(sorted(map(str, unknown)))}")
+    try:
+        return Store(
+            about=_str(store, "about"),
+            kind=_choice(store, "kind", STORE_KINDS),
+            size=_size(store, "size"),
+            build=_build(store, image),
+        )
+    # One prefix for every store error: the failing line names its field.
+    except RecipeError as e:
+        raise RecipeError(f"store: {e}") from None
 
 
 def _mount(item) -> Mount:
@@ -171,13 +234,7 @@ def _parse(data) -> Recipe:
     ):
         raise RecipeError(f"env: expected text keys and text values (quote numbers), got {env!r}")
 
-    mem = data.get("mem_limit")
-    try:
-        mem_limit = parse_size(str(mem)) if mem is not None else None
-    except ConfigError:
-        mem_limit = None
-    if not mem_limit:
-        raise RecipeError(f"mem_limit: cannot read size {mem!r} (use e.g. 2g)")
+    mem_limit = _size(data, "mem_limit")
 
     devices = data.get("devices", [])
     if not isinstance(devices, list) or any(d not in DEVICES for d in devices):
@@ -192,12 +249,13 @@ def _parse(data) -> Recipe:
         raise RecipeError(f"home: {home!r} must be a profile folder name, not a path")
 
     cap_add, security_opt = _security(data)
+    image = _image(data)
 
     return Recipe(
         id=rid,
         title=_str(data, "title"),
         icon=_str(data, "icon", ""),
-        image=_image(data),
+        image=image,
         command=list(command),
         env=dict(env),
         mem_limit=mem_limit,
@@ -209,6 +267,7 @@ def _parse(data) -> Recipe:
         overlay=_bool(data, "overlay", False),
         cap_add=cap_add,
         security_opt=security_opt,
+        store=_store(data, image),
     )
 
 

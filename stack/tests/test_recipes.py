@@ -172,3 +172,63 @@ def test_every_shipped_recipe_has_an_icon_the_shell_serves():
         r = recipes_mod.parse_recipe(path.read_text(), path.name)
         assert r.icon.startswith("/icons/"), path.name
         assert (web / r.icon.lstrip("/")).is_file(), path.name
+
+
+def test_store_block():
+    r = recipes_mod.parse_recipe(
+        with_key("image: couchdogs-es-de:local")
+        + 'store: {about: "Retro games", kind: play, size: 6g, build: es-de}\n',
+        "demo.yaml")
+    assert r.store == recipes_mod.Store("Retro games", "play", 6 * 1024**3, "es-de")
+
+
+def test_no_store_block():
+    assert recipes_mod.parse_recipe(BASE, "demo.yaml").store is None
+
+
+def test_store_without_build_is_allowed():
+    # A registry image pinned by digest is pulled, not built. No catalogue
+    # entry does this today, but the parser must not invent a build folder.
+    image = "ghcr.io/x/y@sha256:" + "a" * 64
+    r = recipes_mod.parse_recipe(
+        with_key(f"image: {image}") + 'store: {about: "x", kind: watch, size: 1g}\n',
+        "demo.yaml")
+    assert r.store.build is None
+
+
+def test_store_build_must_match_the_image():
+    with pytest.raises(recipes_mod.RecipeError, match="build"):
+        recipes_mod.parse_recipe(
+            with_key("image: couchdogs-plex:local")
+            + 'store: {about: "x", kind: play, size: 6g, build: es-de}\n',
+            "demo.yaml")
+
+
+def test_store_build_needs_our_own_image():
+    image = "ghcr.io/x/y@sha256:" + "a" * 64
+    with pytest.raises(recipes_mod.RecipeError, match="build"):
+        recipes_mod.parse_recipe(
+            with_key(f"image: {image}")
+            + 'store: {about: "x", kind: play, size: 6g, build: es-de}\n',
+            "demo.yaml")
+
+
+@pytest.mark.parametrize("store, msg", [
+    ('store: {about: "x", kind: games, size: 6g}', "kind"),
+    ('store: {about: "x", kind: play, size: lots}', "size"),
+    ('store: {about: "x", kind: play, foo: 1}', "unknown key"),
+    ('store: {kind: play, size: 6g}', "about"),
+    ("store: [play]", "store"),
+])
+def test_store_rejects(store, msg):
+    with pytest.raises(recipes_mod.RecipeError, match=msg):
+        recipes_mod.parse_recipe(with_key(store), "demo.yaml")
+
+
+def test_shipped_stores():
+    recipes, errors = recipes_mod.load_recipes(STACK / "recipes")
+    assert errors == []
+    assert recipes["es-de"].store == recipes_mod.Store(
+        "Retro games from your ROM folder, with the emulators", "play", 6 * 1024**3, "es-de")
+    assert recipes["plex"].store == recipes_mod.Store(
+        "Plex HTPC: your Plex server's films, shows and music", "watch", 2 * 1024**3, "plex")
