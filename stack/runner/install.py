@@ -137,6 +137,12 @@ class Installer:
         error = catalogue.check_build(self.images_dir, recipe)
         if error is not None:
             raise InstallError(error, RECIPE_CODE)
+        if self._queued(recipe.id):
+            # A second press is not an error, and it must not fail the disk
+            # check either. It still kicks: a worker whose thread failed to
+            # start left the queue behind.
+            self._kick()
+            return
         stat = self.statvfs(self.docker_root)
         free = stat.f_bavail * stat.f_frsize
         if free < store.size + RESERVE:
@@ -145,14 +151,21 @@ class Installer:
                 f"{_whole_gb_up(store.size)} GB, {_whole_gb_down(free)} GB free",
                 DISK_CODE)
         with self._lock:
-            entry = self._entries.get(recipe.id)
-            # A failure waits for this request to clear it; a waiting or
-            # building app already has its build.
-            if entry is not None and entry.state != "failed":
-                return
-            self._entries[recipe.id] = _Entry("waiting")
-            self._queue.append(recipe)
+            # Asked again under the lock: two screens can press at once.
+            if not self._queued_locked(recipe.id):
+                self._entries[recipe.id] = _Entry("waiting")
+                self._queue.append(recipe)
         self._kick()
+
+    def _queued(self, app_id: str) -> bool:
+        with self._lock:
+            return self._queued_locked(app_id)
+
+    def _queued_locked(self, app_id: str) -> bool:
+        # A failure waits for the next request to clear it; a waiting or
+        # building app already has its build.
+        entry = self._entries.get(app_id)
+        return entry is not None and entry.state != "failed"
 
     def status(self, recipe: Recipe) -> tuple[str, dict | None, str | None]:
         """The store state of one app, its progress and why it failed."""
@@ -185,7 +198,13 @@ class Installer:
             if self._working or not self._queue:
                 return
             self._working = True
-        self._start(self._work)
+        try:
+            self._start(self._work)
+        except Exception:
+            # The flag would keep every later request from trying again.
+            with self._lock:
+                self._working = False
+            raise
 
     def _work(self):
         while True:
@@ -236,8 +255,11 @@ class Installer:
         # Before buildx prints its first step line the stage is known but not
         # its length: the shell shows the stage name with an empty bar.
         self._progress(recipe.id, {"stage": "base", "step": 0, "steps": 0, "line": ""})
+        # The probe is not part of the build: its output must not fill the log
+        # the shell shows when the build itself fails.
+        probed = self.run(["docker", "buildx", "inspect", BUILDER], lambda line: None)
         base_lines = reader("base")
-        if self.run(["docker", "buildx", "inspect", BUILDER], base_lines) != 0:
+        if probed != 0:
             created = self.run(["docker", "buildx", "create", "--name", BUILDER,
                                 "--driver", "docker-container",
                                 "--driver-opt", f"memory={self.install_mem}",
@@ -285,29 +307,43 @@ class Installer:
         Its own DOCKER_CONFIG keeps the builder's client state in the runner's
         state volume: the runner image's root is not written to.
         """
+        config = Path(self.docker_config)
+        config.mkdir(parents=True, exist_ok=True)
         env = dict(os.environ)
-        env["DOCKER_CONFIG"] = self.docker_config
-        path = Path(self.docker_config)
-        path.mkdir(parents=True, exist_ok=True)
+        env["DOCKER_CONFIG"] = str(config)
+        # errors="replace": one undecodable byte in a build's output must not
+        # end the reader, or buildx blocks on a full pipe until the kill.
         proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                text=True, bufsize=1, env=env)
+                                text=True, encoding="utf-8", errors="replace",
+                                bufsize=1, env=env)
+
+        def tell(line: str):
+            # Same reason: a callback that raises would stop the drain.
+            try:
+                on_line(line)
+            except Exception:  # noqa: BLE001
+                pass
 
         def read():
             for line in proc.stdout:
-                on_line(line.rstrip("\n"))
+                tell(line.rstrip("\n"))
 
         # The reader is a thread so a build that stops printing cannot hold
         # the wait past the timeout.
         reader = threading.Thread(target=read, daemon=True)
         reader.start()
         try:
-            code = proc.wait(timeout=BUILD_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
+            try:
+                # Per build, so a stuck step cannot hold the queue for ever.
+                return proc.wait(timeout=BUILD_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                tell(f"killed after {BUILD_TIMEOUT} s")
+                return -1
+        finally:
+            # The reader ends at end of output. Closing here also frees the fd
+            # on the timeout path, where the pipe can still be open.
             reader.join(timeout=5)
-            on_line(f"killed after {BUILD_TIMEOUT} s")
-            return -1
-        reader.join(timeout=5)
-        proc.stdout.close()
-        return code
+            if proc.stdout is not None:
+                proc.stdout.close()

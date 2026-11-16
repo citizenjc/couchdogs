@@ -83,7 +83,8 @@ store: {{about: "x", kind: play, size: {size}, build: {app}}}
         f"{app}.yaml")
 
 
-def bed(tmp_path, replies=None, run=None, present=None, start=None, free=100 * GB, env=None):
+def bed(tmp_path, replies=None, run=None, present=None, start=None, free=100 * GB, env=None,
+        statvfs=None):
     """An installer on a small images folder, with a fake docker and run."""
     images = tmp_path / "images"
     write(images / "base" / "Dockerfile", "FROM fedora\n")
@@ -96,7 +97,8 @@ def bed(tmp_path, replies=None, run=None, present=None, start=None, free=100 * G
               "DOCKER_ROOT_MOUNT": str(tmp_path / "docker-root")}
     values.update(env or {})
     return SimpleNamespace(
-        inst=install.Installer(values, docker, run=run, statvfs=lambda path: Stat(free),
+        inst=install.Installer(values, docker, run=run,
+                               statvfs=statvfs or (lambda path: Stat(free)),
                                start=start or (lambda fn: fn())),
         images=images,
         state=tmp_path / "state",
@@ -377,3 +379,99 @@ def test_paths_come_from_the_environment_with_defaults():
     assert inst.base_oci == Path("/state/base-oci")
     assert inst.docker_config == "/state/docker"
     assert inst.install_mem == "4g"
+
+
+def test_a_second_press_is_quiet_without_disk_space(tmp_path):
+    # Pressing Install again is not an error, so it must not raise the disk
+    # refusal the first press would have got.
+    space = {"free": 100 * GB}
+    queued = []
+    b = bed(tmp_path, start=queued.append, statvfs=lambda path: Stat(space["free"]))
+    b.inst.request(recipe("es-de"))
+    space["free"] = 1 * GB
+    b.inst.request(recipe("es-de"))
+    assert len(queued) == 1
+
+
+def test_a_starter_that_raises_does_not_stick_the_queue(tmp_path):
+    starts = []
+
+    def flaky(fn):
+        starts.append(fn)
+        if len(starts) == 1:
+            raise RuntimeError("no threads today")
+        fn()
+
+    b = bed(tmp_path, start=flaky)
+    with pytest.raises(RuntimeError):
+        b.inst.request(recipe("es-de"))
+    # The next press starts the worker again instead of waiting for ever.
+    b.inst.request(recipe("es-de"))
+    assert len(b.run.built("es-de")) == 1
+    assert not b.inst.busy("es-de")
+
+
+def test_the_builder_probe_is_not_in_the_error_log(tmp_path):
+    b = bed(tmp_path, replies={("inspect", install.BUILDER): (0, ["inspect noise"]),
+                               ("build", "es-de"): (1, ["the real failure"])})
+    b.inst.request(recipe("es-de"))
+    _, _, error = b.inst.status(recipe("es-de"))
+    assert error == "the real failure"
+
+
+def real(tmp_path):
+    return install.Installer({"STATE_DIR": str(tmp_path / "state")}, FakeDocker())
+
+
+def test_the_real_run_streams_lines_and_returns_the_code(tmp_path):
+    lines = []
+    code = real(tmp_path).run(["sh", "-c", "printf '#7 [3/9] RUN x\\nhello\\n'"], lines.append)
+    assert (code, lines) == (0, ["#7 [3/9] RUN x", "hello"])
+
+
+def test_the_real_run_returns_the_failure_code(tmp_path):
+    code = real(tmp_path).run(["sh", "-c", "printf 'boom\\n'; exit 2"], lambda line: None)
+    assert code == 2
+
+
+def test_the_real_run_kills_a_build_that_overruns(tmp_path, monkeypatch):
+    monkeypatch.setattr(install, "BUILD_TIMEOUT", 0.3)
+    lines = []
+    began = time.monotonic()
+    code = real(tmp_path).run(["sh", "-c", "exec sleep 30"], lines.append)
+    assert code != 0
+    # The kill, not the sleep, ends it.
+    assert time.monotonic() - began < 5
+    assert lines == ["killed after 0.3 s"]
+
+
+def test_the_real_run_survives_undecodable_output(tmp_path, monkeypatch):
+    # A short timeout fails the test instead of hanging it if the reader dies.
+    monkeypatch.setattr(install, "BUILD_TIMEOUT", 10)
+    lines = []
+    code = real(tmp_path).run(["sh", "-c", "printf 'ok\\n\\377\\nlast\\n'"], lines.append)
+    assert code == 0
+    assert lines[0] == "ok" and lines[-1] == "last"
+    assert "\ufffd" in lines[1]
+
+
+def test_the_real_run_keeps_reading_when_the_callback_raises(tmp_path, monkeypatch):
+    monkeypatch.setattr(install, "BUILD_TIMEOUT", 10)
+    seen = []
+
+    def on_line(line):
+        seen.append(line)
+        raise RuntimeError("a bug in the reader's callback")
+
+    code = real(tmp_path).run(["sh", "-c", "printf 'a\\nb\\nc\\n'"], on_line)
+    assert code == 0
+    assert seen == ["a", "b", "c"]
+
+
+def test_the_real_run_gives_the_child_its_own_docker_config(tmp_path):
+    state = tmp_path / "state"
+    inst = install.Installer({"STATE_DIR": str(state)}, FakeDocker())
+    lines = []
+    inst.run(["sh", "-c", "printf %s \"$DOCKER_CONFIG\""], lines.append)
+    assert lines == [str(state / "docker")]
+    assert (state / "docker").is_dir()
