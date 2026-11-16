@@ -1,3 +1,4 @@
+import json
 import re
 
 import yaml
@@ -38,7 +39,7 @@ def test_shell_image_built_by_compose():
 
 SERVICES = COMPOSE["services"]
 # Our own server replaced Wolf (ADR 0012): a plain `up` starts it with the TV.
-RUNTIME_SERVICES = {"screen-tv", "shell", "runner", "padd", "server"}
+RUNTIME_SERVICES = {"screen-tv", "shell", "runner", "padd", "server", "web"}
 BUILD_SERVICES = {"shell-image", "base-image", "screen-image", "es-de-image", "plex-image", "viewer-image",
                   "runner-image", "padd-image", "server-image"}
 
@@ -259,10 +260,11 @@ def test_pair_socket_only_in_server_and_shell():
     # The shell is on the compose bridge and the server takes a PIN only from its
     # own loopback, so the PIN path is a socket in a volume the two share. Every
     # other container stays off it: the volume is what keeps the PIN off the LAN
-    # (M6b).
+    # (M6b). The household page (M7c) is the one LAN-facing exception, and it
+    # sends a PIN only for a signed-in household member.
     assert SERVICES["server"]["environment"]["PAIR_SOCKET_DIR"] == "/run/couchdogs-pair"
     mounted = {name for name in SERVICES if "/run/couchdogs-pair" in volume_targets(name)}
-    assert mounted == {"server", "shell"}
+    assert mounted == {"server", "shell", "web"}
     for name in mounted:
         assert volume_name(volume_targets(name)["/run/couchdogs-pair"]) == "couchdogs-pair"
     assert volume_name("pair-sock") == "couchdogs-pair"
@@ -276,3 +278,24 @@ def test_runner_internal_api_on_loopback_only():
     published = [p for svc in SERVICES.values() for p in svc.get("ports", []) if p.endswith(":8980")]
     assert published == ["127.0.0.1:${RUNNER_HOST_PORT:-8980}:8980"]
     assert "${TV_CONTROL_PORT:-8960}:8960" in SERVICES["runner"]["ports"]
+
+
+# --- The household LAN page (M7c) ------------------------------------------------
+
+def test_web_service_is_small_and_has_no_docker_socket():
+    web = SERVICES["web"]
+    assert web["image"] == "couchdogs-runner:local"
+    assert web["entrypoint"] == ["python", "/couchdogs/web/web.py"]
+    assert web["init"] is True and web["restart"] == "unless-stopped"
+    assert web["mem_limit"] == "128m" and web["memswap_limit"] == "128m"
+    assert web["ports"] == ["${WEB_PORT:-8970}:8970"]
+    assert web["environment"]["RUNNER_URL"] == "http://runner:8980"
+    assert web["depends_on"] == ["runner"]
+    assert set(web["volumes"]) == {"./web:/couchdogs/web:ro", "./shell:/couchdogs/shell:ro",
+                                   "pair-sock:/run/couchdogs-pair"}
+    assert "docker.sock" not in json.dumps(web)
+
+
+def test_runner_reports_the_web_address():
+    env = SERVICES["runner"]["environment"]
+    assert env["WEB_PORT"] == "${WEB_PORT:-8970}" and env["WEB_URL"] == "${WEB_URL:-}"

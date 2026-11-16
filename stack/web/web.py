@@ -1,0 +1,300 @@
+#!/usr/bin/env python3
+"""Couchdogs household LAN page (M7c).
+
+A phone or laptop on the home network pairs a Moonlight device, uses the store,
+runs the first-run wizard and changes the household password here, without the
+TV. It is a thin layer over the same two things the TV's shell uses: the
+runner's internal API and the server's pair socket. RunnerShell and PairSocket
+come from the shell's code (mounted read-only), not a copy.
+
+  GET  /                          the page (static/)
+  GET  /api/me                    {signed_in, password_set, wizard}; no cookie needed
+  POST /api/login {password}      200 and the session cookie | 401 | 409 none set | 429 locked
+  POST /api/logout                clears the cookie
+  Signed in only (401 otherwise, asked of the runner on every request, so a new
+  password ends every session at once):
+  GET  /api/pair                  {"pending": [{id, name, address}]}
+  POST /api/pair {id, pin}        {"ok": true} | 409 {"error"}
+  GET  /api/store, POST /api/store/install|remove {app_id}   as the runner answers
+  GET  /api/household, POST /api/household/words|wizard      as the runner answers
+  POST /api/password {password}  sets it, then signs this browser in again
+
+Every POST needs Content-Type: application/json: with SameSite=Strict that
+keeps another site's form from acting. Nothing secret is ever logged or put in
+a URL; the token lives only in an HttpOnly cookie.
+"""
+import json
+import threading
+import os
+import sys
+import time
+import traceback
+import urllib.parse
+from http.cookies import CookieError, SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+# The shell's code is mounted at /couchdogs/shell (tests point it elsewhere).
+sys.path.insert(0, os.environ.get("WEB_SHELL_PATH", "/couchdogs/shell"))
+from server import PIN, RunnerShell, ShellError  # noqa: E402
+import mimetypes  # noqa: E402
+
+COOKIE = "couchdogs_session"
+COOKIE_MAX_AGE = 30 * 24 * 3600  # as long as a session token lives
+MAX_BODY = 16 * 1024
+MAX_TOKEN = 256
+LOCKOUT_TRIES = 5
+LOCKOUT_SECONDS = 60
+# A flood of addresses must not grow memory without bound.
+LOCKOUT_MAX_ADDRESSES = 1024
+CSP = "default-src 'self'"
+
+
+class Lockout:
+    """Failed logins per client address: five inside a minute lock that address."""
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.failures: dict[str, list[float]] = {}
+
+    def _prune(self) -> None:
+        cutoff = self.clock() - LOCKOUT_SECONDS
+        for addr in [a for a, times in self.failures.items() if times[-1] <= cutoff]:
+            del self.failures[addr]
+
+    def locked(self, addr: str) -> bool:
+        self._prune()
+        return len(self.failures.get(addr, ())) >= LOCKOUT_TRIES
+
+    def fail(self, addr: str) -> None:
+        self._prune()
+        if addr not in self.failures and len(self.failures) >= LOCKOUT_MAX_ADDRESSES:
+            # Full of live entries: forget the one that failed longest ago.
+            del self.failures[min(self.failures, key=lambda a: self.failures[a][-1])]
+        times = self.failures.setdefault(addr, [])
+        times.append(self.clock())
+        del times[:-LOCKOUT_TRIES]
+
+    def clear(self, addr: str) -> None:
+        self.failures.pop(addr, None)
+
+
+def session_cookie(token: str | None) -> str:
+    base = f"{COOKIE}={token or ''}; HttpOnly; SameSite=Strict; Path=/"
+    return f"{base}; Max-Age={COOKIE_MAX_AGE}" if token else f"{base}; Max-Age=0"
+
+
+def make_server(shell: RunnerShell, static: Path, host: str, port: int,
+                clock=time.monotonic) -> ThreadingHTTPServer:
+    root = Path(static).resolve()
+    lockout = Lockout(clock)
+    lock_guard = threading.Lock()
+
+    class Handler(BaseHTTPRequestHandler):
+        def send(self, code: int, data: bytes, ctype: str, cookie: str | None = None, page: bool = False):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            if page:
+                self.send_header("X-Frame-Options", "DENY")
+                self.send_header("Content-Security-Policy", CSP)
+            else:
+                self.send_header("Cache-Control", "no-store")
+            if cookie:
+                self.send_header("Set-Cookie", cookie)
+            self.end_headers()
+            self.wfile.write(data)
+
+        def reply(self, code: int, body: dict, cookie: str | None = None) -> None:
+            self.send(code, json.dumps(body).encode(), "application/json", cookie)
+
+        def api(self, call, error_code: int = 400, code: int = 200) -> None:
+            try:
+                self.reply(code, call())
+            except ShellError as e:
+                self.reply(e.code or error_code, e.body if e.body is not None else {"error": str(e)})
+            except Exception as e:  # the page must still hear about it
+                traceback.print_exc()
+                self.reply(500, {"error": f"internal error ({e.__class__.__name__}), see the web log"})
+
+        def token(self) -> str | None:
+            jar = SimpleCookie()
+            try:
+                jar.load(self.headers.get("Cookie", ""))
+            except CookieError:
+                return None
+            morsel = jar.get(COOKIE)
+            if morsel is None or not morsel.value or len(morsel.value) > MAX_TOKEN:
+                return None
+            return morsel.value
+
+        def signed_in(self) -> bool:
+            token = self.token()
+            if token is None:
+                return False
+            try:
+                shell._runner("POST", "/household/session", {"token": token}, relay_all=True)
+                return True
+            except ShellError as e:
+                if e.code == 401:
+                    return False
+                raise
+
+        def body(self) -> dict | None:
+            """The JSON object sent, or None after answering 400/413/415."""
+            ctype = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
+            if ctype != "application/json":
+                self.reply(415, {"error": "send application/json"})
+                return None
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+            except ValueError:
+                length = -1
+            if length < 0:
+                self.reply(400, {"error": "bad Content-Length"})
+                return None
+            if length > MAX_BODY:
+                self.reply(413, {"error": "request too large"})
+                return None
+            try:
+                body = json.loads(self.rfile.read(length))
+            except ValueError:
+                body = None
+            if not isinstance(body, dict):
+                self.reply(400, {"error": "expected a JSON object"})
+                return None
+            return body
+
+        def login(self, password: str):
+            """Ask the runner to sign in; returns (status, body, cookie)."""
+            try:
+                answer = shell._runner("POST", "/household/login", {"password": password}, relay_all=True)
+            except ShellError as e:
+                return e.code or 502, (e.body if e.body is not None else {"error": str(e)}), None
+            token = answer.get("token") if isinstance(answer, dict) else None
+            if not isinstance(token, str) or not token:
+                return 502, {"error": "the runner answered something unexpected"}, None
+            return 200, {}, session_cookie(token)
+
+        def do_GET(self):
+            path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
+            if path == "/api/me":
+                def me():
+                    house = shell.household()
+                    return {"signed_in": self.signed_in(), "password_set": bool(house.get("password_set")),
+                            "wizard": bool(house.get("wizard"))}
+                return self.api(me, error_code=502)
+            if path.startswith("/api/"):
+                routes = {"/api/pair": lambda: {"pending": shell.pair.pending()},
+                          "/api/store": shell.store, "/api/household": shell.household}
+                if path not in routes:
+                    return self.reply(404, {"error": "not found"})
+                try:
+                    if not self.signed_in():
+                        return self.reply(401, {"error": "not signed in"})
+                except ShellError as e:
+                    return self.reply(502, {"error": str(e)})
+                return self.api(routes[path], error_code=503)
+            try:
+                file = (root / path.lstrip("/")).resolve()
+                if file.is_dir():
+                    file = file / "index.html"
+                found = file.is_relative_to(root) and file.is_file()
+            except (OSError, ValueError):  # e.g. a NUL in the path
+                found = False
+            if not found:
+                return self.send(404, b"not found", "text/plain", page=True)
+            ctype = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
+            self.send(200, file.read_bytes(), ctype, page=True)
+
+        def do_POST(self):
+            path = urllib.parse.urlsplit(self.path).path
+            open_routes = ("/api/login", "/api/logout")
+            signed_routes = ("/api/pair", "/api/store/install", "/api/store/remove", "/api/password",
+                             "/api/household/wizard", "/api/household/words")
+            if path not in open_routes + signed_routes:
+                return self.reply(404, {"error": "not found"})
+            body = self.body()
+            if body is None:
+                return
+            if path == "/api/logout":
+                return self.reply(200, {}, session_cookie(None))
+            if path == "/api/login":
+                return self.do_login(body)
+            try:
+                if not self.signed_in():
+                    return self.reply(401, {"error": "not signed in"})
+            except ShellError as e:
+                return self.reply(502, {"error": str(e)})
+            if path == "/api/household/words":
+                return self.api(shell.words)
+            if path == "/api/household/wizard":
+                apps = body.get("apps")
+                if not isinstance(apps, list) or not all(isinstance(a, str) for a in apps):
+                    return self.reply(400, {"error": 'expected {"apps": [ids]}'})
+                # A password is always set before anyone can sign in here.
+                return self.api(lambda: shell.wizard(apps, None))
+            if path == "/api/password":
+                password = body.get("password")
+                if not isinstance(password, str):
+                    return self.reply(400, {"error": 'expected {"password": "..."}'})
+                return self.do_password(password)
+            if path == "/api/pair":
+                id, pin = body.get("id"), body.get("pin")
+                # Checked before the socket is opened, as the TV's shell does.
+                if not isinstance(id, str) or not id or not isinstance(pin, str) or not PIN.fullmatch(pin):
+                    return self.reply(400, {"error": 'expected {"id": "<id>", "pin": "1234"}'})
+                return self.api(lambda: shell.pair.pin(id, pin), error_code=409)
+            app_id = body.get("app_id")
+            if not isinstance(app_id, (str, int)) or isinstance(app_id, bool) or app_id == "":
+                return self.reply(400, {"error": 'expected {"app_id": ...}'})
+            app_id = str(app_id)
+            if path == "/api/store/install":
+                return self.api(lambda: shell.install(app_id), code=202)
+            return self.api(lambda: shell.remove_app(app_id))
+
+        def do_login(self, body: dict) -> None:
+            addr = self.client_address[0]
+            password = body.get("password")
+            if not isinstance(password, str):
+                return self.reply(400, {"error": 'expected {"password": "..."}'})
+            with lock_guard:
+                if lockout.locked(addr):
+                    return self.reply(429, {"error": "too many tries, wait a minute"})
+            code, answer, cookie = self.login(password)
+            with lock_guard:
+                if code == 401:
+                    lockout.fail(addr)
+                elif code == 200:
+                    lockout.clear(addr)
+            self.reply(code, answer, cookie)
+
+        def do_password(self, password: str) -> None:
+            try:
+                shell.set_password(password)
+            except ShellError as e:
+                return self.reply(e.code or 400, e.body if e.body is not None else {"error": str(e)})
+            # The new password ended every session, this browser's too: sign it
+            # in again so the page does not drop the person out mid-task.
+            code, _, cookie = self.login(password)
+            self.reply(200, {}, cookie if code == 200 else session_cookie(None))
+
+        def log_message(self, fmt, *args):
+            # Method and path only: no query, header, body or address detail.
+            print(f"web: {self.command} {self.path.split('?')[0]}", file=sys.stderr, flush=True)
+
+    return ThreadingHTTPServer((host, port), Handler)
+
+
+def main() -> None:
+    env = dict(os.environ)
+    static = Path(env.get("WEB_STATIC", Path(__file__).parent / "static"))
+    port = int(env.get("WEB_LISTEN_PORT", "8970"))
+    srv = make_server(RunnerShell(env), static, "0.0.0.0", port)
+    print(f"web: serving {static} on 0.0.0.0:{port}", flush=True)
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

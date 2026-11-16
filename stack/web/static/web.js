@@ -1,0 +1,223 @@
+"use strict";
+// The household page. Plain DOM, no framework. The password goes only in a
+// request body; the session lives in an HttpOnly cookie this script cannot
+// read, so nothing secret is kept in the page, its URL or localStorage.
+
+const $ = (id) => document.getElementById(id);
+let signedIn = false;
+let timer = null;
+let wizardDue = false;
+let wizardBuilt = false;
+
+function say(text, ok) {
+  const m = $("message");
+  m.textContent = text || "";
+  m.className = ok ? "ok" : "";
+}
+
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: body === undefined ? {} : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  let data = {};
+  try { data = await res.json(); } catch (e) { /* no body */ }
+  if (res.status === 401 && path !== "/api/login" && signedIn) {
+    // The password changed elsewhere, or the session ended.
+    await start();
+    throw new Error("Please sign in again.");
+  }
+  if (!res.ok) throw new Error(data.error || "Something went wrong (" + res.status + ").");
+  return data;
+}
+
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+
+function show(state) {
+  $("nopassword").hidden = state !== "nopassword";
+  $("signin").hidden = state !== "signin";
+  $("app").hidden = state !== "app";
+  $("logout").hidden = state !== "app";
+}
+
+async function start() {
+  clearInterval(timer);
+  timer = null;
+  let me;
+  try {
+    me = await api("GET", "/api/me");
+  } catch (e) {
+    show("none");
+    return say(e.message);
+  }
+  signedIn = me.signed_in;
+  wizardDue = me.wizard;
+  if (!me.password_set) return show("nopassword");
+  if (!me.signed_in) {
+    show("signin");
+    $("password").focus();
+    return;
+  }
+  show("app");
+  $("wizard").hidden = !wizardDue;
+  if (wizardDue) await buildWizard();
+  refresh();
+  timer = setInterval(refresh, 2000);
+}
+
+async function refresh() {
+  if (!signedIn) return;
+  try { drawPair((await api("GET", "/api/pair")).pending); } catch (e) { drawPair([]); }
+  try { drawStore((await api("GET", "/api/store")).apps); } catch (e) { say(e.message); }
+}
+
+function drawPair(pending) {
+  const list = $("pair-list");
+  // Keep a half-typed PIN: rebuild only when the set of devices changed.
+  const key = pending.map((p) => p.id).join("|");
+  $("pair-empty").hidden = pending.length > 0;
+  if (list.dataset.key === key) return;
+  list.dataset.key = key;
+  list.replaceChildren();
+  for (const p of pending) {
+    const li = el("li");
+    const who = el("span", p.name || "A device");
+    who.appendChild(el("small", p.address));
+    const pin = el("input", undefined, "pin");
+    pin.type = "text";
+    pin.inputMode = "numeric";
+    pin.maxLength = 4;
+    pin.placeholder = "PIN";
+    pin.autocomplete = "off";
+    const send = el("button", "Send");
+    send.onclick = async () => {
+      send.disabled = true;
+      try {
+        await api("POST", "/api/pair", { id: p.id, pin: pin.value });
+        say("PIN sent.", true);
+      } catch (e) { say(e.message); }
+      send.disabled = false;
+    };
+    li.append(who, pin, send);
+    list.appendChild(li);
+  }
+}
+
+const STATE_WORDS = { install: "Install", installed: "Installed", update: "Update", waiting: "Waiting",
+                      installing: "Installing", failed: "Failed" };
+
+function drawStore(apps) {
+  for (const kind of ["watch", "play"]) {
+    const list = $("store-" + kind);
+    list.replaceChildren();
+    for (const app of apps.filter((a) => a.kind === kind)) {
+      const li = el("li");
+      const what = el("span", app.title);
+      let detail = STATE_WORDS[app.state] || app.state;
+      if (app.state === "installing" && typeof app.progress === "number") detail += " " + Math.round(app.progress * 100) + "%";
+      if (app.state === "failed" && app.error) detail += ": " + app.error;
+      what.appendChild(el("small", detail));
+      li.appendChild(what);
+      const act = (label, fn, cls) => {
+        const b = el("button", label, cls);
+        b.onclick = fn;
+        li.appendChild(b);
+      };
+      if (["install", "update", "failed"].includes(app.state)) {
+        act(app.state === "update" ? "Update" : app.state === "failed" ? "Retry" : "Install", () => install(app));
+      }
+      if (["installed", "update", "failed"].includes(app.state)) {
+        act("Remove", () => remove(app), "quiet");
+      }
+      list.appendChild(li);
+    }
+  }
+}
+
+async function install(app) {
+  try { await api("POST", "/api/store/install", { app_id: app.id }); say(app.title + ": queued.", true); refresh(); }
+  catch (e) { say(e.message); }
+}
+
+async function remove(app) {
+  if (!confirm("Remove " + app.title + "? Its settings and saves stay.")) return;
+  try { await api("POST", "/api/store/remove", { app_id: app.id }); say(app.title + " removed.", true); refresh(); }
+  catch (e) { say(e.message); }
+}
+
+async function buildWizard() {
+  if (wizardBuilt) return;
+  const house = await api("GET", "/api/household");
+  const box = $("wizard-cards");
+  box.replaceChildren();
+  for (const [heading, cards] of [["Watch", house.watch || []], ["Play", house.play || []]]) {
+    box.appendChild(el("h3", heading));
+    for (const c of cards) {
+      const label = el("label", undefined, "card");
+      const check = el("input");
+      check.type = "checkbox";
+      check.value = c.id;
+      const text = el("span", c.title);
+      text.appendChild(el("small", c.about || ""));
+      label.append(check, text);
+      box.appendChild(label);
+    }
+  }
+  wizardBuilt = true;
+}
+
+$("wizard-start").onclick = async () => {
+  const apps = [...document.querySelectorAll("#wizard-cards input:checked")].map((i) => i.value);
+  try {
+    await api("POST", "/api/household/wizard", { apps });
+    say(apps.length ? "Installing your picks." : "All set.", true);
+    wizardBuilt = false;
+    await start();
+  } catch (e) { say(e.message); }
+};
+
+$("login").onsubmit = async (ev) => {
+  ev.preventDefault();
+  try {
+    await api("POST", "/api/login", { password: $("password").value });
+    $("password").value = "";
+    say("");
+    await start();
+  } catch (e) { say(e.message); }
+};
+
+$("logout").onclick = async () => {
+  try { await api("POST", "/api/logout", {}); } catch (e) { /* the cookie is cleared or the page reloads */ }
+  signedIn = false;
+  await start();
+};
+
+$("change").onsubmit = async (ev) => {
+  ev.preventDefault();
+  const a = $("new1").value;
+  if (a !== $("new2").value) return say("The two passwords differ.");
+  try {
+    await api("POST", "/api/password", { password: a });
+    $("new1").value = "";
+    $("new2").value = "";
+    say("Password changed. Other devices must sign in again.", true);
+  } catch (e) { say(e.message); }
+};
+
+$("words").onclick = async () => {
+  try {
+    const words = (await api("POST", "/api/household/words", {})).words;
+    // Shown in the boxes so the person sees what they would set.
+    $("new1").type = $("new2").type = "text";
+    $("new1").value = $("new2").value = words.join(" ");
+    say("Write these down, then press Change password.", true);
+  } catch (e) { say(e.message); }
+};
+
+start();

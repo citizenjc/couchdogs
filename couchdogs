@@ -152,6 +152,8 @@ INSTALL_CACHE=$(keep INSTALL_CACHE 10g)
 DOCKER_ROOT=$(keep DOCKER_ROOT /var/lib/docker)
 SHELL_MEM_LIMIT=$(keep SHELL_MEM_LIMIT 2g)
 SCREEN_IDLE_MINUTES=$(keep SCREEN_IDLE_MINUTES 30)
+WEB_PORT=$(keep WEB_PORT 8970)
+WEB_URL=$(keep WEB_URL "")
 VALUES
 )
     echo "TV output: $card $conn"
