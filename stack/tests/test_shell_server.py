@@ -563,3 +563,65 @@ def test_device_shell_store_uses_its_screen_paths(runner_api, tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+# --- the household and the wizard (M7c) -----------------------------------------
+
+HOUSEHOLD = {"password_set": False, "wizard": True, "web_port": 8970,
+             "watch": [{"id": "plex", "title": "Plex", "icon": "i.svg", "about": "a", "size": 1}],
+             "play": []}
+
+
+def test_household_passes_the_state_through(http, runner_api):
+    runner_api["replies"][("GET", "/household")] = (200, HOUSEHOLD)
+    status, _, body = get(http + "/api/household")
+    assert status == 200 and json.loads(body) == HOUSEHOLD
+
+
+def test_household_relays_the_runners_refusal(http, runner_api):
+    runner_api["replies"][("GET", "/household")] = (404, {"error": "no such screen"})
+    status, _, body = get(http + "/api/household")
+    assert status == 404 and json.loads(body) == {"error": "no such screen"}
+
+
+def test_household_words_forwarded(http, runner_api):
+    runner_api["replies"][("POST", "/household/words")] = (200, {"words": ["a", "b", "c"]})
+    assert post(http + "/api/household/words", {}) == (200, {"words": ["a", "b", "c"]})
+    assert runner_api["posts"] == [("/household/words", {})]
+
+
+def test_household_password_forwarded_and_refusal_relayed(http, runner_api):
+    runner_api["replies"][("POST", "/household/password")] = (200, {})
+    assert post(http + "/api/household/password", {"password": "acid acorn acre"}) == (200, {})
+    assert runner_api["posts"] == [("/household/password", {"password": "acid acorn acre"})]
+    runner_api["replies"][("POST", "/household/password")] = (400, {"error": "too short"})
+    assert post(http + "/api/household/password", {"password": "x"}) == (400, {"error": "too short"})
+
+
+def test_household_wizard_forwarded_with_runner_codes(http, runner_api):
+    runner_api["replies"][("POST", "/household/wizard")] = (200, {"queued": ["plex"]})
+    body = {"apps": ["plex"], "password": None}
+    assert post(http + "/api/household/wizard", body) == (200, {"queued": ["plex"]})
+    assert runner_api["posts"] == [("/household/wizard", body)]
+    runner_api["replies"][("POST", "/household/wizard")] = (409, {"error": "the wizard is already done"})
+    assert post(http + "/api/household/wizard", body) == (409, {"error": "the wizard is already done"})
+
+
+@pytest.mark.parametrize("body", [{"apps": "plex", "password": None}, {"apps": [1], "password": None},
+                                  {"apps": [], "password": 5}, {}, "junk"])
+def test_household_wizard_bad_bodies_never_reach_the_runner(http, runner_api, body):
+    assert post(http + "/api/household/wizard", body)[0] == 400
+    assert runner_api["posts"] == []
+
+
+@pytest.mark.parametrize("body", [{}, {"password": 5}, "junk"])
+def test_household_password_bad_bodies_never_reach_the_runner(http, runner_api, body):
+    assert post(http + "/api/household/password", body)[0] == 400
+    assert runner_api["posts"] == []
+
+
+def test_a_password_is_never_logged(http, runner_api, capsys):
+    runner_api["replies"][("POST", "/household/password")] = (200, {})
+    post(http + "/api/household/password", {"password": "zebra quilt marble"})
+    err = capsys.readouterr()
+    assert "zebra" not in err.out + err.err

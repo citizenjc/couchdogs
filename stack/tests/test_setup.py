@@ -268,3 +268,25 @@ def test_pair_runs_the_client_in_the_server_container(repo, tmp_path):
 def test_usage_names_pair(repo):
     r = subprocess.run([str(repo / "couchdogs")], capture_output=True, text=True)
     assert "pair" in r.stderr
+
+
+def test_password_runs_household_set_in_the_runner_container(repo, tmp_path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "docker.args"
+    (bin_dir / "docker").write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" > {log}\n')
+    (bin_dir / "docker").chmod(0o755)
+    r = subprocess.run(
+        [str(repo / "couchdogs"), "password"], capture_output=True, text=True,
+        stdin=subprocess.DEVNULL, env={"PATH": f"{bin_dir}:{os.environ['PATH']}"}, timeout=20,
+    )
+    assert r.returncode == 0, r.stderr
+    assert log.read_text().splitlines() == [
+        "compose", "-f", str(repo / "stack/compose.yml"), "exec", "-T", "runner",
+        "python", "/app/household.py", "set",
+    ]
+
+
+def test_usage_names_password(repo):
+    r = subprocess.run([str(repo / "couchdogs")], capture_output=True, text=True)
+    assert "password" in r.stderr

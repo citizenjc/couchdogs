@@ -4,6 +4,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from types import SimpleNamespace
 
 import pytest
 
@@ -493,3 +494,180 @@ def test_launch_own_is_passed_only_when_true(internal, fake):
     request(internal + "/launch", "POST", {"app_id": "plex", "own": True})
     request(internal + "/launch", "POST", {"app_id": "plex", "own": "yes"})
     assert fake.calls == [("launch", "plex", False, "own"), ("launch", "plex", False)]
+
+
+# --- the household and the wizard (M7c) ---------------------------------------
+
+def household_runner(tmp_path, installed=(), env_extra=None):
+    """A real Runner with two catalogue apps (one watch, one play) and a real
+    Household in tmp_path; `installed` are recipe ids whose image is here."""
+    rdir = tmp_path / "recipes"
+    rdir.mkdir(parents=True)
+    (rdir / "plex.yaml").write_text(
+        "id: plex\ntitle: Plex\nimage: couchdogs-plex:local\nmem_limit: 2g\n"
+        "store: {about: Watch things, kind: watch, size: 2g, build: plex}\n")
+    (rdir / "es-de.yaml").write_text(
+        "id: es-de\ntitle: EmulationStation\nimage: couchdogs-es-de:local\nmem_limit: 6g\n"
+        "store: {about: Play games, kind: play, size: 4g, build: es-de}\n")
+    for name in ("plex", "es-de"):
+        (tmp_path / "images" / name).mkdir(parents=True)
+        (tmp_path / "images" / name / "Dockerfile").write_text("FROM scratch\n")
+    env = {"RECIPES_DIR": str(rdir), "COUCHDOGS_MEM_BUDGET": "8g", "IMAGES_DIR": str(tmp_path / "images"),
+           "STATE_DIR": str(tmp_path / "state"), **(env_extra or {})}
+    docker = FakeDocker()
+    docker.images.clear()
+    docker.images.update(f"couchdogs-{a}:local" for a in installed)
+    run = runner_mod.Runner(env, docker, FakeScreen(), FakePadd())
+    run.installer = fake_installer(env, docker)
+    return run
+
+
+@pytest.fixture
+def hh(tmp_path):
+    run = household_runner(tmp_path)
+    srv = api.make_api(run, "127.0.0.1", 0, FakeScreens(run))
+    url = serve(srv)
+    yield run, url
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_household_on_a_fresh_host_offers_the_wizard(hh):
+    run, url = hh
+    status, view = request(url + "/household")
+    assert status == 200
+    assert view["password_set"] is False and view["wizard"] is True
+    assert view["web_port"] == 8970 and "web_url" not in view
+    assert [a["id"] for a in view["watch"]] == ["plex"]
+    assert [a["id"] for a in view["play"]] == ["es-de"]
+    assert set(view["watch"][0]) == {"id", "title", "icon", "about", "size"}
+
+
+def test_household_web_port_and_url_come_from_env(tmp_path):
+    for i, (extra, port, url) in enumerate((({"WEB_PORT": "9000", "WEB_URL": "http://box.lan:9000"}, 9000, True),
+                             ({"WEB_PORT": "nope", "WEB_URL": ""}, 8970, False),
+                             ({"WEB_PORT": "70000"}, 8970, False))):
+        view = household_runner(tmp_path / str(i), env_extra=extra).household_view()
+        assert view["web_port"] == port
+        assert ("web_url" in view) is url
+
+
+def test_household_with_an_app_installed_has_no_wizard(tmp_path):
+    # The owner's upgrade path: an app already here, so never the wizard.
+    run = household_runner(tmp_path, installed=("es-de",))
+    srv = api.make_api(run, "127.0.0.1", 0, FakeScreens(run))
+    url = serve(srv)
+    try:
+        assert request(url + "/household")[1]["wizard"] is False
+        assert request(url + "/household")[1]["watch"] == []
+        assert request(url + "/household/wizard", "POST", {"apps": [], "password": None})[0] == 409
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_words_are_three_and_nothing_is_stored(hh):
+    run, url = hh
+    status, reply = request(url + "/household/words", "POST", {})
+    assert status == 200 and len(reply["words"]) == 3
+    assert run.household.password_set is False
+
+
+def test_password_login_and_session(hh):
+    run, url = hh
+    assert request(url + "/household/login", "POST", {"password": "whatever"}) == (
+        409, {"error": "no household password yet: run ./couchdogs password on the host"})
+    status, reply = request(url + "/household/password", "POST", {"password": "short"})
+    assert status == 400 and "8 to 128" in reply["error"]
+    assert request(url + "/household/password", "POST", {"password": "acid acorn acre"}) == (200, {})
+    assert request(url + "/household/login", "POST", {"password": "nope nope nope"}) == (
+        401, {"error": "wrong password"})
+    status, reply = request(url + "/household/login", "POST", {"password": "Acid Acorn Acre"})
+    assert status == 200 and set(reply) == {"token"}
+    assert request(url + "/household/session", "POST", {"token": reply["token"]}) == (200, {})
+    assert request(url + "/household/session", "POST", {"token": "1.2.3"})[0] == 401
+    assert request(url + "/household/session", "POST", {"token": 5})[0] == 401
+    assert request(url + "/household")[1]["password_set"] is True
+
+
+def test_household_bad_bodies_are_400(hh):
+    run, url = hh
+    for path in ("/household/password", "/household/login"):
+        for body in ({}, {"password": 12345678}, {"password": None}, "nope"):
+            assert request(url + path, "POST", body)[0] == 400, (path, body)
+    for body in ("nope", {"apps": "plex"}, {"apps": [1]}, {"apps": [], "password": 5},
+                 {"apps": ["nope"], "password": None}, {"apps": [], "password": "short"}):
+        assert request(url + "/household/wizard", "POST", body)[0] == 400, body
+    # Nothing happened: the wizard is still due and nothing is queued.
+    assert run.household.wizard_done is False and run.household.password_set is False
+    assert [a["state"] for a in run.store()["apps"]] == ["install", "install"]
+
+
+def test_wizard_sets_password_queues_in_order_and_runs_once(hh):
+    run, url = hh
+    body = {"apps": ["es-de", "plex"], "password": "acid acorn acre"}
+    assert request(url + "/household/wizard", "POST", body) == (200, {"queued": ["es-de", "plex"]})
+    assert run.household.check("acid acorn acre") and run.household.wizard_done
+    assert [r.id for r in run.installer._queue] == ["es-de", "plex"]
+    assert request(url + "/household/wizard", "POST", body)[0] == 409
+    view = request(url + "/household")[1]
+    assert view["wizard"] is False and view["watch"] == [] and view["play"] == []
+
+
+def test_wizard_with_a_password_when_one_is_set_is_409(hh):
+    # Final review I1: the TV showed words that were silently not stored.
+    run, url = hh
+    run.household.set_password("first long password")
+    status, reply = request(url + "/household/wizard", "POST",
+                            {"apps": ["plex"], "password": "second long password"})
+    assert status == 409 and reply == {"error": "a household password is already set"}
+    assert run.household.check("first long password")
+    assert run.installer._queue == [] and run.household.wizard_done is False
+    # Without a password it goes through.
+    assert request(url + "/household/wizard", "POST", {"apps": [], "password": None}) == (
+        200, {"queued": []})
+
+
+def test_wizard_refuses_everything_when_the_picks_do_not_fit_on_disk(tmp_path):
+    # Final review I1: the password was stored before a later pick hit the
+    # disk check. 12 GB free: Plex alone fits (2 x 2 + 5), both do not (2 x 6 + 5).
+    run = household_runner(tmp_path)
+    run.installer.statvfs = lambda path: SimpleNamespace(f_bavail=12 * 1024**2, f_frsize=1024)
+    with pytest.raises(install.InstallError) as e:
+        run.household_wizard(["plex", "es-de"], "acid acorn acre")
+    assert e.value.code == install.DISK_CODE
+    assert run.household.password_set is False and run.household.wizard_done is False
+    assert run.installer._queue == []
+    # A retry with fewer picks and other words stores the new words.
+    assert run.household_wizard(["plex"], "other long words") == {"queued": ["plex"]}
+    assert run.household.check("other long words") and run.household.wizard_done
+
+
+def test_two_wizard_posts_at_once_queue_installs_once(hh):
+    run, url = hh
+    calls = []
+    real = run.install
+    run.install = lambda app_id: (calls.append(app_id), real(app_id))[1]
+    codes = []
+    body = {"apps": ["plex"], "password": None}
+    threads = [threading.Thread(target=lambda: codes.append(request(url + "/household/wizard", "POST", body)[0]))
+               for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(codes) == [200, 409, 409, 409] and calls == ["plex"]
+
+
+def test_household_never_logs_a_password_or_token(hh, capsys):
+    run, url = hh
+    request(url + "/household/password", "POST", {"password": "acid acorn acre"})
+    request(url + "/household/login", "POST", {"password": "wrong wrong wrong"})
+    token = request(url + "/household/login", "POST", {"password": "acid acorn acre"})[1]["token"]
+    request(url + "/household/session", "POST", {"token": token})
+    request(url + "/household/wizard", "POST", {"apps": [], "password": "other long password"})
+    out = capsys.readouterr()
+    text = out.out + out.err
+    assert "household" in text  # the request lines are there
+    for secret in ("acid", "acorn", "wrong wrong", "other long", token, run.household._read()["secret"]):
+        assert secret not in text

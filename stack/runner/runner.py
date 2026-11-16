@@ -42,7 +42,8 @@ from typing import Mapping
 import catalogue
 from dockerapi import Docker, DockerError
 from focus import SHELL_APPID, Screen, assign
-from install import Installer
+from household import MAX_LEN as MAX_PASSWORD, MIN_LEN as MIN_PASSWORD, Household
+from install import DEFAULT_STATE_DIR, Installer
 from recipes import STORE_KINDS, Recipe, RecipeError, from_registry, load_recipes
 from sizes import ConfigError, parse_size
 from spec import container_spec
@@ -69,6 +70,14 @@ def log(message: str):
     print(f"runner: {message}", file=sys.stderr, flush=True)
 
 
+def _web_port(env) -> int:
+    try:
+        port = int(env.get("WEB_PORT") or 8970)
+    except ValueError:
+        return 8970
+    return port if 0 < port < 65536 else 8970
+
+
 class RunnerError(Exception):
     """A launch or stop the shell should explain to the person on the couch."""
 
@@ -80,6 +89,14 @@ class RunnerBusy(RunnerError):
     def __init__(self, message: str, busy: dict):
         super().__init__(message)
         self.busy = busy
+
+
+class WrongPassword(RunnerError):
+    """A login or session the household's password does not back (401)."""
+
+
+class HouseholdConflict(RunnerError):
+    """The request is right but the household's state refuses it (409)."""
 
 
 class StoreBusy(RunnerError):
@@ -174,6 +191,12 @@ class Runner:
         # device's store must see the TV's queue. Built here when absent, so a
         # bare Runner still has a store.
         self.installer = installer or Installer(env, docker)
+        # The household's password and wizard state, on the runner-state volume
+        # beside settings.json. The TV runner's is the one the API serves.
+        self.household = Household(Path(env.get("STATE_DIR") or DEFAULT_STATE_DIR) / "household.json")
+        # The wizard POST checks "still due", queues and finishes as one step,
+        # so two phones submitting at once cannot both queue installs.
+        self._wizard_lock = threading.Lock()
         # Guards the front and _launched; held across baselayer writes so a
         # Home press and reconcile cannot undo each other (X calls are bounded).
         self._lock = threading.Lock()
@@ -380,6 +403,80 @@ class Runner:
         self.installer.request(recipe)
         log(f"{app_id}: install requested")
         return {"queued": recipe.id}
+
+    # --- The household and the first-run wizard (M7c) ---------------------
+
+    def _wizard_due(self) -> bool:
+        """The wizard shows once: never after it was finished, and never on a
+        host that already has a catalogue app (the owner's upgrade path).
+
+        "Installed" is what the store reports (an image here, even one due an
+        update), not a second notion of it.
+        """
+        if self.household.wizard_done:
+            return False  # the common case: no Docker call per poll
+        return not any(a["state"] in ("installed", "update") for a in self.store()["apps"])
+
+    def household_view(self) -> dict:
+        view = {"password_set": self.household.password_set, "wizard": False,
+                "watch": [], "play": [], "web_port": _web_port(self.env)}
+        web_url = self.env.get("WEB_URL") or ""
+        if web_url:
+            # The shell only knows its devices' addresses, not the host's.
+            view["web_url"] = web_url
+        if self._wizard_due():
+            view["wizard"] = True
+            for kind in STORE_KINDS:
+                view[kind] = [{k: a[k] for k in ("id", "title", "icon", "about", "size")}
+                              for a in self.store()["apps"] if a["kind"] == kind]
+        return view
+
+    def household_wizard(self, apps, password) -> dict:
+        """Finish the wizard: set the password when given, queue the installs.
+
+        Everything that can be refused is refused before anything changes: a
+        bad id or password is a 400, a pick that cannot build or does not fit
+        on the disk (all picks together) is the installer's answer, and a
+        password sent when one is already set (the CLI or another screen set
+        it meanwhile) is a 409, so the TV never shows words that were not
+        stored. The wizard stays due after any refusal.
+        """
+        if (not isinstance(apps, list) or not all(isinstance(a, str) for a in apps)
+                or not (password is None or isinstance(password, str))):
+            raise RunnerError('expected {"apps": [ids], "password": text or null}')
+        ids = list(dict.fromkeys(apps))
+        with self._wizard_lock:
+            if not self._wizard_due():
+                raise HouseholdConflict("the wizard is already done")
+            recipes = [self._store_recipe(app_id) for app_id in ids]
+            if password is not None:
+                if self.household.password_set:
+                    raise HouseholdConflict("a household password is already set")
+                if not MIN_PASSWORD <= len(password.strip()) <= MAX_PASSWORD:
+                    raise RunnerError(f"password must be {MIN_PASSWORD} to {MAX_PASSWORD} characters")
+            self.installer.check(recipes)
+            if password is not None:
+                try:
+                    self.household.set_password(password)
+                except ValueError as e:
+                    raise RunnerError(str(e)) from None
+            for app_id in ids:
+                self.install(app_id)
+            self.household.finish_wizard()
+        return {"queued": ids}
+
+    def household_login(self, password) -> dict:
+        if not self.household.password_set:
+            raise HouseholdConflict("no household password yet: run ./couchdogs password on the host")
+        token = self.household.login(password)
+        if token is None:
+            raise WrongPassword("wrong password")
+        return {"token": token}
+
+    def household_session(self, token) -> dict:
+        if not self.household.session_ok(token):
+            raise WrongPassword("not signed in")
+        return {}
 
     def remove_app(self, app_id: str) -> dict:
         """Remove the app's image, so it leaves the home.

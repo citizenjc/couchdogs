@@ -278,6 +278,10 @@ services:
       INSTALL_MEM: ${INSTALL_MEM:-4g}
       # Room the builder's cache may take; it is trimmed after every install.
       INSTALL_CACHE: ${INSTALL_CACHE:-10g}
+      # Where the household page lives, for the TV's wizard card to say.
+      WEB_PORT: ${WEB_PORT:-8970}
+      WEB_URL: ${WEB_URL:-}
+      WEB_HOSTS: ${WEB_HOSTS:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - tv-x11:/tmp/.X11-unix
@@ -295,6 +299,29 @@ services:
       # Docker's data root, read-only: the installer reads its free space
       # before a build and never writes there itself.
       - ${DOCKER_ROOT:-/var/lib/docker}:/couchdogs/docker-root:ro
+
+  # The household LAN page (M7c): pairing, the store, the first-run wizard and
+  # the household password from a phone or laptop. Behind the household
+  # password, which the runner checks on every request. Runs the runner's image
+  # (it only needs Python) and mounts the shell's code for RunnerShell. No
+  # Docker socket: it reaches the runner's internal API and the pair socket.
+  web:
+    image: couchdogs-runner:local
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    mem_limit: 128m
+    memswap_limit: 128m
+    entrypoint: ["python", "/couchdogs/web/web.py"]
+    ports:
+      - "${WEB_PORT:-8970}:8970"
+    environment:
+      RUNNER_URL: http://runner:8980
+    depends_on: [runner]
+    volumes:
+      - ./web:/couchdogs/web:ro
+      - ./shell:/couchdogs/shell:ro
+      - pair-sock:/run/couchdogs-pair
 
   # The pad daemon (ADR 0013): grabs every real pad and feeds a virtual pad
   # per player into the app in front.

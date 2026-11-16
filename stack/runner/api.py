@@ -31,6 +31,19 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       screen or is installing. The image
                                       only: never volumes or household folders
 
+The household (M7c; the web service and the shell call these, TV paths only):
+
+  GET  /household                     {"password_set", "wizard", "watch": [card],
+                                      "play": [card], "web_port", "web_url"?};
+                                      the lists only while the wizard is due
+  POST /household/words               {"words": [w1, w2, w3]}, nothing stored
+  POST /household/password {password} {}; 400 when too short or long
+  POST /household/login {password}    {"token"}; 401 wrong; 409 none set yet
+  POST /household/session {token}     {} or 401
+  POST /household/wizard {apps, password}
+                                      {"queued": [ids]}; 400 before any change,
+                                      409 when no longer due
+
 A remote device's own screen (M6a, screens.py; the server calls these):
 
   POST /screens {device,width,height,fps,name?}
@@ -84,13 +97,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from dockerapi import Docker, DockerError
 from focus import Screen
 from install import InstallError, Installer
-from runner import PaddClient, Runner, RunnerBusy, RunnerError, StoreBusy, log
+from runner import (HouseholdConflict, PaddClient, Runner, RunnerBusy, RunnerError, StoreBusy,
+                    WrongPassword, log)
 from screens import TV_SCREEN, NoSuchScreen, ScreenError, ScreenNotReady, Screens, ScreenUnavailable, SharedDenied
 
 MIN_TOKEN = 16
 SCREEN_CONTAINER = TV_SCREEN
 RECONCILE_EVERY = 1.0  # s
 MAX_BODY = 64 * 1024
+HOUSEHOLD_POSTS = ("/household/words", "/household/password", "/household/login",
+                   "/household/session", "/household/wizard")
 # A device screen's size and rate: Moonlight's own range, with room to spare.
 # Anything else is a bad request, not a container to start.
 MAX_DIM = 8192
@@ -162,8 +178,10 @@ class _Handler(BaseHTTPRequestHandler):
             self.reply(202 if body.get("asked") is True else code, body)
         except RunnerBusy as e:
             self.reply(409, {"error": str(e), "busy": e.busy})
-        except StoreBusy as e:
+        except (StoreBusy, HouseholdConflict) as e:
             self.reply(409, {"error": str(e)})
+        except WrongPassword as e:
+            self.reply(401, {"error": str(e)})
         except InstallError as e:
             # The installer picked the status (507 disk, 400 bad build) so the
             # household hears what to do, not "internal error".
@@ -198,6 +216,31 @@ class _Handler(BaseHTTPRequestHandler):
         width, height = size
         name = body.get("name")  # odd values are dropped, not refused
         self.call(lambda: registry.open(device, width, height, fps, name=name))
+
+    def household(self, runner: Runner, path: str):
+        """POST /household/words|password|login|session|wizard."""
+        body = self.body()
+        if body is None:
+            return
+        if path == "/household/words":
+            return self.call(lambda: {"words": runner.household.suggest()})
+        if path == "/household/wizard":
+            return self.call(lambda: runner.household_wizard(body.get("apps"), body.get("password")))
+        if path == "/household/session":
+            return self.call(lambda: runner.household_session(body.get("token")))
+        password = body.get("password")
+        if not isinstance(password, str):
+            return self.reply(400, {"error": 'expected {"password": text}'})
+        if path == "/household/login":
+            return self.call(lambda: runner.household_login(password))
+
+        def set_password() -> dict:
+            try:
+                runner.household.set_password(password)
+            except ValueError as e:
+                raise RunnerError(str(e)) from None
+            return {}
+        self.call(set_password)
 
     def screen_action(self, registry: Screens, device: str, action: str):
         """POST /screens/<device>/release|home|launch|stop|join|shared."""
@@ -264,6 +307,8 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 return self.call(lambda: registry().tv_home())
             if self.path == "/store":
                 return self.call(runner.store)
+            if self.path == "/household":
+                return self.call(runner.household_view)
             match = SCREEN_PATH.match(self.path)
             if match and match.group(2) in (None, "home"):
                 device = match.group(1)
@@ -286,6 +331,8 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 return self.screen_store(registry(), match.group(1), match.group(3))
             if match and match.group(2) not in (None, "source"):
                 return self.screen_action(registry(), match.group(1), match.group(2))
+            if self.path in HOUSEHOLD_POSTS:
+                return self.household(runner, self.path)
             if self.path not in ("/launch", "/stop", "/join", "/settings", "/shared", "/answer",
                                  "/store/install", "/store/remove"):
                 return self.reply(404, {"error": "not found"})

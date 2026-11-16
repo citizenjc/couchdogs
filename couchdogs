@@ -4,6 +4,7 @@
 # writes stack/.env. It only reads /sys and writes inside this repo (ADR 0004).
 # `./couchdogs pair` pairs a Moonlight device from a shell, for a host with no
 # TV in front of it (the TV's home screen is the usual way, M6b).
+# `./couchdogs password` sets the household password for the LAN page (M7c).
 set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -20,6 +21,7 @@ die() { echo "couchdogs: $*" >&2; exit 1; }
 usage() {
     echo "usage: ./couchdogs setup          detect the TV's GPU and write stack/.env" >&2
     echo "       ./couchdogs pair [ID] [PIN]  list devices waiting to pair, or send one its PIN" >&2
+    echo "       ./couchdogs password         set the household password (for the LAN page)" >&2
     exit 2
 }
 
@@ -152,6 +154,9 @@ INSTALL_CACHE=$(keep INSTALL_CACHE 10g)
 DOCKER_ROOT=$(keep DOCKER_ROOT /var/lib/docker)
 SHELL_MEM_LIMIT=$(keep SHELL_MEM_LIMIT 2g)
 SCREEN_IDLE_MINUTES=$(keep SCREEN_IDLE_MINUTES 30)
+WEB_PORT=$(keep WEB_PORT 8970)
+WEB_URL=$(keep WEB_URL "")
+WEB_HOSTS=$(keep WEB_HOSTS "")
 VALUES
 )
     echo "TV output: $card $conn"
@@ -207,8 +212,19 @@ pair() {
         python3 /usr/local/lib/couchdogs/pair_cli.py "$@"
 }
 
+# The runner holds the household's password (one file, one source of truth), so
+# the client runs in the runner container and writes the file the runner reads.
+password() {
+    local tty=()
+    # With a terminal the client asks without echo; without one it reads a line.
+    [ -t 0 ] && [ -t 1 ] || tty=(-T)
+    exec docker compose -f "$STACK/compose.yml" exec "${tty[@]}" runner \
+        python /app/household.py set
+}
+
 case ${1:-} in
     setup) setup ;;
     pair) shift; pair "$@" ;;
+    password) password ;;
     *) usage ;;
 esac

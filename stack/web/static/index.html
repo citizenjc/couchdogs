@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Couchdogs</title>
+<link rel="stylesheet" href="web.css">
+</head>
+<body>
+<header><h1>Couchdogs</h1><button id="logout" hidden>Sign out</button></header>
+<main>
+  <p id="message" role="status"></p>
+
+  <section id="nopassword" hidden>
+    <p>Run <code>./couchdogs password</code> on the host to set the household password.</p>
+  </section>
+
+  <section id="signin" hidden>
+    <h2>Sign in</h2>
+    <form id="login">
+      <label for="password">Household password</label>
+      <input id="password" type="password" autocomplete="current-password" required>
+      <button type="submit">Sign in</button>
+    </form>
+  </section>
+
+  <div id="app" hidden>
+    <section id="wizard" hidden>
+      <h2>Welcome</h2>
+      <p>Pick what to put on this couch. You can add or remove apps later in the store.</p>
+      <div id="wizard-cards"></div>
+      <button id="wizard-start" type="button">Start</button>
+    </section>
+
+    <section>
+      <h2>Pair a device</h2>
+      <p id="pair-empty">No device is waiting. In Moonlight on the device, add this machine and tap it.</p>
+      <ul id="pair-list"></ul>
+    </section>
+
+    <section>
+      <h2>Store</h2>
+      <h3>Watch</h3><ul id="store-watch"></ul>
+      <h3>Play</h3><ul id="store-play"></ul>
+    </section>
+
+    <section>
+      <h2>Household password</h2>
+      <form id="change">
+        <label for="new1">New password</label>
+        <input id="new1" type="password" autocomplete="new-password" minlength="8" maxlength="128">
+        <label for="new2">Again</label>
+        <input id="new2" type="password" autocomplete="new-password" minlength="8" maxlength="128">
+        <button type="submit">Change password</button>
+        <button id="words" type="button">Make three words</button>
+      </form>
+      <p>Changing it signs out every other phone and laptop.</p>
+    </section>
+  </div>
+</main>
+<script src="web.js"></script>
+</body>
+</html>

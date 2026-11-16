@@ -140,11 +140,20 @@ class Installer:
         # starts the worker synchronously, when is_alive() would say nothing.
         self._working = False
 
-    def request(self, recipe: Recipe) -> None:
-        """Queue a build, or raise InstallError with the status to answer.
-
-        Pressing Install twice (or on two screens at once) queues one build.
+    def check(self, recipes: list[Recipe]) -> None:
+        """Raise the InstallError that request() would raise for any of these,
+        with the disk check summed over the ones not yet queued. Nothing is
+        queued: the wizard asks this before it changes anything.
         """
+        need = 0
+        for recipe in recipes:
+            if self._build_ok(recipe):
+                need += BUILD_COPIES * recipe.store.size
+        if need:
+            self._disk_ok(need + RESERVE, " and ".join(r.title for r in recipes))
+
+    def _build_ok(self, recipe: Recipe) -> bool:
+        """Raise when the recipe cannot build; False when it is queued already."""
         store = recipe.store
         if store is None or store.build is None:
             raise InstallError(f"{recipe.id}: the recipe has no build folder to install",
@@ -152,22 +161,31 @@ class Installer:
         error = catalogue.check_build(self.images_dir, recipe)
         if error is not None:
             raise InstallError(error, RECIPE_CODE)
-        if self._queued(recipe.id):
+        return not self._queued(recipe.id)
+
+    def _disk_ok(self, need: int, title: str) -> None:
+        stat = self.statvfs(self.docker_root)
+        free = stat.f_bavail * stat.f_frsize
+        if free < need:
+            raise InstallError(
+                f"not enough disk space: {title} needs about "
+                f"{_whole_gb_up(need)} GB, {_whole_gb_down(free)} GB free",
+                DISK_CODE)
+
+    def request(self, recipe: Recipe) -> None:
+        """Queue a build, or raise InstallError with the status to answer.
+
+        Pressing Install twice (or on two screens at once) queues one build.
+        """
+        if not self._build_ok(recipe):
             # A second press is not an error, and it must not fail the disk
             # check either. It still kicks: a worker whose thread failed to
             # start left the queue behind.
             self._kick()
             return
-        stat = self.statvfs(self.docker_root)
-        free = stat.f_bavail * stat.f_frsize
         # Twice the app's size: the build's working copy and the image it
         # loads exist at once, on the one filesystem this check measures.
-        need = BUILD_COPIES * store.size + RESERVE
-        if free < need:
-            raise InstallError(
-                f"not enough disk space: {recipe.title} needs about "
-                f"{_whole_gb_up(need)} GB, {_whole_gb_down(free)} GB free",
-                DISK_CODE)
+        self._disk_ok(BUILD_COPIES * recipe.store.size + RESERVE, recipe.title)
         with self._lock:
             # Asked again under the lock: two screens can press at once.
             if not self._queued_locked(recipe.id):

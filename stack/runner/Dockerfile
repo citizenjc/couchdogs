@@ -15,7 +15,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends x11-utils xdotool docker-cli docker-buildx \
     && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir PyYAML==6.0.3
-COPY runner/*.py /app/
+COPY runner/*.py runner/words.txt /app/
 COPY rom-aliases /couchdogs/rom-aliases
 ENV PYTHONUNBUFFERED=1
 ENTRYPOINT ["python", "/app/api.py"]
