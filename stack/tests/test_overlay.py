@@ -6,6 +6,8 @@ import os
 import signal
 import subprocess
 import sys
+import threading
+import time
 
 import pytest
 
@@ -115,3 +117,96 @@ def test_run_dir_falls_back_when_xdg_is_unset(monkeypatch):
     # docker exec does not see the entrypoint's exported XDG_RUNTIME_DIR.
     monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
     assert overlay.pid_path().as_posix() == "/run/couchdogs/couchdogs-overlay.pid"
+
+
+STUB_GI = '''
+import os, time
+from unittest.mock import MagicMock
+def require_version(*a): pass
+'''
+STUB_REPO = '''
+import os, time
+from unittest.mock import MagicMock
+GLib = MagicMock()
+GLib.idle_add = lambda f, *a: f(*a)
+Gtk = MagicMock()
+Gtk.main = lambda: time.sleep(30)
+if os.environ.get("STUB_FAIL"):
+    def boom(**kw):
+        raise RuntimeError("cannot open display")
+    Gtk.Window = boom
+'''
+
+
+@pytest.fixture
+def stub_cmd(tmp_path):
+    """overlay.py as `couchdogs-overlay` beside a stub gi (GTK is not installed)."""
+    gi = tmp_path / "stub/gi"
+    gi.mkdir(parents=True)
+    (gi / "__init__.py").write_text(STUB_GI)
+    (gi / "repository.py").write_text(STUB_REPO)
+    exe = tmp_path / "couchdogs-overlay"
+    exe.write_text((STACK / "images/screen/overlay.py").read_text())
+    env = {**os.environ, "PYTHONPATH": str(tmp_path / "stub"), "PYTHONDONTWRITEBYTECODE": "1",
+           "XDG_RUNTIME_DIR": str(tmp_path)}
+    env.pop("DISPLAY", None)
+    return exe, env, tmp_path
+
+
+def test_returns_promptly_while_the_window_is_still_up(stub_cmd):
+    # The runner's docker exec waits for the stdout pipe to close; the child
+    # sleeps 30 s, so capture_output returning proves it let go of the pipes.
+    exe, env, run = stub_cmd
+    t = time.monotonic()
+    try:
+        p = subprocess.run([sys.executable, str(exe), "toast", "hi", "30"],
+                           env=env, capture_output=True, timeout=10)
+        elapsed = time.monotonic() - t
+        pid = int((run / "couchdogs-overlay.pid").read_text())
+        os.kill(pid, 0)  # still alive
+    finally:
+        pf = run / "couchdogs-overlay.pid"
+        if pf.exists():
+            os.kill(int(pf.read_text()), signal.SIGKILL)
+    assert p.returncode == 0, p.stderr
+    assert elapsed < 5
+
+
+def test_a_window_that_fails_exits_1_and_leaves_no_pid_file(stub_cmd):
+    exe, env, run = stub_cmd
+    (run / "couchdogs-overlay.pid").write_text("999999\n")
+    p = subprocess.run([sys.executable, str(exe), "toast", "hi", "30"],
+                       env={**env, "STUB_FAIL": "1"}, capture_output=True, timeout=10)
+    assert p.returncode == 1
+    assert b"failed to start" in p.stderr
+    assert not (run / "couchdogs-overlay.pid").exists()
+
+
+def test_display_defaults_for_docker_exec(run_dir, spawned, monkeypatch):
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("GDK_BACKEND", raising=False)
+    overlay.main(["toast", "x", "4"])
+    assert os.environ["DISPLAY"] == ":0"
+    assert os.environ["GDK_BACKEND"] == "x11"
+
+
+def test_a_set_display_is_kept(run_dir, spawned, monkeypatch):
+    monkeypatch.setenv("DISPLAY", ":7")
+    overlay.main(["clear"])
+    assert os.environ["DISPLAY"] == ":7"
+
+
+def test_a_call_waits_for_the_lock(run_dir, spawned, monkeypatch):
+    # While another call holds the lock (it is between read-old and write-new),
+    # a second one must not start its window.
+    import fcntl
+    held = os.open(run_dir / "couchdogs-overlay.lock", os.O_CREAT | os.O_RDWR)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    t = threading.Thread(target=overlay.main, args=(["toast", "b", "4"],))
+    t.start()
+    time.sleep(0.3)
+    assert spawned == []
+    fcntl.flock(held, fcntl.LOCK_UN)
+    t.join(timeout=5)
+    assert spawned == [("toast", "b", 4.0)]
+    os.close(held)

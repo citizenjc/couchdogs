@@ -19,14 +19,17 @@ drawn at all, so do not "simplify" to one.
 GTK is imported only inside show(), so the argument and pid-file logic can be
 tested where GTK is not installed.
 """
+import fcntl
 import math
 import os
+import select
 import signal
 import subprocess
 import sys
 from pathlib import Path
 
 MAX_SECONDS = 60
+READY_WAIT = 3.0  # seconds to wait for the window to report in
 
 
 def pid_path() -> Path:
@@ -79,24 +82,40 @@ def stop_current() -> None:
             pass
 
 
+def lock_path() -> Path:
+    return pid_path().with_name("couchdogs-overlay.lock")
+
+
+_lock_fd = -1
+
+
 def detach(kind: str, text: str, seconds: float) -> int:
     """Start show() in a child with no parent to wait for; return its pid.
 
-    Double fork plus setsid: `docker exec` returns when the exec'd process
-    exits, so the parent must not wait for the window."""
+    Double fork plus setsid, and the child's stdin/out/err point at /dev/null:
+    the runner's `docker exec` returns only when the process has exited AND
+    every holder of its stdout/stderr has closed them. The child tells us over
+    a pipe once its window is up; no word within READY_WAIT seconds, or the
+    pipe closing empty (it died), raises RuntimeError."""
     r, w = os.pipe()
     if os.fork() == 0:  # first child
         os.setsid()
         if os.fork() == 0:  # the window
             os.close(r)
-            os.write(w, f"{os.getpid()}\n".encode())
-            os.close(w)
+            if _lock_fd >= 0:
+                os.close(_lock_fd)  # the call's lock must not outlive the call
             devnull = os.open(os.devnull, os.O_RDWR)
             for fd in (0, 1, 2):
                 os.dup2(devnull, fd)
+            os.close(devnull)
             code = 1
+
+            def ready():
+                os.write(w, f"{os.getpid()}\n".encode())
+                os.close(w)
+
             try:
-                show(kind, text, seconds)
+                show(kind, text, seconds, ready)
                 code = 0
             finally:
                 os._exit(code)
@@ -104,25 +123,49 @@ def detach(kind: str, text: str, seconds: float) -> int:
     os.close(w)
     os.wait()  # the first child, gone at once
     with os.fdopen(r) as f:
-        return int(f.readline())
+        if not select.select([f], [], [], READY_WAIT)[0]:
+            raise RuntimeError("the overlay window did not come up in time")
+        line = f.readline()
+    if not line.strip():
+        raise RuntimeError("the overlay window failed to start (is DISPLAY right?)")
+    return int(line)
 
 
 def main(argv: list[str]) -> None:
+    global _lock_fd
     cmd = parse(argv)
-    stop_current()
+    # `docker exec` brings neither of these; the screen's X server is :0.
+    os.environ.setdefault("DISPLAY", ":0")
+    os.environ.setdefault("GDK_BACKEND", "x11")
     path = pid_path()
-    if cmd[0] == "clear":
-        path.unlink(missing_ok=True)
-        return
-    pid = detach(*cmd)
-    # Temp file + rename: a second call must never read half a pid.
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(f"{pid}\n")
-    tmp.replace(path)
+    # One call at a time: a toast and a prompt arriving together must not both
+    # read the same old pid and each open a window.
+    _lock_fd = os.open(lock_path(), os.O_CREAT | os.O_RDWR, 0o600)
+    fcntl.flock(_lock_fd, fcntl.LOCK_EX)
+    try:
+        stop_current()
+        if cmd[0] == "clear":
+            path.unlink(missing_ok=True)
+            return
+        try:
+            pid = detach(*cmd)
+        except RuntimeError as e:
+            path.unlink(missing_ok=True)  # it named the window we just stopped
+            print(f"couchdogs-overlay: {e}", file=sys.stderr)
+            sys.exit(1)
+        # Temp file + rename: a second call must never read half a pid.
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(f"{pid}\n")
+        tmp.replace(path)
+    finally:
+        os.close(_lock_fd)
+        _lock_fd = -1
 
 
-def show(kind: str, text: str, seconds: float) -> None:
-    """Draw the box until the time is up or SIGTERM arrives (runs in the child)."""
+def show(kind: str, text: str, seconds: float, ready=lambda: None) -> None:
+    """Draw the box until the time is up or SIGTERM arrives (runs in the child).
+
+    ready() is called once the main loop runs with the window shown."""
     import gi
     gi.require_version("Gtk", "3.0")
     from gi.repository import GLib, Gtk
@@ -159,6 +202,7 @@ def show(kind: str, text: str, seconds: float) -> None:
     GLib.timeout_add(int(seconds * 1000), lambda: Gtk.main_quit() or False)
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: Gtk.main_quit() or False)
     win.show_all()
+    GLib.idle_add(lambda: ready() or False)
     Gtk.main()
     # Remove our own pid file entry (not a successor's).
     try:
