@@ -279,3 +279,10 @@ def test_files_baked_in():
     for src in ("server.py", "screen-entry.sh", "web/"):
         assert re.search(rf"^COPY (--chmod=\d+ )?{re.escape(src)} /couchdogs/shell/", kiosk, re.M), src
     assert "COPY --from=hooks --chmod=644 40-couchdogs-udev.sh /etc/cont-init.d/" in kiosk
+
+
+def test_screen_image_drops_the_udev_hook():
+    # The screen binds the host's /run/udev read-only; the base's hook would
+    # try to chmod it. The viewer has no such bind (apps get a tmpfs).
+    text = (IMAGES / "screen" / "Dockerfile").read_text()
+    assert "RUN rm /etc/cont-init.d/40-couchdogs-udev.sh" in text

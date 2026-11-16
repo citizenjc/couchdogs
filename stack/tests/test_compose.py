@@ -210,7 +210,7 @@ def test_runner_and_padd_images_build_from_stack():
     # what the two Dockerfiles copy.
     rules = [l for l in (STACK / ".dockerignore").read_text().splitlines() if l and not l.startswith("#")]
     assert rules[0] == "*"
-    for rule in ("!rom-aliases", "!runner/*.py", "!padd/*.py", "!recipes", "!images", "!web", "!shell"):
+    for rule in ("!rom-aliases", "!runner/*.py", "!runner/words.txt", "!padd/*.py", "!recipes", "!images", "!web", "!shell"):
         assert rule in rules, rule
 
 

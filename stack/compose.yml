@@ -243,8 +243,8 @@ services:
       # shell cannot reach the server's loopback port.
       - pair-sock:/run/couchdogs-pair
 
-  # Starts app containers from the recipes baked into its image within COUCHDOGS_MEM_BUDGET, sets the
-  # app in front, installs the store's apps with buildx, and serves Home
+  # Starts app containers from the recipes baked into its image within
+  # COUCHDOGS_MEM_BUDGET, sets the app in front, installs the store's apps with buildx, and serves Home
   # Assistant's control API on 8960 (off while TV_CONTROL_TOKEN is empty).
   # Internal API for shell and padd on 8980.
   runner:
