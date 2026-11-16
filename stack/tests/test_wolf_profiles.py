@@ -274,3 +274,29 @@ def test_each_step_is_printed_when_it_is_done(wolf, data):
     assert "pairing: imported cert, key, 2 devices" in r.stdout
     assert "copy  profile-data/user/WolfES-DE -> apps/es-de  2 files, " in r.stdout
     assert (data / "apps/es-de/file.txt").exists()
+
+
+def test_crash_dumps_are_not_copied_or_counted(wolf, data):
+    # An app that crashed leaves core files in its home (the kernel's default
+    # core_pattern); on the owner's host one was 65 GB apparent (sparse).
+    esde = wolf / "profile-data/user/WolfES-DE"
+    (esde / "core").write_bytes(b"c" * 300)
+    (esde / "core.263").write_bytes(b"c" * 700)
+    (esde / "sub/core.1").write_bytes(b"k" * 5)  # not at the top: an app's own file
+    (esde / "cores").mkdir()  # RetroArch-style folder name, kept
+    (esde / "cores/n64.so").write_bytes(b"s" * 7)
+    step = [s for s in wolf_profiles.plan(wolf, data) if s.kind == "copy" and s.source.name == "WolfES-DE"][0]
+    assert (step.files, step.bytes) == (4, len("WolfES-DE" * 10) + 1000 + 5 + 7)
+    r = cli(wolf, data, dry="0", WOLF_HOST_DIR="/srv/wolf")
+    assert r.returncode == 0, r.stderr
+    home = data / "apps/es-de"
+    assert not (home / "core").exists() and not (home / "core.263").exists()
+    assert (home / "sub/core.1").read_bytes() == b"k" * 5
+    assert (home / "cores/n64.so").exists()
+    assert (esde / "core.263").exists()
+    assert ("crash dumps not copied: 2 core files (1.0 KB) in "
+            "/srv/wolf/profile-data/user/WolfES-DE") in r.stdout
+
+
+def test_no_crash_dumps_no_line(wolf, data):
+    assert "crash dumps" not in cli(wolf, data).stdout
