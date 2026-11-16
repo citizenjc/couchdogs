@@ -210,3 +210,14 @@ def test_a_call_waits_for_the_lock(run_dir, spawned, monkeypatch):
     t.join(timeout=5)
     assert spawned == [("toast", "b", 4.0)]
     os.close(held)
+
+
+def test_the_child_writes_its_stderr_to_a_log_beside_the_pid_file(run_dir):
+    # A GTK traceback before the window shows used to go to /dev/null; the
+    # host operator reads this file instead (docker exec <screen> cat ...).
+    assert overlay.log_path() == run_dir / "couchdogs-overlay.log"
+    (run_dir / "couchdogs-overlay.log").write_text("old traceback\n")
+    fd = overlay.open_log()
+    os.write(fd, b"new\n")
+    os.close(fd)
+    assert (run_dir / "couchdogs-overlay.log").read_text() == "new\n"  # truncated per call

@@ -39,6 +39,18 @@ def pid_path() -> Path:
     return Path(os.environ.get("XDG_RUNTIME_DIR") or "/run/couchdogs") / "couchdogs-overlay.pid"
 
 
+def log_path() -> Path:
+    return pid_path().with_name("couchdogs-overlay.log")
+
+
+def open_log() -> int:
+    """The child's stderr: a file next to the pid file, truncated per call, so
+    a GTK failure before the window shows (the one place the runner only sees
+    "exited 1") can be read with `docker exec <screen> cat
+    /run/couchdogs/couchdogs-overlay.log` instead of needing a rebuild."""
+    return os.open(log_path(), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+
+
 def usage() -> None:
     print(__doc__.split("\n\n")[1].rstrip(), file=sys.stderr)
     sys.exit(2)
@@ -92,12 +104,17 @@ _lock_fd = -1
 def detach(kind: str, text: str, seconds: float) -> int:
     """Start show() in a child with no parent to wait for; return its pid.
 
-    Double fork plus setsid, and the child's stdin/out/err point at /dev/null:
-    the runner's `docker exec` returns only when the process has exited AND
-    every holder of its stdout/stderr has closed them. The child tells us over
+    Double fork plus setsid, and the child's stdin/out point at /dev/null and
+    its stderr at the log file (open_log): the runner's `docker exec` returns
+    only when the process has exited AND every holder of its stdout/stderr
+    streams has closed them, and a file is not one of those streams. The child tells us over
     a pipe once its window is up; no word within READY_WAIT seconds, or the
     pipe closing empty (it died), raises RuntimeError."""
     r, w = os.pipe()
+    try:
+        log_fd = open_log()
+    except OSError:
+        log_fd = os.open(os.devnull, os.O_WRONLY)  # no log is no reason to skip the toast
     if os.fork() == 0:  # first child
         os.setsid()
         if os.fork() == 0:  # the window
@@ -105,9 +122,11 @@ def detach(kind: str, text: str, seconds: float) -> int:
             if _lock_fd >= 0:
                 os.close(_lock_fd)  # the call's lock must not outlive the call
             devnull = os.open(os.devnull, os.O_RDWR)
-            for fd in (0, 1, 2):
+            for fd in (0, 1):
                 os.dup2(devnull, fd)
+            os.dup2(log_fd, 2)
             os.close(devnull)
+            os.close(log_fd)
             code = 1
 
             def ready():
@@ -121,6 +140,7 @@ def detach(kind: str, text: str, seconds: float) -> int:
                 os._exit(code)
         os._exit(0)
     os.close(w)
+    os.close(log_fd)
     os.wait()  # the first child, gone at once
     with os.fdopen(r) as f:
         if not select.select([f], [], [], READY_WAIT)[0]:

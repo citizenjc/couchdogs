@@ -33,6 +33,7 @@ have a picture under the name the server sent, and padd's map gets
 cannot be joined by the TV, and the reverse (no cycles). A watched screen is
 not stopped for being idle.
 """
+import random
 import re
 import socket
 import subprocess
@@ -169,7 +170,7 @@ class Screens:
     def __init__(self, env: Mapping[str, str], docker: Docker, padd,
                  clock=time.time, sleep=time.sleep, spawn=_thread,
                  budget_lock: threading.Lock | None = None, tv: Runner | None = None,
-                 settings: Settings | None = None):
+                 settings: Settings | None = None, ask_base: int | None = None):
         self.env = env
         self.settings = settings or Settings(Path(env.get("STATE_DIR") or STATE_DIR) / "settings.json")
         self.docker = docker
@@ -207,7 +208,10 @@ class Screens:
         # numbering of prompts. A prompt goes up and comes down on spawned
         # threads; _prompt_lock keeps a late "up" from outliving its "clear".
         self._asks: dict[str, _Ask] = {}
-        self._ask_seq = 0
+        # Random start, not 1: padd holds a prompt by id and ignores the same
+        # id again, so a restarted runner counting from 1 could collide with
+        # a prompt padd still has from before the restart.
+        self._ask_seq = random.randrange(1, 2**31) if ask_base is None else ask_base
         self._prompt_lock = threading.Lock()
         if tv is not None:
             tv.join_ok = lambda on: self._join_ok("tv", on)
@@ -517,20 +521,33 @@ class Screens:
         self.spawn(lambda: self._toast(screen, text))
 
     def _toast(self, screen: str, text: str):
-        self._overlay(screen, ["toast", text, str(TOAST_SECONDS)], "toast")
+        # One overlay window per screen, and a toast replaces whatever shows:
+        # it must never replace a question the starter has to answer. Under
+        # the prompt lock so a prompt cannot go up between the check and the
+        # exec (the lock is held for at most one exec, TOAST_TIMEOUT).
+        with self._prompt_lock:
+            with self._lock:
+                ask = self._asks.get(screen)
+                if ask is not None and ask.state == "waiting":
+                    log(f"{screen}: toast dropped, a question is up: {text}")
+                    return
+            self._overlay(screen, ["toast", text, str(TOAST_SECONDS)], "toast")
 
-    def _overlay(self, screen: str, args: list[str], what: str):
+    def _overlay(self, screen: str, args: list[str], what: str) -> bool:
         """Run `couchdogs-overlay <args>` in that screen's container (argv, so
         no text is ever a shell string). Never raises: the overlay is a
-        courtesy, and what it announces has already happened."""
+        courtesy, and what it announces has already happened. True when it
+        exited 0 (a prompt needs to know it is really on screen)."""
         name = TV_SCREEN if screen == "tv" else f"couchdogs-screen-{screen}"
         try:
             code, out = self.docker.exec(name, ["couchdogs-overlay", *args], timeout=TOAST_TIMEOUT)
         except Exception as e:  # noqa: BLE001  nothing may undo a join or an action
             log(f"{screen}: {what} failed: {e}")
-            return
+            return False
         if code != 0:
             log(f"{screen}: {what} exited {code}: {out.strip()[:200]}")
+            return False
+        return True
 
     def set_shared_control(self, value) -> dict:
         try:
@@ -545,11 +562,14 @@ class Screens:
     # --- Acting on a shared screen, and asking (M6c3) -------------------
 
     def shared(self, member: str, screen: str, action: str) -> dict:
-        """`member` (a device on `screen` or offered it as a join tile, or "tv"
-        for a device screen it shows or could show) wants Home or Quit on it. What happens follows the
-        household's setting: `everyone` does it; `starter` only for the
-        controller; `ask` for the controller too, and for anyone else puts a
-        question to the starter. Answers {"done": action} or {"asked": True}."""
+        """`member` wants Home or Quit on `screen`. It is a device on that
+        screen or offered it as a join tile, or "tv" for a device screen the TV
+        shows or could show. What happens follows the household's setting:
+        `everyone` does it; `starter` only for the controller; `ask` for the
+        controller too, and for anyone else puts a question to the starter.
+        Answers {"done": action} or {"asked": True}. When someone other than
+        the controller acts, the screen is told who did it (a toast): the
+        players would otherwise see their game vanish with no explanation."""
         if action not in ACTIONS:
             raise ScreenError(f"unknown action: {action!r} (expected home or quit)")
         for who in (member, screen):
@@ -560,11 +580,28 @@ class Screens:
         controller = self.controller(screen)
         mode = self.settings.shared_control
         if mode == "everyone" or member == controller:
+            toast = None if member == controller else self._what_happened(member, screen, action)
             self._act(screen, action)
+            if toast:
+                self.toast(screen, toast)
             return {"done": action}
         if mode == "starter":
             raise SharedDenied(f"only {self._display(controller)} can {ACTIONS[action]} on this screen")
         return self._ask(member, screen, action)
+
+    def _what_happened(self, actor: str, screen: str, action: str) -> str | None:
+        """The toast for `actor`'s Home or Quit on `screen`, worked out before
+        the action (the front is gone after it); None when nothing happens
+        (Quit with nothing running)."""
+        name = self._display(actor)
+        runner = self._runner_of(screen)
+        front = runner.front()
+        if action == "home" or front == VIEWER_APP:
+            return f"{name} went Home"
+        if front is None:
+            return None
+        title = runner.front_title()
+        return f"{name} quit {title}" if title else f"{name} quit the app"
 
     def _may_act_on(self, actor: str, screen: str) -> bool:
         """Whether `actor` may use the shared actions on `screen`: it is on it
@@ -626,16 +663,30 @@ class Screens:
 
     def _prompt_up(self, ask: _Ask, text: str):
         # Under the prompt lock and only while still waiting: an answer that
-        # came first has already queued the clear, which must come last.
+        # came first has already queued the clear, which must come last. The
+        # lock stays held across the overlay exec and the padd call: releasing
+        # it between them would let a clear slip in and then be undone by the
+        # padd arm, leaving A and B muted. The cost is bounded: one exec
+        # (TOAST_TIMEOUT) plus padd's own short timeout, and a toast waits
+        # behind it, which is what we want.
+        shown = False
         with self._prompt_lock:
             with self._lock:
                 if ask.state != "waiting":
                     return
-            try:
-                self.padd.prompt(ask.screen, ask.id)
-            except Exception as e:  # noqa: BLE001
-                log(f"{ask.screen}: padd prompt failed: {e}")
-            self._overlay(ask.screen, ["prompt", text, str(ASK_SECONDS)], "prompt")
+            # Show first, arm padd only for a question that is on screen: padd
+            # takes the starter's A and B for it, so an invisible prompt would
+            # turn the next in-game A into a "yes" nobody asked for.
+            shown = self._overlay(ask.screen, ["prompt", text, str(ASK_SECONDS)], "prompt")
+            if shown:
+                try:
+                    self.padd.prompt(ask.screen, ask.id)
+                except Exception as e:  # noqa: BLE001
+                    log(f"{ask.screen}: padd prompt failed: {e}")
+        if not shown:
+            # Outside the lock: finishing queues the clear, which takes it.
+            log(f"{ask.screen}: could not show the question for ask {ask.id}; refused")
+            self._finish(ask.screen, ask.id, "refused")
 
     def _prompt_down(self, screen: str):
         def clear():

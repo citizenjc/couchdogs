@@ -29,6 +29,15 @@ def test_junk_file_or_unknown_value_is_everyone_and_logged(tmp_path, capsys, tex
     assert capsys.readouterr().err.count("\n") == 1
 
 
+def test_non_utf8_bytes_are_everyone_and_logged(tmp_path, capsys):
+    path = tmp_path / "settings.json"
+    path.write_bytes(b'\xff\xfe{"shared_control": "ask"}')
+    s = Settings(path)
+    assert s.shared_control == "everyone"
+    assert s.shared_control == "everyone"  # polled again: still one line
+    assert capsys.readouterr().err.count("\n") == 1
+
+
 def test_unreadable_file_is_everyone(tmp_path, capsys):
     path = tmp_path / "settings.json"
     path.mkdir()  # reading a directory fails

@@ -99,6 +99,12 @@ def docker(env):
     return Docker(Path(env["SCREENS_DIR"]))
 
 
+def Screens0(*args, **kwargs):
+    """Screens with ask ids counting from 1, so a test can name them. The real
+    start is random (see test_ask_ids_start_somewhere_new_after_a_restart)."""
+    return screens_mod.Screens(*args, ask_base=0, **kwargs)
+
+
 @pytest.fixture
 def clock():
     return Clock()
@@ -118,7 +124,7 @@ def tv(env, docker, padd, clock):
 def screens(env, docker, padd, clock, tv):
     # Stops run inline here, so a test can assert the result of a reconcile;
     # production runs each idle stop on its own thread (screens.reconcile).
-    return screens_mod.Screens(env, docker, padd, clock=clock, sleep=clock.sleep,
+    return Screens0(env, docker, padd, clock=clock, sleep=clock.sleep,
                                spawn=lambda fn: fn(), budget_lock=tv._budget_lock, tv=tv)
 
 
@@ -189,7 +195,7 @@ def test_device_screen_card_node_follows_the_env(env, docker, padd, clock):
     # DRI_CARD (compose's own card node for the TV) is the fallback so an
     # install that already works needs no new setting.
     env["CARD_NODE"] = "/dev/dri/card1"
-    s = screens_mod.Screens(env, docker, padd, clock=clock, sleep=clock.sleep,
+    s = Screens0(env, docker, padd, clock=clock, sleep=clock.sleep,
                             spawn=lambda fn: fn())
     s.open(DEVICE, 1280, 720, 60)
     devices = {d["PathOnHost"] for d in created(docker)[f"couchdogs-screen-{DEVICE}"]["HostConfig"]["Devices"]}
@@ -197,7 +203,7 @@ def test_device_screen_card_node_follows_the_env(env, docker, padd, clock):
 
     del env["CARD_NODE"]
     env["DRI_CARD"] = "/dev/dri/card2"
-    fresh = screens_mod.Screens(env, docker, padd, clock=clock, sleep=clock.sleep,
+    fresh = Screens0(env, docker, padd, clock=clock, sleep=clock.sleep,
                                 spawn=lambda fn: fn())
     assert fresh._card_node() == "/dev/dri/card2"
     del env["DRI_CARD"]
@@ -230,7 +236,7 @@ def test_open_screen_reuses_running(env, screens, docker, padd, clock):
     # Docker by its name and labels, not in memory.
     screens.open(DEVICE, 1280, 720, 60)
     docker.add(f"couchdogs-{DEVICE}-es-de", app_labels("es-de", 1000, screen=DEVICE))
-    fresh = screens_mod.Screens(env, docker, padd, clock=clock, sleep=clock.sleep)
+    fresh = Screens0(env, docker, padd, clock=clock, sleep=clock.sleep)
     assert fresh.open(DEVICE, 1280, 720, 60)["screen"] == DEVICE
     assert len(docker.named("create")) == 2  # the screen and the shell, each once
     assert docker.containers[f"couchdogs-{DEVICE}-es-de"]["state"] == "running"
@@ -401,7 +407,7 @@ def test_network_found_on_the_runners_own_container(env, docker, padd, clock, mo
         "other_net": {"Aliases": ["abc123abc123"]},
         "couchdogs_default": {"Aliases": ["runner", "abc123abc123"]},
     }
-    s = screens_mod.Screens(env, docker, padd, clock=clock, sleep=clock.sleep,
+    s = Screens0(env, docker, padd, clock=clock, sleep=clock.sleep,
                             spawn=lambda fn: fn())
     assert s.network() == "couchdogs_default"
 
@@ -410,7 +416,7 @@ def test_idle_armed_for_screens_found_at_start(env, screens, docker, clock):
     # The idle timer lives in memory, so a runner restart must re-arm it for
     # every running device screen (the server does not release on a crash).
     screens.open(DEVICE, 1280, 720, 60)
-    fresh = screens_mod.Screens(env, docker, screens.padd, clock=clock, sleep=clock.sleep,
+    fresh = Screens0(env, docker, screens.padd, clock=clock, sleep=clock.sleep,
                                 spawn=lambda fn: fn())
     fresh.reconcile()
     clock.now += 31 * 60
@@ -424,7 +430,7 @@ def test_open_clears_the_idle_deadline_of_a_running_screen(env, screens, docker,
     # again while it streams, so the server's keepalive is what keeps the
     # screen: /screens on a screen that is already running clears the deadline.
     screens.open(DEVICE, 1280, 720, 60)
-    fresh = screens_mod.Screens(env, docker, screens.padd, clock=clock, sleep=clock.sleep,
+    fresh = Screens0(env, docker, screens.padd, clock=clock, sleep=clock.sleep,
                                 spawn=lambda fn: fn())
     fresh.reconcile()  # found running: the idle timer starts
     clock.now += 25 * 60
@@ -826,7 +832,7 @@ def test_watching_comes_back_after_a_runner_restart(env, screens, tv, docker, pa
     screens.tv_join(DEVICE)
     again = runner_mod.Runner(env, docker, tv.screen, padd, clock=clock)
     assert again.front() == "watch" and again.watching() == DEVICE
-    fresh = screens_mod.Screens(env, docker, padd, clock=clock, sleep=clock.sleep,
+    fresh = Screens0(env, docker, padd, clock=clock, sleep=clock.sleep,
                                 spawn=lambda fn: fn(), tv=again)
     padd.calls.clear()
     fresh.reconcile()
@@ -1047,13 +1053,13 @@ def test_shared_control_is_in_the_tv_home_only(screens):
 def test_all_three_values_are_storable_and_a_restart_reads_them(screens, env, tv, docker, padd, clock):
     for value in ("starter", "ask", "everyone", "ask"):
         assert screens.set_shared_control(value)["shared_control"] == value
-    fresh = screens_mod.Screens(env, docker, padd, clock=clock, tv=tv)
+    fresh = Screens0(env, docker, padd, clock=clock, tv=tv)
     assert fresh.settings.shared_control == "ask"
 
 
 def test_a_toast_runs_on_its_own_thread(env, docker, padd, clock, tv):
     started = []
-    s = screens_mod.Screens(env, docker, padd, clock=clock, tv=tv, spawn=started.append)
+    s = Screens0(env, docker, padd, clock=clock, tv=tv, spawn=started.append)
     s.toast("tv", "hello")
     assert len(started) == 1 and toasts(docker) == []  # queued, not run
     started[0]()
@@ -1322,7 +1328,7 @@ def test_the_asker_leaving_takes_its_prompt_down(shared, padd, docker):
 
 def test_a_prompt_that_comes_up_late_is_not_shown_after_its_clear(env, docker, padd, clock, tv):
     queued = []
-    s = screens_mod.Screens(env, docker, padd, clock=clock, tv=tv, spawn=queued.append)
+    s = Screens0(env, docker, padd, clock=clock, tv=tv, spawn=queued.append)
     s._joins[DEVICE] = "tv"
     s._runners[DEVICE] = object()
     s._present = lambda d: True
@@ -1335,23 +1341,10 @@ def test_a_prompt_that_comes_up_late_is_not_shown_after_its_clear(env, docker, p
     assert overlay_calls(docker, "prompt") == [] and prompts(padd)[-1] == ("tv", None)
 
 
-@pytest.mark.parametrize("what", ["padd", "overlay-raise", "overlay-nonzero"])
-def test_a_failing_overlay_or_padd_never_changes_the_outcome(shared, docker, padd, tv, capsys, what):
-    real = docker.exec
-
-    def exec_(name, cmd, user="root", timeout=30):
-        if cmd[0] == "couchdogs-overlay":
-            if what == "overlay-raise":
-                raise screens_mod.DockerError("no such container")
-            if what == "overlay-nonzero":
-                return 1, "no display"
-        return real(name, cmd, user, timeout)
-
-    docker.exec = exec_
-    if what == "padd":
-        def boom(screen, ident):
-            raise OSError("padd down")
-        padd.prompt = boom
+def test_a_failing_padd_prompt_never_changes_the_outcome(shared, padd, tv, capsys):
+    def boom(screen, ident):
+        raise OSError("padd down")
+    padd.prompt = boom
     shared.set_shared_control("starter")
     with pytest.raises(screens_mod.SharedDenied):
         shared.shared(DEVICE, "tv", "quit")
@@ -1360,6 +1353,41 @@ def test_a_failing_overlay_or_padd_never_changes_the_outcome(shared, docker, pad
     shared.answer("tv", 1, True)
     assert tv.front() is None
     assert "prompt" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("what", ["raise", "nonzero"])
+def test_a_prompt_that_cannot_be_shown_is_refused_and_padd_never_armed(shared, docker, padd, tv, capsys, what):
+    # I1: padd takes the starter's A and B only for a question that is on
+    # screen. If the overlay failed, arming padd would let the next in-game A
+    # answer "yes" to a question nobody saw.
+    real = docker.exec
+
+    def exec_(name, cmd, user="root", timeout=30):
+        if cmd[:2] == ["couchdogs-overlay", "prompt"]:
+            if what == "raise":
+                raise screens_mod.DockerError("no such container")
+            return 1, "no display"
+        return real(name, cmd, user, timeout)
+
+    docker.exec = exec_
+    shared.set_shared_control("ask")
+    assert shared.shared(DEVICE, "tv", "quit") == {"asked": True}  # never a 500
+    assert ("tv", 1) not in prompts(padd)
+    assert prompts(padd)[-1] == ("tv", None)  # and nothing is left armed
+    assert shared._ask_of(DEVICE)["state"] == "refused"
+    assert tv.front() == "plex"  # refused: nothing was quit
+    assert "could not show the question" in capsys.readouterr().err
+
+
+def test_a_toast_never_replaces_a_prompt_that_is_up(shared, docker):
+    shared.set_shared_control("ask")
+    shared.shared(DEVICE, "tv", "quit")
+    before = len(toasts(docker))
+    shared.toast("tv", "Phone joined")  # would kill the prompt window
+    assert len(toasts(docker)) == before
+    shared.answer("tv", 1, False)
+    shared.toast("tv", "Phone left")
+    assert toasts(docker)[-1][1] == "Phone left"
 
 
 def test_a_failing_action_after_yes_is_logged(shared, tv, capsys, monkeypatch):
@@ -1447,7 +1475,7 @@ def test_busy_over_http_and_own(server, screens, tv, env):
 def queued(env, docker, padd, clock, tv):
     """Screens whose spawned jobs wait in a list the test runs in any order."""
     jobs = []
-    s = screens_mod.Screens(env, docker, padd, clock=clock, tv=tv, spawn=jobs.append)
+    s = Screens0(env, docker, padd, clock=clock, tv=tv, spawn=jobs.append)
     s._joins[DEVICE] = "tv"
     s._joins[OTHER] = "tv"
     s._present = lambda d: True
@@ -1513,3 +1541,39 @@ def test_busy_join_is_false_where_the_join_would_be_refused(screens, tv):
     screens.go_home(DEVICE)
     screens.tv_join(DEVICE)
     assert screens._join_ok(DEVICE, "tv") is False  # the TV shows it
+
+
+# --- final review fixes ------------------------------------------------------
+
+def test_ask_ids_start_somewhere_new_after_a_restart(env, docker, padd, clock, tv):
+    # I2: padd keeps "same id again changes nothing", so a restarted runner
+    # counting from 1 again could reuse the id of a prompt padd still holds.
+    a = screens_mod.Screens(env, docker, padd, clock=clock, tv=tv)
+    b = screens_mod.Screens(env, docker, padd, clock=clock, tv=tv)
+    assert a._ask_seq != b._ask_seq and a._ask_seq > 0 and b._ask_seq > 0
+
+
+@pytest.mark.parametrize("action,text", [("quit", "Handheld quit Plex"), ("home", "Handheld went Home")])
+def test_a_shared_action_by_someone_else_is_toasted_on_that_screen(shared, docker, action, text):
+    # I4: the gate lets any offered device act; the players on that screen are
+    # told who did it.
+    assert shared.shared(DEVICE, "tv", action) == {"done": action}
+    assert toasts(docker)[-1] == ("couchdogs-screen-tv-1", text, "4")
+
+
+def test_the_controller_acting_toasts_nothing(screens, docker):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.tv_join(DEVICE)
+    screens.runner(DEVICE).launch("plex")
+    screens.release(DEVICE)  # the TV controls the device's screen now
+    before = len(toasts(docker))
+    assert screens.shared("tv", DEVICE, "quit") == {"done": "quit"}
+    assert len(toasts(docker)) == before
+
+
+def test_quitting_with_nothing_running_toasts_nothing(screens, docker, tv):
+    screens.open(DEVICE, 1280, 720, 60, name="Handheld")
+    screens.join(DEVICE, "tv")
+    before = len(toasts(docker))
+    screens.shared(DEVICE, "tv", "quit")
+    assert len(toasts(docker)) == before

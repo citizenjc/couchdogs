@@ -402,7 +402,11 @@ function joinedItems(tile) {
   const name = screenName(tile.join);
   const items = [{ label: "Home on " + name, run: () => sharedAction(tile.join, "home") }];
   if (tile.frontTitle) {
-    items.push({ label: "Quit " + tile.frontTitle + " on " + name, run: () => sharedAction(tile.join, "quit") });
+    items.push({
+      label: "Quit " + tile.frontTitle + " on " + name,
+      note: "Unsaved progress is lost", // the same note as the own Stop
+      run: () => sharedAction(tile.join, "quit"),
+    });
   }
   return items;
 }

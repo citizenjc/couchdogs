@@ -44,13 +44,16 @@ class Settings:
         """Read every time: a hand edit of the file is picked up, and the file
         is a few bytes."""
         try:
-            raw = self.path.read_text()
+            data = self.path.read_bytes()
         except FileNotFoundError:
             return DEFAULT_SHARED_CONTROL
         except OSError as e:
             return self._bad(("os", str(e)), f"cannot read {self.path}: {e}")
+        raw = data  # bytes: junk may not be text at all
         try:
-            value = json.loads(raw).get("shared_control")
+            # Decoding is inside the junk handling: UnicodeDecodeError is a
+            # ValueError, and one stray byte must not break the TV's home.
+            value = json.loads(data.decode()).get("shared_control")
         except (ValueError, AttributeError):
             return self._bad(("junk", raw), f"{self.path} is not a JSON object")
         if value not in SHARED_CONTROL:

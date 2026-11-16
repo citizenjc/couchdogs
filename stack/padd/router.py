@@ -106,6 +106,7 @@ X = 0x4000
 Y = 0x8000
 
 LONG_HOLD = 1.0    # s: a Guide hold this long goes Home with either gesture
+PROMPT_SECONDS = 25  # s: the runner's ask is 20; padd drops a prompt nobody cleared
 TAP_HOLD = 0.05    # s: gesture "long", how long a passed-through tap stays down
 
 
@@ -197,7 +198,7 @@ class Router:
         self._container_screens: dict[str, str] = {}
         self._joins: dict[str, str] = {}  # device screen -> the screen it joined
         self._closed = False  # shutdown() ran: no new pads
-        # screen -> [prompt id, answered]: a question up on that screen (M6c3).
+        # screen -> [prompt id, answered, deadline]: a question up on that screen (M6c3).
         self._prompts: dict[str, list] = {}
 
     # -- runner side --
@@ -230,18 +231,12 @@ class Router:
         nothing."""
         with self._lock:
             if prompt_id is None:
-                self._prompts.pop(screen, None)
-                # Muting only covers what is held now: a button not down
-                # (a prompt that timed out, a tap let go before the clear, an
-                # idle pad) must not swallow the app's next press.
-                for real in self._reals.values():
-                    if real.home == screen:
-                        real.ab_muted &= real.ab_raw
+                self._clear_prompt(screen)
                 return
             current = self._prompts.get(screen)
             if current is not None and current[0] == prompt_id:
                 return
-            self._prompts[screen] = [prompt_id, False]
+            self._prompts[screen] = [prompt_id, False, self.clock() + PROMPT_SECONDS]
             for real in self._reals.values():
                 if real.home != screen:
                     continue
@@ -254,6 +249,16 @@ class Router:
                         pad = self._pads.get((real.player, front))
                         if pad is not None:
                             pad.set(real.sent)
+
+    def _clear_prompt(self, screen: str):
+        """Under the lock."""
+        self._prompts.pop(screen, None)
+        # Muting only covers what is held now: a button not down (a prompt
+        # that timed out, a tap let go before the clear, an idle pad) must not
+        # swallow the app's next press.
+        for real in self._reals.values():
+            if real.home == screen:
+                real.ab_muted &= real.ab_raw
 
     def screen_for(self, container: str) -> str | None:
         """The screen whose front is (or was, until it was forgotten)
@@ -412,9 +417,14 @@ class Router:
 
     def tick(self):
         """Notices Guide held still for LONG_HOLD (no events while still) and
-        lets go of a passed-through Guide tap once TAP_HOLD is over."""
+        lets go of a passed-through Guide tap once TAP_HOLD is over. Also drops a
+        prompt older than PROMPT_SECONDS."""
         homes = []
         with self._lock:
+            # A prompt the runner never cleared (it restarted, or the clear
+            # was lost) heals here, or A and B stay muted for good.
+            for screen in [s for s, p in self._prompts.items() if self.clock() >= p[2]]:
+                self._clear_prompt(screen)
             for real in self._reals.values():
                 held, screen = self._held_long(real)
                 if held:

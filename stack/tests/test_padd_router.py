@@ -1,5 +1,5 @@
 import pytest
-from router import HOME, A, B, X, PadState, Router
+from router import HOME, A, B, X, PROMPT_SECONDS, PadState, Router
 
 PAD1 = "/dev/input/event20"
 PAD2 = "/dev/input/event21"
@@ -884,3 +884,36 @@ def test_an_idle_pad_at_the_clear_passes_its_next_press():
     r.set_prompt("tv", None)  # a timeout
     r.update(PAD1, PadState(buttons=B))
     assert rig.pad("app-tv").last == PadState(buttons=B)
+
+
+def test_a_prompt_nobody_cleared_expires_on_its_own_and_stops_muting():
+    # I2: a lost clear or a restarted runner must not leave A and B dead.
+    rig = prompt_rig()
+    r = rig.router
+    r.real_added(PAD1)
+    r.set_prompt("tv", 7)
+    r.update(PAD1, PadState(buttons=A))  # answers; A and B stay muted
+    r.update(PAD1, PadState())
+    rig.clock.now += PROMPT_SECONDS - 1
+    r.tick()
+    r.update(PAD1, PadState(buttons=A))
+    assert rig.pad("app-tv").last == PadState()  # still within its deadline
+    r.update(PAD1, PadState())
+    rig.clock.now += 2
+    r.tick()
+    r.update(PAD1, PadState(buttons=A))
+    assert rig.pad("app-tv").last == PadState(buttons=A)
+    assert rig.answers == [("tv", 7, True)]  # and the dropped prompt answers nothing
+
+
+def test_the_same_prompt_id_again_does_not_extend_its_deadline():
+    rig = prompt_rig()
+    r = rig.router
+    r.real_added(PAD1)
+    r.set_prompt("tv", 7)
+    rig.clock.now += PROMPT_SECONDS - 1
+    r.set_prompt("tv", 7)
+    rig.clock.now += 2
+    r.tick()
+    r.update(PAD1, PadState(buttons=A))
+    assert rig.answers == []
