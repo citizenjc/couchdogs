@@ -33,6 +33,16 @@ calls to the runner's internal API at RUNNER_URL:
   POST /api/store/remove  {app_id}          {"removed"}; 409 while it runs or
                                             installs, other codes as sent
 
+  GET  /api/household                       first-run state (M7c): {password_set, wizard,
+                                            watch, play, web_port, web_url?}
+  POST /api/household/words {}              {"words": [three]}, nothing stored
+  POST /api/household/password {password}   {} ; 400 for a password the runner refuses
+  POST /api/household/wizard {apps, password}  {"queued": [ids]}; 409 once done
+                                            All four go to the runner as sent, status
+                                            and body back unchanged. There is no login
+                                            here: the TV is in the room. The page treats
+                                            any non-200 from GET as "no wizard".
+
 A remote device's shell (M6c) gets `join` and `joined` in its home: the screens
 it can join (the TV) and the one it has joined. Joining shows the device that
 screen and makes its pad a player there; Home on the pad brings it back.
@@ -164,6 +174,20 @@ class RunnerShell:
         # the runner answers (404, 503) reaches the page the same way.
         return self._runner("POST", "/store/remove", {"app_id": app_id}, relay_all=True)
 
+    # The household (M7c): proxied 1:1. A password only ever travels in a body.
+    def household(self) -> dict:
+        return self._runner("GET", "/household", relay_all=True)
+
+    def words(self) -> dict:
+        return self._runner("POST", "/household/words", {}, relay_all=True)
+
+    def set_password(self, password) -> dict:
+        return self._runner("POST", "/household/password", {"password": password}, relay_all=True)
+
+    def wizard(self, apps, password) -> dict:
+        return self._runner("POST", "/household/wizard", {"apps": apps, "password": password},
+                            relay_all=True, timeout=RUNNER_ACTION_TIMEOUT)
+
 
 class PairSocket:
     """The page's PIN, passed to the server's pair socket (see pair_socket.hpp).
@@ -262,6 +286,8 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
                 return self.api(shell.home)
             if path == "/api/store":
                 return self.api(shell.store)
+            if path == "/api/household":
+                return self.api(shell.household)
             try:
                 file = (root / path.lstrip("/")).resolve()
                 if file.is_dir():
@@ -279,12 +305,28 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
                 return self.api(shell.go_home)
             if self.path not in ("/api/launch", "/api/stop", "/api/pair", "/api/join",
                              "/api/settings", "/api/shared",
-                             "/api/store/install", "/api/store/remove"):
+                             "/api/store/install", "/api/store/remove",
+                             "/api/household/words", "/api/household/password",
+                             "/api/household/wizard"):
                 return self.reply(404, {"error": "not found"})
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
             except ValueError:
                 body = None
+            if self.path == "/api/household/words":
+                return self.api(shell.words)
+            if self.path == "/api/household/password":
+                password = body.get("password") if isinstance(body, dict) else None
+                if not isinstance(password, str):
+                    return self.reply(400, {"error": 'expected {"password": "..."}'})
+                return self.api(lambda: shell.set_password(password))
+            if self.path == "/api/household/wizard":
+                apps = body.get("apps") if isinstance(body, dict) else None
+                password = body.get("password") if isinstance(body, dict) else None
+                if (not isinstance(apps, list) or not all(isinstance(a, str) for a in apps)
+                        or not (password is None or isinstance(password, str))):
+                    return self.reply(400, {"error": 'expected {"apps": [ids], "password": "..." | null}'})
+                return self.api(lambda: shell.wizard(apps, password))
             if self.path == "/api/pair":
                 id = body.get("id") if isinstance(body, dict) else None
                 pin = body.get("pin") if isinstance(body, dict) else None

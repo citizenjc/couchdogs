@@ -18,6 +18,11 @@
 // on the home screen, and an app in front is not interrupted.
 // Shared screens (M6c step 3): the TV's Options also hold "Shared screens: ..."
 // (A cycles who may go Home or quit on a screen several devices share); the
+// First run (M7c): on a box with no apps the page opens a wizard before the
+// home, five pages by pad (A next or toggle, B back, X other words): welcome,
+// Watch, Play, the household password, then Install. Options also holds
+// "Household password" to change it later. Any refusal from /api/household
+// (a device's shell, the runner down, an older runner) means no wizard.
 // header names the devices that joined the TV; every join tile has
 // Options "Home on ..." and "Quit ... on ..."; a launch refused because the app
 // runs on another screen opens a card offering to join it or start a copy.
@@ -46,6 +51,13 @@ let hinted = "";
 let store = null;
 let storeTimer;
 let storePolling = false;
+// The first-run wizard (M7c), or null. wizardDecided turns true once the runner
+// says there is none (it never comes back: the runner remembers it is done).
+let wizard = null;
+let wizardDecided = false;
+let wizardChecking = false;
+const WIZARD_PAGES = ["welcome", "watch", "play", "password", "install"];
+const GAMES_NOTE = "Games come from the games folder set with ./couchdogs setup.";
 // The last tile on every home; it is not an app, it opens the store page.
 const STORE_TILE = { id: "store", store: true, icon: "icons/store.svg", title: "Store",
                      running: false, front: false, shown: false };
@@ -135,6 +147,7 @@ function noteShared(home) {
 // --- Tiles -----------------------------------------------------------------
 
 function render() {
+  if (wizard) return renderWizard();
   if (store) return renderStore();
   const key = JSON.stringify([apps, focus, [...stopping]]);
   if (key !== drawn) {
@@ -168,13 +181,17 @@ function render() {
 // three-line glyph both carry).
 // While an app starts the pads already go to it (padd follows the front),
 // so on a pad only Guide reaches Home; B and Back work from a remote.
-const KEYS = { ok: ["A", "OK"], back: ["B", "Back"], menu: ["menu"], cancel: ["Guide", "Back"] };
+const KEYS = { ok: ["A", "OK"], back: ["B", "Back"], menu: ["menu"], cancel: ["Guide", "Back"], alt: ["X"] };
 function hints() {
   let list = [];
   if (card && card.kind === "menu") list = [["ok", "Select"], ["back", "Close"]];
   else if (card && card.kind === "start") list = [["cancel", "Cancel"]];
   else if (card && card.kind === "message") list = [["ok", "OK"]];
   else if (card && card.kind === "pair") list = [["ok", "Send"], ["back", "Close"]];
+  else if (card && card.kind === "password") {
+    list = card.saved ? [["ok", "OK"]] : [["ok", "Use these"], ["alt", "Other words"], ["back", "Close"]];
+  }
+  else if (wizard) list = wizardView().hints;
   else if (store) {
     const app = storeCard();
     if (app && (app.state === "install" || app.state === "update" || app.state === "failed")) {
@@ -230,6 +247,11 @@ function open(next) {
   if (card.what) parts.push(el("p", "what", card.what));
   parts.push(el("h2", "", card.title));
   if (card.text) parts.push(el("p", "text", card.text));
+  if (card.kind === "password") {
+    const words = el("p", "words", wordsText(card.words));
+    words.id = "words";
+    parts.push(words);
+  }
   if (card.kind === "start") {
     const bar = el("div", "bar");
     bar.append(el("span"));
@@ -285,6 +307,7 @@ function cardInput(action) {
     return;
   }
   if (card.kind === "pair") return pairInput(action);
+  if (card.kind === "password") return passwordInput(action);
   if (action === "up" || action === "down") {
     const sel = card.sel + (action === "up" ? -1 : 1);
     if (sel >= 0 && sel < card.items.length) {
@@ -523,6 +546,219 @@ function storeInput(action) {
   }
 }
 
+// --- First run: the wizard and the household password (M7c) -------------------
+
+function wordsText(words) { return words ? words.join(" ") : "Loading the words..."; }
+
+// The page's content as data, so what each page says is one thing to read (and
+// to test): title, text, rows (a toggle list), the words and address, a note,
+// and the hints.
+function wizardView() {
+  const page = WIZARD_PAGES[wizard.page];
+  const view = { page, title: "", text: "", rows: [], words: null, address: "", note: "",
+                 hints: [["ok", "Next"]] };
+  if (page === "welcome") {
+    view.title = "Welcome to Couchdogs";
+    view.text = "Pick what this TV is for.";
+  } else if (page === "watch" || page === "play") {
+    const cards = wizard[page];
+    view.title = page === "watch" ? "Watch" : "Play";
+    view.text = page === "watch" ? "What will you watch here?" : "What will you play here?";
+    view.rows = cards.map((c) => ({ id: c.id, label: c.title, about: c.about, size: sizeText(c.size),
+                                    on: wizard.picks.has(c.id) }));
+    view.rows.push({ label: "Next", next: true });
+    if (!cards.length) view.text = "Nothing to pick here yet.";
+    if (page === "play") view.note = GAMES_NOTE;
+    const row = view.rows[wizard.row];
+    view.hints = [["ok", row && row.next ? "Next" : row && row.on ? "Remove" : "Pick"], ["back", "Back"]];
+  } else if (page === "password") {
+    view.title = "Household password";
+    if (wizard.passwordSet) {
+      view.text = "A household password is set";
+    } else {
+      view.text = "These words sign in a phone or laptop:";
+      view.words = wordsText(wizard.words);
+      view.address = wizard.webUrl ? wizard.webUrl
+        : "On a phone or laptop: this machine's address, port " + wizard.webPort;
+    }
+    view.hints = wizard.passwordSet ? [["ok", "Next"], ["back", "Back"]]
+      : [["ok", "Next"], ["alt", "Other words"], ["back", "Back"]];
+  } else {
+    const picked = wizardPicks();
+    view.title = "Ready to install";
+    view.text = picked.length ? "Installing: " + picked.map((c) => c.title).join(", ")
+      : "Nothing picked. The Store has everything later.";
+    view.hints = [["ok", wizard.busy ? "Starting..." : "Start"], ["back", "Back"]];
+  }
+  return view;
+}
+
+function wizardPicks() {
+  return wizard.watch.concat(wizard.play).filter((c) => wizard.picks.has(c.id));
+}
+
+function renderWizard() {
+  const view = wizardView();
+  const key = JSON.stringify([view, wizard.row]);
+  if (key !== drawn) {
+    drawn = key;
+    $("apps").className = "wizard";
+    const kids = [el("h2", "wtitle", view.title), el("p", "wtext", view.text)];
+    if (view.words !== null) kids.push(el("p", "wwords", view.words), el("p", "waddress", view.address));
+    view.rows.forEach((row, i) => {
+      const line = el("div", "wrow" + (i === wizard.row ? " focus" : "") + (row.on ? " on" : ""));
+      if (row.next) {
+        line.append(el("span", "wname", row.label));
+      } else {
+        line.append(el("span", "wbox", row.on ? "X" : ""), el("span", "wname", row.label),
+                    el("span", "wabout", row.about + " (" + row.size + ")"));
+      }
+      line.onclick = () => { wizard.row = i; wizardInput("ok"); };
+      kids.push(line);
+    });
+    if (view.note) kids.push(el("p", "wnote", view.note));
+    $("apps").replaceChildren(...kids);
+  }
+  hints();
+}
+
+// A poll of /api/household decides. It runs until the runner has said "no
+// wizard" once; a refusal or a network error is not a decision.
+async function checkWizard() {
+  if (wizard || wizardDecided || wizardChecking || store) return;
+  wizardChecking = true;
+  try {
+    const data = await api("/api/household");
+    if (data.wizard !== true) { wizardDecided = true; return; }
+    if (wizard || store) return;
+    wizard = {
+      page: 0, row: 0, picks: new Set(), words: null, busy: false, wordsToken: 0,
+      watch: data.watch || [], play: data.play || [], passwordSet: data.password_set === true,
+      webPort: data.web_port, webUrl: data.web_url || "",
+    };
+    drawn = "";
+    hinted = "";
+    render();
+  } catch (e) {
+    // Keep the normal home.
+  } finally {
+    wizardChecking = false;
+  }
+}
+
+function wizardFetchWords() {
+  const token = (wizard.wordsToken += 1);
+  wizard.words = null;
+  render();
+  api("/api/household/words", {}).then((r) => {
+    if (!wizard || token !== wizard.wordsToken) return;
+    wizard.words = r.words;
+    render();
+  }, (e) => { if (wizard && token === wizard.wordsToken) say("Cannot get words: " + e.message); });
+}
+
+function wizardGo(page) {
+  wizard.page = page;
+  wizard.row = 0;
+  if (WIZARD_PAGES[page] === "password" && !wizard.passwordSet && !wizard.words) wizardFetchWords();
+  render();
+}
+
+function wizardInput(action) {
+  const page = WIZARD_PAGES[wizard.page];
+  if (wizard.busy) return;
+  if (action === "back") {
+    if (wizard.page > 0) wizardGo(wizard.page - 1);
+    return;
+  }
+  if (page === "welcome") {
+    if (action === "ok") wizardGo(1);
+  } else if (page === "watch" || page === "play") {
+    const cards = wizard[page];
+    if (action === "up" || action === "down") {
+      const row = wizard.row + (action === "up" ? -1 : 1);
+      if (row >= 0 && row <= cards.length) { wizard.row = row; render(); }
+    } else if (action === "ok") {
+      if (wizard.row >= cards.length) return wizardGo(wizard.page + 1);
+      const id = cards[wizard.row].id;
+      if (!wizard.picks.delete(id)) wizard.picks.add(id);
+      render();
+    }
+  } else if (page === "password") {
+    if (action === "alt" && !wizard.passwordSet) wizardFetchWords();
+    else if (action === "ok") {
+      if (wizard.passwordSet || wizard.words) wizardGo(4);
+      else wizardFetchWords(); // the words never came: ask again
+    }
+  } else if (action === "ok") {
+    wizardStart();
+  }
+}
+
+// Zero picks is allowed: it finishes the wizard and goes home. 409 means the
+// runner already finished it (another screen did), which is also done.
+function wizardStart() {
+  wizard.busy = true;
+  render();
+  const apps = wizardPicks().map((c) => c.id);
+  const password = wizard.passwordSet ? null : wizard.words.join(" ");
+  const picked = apps.length;
+  api("/api/household/wizard", { apps, password })
+    .then(() => wizardDone(picked ? "Installing your picks: watch the Store" : "All set"), (e) => {
+      if (wizard) { wizard.busy = false; render(); }
+      if (/already done/.test(e.message)) wizardDone("");
+      else say("Cannot finish: " + e.message);
+    });
+}
+
+function wizardDone(text) {
+  wizard = null;
+  wizardDecided = true;
+  drawn = "";
+  hinted = "";
+  if (text) say(text);
+  render();
+  refreshSoon();
+}
+
+// Options > Household password: three new words, A saves them, X draws others.
+let passwordToken = 0;
+function openPassword() {
+  open({ kind: "password", title: "Household password",
+         text: "These words sign in a phone or laptop", words: null, saved: false });
+  passwordFetch();
+}
+
+function passwordFetch() {
+  const token = (passwordToken += 1);
+  card.words = null;
+  if ($("words")) $("words").textContent = wordsText(null);
+  api("/api/household/words", {}).then((r) => {
+    if (!card || card.kind !== "password" || token !== passwordToken) return;
+    card.words = r.words;
+    $("words").textContent = wordsText(r.words);
+  }, (e) => { if (token === passwordToken) say("Cannot get words: " + e.message); });
+}
+
+function passwordInput(action) {
+  if (card.saved) {
+    if (action === "ok" || action === "back" || action === "menu") close();
+    return;
+  }
+  if (action === "alt") passwordFetch();
+  else if (action === "back" || action === "menu") close();
+  else if (action === "ok" && card.words) {
+    const password = card.words.join(" ");
+    api("/api/household/password", { password }).then(() => {
+      if (!card || card.kind !== "password") return;
+      card.saved = true;
+      card.title = "Saved";
+      card.text = "Saved. Signed-in phones must sign in again.";
+      open(card);
+    }, (e) => say("Cannot save it: " + e.message));
+  }
+}
+
 // --- The PIN card ----------------------------------------------------------
 
 // In place, like the menu's selection: redrawing the card replays its opening
@@ -616,6 +852,7 @@ function options(app) {
   }
   // The household's setting lives on the TV's menus only (its home has the value).
   if (shared.setting) items.push(controlItem());
+  if (shared.setting) items.push({ label: "Household password", run: openPassword });
   if (!items.length) return;
   open({ kind: "menu", app, title: app ? app.title : "Options", items, sel: 0 });
 }
@@ -782,11 +1019,12 @@ const BOUNCE_MS = 150;
 let lastPress = { action: "", at: 0 };
 function input(action) {
   const now = performance.now();
-  if (["ok", "back", "menu"].includes(action)) {
+  if (["ok", "back", "menu", "alt"].includes(action)) {
     if (action === lastPress.action && now - lastPress.at < BOUNCE_MS) return;
     lastPress = { action, at: now };
   }
   if (card) return cardInput(action);
+  if (wizard) return wizardInput(action);
   if (store) return storeInput(action);
   const moves = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] };
   if (moves[action]) move(...moves[action]);
@@ -837,6 +1075,7 @@ async function refresh() {
   clearTimeout(pollTimer);
   if (polling) return;
   polling = true;
+  checkWizard();
   try {
     const home = await api("/api/home");
     // The store page is drawn by its own poll. This one keeps running while
@@ -866,7 +1105,7 @@ document.addEventListener("keydown", (e) => {
   const keys = {
     ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down",
     Enter: "ok", " ": "ok", Escape: "back", Backspace: "back", BrowserBack: "back", GoBack: "back",
-    ContextMenu: "menu", m: "menu",
+    ContextMenu: "menu", m: "menu", x: "alt",
   };
   if (keys[e.key]) { e.preventDefault(); input(keys[e.key]); }
 });
@@ -893,6 +1132,7 @@ function poll(now) {
     pressed(pad.index + "d", b(13) || ay > AXIS, now, () => input("down"), true);
     pressed(pad.index + "a", b(0), now, () => input("ok"), false);
     pressed(pad.index + "b", b(1), now, () => input("back"), false);
+    pressed(pad.index + "x", b(2), now, () => input("alt"), false);
     pressed(pad.index + "m", b(9), now, () => input("menu"), false);
   }
   requestAnimationFrame(poll);
