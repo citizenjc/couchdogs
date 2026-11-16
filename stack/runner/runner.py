@@ -32,6 +32,7 @@ it would take (install, update, waiting, installing, failed). One Installer
 not to a screen.
 """
 import json
+import os
 import sys
 import threading
 import time
@@ -46,7 +47,7 @@ from household import MAX_LEN as MAX_PASSWORD, MIN_LEN as MIN_PASSWORD, Househol
 from install import DEFAULT_STATE_DIR, Installer
 from recipes import STORE_KINDS, Recipe, RecipeError, from_registry, load_recipes
 from sizes import ConfigError, parse_size
-from spec import container_spec
+from spec import GID, UID, container_spec
 from images import core_image
 from viewer import VIEWER_APP, WATCH_LABEL, viewer_spec
 
@@ -56,6 +57,9 @@ STARTING_WINDOW = 60  # s: untagged windows go to the app launched this recently
 GONE_STATES = ("exited", "dead")  # "created" is a launch in progress
 DEFAULT_BUDGET = "8g"
 DEFAULT_RECIPES = "/couchdogs/recipes"
+# The runner's mount of DATA_DIR/apps: it makes each app's home here before
+# the first start (Docker would create it root-owned).
+APPS_DIR = "/couchdogs/apps"
 PADD_TIMEOUT = 2
 GB = 1024**3
 # A screen restart (ADR 0016: a GPU reset ends Gamescope and every app on it)
@@ -556,17 +560,18 @@ class Runner:
 
     # --- Launch and stop -------------------------------------------------
 
-    @staticmethod
-    def _home_in_use(recipe: Recipe, containers: list[dict]) -> str | None:
-        """Name of a running non-Couchdogs container (Wolf's) on the recipe's profile folder."""
-        suffix = f"/profile-data/user/{recipe.home}"
-        for c in containers:
-            if c.get("State") != "running" or "couchdogs.screen" in (c.get("Labels") or {}):
-                continue
-            for m in c.get("Mounts") or []:
-                if (m.get("Source") or "").rstrip("/").endswith(suffix):
-                    return _name(c)
-        return None
+    def _ensure_home(self, app_id: str) -> None:
+        """Make the app's home folder (owned by the app user) when it is missing."""
+        home = Path(APPS_DIR) / app_id
+        if home.exists():
+            return
+        try:
+            home.mkdir(mode=0o755, parents=True)
+            os.chmod(home, 0o755)  # mkdir's mode is cut by the umask
+            os.chown(home, UID, GID)
+        except OSError as e:
+            raise RunnerError(f"cannot make {home}: {e}") from None
+        log(f"made {home} for {app_id}")
 
     def _size(self, entry: dict, recipes: dict[str, Recipe]) -> int:
         app_id = entry["Labels"]["couchdogs.app"]
@@ -625,14 +630,6 @@ class Runner:
             raise RunnerBusy(f"{recipe.title} is already running on screen {screen!r}",
                              {"screen": screen, "title": recipe.title,
                               "join": bool(self.join_ok(screen)), "own": recipe.copies == "many"})
-        if recipe.home:
-            other = self._home_in_use(recipe, containers)
-            if other:
-                # Two copies on one profile folder overwrite each other's saves,
-                # and Wolf's copy is not ours to stop.
-                raise RunnerError(f"{recipe.title} is already running on another device "
-                                  f"({other}); close it there first")
-
         if recipe.mem_limit > self.budget:
             raise RunnerError(f"{recipe.title} needs {_gb(recipe.mem_limit)} GB, "
                               f"budget is {_gb(self.budget)} GB (COUCHDOGS_MEM_BUDGET)")
@@ -673,6 +670,7 @@ class Runner:
 
             if self.docker.inspect(name) is not None:  # exited, not cleaned up yet
                 self.docker.remove(name)
+            self._ensure_home(app_id)
             self.docker.create(name, body)
             try:
                 self.docker.start(name)

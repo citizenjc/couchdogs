@@ -22,7 +22,7 @@ def test_es_de_recipe_loads():
     recipes, errors = recipes_mod.load_recipes(STACK / "recipes")
     assert errors == []
     es = recipes["es-de"]
-    assert es.image == "couchdogs-es-de:local" and es.copies == "one" and es.home == "WolfES-DE"
+    assert es.image == "couchdogs-es-de:local" and es.copies == "one"
     assert es.mem_limit == 6 * 1024**3 and "gpu" in es.devices
     assert any(m.folder == "roms" and m.systems for m in es.mounts)
 
@@ -31,7 +31,7 @@ def test_plex_recipe_loads():
     recipes, _ = recipes_mod.load_recipes(STACK / "recipes")
     plex = recipes["plex"]
     assert plex.image == "couchdogs-plex:local" and plex.copies == "one"
-    assert plex.home == "CouchdogsPlex" and plex.mem_limit == 2 * 1024**3
+    assert plex.mem_limit == 2 * 1024**3
     assert plex.mounts == [recipes_mod.Mount("media", "/media", optional=True)]
 
 
@@ -39,7 +39,7 @@ def test_defaults():
     r = recipes_mod.parse_recipe(BASE, "demo.yaml")
     assert r == recipes_mod.Recipe(
         id="demo", title="Demo", icon="", image="couchdogs-demo:local", command=[],
-        env={}, mem_limit=1024**3, devices=[], mounts=[], home=None, copies="one",
+        env={}, mem_limit=1024**3, devices=[], mounts=[], copies="one",
         home_gesture="short",
     )
 
@@ -57,6 +57,19 @@ def test_folder_path_from_env():
         recipes_mod.folder_path("media", {"MEDIA_DIR": ""})
 
 
+def test_folder_falls_back_to_library():
+    assert recipes_mod.folder_path("roms", {"LIBRARY_DIR": "/lib"}) == "/lib/roms"
+    assert recipes_mod.folder_path("roms", {"LIBRARY_DIR": "/lib/"}) == "/lib/roms"
+    # The override wins; an empty override counts as unset.
+    assert recipes_mod.folder_path("roms", {"LIBRARY_DIR": "/lib", "ROMS_DIR": "/r"}) == "/r"
+    assert recipes_mod.folder_path("roms", {"LIBRARY_DIR": "/lib", "ROMS_DIR": ""}) == "/lib/roms"
+    with pytest.raises(recipes_mod.RecipeError) as e:
+        recipes_mod.folder_path("roms", {})
+    assert "ROMS_DIR" in str(e.value) and "LIBRARY_DIR" in str(e.value)
+    # A space survives (the bind string is built from this).
+    assert recipes_mod.folder_path("roms", {"LIBRARY_DIR": "/srv/my library"}) == "/srv/my library/roms"
+
+
 @pytest.mark.parametrize("bad, msg", [
     ("image: ghcr.io/x/y:edge", "digest"),
     ("image: ghcr.io/games-on-whales/kodi:edge", "digest"),
@@ -69,7 +82,8 @@ def test_folder_path_from_env():
     ("home_gesture: double", "home_gesture"),
     ("mem_limit: lots", "mem_limit"),
     ("devices: [/dev/dri/renderD128]", "devices"),
-    ("home: ../etc", "home"),
+    # The app home is DATA_DIR/apps/<id> now; the key is gone.
+    ("home: CouchdogsPlex", "home"),
     ("id: Bad Id", "id"),
     # The TV's viewer of a device screen runs as app "watch" (M6c step 2).
     ("id: watch", "reserved"),
@@ -237,16 +251,15 @@ def test_shipped_stores():
     assert recipes["jellyfin"].store == recipes_mod.Store(
         "Jellyfin: your Jellyfin server's films, shows and music", "watch", 4 * 1024**3, "jellyfin")
     assert recipes["steam"].store == recipes_mod.Store(
-        "Steam in Big Picture mode; games install into its profile folder", "play", 3 * 1024**3, "steam")
+        "Steam in Big Picture mode; games install into your library's games folder", "play", 3 * 1024**3, "steam")
 
 
 def test_new_app_recipes():
     recipes, errors = recipes_mod.load_recipes(STACK / "recipes")
     assert errors == []
-    for rid, home in (("vacuumtube", "CouchdogsYouTube"), ("jellyfin", "CouchdogsJellyfin"),
-                      ("steam", "CouchdogsSteam")):
+    for rid in ("vacuumtube", "jellyfin", "steam"):
         r = recipes[rid]
-        assert r.image == f"couchdogs-{rid}:local" and r.copies == "one" and r.home == home
+        assert r.image == f"couchdogs-{rid}:local" and r.copies == "one"
         # Every icon a recipe names ships with the shell.
         assert (STACK / "shell/web" / r.icon.lstrip("/")).is_file(), r.icon
     # Steam uses Guide for its own menu: only a hold goes Home.

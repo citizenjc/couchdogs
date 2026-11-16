@@ -20,7 +20,6 @@ id: es-de
 title: EmulationStation
 image: couchdogs-es-de:local
 mem_limit: 6g
-home: WolfES-DE
 copies: one
 store:
   about: Retro games from your ROM folder
@@ -33,7 +32,6 @@ id: plex
 title: Plex
 image: couchdogs-plex:local
 mem_limit: 4g
-home: CouchdogsPlex
 copies: one
 home_gesture: long
 store:
@@ -210,7 +208,7 @@ def env(tmp_path: Path):
         (images / build / "Dockerfile").write_text("FROM scratch\n")
     return {
         "RECIPES_DIR": str(rdir),
-        "COUCHDOGS_DATA": "/srv/couchdogs/data",
+        "DATA_DIR": "/data",
         "COUCHDOGS_MEM_BUDGET": "8g",
         "IMAGES_DIR": str(images),
         "STATE_DIR": str(tmp_path / "state"),
@@ -242,12 +240,22 @@ def mark_installed(r, build: str, image: str):
         install.SOURCE_LABEL: catalogue.source_hash(Path(r.env["IMAGES_DIR"]), build)}
 
 
+@pytest.fixture(autouse=True)
+def apps_dir(monkeypatch):
+    """The runner's /couchdogs/apps in a tmp dir; chown recorded (tests are not root)."""
+    chowned = []
+    monkeypatch.setattr(runner_mod.os, "chown",
+                        lambda path, uid, gid: chowned.append((Path(path), uid, gid)))
+    return chowned
+
+
 @pytest.fixture
-def r(env):
+def r(env, apps_dir):
     docker, screen, padd, clock = FakeDocker(), FakeScreen(), FakePadd(), Clock()
     run = runner_mod.Runner(env, docker, screen, padd, clock=clock)
     run.docker, run.screen, run.padd, run.clock = docker, screen, padd, clock
     run.installer = fake_installer(env, docker)
+    run.chowned = apps_dir
     return run
 
 
@@ -372,22 +380,21 @@ def test_app_over_budget_alone(r):
     assert r.docker.containers["couchdogs-tv-es-de"]["state"] == "running"
 
 
-def test_refuses_home_in_use_by_wolf(r):
-    # Review Focus 2: Wolf started ES-DE for the handheld on the same profile folder.
-    r.docker.add("WolfES-DE_123", {"com.docker.compose.project": "x"}, mounts=[
-        ("/srv/couchdogs/data/profile-data/user/WolfES-DE", "/home/retro")])
-    with pytest.raises(runner_mod.RunnerError, match="already running on another device"):
-        r.launch("es-de")
-    assert r.docker.named("create") == []
-    assert r.docker.named("stop") == []
-    # Plex has its own folder: not affected.
-    assert r.launch("plex") == {"started": "plex"}
-
-
-def test_home_of_a_stopped_wolf_app_is_free(r):
-    r.docker.add("WolfES-DE_123", {}, state="exited", mounts=[
-        ("/srv/couchdogs/data/profile-data/user/WolfES-DE", "/home/retro")])
+def test_launch_creates_app_home(r, tmp_path):
+    # The runner's mount of DATA_DIR/apps (the autouse fixture points it at a tmp dir).
+    apps = Path(runner_mod.APPS_DIR)
+    assert not (apps / "es-de").exists()
     assert r.launch("es-de") == {"started": "es-de"}
+    assert (apps / "es-de").is_dir()
+    assert (apps / "es-de").stat().st_mode & 0o777 == 0o755
+    assert r.chowned == [(apps / "es-de", 1000, 1000)]
+    r.stop("es-de")
+    # An existing folder is left alone (no chown, contents kept).
+    (apps / "plex").mkdir()
+    (apps / "plex" / "saves").write_text("x")
+    assert r.launch("plex") == {"started": "plex"}
+    assert r.chowned == [(apps / "es-de", 1000, 1000)]
+    assert (apps / "plex" / "saves").read_text() == "x"
 
 
 def test_copies_one_never_second_container(r):

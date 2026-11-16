@@ -6,6 +6,7 @@ PipeWire. No RUN_SWAY / RUN_GAMESCOPE: the app does not start a compositor
 of its own. Host paths come only from `env` (.env): recipes name household
 folders, never paths.
 """
+import os
 import sys
 import time
 from pathlib import Path
@@ -44,6 +45,11 @@ def _required(env: Mapping[str, str], key: str, why: str) -> str:
     if not value:
         raise RecipeError(f"set {key} in .env ({why})")
     return value
+
+
+def app_home(app_id: str, env: Mapping[str, str]) -> str:
+    """Host path of an app's home (profile, saves, settings): DATA_DIR/apps/<id>."""
+    return f"{_required(env, 'DATA_DIR', f'{app_id} keeps its settings there')}/apps/{app_id}"
 
 
 def _device(path: str) -> dict:
@@ -99,7 +105,29 @@ def _system_binds(mount: Mount, path: str, env: Mapping[str, str]) -> list[str]:
         if ":" in folder:  # Docker's bind syntax is colon-separated
             print(f"runner: {mount.folder}: {folder}: skipped, ':' in the name", file=sys.stderr)
             continue
-        binds.append(f"{path}/{folder}:{target}/{system}:{mode}")
+        source = f"{path}/{folder}"
+        link = listing / folder
+        if link.is_symlink():
+            # A link inside the library does not resolve in the app's container
+            # (Docker follows it on the host only for a bind source it is
+            # given directly), so bind what it points at. A relative target
+            # is relative to the link's folder on the HOST, not to this
+            # container's view of it.
+            source = os.path.normpath(os.path.join(path, os.readlink(link)))
+            if source == path or source.startswith(path + "/"):
+                # Inside the library: the runner can see it, so a dangling
+                # link is caught here (Docker would make an empty root-owned
+                # folder for a missing bind source). Outside it, the runner
+                # has no view of the host, so the target is trusted.
+                if not (listing / os.path.relpath(source, path)).is_dir():
+                    print(f"runner: {mount.folder}: {folder}: skipped, link target missing",
+                          file=sys.stderr)
+                    continue
+            if ":" in source:
+                print(f"runner: {mount.folder}: {folder}: skipped, ':' in the link target",
+                      file=sys.stderr)
+                continue
+        binds.append(f"{source}:{target}/{system}:{mode}")
     return binds
 
 
@@ -121,9 +149,7 @@ def container_spec(recipe: Recipe, screen: str, appid: int,
         else:
             binds.append(f"{path}:{mount.target}:{'ro' if mount.read_only else 'rw'}")
 
-    if recipe.home:
-        data = _required(env, "COUCHDOGS_DATA", f"{recipe.id} keeps its settings there")
-        binds.append(f"{data}/profile-data/user/{recipe.home}:/home/{USER}:rw")
+    binds.append(f"{app_home(recipe.id, env)}:/home/{USER}:rw")
 
     # The cont-init hooks (udev for padd's pads, the ES-DE overlay) are baked
     # into the app images; nothing is bound from the stack folder.

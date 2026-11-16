@@ -18,7 +18,7 @@ def parse_aliases(text: str) -> dict[str, list[str]]:
 
 
 def list_folders(root: Path) -> list[str]:
-    return sorted(p.name for p in Path(root).iterdir() if p.is_dir())
+    return sorted(p.name for p in Path(root).iterdir() if p.is_dir() or p.is_symlink())
 
 
 def match_folders(

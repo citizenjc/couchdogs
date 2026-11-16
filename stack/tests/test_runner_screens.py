@@ -80,7 +80,7 @@ def env(tmp_path: Path):
         (rdir / f"{rid}.yaml").write_text(text)
     return {
         "RECIPES_DIR": str(rdir),
-        "COUCHDOGS_DATA": "/srv/couchdogs/data",
+        "DATA_DIR": "/data",
         "COUCHDOGS_MEM_BUDGET": "8g",
         "RENDER_NODE": "/dev/dri/renderD128",
         "SHELL_MEM_LIMIT": "2g",
