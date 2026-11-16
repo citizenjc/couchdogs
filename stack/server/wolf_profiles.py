@@ -51,6 +51,13 @@ class Step:
     reason: str = ""
 
 
+def staging_for(target: Path) -> Path:
+    """Where a copy is made before it takes the app folder's name (same
+    filesystem, so the last step is one rename). A half copy therefore never
+    looks like a finished one to the next run."""
+    return target.parent / f".{target.name}.importing"
+
+
 def count(root: Path) -> tuple[int, int]:
     """(files, bytes) under root; a symlink counts as a file, not followed."""
     files = size = 0
@@ -97,8 +104,12 @@ def plan(wolf_dir: Path, data_dir: Path) -> list[Step]:
             if profile.name == MAPPED_PROFILE and folder.name in PROFILE_MAP:
                 target = data_dir / "apps" / PROFILE_MAP[folder.name]
                 files, size = count(folder)
-                kind = "skip-target" if has_files(target) else "copy"
-                steps.append(Step(kind, folder, target, files, size))
+                if staging_for(target).exists():
+                    # Never deleted by us: a person looks at it first.
+                    steps.append(Step("skip-target", folder, target, files, size, "left by an earlier failed run"))
+                else:
+                    kind = "skip-target" if has_files(target) else "copy"
+                    steps.append(Step(kind, folder, target, files, size))
             elif profile.name == MAPPED_PROFILE:
                 steps.append(Step("no-app", folder, None, 0, 0, "no Couchdogs app"))
             else:
@@ -145,15 +156,22 @@ def run(steps: list[Step], dry: bool) -> list[Step]:
     for step in steps:
         if step.kind == "pairing":
             if not dry and not step.reason:
+                # The server folder is private (the key): make it 0700 here,
+                # import_wolf would create it with the umask's mode.
+                step.target.mkdir(mode=0o700, parents=True, exist_ok=True)
+                step.target.chmod(0o700)
                 import_wolf(step.source, step.target)
         elif step.kind == "copy" and not dry:
-            _copy_tree(step.source, step.target)
-            files, size = count(step.target)
+            staging = staging_for(step.target)
+            _copy_tree(step.source, staging)
+            files, size = count(staging)
             if (files, size) != (step.files, step.bytes):
                 raise RuntimeError(
-                    f"{step.target}: copy has {files} files, {size} bytes, "
+                    f"{staging}: copy has {files} files, {size} bytes, "
                     f"source has {step.files} files, {step.bytes} bytes"
                 )
+            # An empty target folder (made by the runner) is replaced by rename.
+            os.rename(staging, step.target)
             step = replace(step, files=files, bytes=size)
         done.append(step)
     return done
@@ -184,6 +202,8 @@ def describe(step: Step, wolf_dir: Path, data_dir: Path, dry: bool) -> str:
         # in the reason when it is not the mapped one.
         return f"not copied, {step.reason}: {step.source.name}"
     src, dst = rel(step.source, wolf_dir), rel(step.target, data_dir)
+    if step.kind == "skip-target" and step.reason:
+        return f"skip  {rel(staging_for(step.target), data_dir)} {step.reason}, remove it by hand and run again"
     if step.kind == "skip-target":
         return f"skip  {dst} has files, not merged"
     return f"copy  {src} -> {dst}  {step.files} files, {human(step.bytes)}"

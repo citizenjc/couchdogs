@@ -170,3 +170,34 @@ def test_output_lines(wolf, data):
     assert "copy  profile-data/user/WolfES-DE -> apps/es-de  2 files, " in out
     assert "not copied, no Couchdogs app: WolfFirefox" in out
     assert "per-device app state, not copied: 0c1d2e3f-uuid" in out
+
+
+def test_failed_copy_leaves_no_app_folder_and_rerun_names_the_leftover(wolf, data, monkeypatch):
+    real = wolf_profiles.count
+    calls = []
+
+    def boom(root):  # fail the post-copy check, after files were written
+        calls.append(root)
+        if len(calls) == 3:  # plan counted two folders
+            raise OSError("disk full")
+        return real(root)
+
+    monkeypatch.setattr(wolf_profiles, "count", boom)
+    with pytest.raises(OSError):
+        wolf_profiles.run(wolf_profiles.plan(wolf, data), dry=False)
+    monkeypatch.undo()
+    assert not (data / "apps/es-de").exists()
+    assert (data / "apps/.es-de.importing").exists()  # kept, never deleted by us
+    r = cli(wolf, data, dry="0")
+    assert r.returncode == 0, r.stderr
+    assert "skip  apps/.es-de.importing left by an earlier failed run, remove it by hand and run again" in r.stdout
+    assert "has files" not in r.stdout.split("es-de")[0]
+    assert not (data / "apps/es-de").exists()
+
+
+def test_import_makes_the_server_folder_private(wolf, tmp_path):
+    data = tmp_path / "fresh"
+    (data / "apps").mkdir(parents=True)
+    wolf_profiles.run(wolf_profiles.plan(wolf, data), dry=False)
+    assert (data / "server").stat().st_mode & 0o777 == 0o700
+    assert (data / "server/cert.pem").exists()

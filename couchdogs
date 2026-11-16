@@ -343,8 +343,8 @@ import_wolf() {  # import_wolf WOLF_DIR
     # A dry run cannot write: mount the data folder read-only to make sure.
     [[ "$WOLF_DRY" == 0 ]] || mode=:ro
     exec docker run --rm --memory 256m -e "DRY=$WOLF_DRY" -v "$wolf:/wolf:ro" \
-        -v "$data:/data$mode" "$image" \
-        python3 /usr/local/lib/couchdogs/wolf_profiles.py /wolf /data
+        -v "$data:/data$mode" \
+        --entrypoint python3 "$image" /usr/local/lib/couchdogs/wolf_profiles.py /wolf /data
 }
 
 case ${1:-} in
