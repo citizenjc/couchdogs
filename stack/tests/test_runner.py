@@ -1,4 +1,5 @@
 import json
+import shutil
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -909,6 +910,22 @@ def test_store_does_not_dress_a_docker_failure_as_a_400(r):
     r.docker.image_inspect = broken
     with pytest.raises(runner_mod.DockerError):
         r.store()
+
+
+def test_a_recipe_whose_build_folder_is_gone_says_so_before_a_press(r, env):
+    # Review Focus 5: the folder can go with a repo edit. The home's errors
+    # line says it where the other broken recipes are said, and the store
+    # keeps the card as failed with that reason (so Remove is still offered).
+    mark_installed(r, "es-de", "couchdogs-es-de:local")
+    shutil.rmtree(Path(env["IMAGES_DIR"]) / "plex")
+    assert any("plex: build folder 'plex' is missing" in e for e in r.state()["errors"])
+    apps = {a["id"]: a for a in r.store()["apps"]}
+    assert apps["plex"]["state"] == "failed"
+    assert apps["plex"]["error"].startswith("plex: build folder 'plex' is missing")
+    assert apps["es-de"]["state"] == "installed"  # the rest of the store works
+    with pytest.raises(install.InstallError) as e:
+        r.install("plex")
+    assert e.value.code == 400
 
 
 def test_remove_cannot_take_the_image_from_under_a_launch(r):

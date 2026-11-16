@@ -276,6 +276,8 @@ services:
       DOCKER_ROOT_MOUNT: /couchdogs/docker-root
       DOCKER_CONFIG: /state/docker
       INSTALL_MEM: ${INSTALL_MEM:-4g}
+      # Room the builder's cache may take; it is trimmed after every install.
+      INSTALL_CACHE: ${INSTALL_CACHE:-10g}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - tv-x11:/tmp/.X11-unix

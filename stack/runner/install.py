@@ -6,21 +6,30 @@ at a time in a thread, because a build is heavy on a home server and the
 household is watching the TV on the same box.
 
 The builder is ours and capped: a `docker-container` buildx builder with its
-own memory limit (INSTALL_MEM, default 4g) and low CPU shares. A builder
-that is not there is made on first use; its cache is why the second build of
-an app is quick.
+own memory limit (INSTALL_MEM, default 4g), no swap (memory-swap equal to it,
+as every Couchdogs container) and low CPU shares. A builder that is not there
+is made on first use; its cache is why the second build of an app is quick.
+After every install, good or bad, the cache is trimmed to INSTALL_CACHE
+default 10g: BuildKit's own GC is generous on a big disk, and that disk is
+shared with every other service on the host.
 
 A docker-container builder cannot see the host's local images, so the base
 goes out as an OCI layout in the runner's state volume and the app takes it
 as a named build context (`couchdogs-base:local`). The base is rebuilt only
-when its folder changed, which `base-oci.source` records.
+when its folder changed, which `base-oci.source` records, and it is built
+into a fresh `base-oci.new` that replaces the old layout in one rename: an
+export over the old folder would keep its stale blobs and pile them up.
 
 A failed build leaves the previous image tagged and launchable: `--load`
-moves the tag only when the build succeeded. The last lines of the log stay
-for the shell's Details, until the next request for that app.
+moves the tag only when the build succeeded. A successful update removes the
+image the tag had before, which would otherwise stay as an untagged image on
+the host's disk for ever; Docker refusing it (a container still holds it) is
+logged and ignored. The last lines of the log stay for the shell's Details,
+until the next request for that app.
 """
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -30,21 +39,26 @@ from pathlib import Path
 from typing import Callable, Mapping
 
 import catalogue
+from dockerapi import DockerError
 from recipes import Recipe
 
 DEFAULT_IMAGES_DIR = "/couchdogs/images"
 DEFAULT_DOCKER_ROOT_MOUNT = "/couchdogs/docker-root"
 DEFAULT_STATE_DIR = "/state"
 DEFAULT_INSTALL_MEM = "4g"
+DEFAULT_INSTALL_CACHE = "10g"
 DEFAULT_DOCKER_CONFIG = "docker"  # under STATE_DIR
 BUILDER = "couchdogs-installer"
 CPU_SHARES = "256"
 BASE_CONTEXT = "couchdogs-base:local"
 SOURCE_LABEL = "couchdogs.source"
 GB = 1024**3
-# Room to install into: the app needs its size and Docker needs the rest for
-# the build and the layer it loads, or a full disk breaks more than the store.
+# Room to install into: a build holds its own copy of the app (BuildKit's
+# snapshots) and the loaded image at the same time, so the app costs about
+# twice its size; the reserve is what the rest of the disk needs on top, or a
+# full disk breaks more than the store.
 RESERVE = 5 * GB
+BUILD_COPIES = 2
 BUILD_TIMEOUT = 3600  # s per build; a stuck build must not hold the queue for ever
 KEEP_LINES = 30
 # HTTP status for the install endpoint (Task 3): the household sees the text.
@@ -110,6 +124,7 @@ class Installer:
         self.images_dir = Path(env.get("IMAGES_DIR") or DEFAULT_IMAGES_DIR)
         self.docker_root = env.get("DOCKER_ROOT_MOUNT") or DEFAULT_DOCKER_ROOT_MOUNT
         self.install_mem = env.get("INSTALL_MEM") or DEFAULT_INSTALL_MEM
+        self.install_cache = env.get("INSTALL_CACHE") or DEFAULT_INSTALL_CACHE
         self.state_dir = Path(env.get("STATE_DIR") or DEFAULT_STATE_DIR)
         self.base_oci = self.state_dir / "base-oci"
         self.base_source = self.state_dir / "base-oci.source"
@@ -145,10 +160,13 @@ class Installer:
             return
         stat = self.statvfs(self.docker_root)
         free = stat.f_bavail * stat.f_frsize
-        if free < store.size + RESERVE:
+        # Twice the app's size: the build's working copy and the image it
+        # loads exist at once, on the one filesystem this check measures.
+        need = BUILD_COPIES * store.size + RESERVE
+        if free < need:
             raise InstallError(
                 f"not enough disk space: {recipe.title} needs about "
-                f"{_whole_gb_up(store.size)} GB, {_whole_gb_down(free)} GB free",
+                f"{_whole_gb_up(need)} GB, {_whole_gb_down(free)} GB free",
                 DISK_CODE)
         with self._lock:
             # Asked again under the lock: two screens can press at once.
@@ -230,6 +248,10 @@ class Installer:
                 with self._lock:
                     self._entries.pop(recipe.id, None)
                 log(f"{recipe.id}: install finished")
+            finally:
+                # After every install, good or bad: a failed build can leave a
+                # cache as big as a good one.
+                self._prune()
 
     def _progress(self, app_id: str, progress: dict):
         with self._lock:
@@ -263,23 +285,22 @@ class Installer:
             created = self.run(["docker", "buildx", "create", "--name", BUILDER,
                                 "--driver", "docker-container",
                                 "--driver-opt", f"memory={self.install_mem}",
+                                # Equal to the memory: no swap, or a build that
+                                # peaks near the cap would push the host's swap
+                                # (and every other service) into thrashing.
+                                "--driver-opt", f"memory-swap={self.install_mem}",
                                 "--driver-opt", f"cpu-shares={CPU_SHARES}"], base_lines)
             if created != 0:
                 self._fail("building the installer's builder", created, lines)
         source = catalogue.base_hash(self.images_dir)
         if not self._base_is_current(source):
             self.state_dir.mkdir(parents=True, exist_ok=True)
-            code = self.run(["docker", "buildx", "build", "--builder", BUILDER,
-                             "--progress", "plain",
-                             "--output", f"type=oci,dest={self.base_oci},tar=false",
-                             str(self.images_dir / catalogue.BASE)], base_lines)
-            if code != 0:
-                self._fail("building the base image", code, lines)
-            # Only a good build makes the hash true, or a broken base would
-            # never be built again.
-            self.base_source.write_text(source + "\n")
+            self._build_base(source, base_lines, lines)
 
         self._progress(recipe.id, {"stage": "app", "step": 0, "steps": 0, "line": ""})
+        # The image the tag points at before this build: after a good --load
+        # it has no tag left, and nothing else would ever reclaim it.
+        before = self._image_id(recipe.image)
         app_source = catalogue.source_hash(self.images_dir, build)
         code = self.run(["docker", "buildx", "build", "--builder", BUILDER,
                          "--progress", "plain", "--load",
@@ -289,6 +310,85 @@ class Installer:
                          str(self.images_dir / build)], reader("app"))
         if code != 0:
             self._fail(f"building {recipe.title}", code, lines)
+        self._drop_previous(recipe.id, recipe.image, before)
+
+    def _build_base(self, source: str, on_line: Callable[[str], None], lines: deque[str]):
+        """Export the base into a fresh folder and swap it in.
+
+        buildx writes into `base-oci.new`, which is thrown away first (a crash
+        can leave one behind). Only a good build replaces `base-oci`, in one
+        rename: exporting over the old layout kept its old blobs, so every
+        base pin bump added another copy to the host's Docker disk.
+        """
+        new = self.base_oci.with_name(self.base_oci.name + ".new")
+        shutil.rmtree(new, ignore_errors=True)
+        code = self.run(["docker", "buildx", "build", "--builder", BUILDER,
+                         "--progress", "plain",
+                         "--output", f"type=oci,dest={new},tar=false",
+                         str(self.images_dir / catalogue.BASE)], on_line)
+        if code != 0:
+            shutil.rmtree(new, ignore_errors=True)
+            self._fail("building the base image", code, lines)
+        if not new.is_dir():
+            # A zero exit with nothing written would make the app build fail
+            # on a missing context, saying nothing about the base.
+            reason = f"the base build left no OCI layout in {new}"
+            raise _Failed(reason, "\n".join(lines) or reason)
+        shutil.rmtree(self.base_oci, ignore_errors=True)
+        new.rename(self.base_oci)
+        # Only now is the hash true, or a half-swapped base would never be
+        # built again.
+        self.base_source.write_text(source + "\n")
+
+    def _image_id(self, image: str) -> str | None:
+        """The local image's id, or None when it is not here (or unreadable)."""
+        try:
+            found = self.docker.image_inspect(image)
+        except DockerError as e:
+            # A daemon hiccup must not fail a build that has not started; the
+            # old image then simply stays, and the next build tries again.
+            log(f"{image}: cannot read the image before the build: {e}")
+            return None
+        return (found or {}).get("Id")
+
+    def _drop_previous(self, app_id: str, image: str, before: str | None):
+        """Remove the image the tag pointed at before a good build (I1a).
+
+        An update loads the new image under the same tag, so the old one loses
+        its only name and no Remove on the TV could ever reach it. Docker
+        refusing it (409: a container still holds it, 404: gone already) is
+        logged and ignored: a build that worked must not fail on the cleanup.
+        """
+        if not before:
+            return
+        after = self._image_id(image)
+        if after is None or after == before:
+            # The build produced the same image (nothing changed) or the tag is
+            # gone: either way there is nothing left over to remove.
+            return
+        try:
+            self.docker.remove_image(before)
+            log(f"{app_id}: removed the previous image {before}")
+        except DockerError as e:
+            log(f"{app_id}: keeping the previous image {before}: {e}")
+
+    def _prune(self):
+        """Trim the builder's cache to INSTALL_CACHE (I1c).
+
+        BuildKit's own GC is generous on a large disk, so the cache could hold
+        tens of GB that the household's other services need. A prune that
+        fails is logged and ignored: the install is already done.
+        """
+        argv = ["docker", "buildx", "prune", "--builder", BUILDER, "--force",
+                "--keep-storage", self.install_cache]
+        try:
+            # Its output is not the build's: it must not reach the card.
+            code = self.run(argv, lambda line: None)
+        except Exception as e:  # noqa: BLE001
+            log(f"trimming the builder's cache failed: {e!r}")
+            return
+        if code != 0:
+            log(f"trimming the builder's cache: buildx exited {code}")
 
     def _base_is_current(self, source: str) -> bool:
         # The hash file alone is not enough: the layout itself can be gone

@@ -47,15 +47,15 @@ The owner's goal: "the go-to tool for a living-room server on HDMI plus devices 
 ### Install
 
 - The runner runs one install at a time (a queue; the shell shows "waiting" for the rest). Steps: free-space check, base (built into an OCI layout under the runner's state volume when missing or out of date), the app with `--build-context couchdogs-base:local=oci-layout://...`, `--load`, tag `couchdogs-<id>:local`.
-- **(my call) Builder:** `couchdogs-installer`, a `docker-container` buildx builder the runner creates on first use, with `--driver-opt memory=<INSTALL_MEM>,cpu-shares=256` (default `INSTALL_MEM=4g`, in `.env`). Its BuildKit cache is what makes the next build fast. The buildx client config lives in the runner's state volume (`DOCKER_CONFIG=/state/docker`).
+- **(my call) Builder:** `couchdogs-installer`, a `docker-container` buildx builder the runner creates on first use, with `--driver-opt memory=<INSTALL_MEM>,memory-swap=<INSTALL_MEM>,cpu-shares=256` (default `INSTALL_MEM=4g`, in `.env`; equal swap, so the builder never pushes the host into swap). Its BuildKit cache is what makes the next build fast, and it is trimmed to `INSTALL_CACHE` (default `10g`) after every install. The buildx client config lives in the runner's state volume (`DOCKER_CONFIG=/state/docker`).
 - **Progress:** `--progress plain`; the runner reads `#N [i/n]` lines and reports `{"app", "stage": "base"|"app", "step", "steps", "line"}`. The shell shows a bar and the current step's short text.
-- **(my call) Disk:** the runner reads free space on Docker's data root (mounted read-only into the runner; the runner already holds the Docker socket, so this adds no power) and refuses when free space is below the recipe's `size` plus 5 GB.
-- A failed build keeps the old image (the tag only moves on success) and the last 30 log lines for the shell's "Details".
+- **(my call) Disk:** the runner reads free space on Docker's data root (mounted read-only into the runner; the runner already holds the Docker socket, so this adds no power) and refuses when free space is below twice the recipe's `size` plus 5 GB: a build holds its own copy of the app and the image it loads at once, on the one filesystem the check measures.
+- A failed build keeps the old image (the tag only moves on success) and the last 30 log lines for the shell's "Details". A successful update removes the image the tag had before, which `--load` left untagged, so updates do not pile images up on the host's disk.
 - A runner restart during an install ends it; the store shows it as not installed (or the old version) and offers it again.
 
 ### Store page (TV shell)
 
-- **(my call)** A "Store" tile at the end of the home row opens a page with two rows, Watch and Play. Each card: icon, title, about line, state (Install / Installed / Update / Installing 40% / Waiting / Failed), size. A on a card does the obvious action; Options on an installed card offers Remove (with a confirm card: "Remove <app>? Its settings and saves stay.").
+- **(my call)** A "Store" tile at the end of the home row opens a page with two rows, Watch and Play. Each card: icon, title, about line, state (Install / Installed / Update / Installing 40% / Waiting / Failed), size. A on a card does the obvious action; Options offers Remove on a card whose image is here (`installed`, `update`, or `failed` after a failed update, with a confirm card: "Remove <app>? Its settings and saves stay."). A card with no image (`install`) or a build in flight (`waiting`, `installing`) offers no Options.
 - A device screen shows the store too (same page). Installing from a device is allowed; it is the household's server.
 
 ### First-run wizard

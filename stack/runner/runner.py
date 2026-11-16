@@ -39,6 +39,7 @@ import urllib.request
 from pathlib import Path
 from typing import Mapping
 
+import catalogue
 from dockerapi import Docker, DockerError
 from focus import SHELL_APPID, Screen, assign
 from install import Installer
@@ -286,6 +287,13 @@ class Runner:
         page polls it."""
         recipes, errors = self._recipes()
         errors = list(errors)
+        # A build folder can go with a repo edit. Say it where the other broken
+        # recipes are said, before anyone presses Install: the household can do
+        # nothing about it from the TV.
+        for recipe in recipes.values():
+            error = catalogue.check_build(self.installer.images_dir, recipe)
+            if error is not None and error not in errors:
+                errors.append(error)
         # One image_inspect per recipe (two to five of them): the container list
         # does not say which images are loaded, and the page is polled, not a
         # hot path.
@@ -344,6 +352,16 @@ class Runner:
         listed.sort(key=lambda r: (STORE_KINDS.index(r.store.kind), r.title.lower()))
         apps = []
         for recipe in listed:
+            problem = catalogue.check_build(self.installer.images_dir, recipe)
+            if problem is not None:
+                # The card says why, in the state a press would leave it in, so
+                # the reason is on the TV without a multi-GB attempt first (and
+                # Options still offers Remove for an image already here).
+                apps.append({"id": recipe.id, "title": recipe.title, "icon": recipe.icon,
+                             "about": recipe.store.about, "kind": recipe.store.kind,
+                             "size": recipe.store.size, "state": "failed",
+                             "progress": None, "error": problem})
+                continue
             state, progress, error = self.installer.status(recipe)
             apps.append({"id": recipe.id, "title": recipe.title, "icon": recipe.icon,
                          "about": recipe.store.about, "kind": recipe.store.kind,

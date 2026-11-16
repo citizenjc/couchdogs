@@ -180,9 +180,8 @@ function hints() {
     if (app && (app.state === "install" || app.state === "update" || app.state === "failed")) {
       const label = app.state === "update" ? "Update" : app.state === "failed" ? "Retry" : "Install";
       list = [["ok", label]];
-    } else if (app && app.state === "installed") {
-      list = [["menu", "Options"]];
     }
+    if (app && canRemove(app)) list.push(["menu", "Options"]);
     list.push(["back", "Home"]);
   } else {
     const app = apps[focus];
@@ -478,13 +477,19 @@ function removeApp(app) {
   }, (e) => say("Cannot remove " + app.title + ": " + e.message));
 }
 
-// Options on an installed card asks before removing: the image goes, the
-// household's folders and saves stay (the runner removes nothing else).
-// The selection starts on Keep, so a stray A after Options keeps the app (a
-// reinstall is a long build); Up then A deliberately removes it.
+// Options on a card whose image is here - installed, or here from another
+// source (update), or the old image a failed build left (failed) - asks before
+// removing: the image goes, the household's folders and saves stay (the runner
+// removes nothing else). An app with no image (install) has nothing to remove,
+// and one that is waiting or installing has a build the runner will not
+// undercut. The selection starts on Keep, so a stray A after Options keeps the
+// app (a reinstall is a long build); Up then A deliberately removes it.
+const REMOVABLE = ["installed", "update", "failed"];
+function canRemove(app) { return REMOVABLE.includes(app.state); }
+
 function storeOptions() {
   const app = storeCard();
-  if (!app || app.state !== "installed") return;
+  if (!app || !canRemove(app)) return;
   open({
     kind: "menu", app, title: "Remove " + app.title + "?", text: "Its settings and saves stay.",
     items: [{ label: "Remove", run: () => removeApp(app) }, { label: "Keep", run: () => {} }],
