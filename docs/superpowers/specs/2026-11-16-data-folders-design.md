@@ -1,6 +1,6 @@
 # Install folder, prebuilt images and data folders (design)
 
-Status: draft, waiting for the owner's review.
+Status: approved by the owner 2026-11-16 ("let's go with all we discussed").
 
 ## Why
 
@@ -100,7 +100,14 @@ Not shipped (owner, 2026-11-16: "I wouldn't ship it, unless it can be used for c
 
 The old folders and volumes stay as the rollback.
 
-**Wolf users:** only what already exists stays: with `WOLF_DIR` set, the server imports Wolf's certificate and pairings on first start, so paired devices need no new PIN (small, tested, no extra command). Wolf's app profiles are not migrated: a Wolf user moves saves by hand if they want them. (My call: cheap to keep, drop it if nobody uses it.)
+**Wolf users** (owner: Wolf "does have 2.3k stars so there might be some people interested in a direct migration path"): `./couchdogs import-wolf <wolf data folder>` is shipped. DRY by default (`DRY=0` acts), copies only, never moves or deletes, refuses while an app runs:
+
+1. Pairings and identity: the server's existing `import_wolf.py` logic (cert, key, paired clients from `config.toml`) into `DATA_DIR/server`, skipped when `server/` already has state.
+2. App profiles for apps both have: Wolf's `profile-data/user/<Wolf app>` to `DATA_DIR/apps/<id>/` through one mapping table (ES-DE: `WolfES-DE`; Steam: Wolf's Steam profile folder name, the builder checks it in Wolf's source). A target that already has files is skipped and named, never merged.
+3. Every other Wolf profile is listed as "not copied, no Couchdogs app".
+4. Counts per folder (files, bytes), source and copy.
+
+The owner's host uses it for the profiles (its `COUCHDOGS_DATA` is a Wolf data folder); only the two volumes (runner settings and household password, and the server state already imported from Wolf) need the one-off script. So `import-wolf` runs on real Wolf data before it ships.
 
 ## Calls made after the builder check (mine, correct me)
 
