@@ -23,12 +23,18 @@ def test_env_example_lists_the_store_vars():
 
 def test_env_example_lists_all_vars():
     used = set(re.findall(r"\$\{([A-Z_]+)", COMPOSE_TEXT))
-    listed = set(re.findall(r"^([A-Z_]+)=", ENV_EXAMPLE, re.M))
+    # A value that must stay unset by default (IMAGE_PREFIX) is listed commented out.
+    listed = set(re.findall(r"^(?:# )?([A-Z_]+)=", ENV_EXAMPLE, re.M))
     assert used <= listed, used - listed
 
 
+BUILD = yaml.safe_load((STACK / "compose.build.yml").read_text())
+BUILD_SERVICES_BY_NAME = BUILD["services"]
+PREFIXED = "${IMAGE_PREFIX-ghcr.io/citizenjc/}couchdogs-"
+
+
 def test_shell_image_built_by_compose():
-    svc = COMPOSE["services"]["shell-image"]
+    svc = BUILD_SERVICES_BY_NAME["shell-image"]
     assert svc["build"] == {"context": "./shell", "dockerfile": "kiosk/Dockerfile",
                             "additional_contexts": {"hooks": "./images/base"}}
     assert svc["image"] == "couchdogs-shell:local"
@@ -36,11 +42,28 @@ def test_shell_image_built_by_compose():
     assert svc["profiles"] == ["build"]
 
 
+def test_runtime_images_follow_prefix_and_tag():
+    assert "viewer" in COMPOSE["services"]
+    for name, svc in COMPOSE["services"].items():
+        if "image" not in svc:
+            continue
+        assert svc["image"].startswith(PREFIXED), name
+        assert svc["image"].endswith(":${IMAGE_TAG:-latest}"), name
+        assert "build" not in svc and svc.get("pull_policy") != "never", name
+
+
+def test_build_services_in_build_file():
+    assert set(BUILD_SERVICES_BY_NAME) == BUILD_SERVICES
+    for name, svc in BUILD_SERVICES_BY_NAME.items():
+        assert svc["profiles"] == ["build"], name
+        assert svc["image"] == f"couchdogs-{name.removesuffix('-image')}:local", name
+
+
 # --- One TV path: plain `up` starts everything but the builds -----------------
 
-SERVICES = COMPOSE["services"]
+SERVICES = {**COMPOSE["services"], **BUILD["services"]}
 # Our own server replaced Wolf (ADR 0012): a plain `up` starts it with the TV.
-RUNTIME_SERVICES = {"screen-tv", "shell", "runner", "padd", "server", "web"}
+RUNTIME_SERVICES = {"screen-tv", "shell", "runner", "padd", "server", "web", "viewer"}
 BUILD_SERVICES = {"shell-image", "base-image", "screen-image", "es-de-image", "plex-image", "viewer-image",
                   "runner-image", "padd-image", "server-image"}
 
@@ -77,15 +100,14 @@ def test_image_builds_only_in_build_profile():
         assert profiles(name) == ["build"], name
 
 
-def test_runtime_services_never_build_or_pull_our_images():
-    for name, svc in SERVICES.items():
-        if name in BUILD_SERVICES:
-            continue
+def test_runtime_services_never_build_and_match_a_build_tag():
+    # Each runtime image is one the build file produces, under the prefix and tag.
+    built = {svc["image"].removeprefix("couchdogs-").removesuffix(":local") for svc in BUILD["services"].values()}
+    for name in RUNTIME_SERVICES:
+        svc = SERVICES[name]
         assert "build" not in svc, name
-        if "@sha256:" not in svc["image"]:
-            # A missing local image fails loudly instead of building or pulling.
-            assert svc["pull_policy"] == "never", name
-            assert svc["image"] in {SERVICES[b]["image"] for b in BUILD_SERVICES}, name
+        short = re.match(r"\$\{IMAGE_PREFIX-[^}]*\}couchdogs-([a-z-]+):", svc["image"]).group(1)
+        assert short in built, name
 
 
 def test_screen_volumes_have_fixed_names():
@@ -110,7 +132,7 @@ def volume_name(key: str) -> str:
 
 def test_screen_tv():
     svc = SERVICES["screen-tv"]
-    assert svc["image"] == "couchdogs-screen:local"
+    assert svc["image"] == "${IMAGE_PREFIX-ghcr.io/citizenjc/}couchdogs-screen:${IMAGE_TAG:-latest}"
     assert svc["mem_limit"] == "1g"
     assert svc["ipc"] == "host" and svc["cap_add"] == ["SYS_NICE"]
     assert svc["restart"] == "unless-stopped" and svc["init"] is True
@@ -131,7 +153,7 @@ def test_screen_container_name_is_what_the_runner_restarts():
 def test_shell_on_the_screen():
     import runner
     svc = SERVICES["shell"]
-    assert svc["image"] == "couchdogs-shell:local"
+    assert svc["image"] == "${IMAGE_PREFIX-ghcr.io/citizenjc/}couchdogs-shell:${IMAGE_TAG:-latest}"
     assert svc["mem_limit"] == "${SHELL_MEM_LIMIT:-2g}"
     # The runner tags the shell's windows by hostname, padd execs into it by name.
     assert svc["hostname"] == svc["container_name"] == f"couchdogs-{runner.SCREEN}-shell"
@@ -152,7 +174,7 @@ def test_runner():
     svc = SERVICES["runner"]
     # 384m: the buildx client streams a loaded image through itself, so the
     # runner needs room for a build's traffic beside its own work.
-    assert svc["image"] == "couchdogs-runner:local" and svc["mem_limit"] == "384m"
+    assert svc["image"] == "${IMAGE_PREFIX-ghcr.io/citizenjc/}couchdogs-runner:${IMAGE_TAG:-latest}" and svc["mem_limit"] == "384m"
     # Published on the host's TV_CONTROL_PORT, but always 8960 inside.
     assert svc["ports"] == ["${TV_CONTROL_PORT:-8960}:8960", "127.0.0.1:${RUNNER_HOST_PORT:-8980}:8980"]
     assert svc["environment"]["TV_CONTROL_PORT"] == "8960"
@@ -194,7 +216,7 @@ def test_runner_image_has_buildx():
 
 def test_padd():
     svc = SERVICES["padd"]
-    assert svc["image"] == "couchdogs-padd:local" and svc["mem_limit"] == "256m"
+    assert svc["image"] == "${IMAGE_PREFIX-ghcr.io/citizenjc/}couchdogs-padd:${IMAGE_TAG:-latest}" and svc["mem_limit"] == "256m"
     assert "/dev/input:/dev/input" in svc["volumes"]
     assert svc["devices"] == ["/dev/uinput"]
     assert svc["device_cgroup_rules"] == ["c 13:* rmw"]
@@ -223,8 +245,7 @@ def test_screen_tv_render_node_guarded():
 
 def test_server_has_mem_limit_and_host_network():
     svc = SERVICES["server"]
-    assert svc["image"] == "couchdogs-server:local"
-    assert svc["pull_policy"] == "never"
+    assert svc["image"] == "${IMAGE_PREFIX-ghcr.io/citizenjc/}couchdogs-server:${IMAGE_TAG:-latest}"
     # Wolf's ports are on the host, and Moonlight clients must find the server
     # where they found Wolf: no port mapping to get wrong.
     assert svc["network_mode"] == "host"
@@ -296,7 +317,7 @@ def test_no_service_binds_repo_files():
 
 def test_web_service_is_small_and_has_no_docker_socket():
     web = SERVICES["web"]
-    assert web["image"] == "couchdogs-runner:local"
+    assert web["image"] == "${IMAGE_PREFIX-ghcr.io/citizenjc/}couchdogs-runner:${IMAGE_TAG:-latest}"
     assert web["entrypoint"] == ["python", "/couchdogs/web/web.py"]
     assert web["init"] is True and web["restart"] == "unless-stopped"
     assert web["mem_limit"] == "128m" and web["memswap_limit"] == "128m"

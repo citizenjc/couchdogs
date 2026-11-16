@@ -13,7 +13,7 @@ IMAGES = STACK / "images"
 DOCKERFILES = sorted(IMAGES.glob("*/Dockerfile"))
 ENTRY = IMAGES / "base/entrypoint.sh"
 DEVICES_HOOK = IMAGES / "base/20-couchdogs-devices.sh"
-COMPOSE = yaml.safe_load((STACK / "compose.yml").read_text())
+COMPOSE = yaml.safe_load((STACK / "compose.build.yml").read_text())
 DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
 
 

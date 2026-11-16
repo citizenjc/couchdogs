@@ -90,6 +90,8 @@ def env(tmp_path: Path):
         # The compose network a device shell's page reaches the runner on.
         # In compose it is found on the runner's own container (see below).
         "COUCHDOGS_NETWORK": "couchdogs_default",
+        "IMAGE_PREFIX": "",
+        "IMAGE_TAG": "local",
     }
 
 
@@ -682,7 +684,7 @@ MB = 1024**2
 
 
 def test_viewer_spec_body():
-    name, body = viewer.viewer_spec(DEVICE, 1003)
+    name, body = viewer.viewer_spec(DEVICE, 1003, {"IMAGE_PREFIX": "", "IMAGE_TAG": "local"})
     assert name == VIEWER
     assert body["Image"] == "couchdogs-viewer:local"
     assert body["Hostname"] == VIEWER  # windows are matched to containers by host name
@@ -1618,5 +1620,5 @@ def test_other_vendors_leave_the_screen_and_shell_bodies_alone(env, docker, padd
 
 def test_nvidia_viewer_has_no_gpu_request():
     # The viewer draws in software and gets no GPU device today.
-    _, body = viewer.viewer_spec(DEVICE, 1003)
+    _, body = viewer.viewer_spec(DEVICE, 1003, {"IMAGE_PREFIX": "", "IMAGE_TAG": "local"})
     assert "DeviceRequests" not in body["HostConfig"]

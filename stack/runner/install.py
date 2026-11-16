@@ -50,7 +50,7 @@ DEFAULT_INSTALL_CACHE = "10g"
 DEFAULT_DOCKER_CONFIG = "docker"  # under STATE_DIR
 BUILDER = "couchdogs-installer"
 CPU_SHARES = "256"
-BASE_CONTEXT = "couchdogs-base:local"
+BASE_CONTEXT = "couchdogs-base:local"  # the name the app Dockerfiles say in FROM
 SOURCE_LABEL = "couchdogs.source"
 GB = 1024**3
 # Room to install into: a build holds its own copy of the app (BuildKit's

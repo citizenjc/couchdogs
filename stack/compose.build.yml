@@ -1,0 +1,124 @@
+# Image builds, for a clone: COMPOSE_FILE=compose.yml:compose.build.yml (see
+# .env.example). Every service sits in the profile `build` and tags
+# couchdogs-<x>:local, so `up` never starts or builds them. Build with the
+# capped buildx builder (couchdogs-builder, commands in stack/images/README.md).
+# A clone sets IMAGE_PREFIX= and IMAGE_TAG=local so the runtime services in
+# compose.yml find these tags.
+name: couchdogs
+
+services:
+  # The shell's image: our Servo kiosk (ADR 0010). The first build compiles
+  # Servo (up to 7 GB RAM); later builds reuse its BuildKit cache, so keep
+  # the builder that holds it.
+  shell-image:
+    # Context stack/shell: the image carries the backend and page too. The
+    # udev hook is shared with the base image, through a named context.
+    build:
+      context: ./shell
+      dockerfile: kiosk/Dockerfile
+      additional_contexts:
+        hooks: ./images/base
+    image: couchdogs-shell:local
+    profiles: [build]
+    restart: "no"
+    entrypoint: ["true"]
+    mem_limit: 64m
+    memswap_limit: 64m
+
+  # Our own base image and the app images built on it (stack/images/README.md
+  # has the build order). The app images take the base through a named
+  # context, because a docker-container builder cannot see local images.
+  base-image:
+    build:
+      context: ./images/base
+    image: couchdogs-base:local
+    profiles: [build]
+    restart: "no"
+    entrypoint: ["true"]
+    mem_limit: 64m
+    memswap_limit: 64m
+
+  screen-image:
+    build:
+      context: ./images/screen
+      additional_contexts:
+        "couchdogs-base:local": "service:base-image"
+    image: couchdogs-screen:local
+    profiles: [build]
+    restart: "no"
+    entrypoint: ["true"]
+    mem_limit: 64m
+    memswap_limit: 64m
+
+  es-de-image:
+    build:
+      context: ./images/es-de
+      additional_contexts:
+        "couchdogs-base:local": "service:base-image"
+    image: couchdogs-es-de:local
+    profiles: [build]
+    restart: "no"
+    entrypoint: ["true"]
+    mem_limit: 64m
+    memswap_limit: 64m
+
+  plex-image:
+    build:
+      context: ./images/plex
+      additional_contexts:
+        "couchdogs-base:local": "service:base-image"
+    image: couchdogs-plex:local
+    profiles: [build]
+    restart: "no"
+    entrypoint: ["true"]
+    mem_limit: 64m
+    memswap_limit: 64m
+
+  # The TV's viewer of a device screen (ADR 0018); the runner starts it.
+  viewer-image:
+    build:
+      context: ./images/viewer
+      additional_contexts:
+        "couchdogs-base:local": "service:base-image"
+    image: couchdogs-viewer:local
+    profiles: [build]
+    restart: "no"
+    entrypoint: ["true"]
+    mem_limit: 64m
+    memswap_limit: 64m
+
+  # runner and padd copy files from several stack/ folders, so their context
+  # is stack/ (.dockerignore keeps app profiles and saves out of it).
+  runner-image:
+    build:
+      context: .
+      dockerfile: runner/Dockerfile
+    image: couchdogs-runner:local
+    profiles: [build]
+    restart: "no"
+    entrypoint: ["true"]
+    mem_limit: 64m
+    memswap_limit: 64m
+
+  padd-image:
+    build:
+      context: .
+      dockerfile: padd/Dockerfile
+    image: couchdogs-padd:local
+    profiles: [build]
+    restart: "no"
+    entrypoint: ["true"]
+    mem_limit: 64m
+    memswap_limit: 64m
+
+  # Our own Moonlight server (M6a, ADR 0012): one C++ binary built from Wolf's
+  # protocol library. Its Dockerfile also holds the `test` stage that
+  # server/test.sh runs; compose only needs the runtime image.
+  server-image:
+    build: ./server
+    image: couchdogs-server:local
+    profiles: [build]
+    restart: "no"
+    entrypoint: ["true"]
+    mem_limit: 64m
+    memswap_limit: 64m

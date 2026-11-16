@@ -48,6 +48,7 @@ from focus import TIMEOUT, Screen
 from install import Installer
 from sizes import ConfigError, parse_size
 from runner import Runner, RunnerError, log
+from images import core_image
 from viewer import VIEWER_APP
 from settings import Settings
 from spec import RUN_DIR, SCREENS_VOLUME, gpu_requests, volume_mount
@@ -56,8 +57,6 @@ from spec import RUN_DIR, SCREENS_VOLUME, gpu_requests, volume_mount
 # (global constraints). Never build a container name, path or URL from
 # anything else: the server sends the device id in a request body.
 DEVICE_RE = re.compile(r"^d[0-9a-f]{12}$")
-SCREEN_IMAGE = "couchdogs-screen:local"
-SHELL_IMAGE = "couchdogs-shell:local"
 # Where the runner mounts the shared volume; the server sees the same paths
 # under /run/couchdogs-screens (compose mounts it into both).
 SCREENS_DIR = "/run/couchdogs-screens"
@@ -947,7 +946,7 @@ class Screens:
         if title is not None:
             labels[NAME_LABEL] = title
         body = {
-            "Image": SCREEN_IMAGE,
+            "Image": core_image("screen", self.env),
             "Hostname": name,
             "Cmd": ["bash", "/usr/local/bin/couchdogs-screen"],
             "Env": [
@@ -988,7 +987,7 @@ class Screens:
         name = f"couchdogs-{device}-shell"
         mem = self._shell_mem()
         body = {
-            "Image": SHELL_IMAGE,
+            "Image": core_image("shell", self.env),
             "Hostname": name,
             "Entrypoint": ["bash", "/couchdogs/shell/screen-entry.sh"],
             "Env": [f"RUNNER_URL={RUNNER_URL}/screens/{device}", "DISPLAY=:0"],

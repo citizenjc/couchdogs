@@ -41,11 +41,11 @@ done
 
 The second base build comes from the builder's cache; it loads the base into Docker so `docker run couchdogs-base:local` works for checks.
 
-Compose does the same through `additional_contexts` (`service:base-image`): `docker compose --profile build build base-image screen-image es-de-image plex-image viewer-image` (set `BUILDX_BUILDER=couchdogs-builder` first).
+Compose does the same through `additional_contexts` (`service:base-image`): `docker compose -f compose.yml -f compose.build.yml --profile build build base-image screen-image es-de-image plex-image viewer-image` (set `BUILDX_BUILDER=couchdogs-builder` first).
 
 ### The stack's own images
 
-The services `docker compose up -d` runs never build (`pull_policy: never`); every build service sits in the compose profile `build`, which `up` never starts. A missing image stops `up` with an error instead of a build on the host. The other images, with the same builder:
+The build services live in `stack/compose.build.yml`, not in `compose.yml` (an install pulls prebuilt images and never builds). Every build service sits in the compose profile `build`, which `up` never starts, and tags `couchdogs-<x>:local`. A clone sets `IMAGE_PREFIX=`, `IMAGE_TAG=local` and `COMPOSE_FILE=compose.yml:compose.build.yml` in `.env` (see `.env.example`) so the runtime services find those tags. The other images, with the same builder:
 
 ```bash
 cd stack

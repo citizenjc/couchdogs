@@ -47,7 +47,8 @@ from install import DEFAULT_STATE_DIR, Installer
 from recipes import STORE_KINDS, Recipe, RecipeError, from_registry, load_recipes
 from sizes import ConfigError, parse_size
 from spec import container_spec
-from viewer import VIEWER_APP, VIEWER_IMAGE, WATCH_LABEL, viewer_spec
+from images import core_image
+from viewer import VIEWER_APP, WATCH_LABEL, viewer_spec
 
 SCREEN = "tv"
 FIRST_APPID = 1000
@@ -696,9 +697,11 @@ class Runner:
         return self.state()
 
     def _watch(self, device: str):
-        if self.docker.image_inspect(VIEWER_IMAGE) is None:
-            # Local, never pulled: it is built with the stack (stack/images/README.md).
-            raise RunnerError(f"the viewer image {VIEWER_IMAGE} is missing: build it "
+        viewer_image = core_image("viewer", self.env)
+        if self.docker.image_inspect(viewer_image) is None:
+            # The runner never pulls: `docker compose pull` fetches it (it is the
+            # `viewer` service), a clone builds it (stack/images/README.md).
+            raise RunnerError(f"the viewer image {viewer_image} is missing: pull or build it "
                               "(stack/images/README.md)")
         name = self._container(VIEWER_APP)
         with self._budget_lock:
@@ -708,7 +711,7 @@ class Runner:
             used = {_int(c["Labels"]["couchdogs.appid"]) for c in apps
                     if c.get("State") == "running" and _name(c) != name}
             appid = _free_appid(used)
-            _, body = viewer_spec(device, appid)
+            _, body = viewer_spec(device, appid, self.env)
             if self.docker.inspect(name) is not None:  # another device's, or exited
                 self._remove(name, stop=True)
             self.docker.create(name, body)
