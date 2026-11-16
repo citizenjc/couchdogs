@@ -860,3 +860,27 @@ def test_a_failing_answer_only_logs_and_runs_off_the_lock():
     r.set_prompt("tv", 1)
     r.update(PAD1, PadState(buttons=A))
     assert rig.errors == ["answer to prompt 1 on tv: runner down"]
+
+
+def test_a_press_after_the_clear_reaches_the_app_when_the_pad_was_let_go():
+    rig = prompt_rig()
+    r = rig.router
+    r.real_added(PAD1)
+    r.set_prompt("tv", 1)
+    r.update(PAD1, PadState(buttons=A))
+    r.update(PAD1, PadState())
+    r.set_prompt("tv", None)
+    r.update(PAD1, PadState(buttons=A))
+    assert rig.pad("app-tv").last == PadState(buttons=A)
+
+
+def test_an_idle_pad_at_the_clear_passes_its_next_press():
+    rig = prompt_rig()
+    r = rig.router
+    r.real_added(PAD1)
+    r.set_prompt("tv", 1)
+    r.update(PAD1, PadState())  # a report with nothing held (a stick moved, say)
+    r.update(PAD1, PadState(ls=(5, 0)))
+    r.set_prompt("tv", None)  # a timeout
+    r.update(PAD1, PadState(buttons=B))
+    assert rig.pad("app-tv").last == PadState(buttons=B)

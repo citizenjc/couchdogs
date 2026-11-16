@@ -231,6 +231,12 @@ class Router:
         with self._lock:
             if prompt_id is None:
                 self._prompts.pop(screen, None)
+                # Muting only covers what is held now: a button not down
+                # (a prompt that timed out, a tap let go before the clear, an
+                # idle pad) must not swallow the app's next press.
+                for real in self._reals.values():
+                    if real.home == screen:
+                        real.ab_muted &= real.ab_raw
                 return
             current = self._prompts.get(screen)
             if current is not None and current[0] == prompt_id:
