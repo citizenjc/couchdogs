@@ -44,7 +44,8 @@ struct EncoderOption {
 
 /// Everything the video encoder is built from, computed without a device so a
 /// test can hold it: the codec choice, the libavfilter chain that converts the
-/// captured BGRA/BGRx frame into a VAAPI NV12 surface, and every encoder option
+/// captured BGRA/BGRx frame into NV12 (a VAAPI surface, or system memory for
+/// NVENC, ADR 0023), and every encoder option
 /// (ADR 0015 and 0017: VBR peaking at the negotiated bitrate, no B-frames, an
 /// IDR only on request).
 ///

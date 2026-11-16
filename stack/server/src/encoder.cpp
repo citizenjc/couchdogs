@@ -155,7 +155,8 @@ GpuBackend gpu_backend_from(std::string_view gpu_vendor) {
   if (vendor == "nvidia") {
     return GpuBackend::Nvenc;
   }
-  if (!vendor.empty() && vendor != "amd" && vendor != "intel") {
+  // `other` is what setup writes for a vendor it does not know: no warning.
+  if (!vendor.empty() && vendor != "amd" && vendor != "intel" && vendor != "other") {
     logs::log(logs::warning, "encoder: GPU_VENDOR={} is not nvidia, amd or intel; using VAAPI", vendor);
   }
   return GpuBackend::Vaapi;
@@ -516,7 +517,7 @@ std::vector<uint8_t> VideoEncoder::encode(const Frame &frame, bool force_idr) {
   input->height = frame.height;
   input->sample_aspect_ratio = AVRational{1, 1};
   // The capture's pixels are RGB in the screen's full range; saying so lets the
-  // VPP pick the right conversion into the matrix and range the filter was
+  // VPP (or swscale on NVENC) pick the right conversion into the matrix and range the filter was
   // configured with.
   input->color_range = AVCOL_RANGE_JPEG;
   input->colorspace = AVCOL_SPC_RGB;
@@ -524,7 +525,8 @@ std::vector<uint8_t> VideoEncoder::encode(const Frame &frame, bool force_idr) {
   if (force_idr) {
     // libavcodec's VAAPI encoder turns an I picture into an IDR, parameter sets
     // in band (hw_base_encode.c: "frame->pict_type == AV_PICTURE_TYPE_I ->
-    // force_idr", libavcodec 7.1).
+    // force_idr", libavcodec 7.1). NVENC does the same because of `forced-idr`;
+    // vf_scale copies pict_type to its output frame.
     input->pict_type = AV_PICTURE_TYPE_I;
   }
   auto *held = new std::shared_ptr<std::vector<uint8_t>>(frame.data);

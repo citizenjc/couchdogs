@@ -60,7 +60,7 @@ M7b (new apps) is built: YouTube (VacuumTube), Jellyfin Desktop and Steam Big Pi
 
 M7c (wizard and LAN page) is built, not rolled out: a fresh install opens a first-run wizard on the TV (pick what the household watches and plays, see the household password, install), the TV's Options can make a new password, and a phone or laptop on the LAN can open a page on port 8970 behind that password to pair a Moonlight device, use the store and change the password. `./couchdogs password` sets it from a host shell (ADR 0022). Not checked on a TV or a phone.
 
-M7d (NVIDIA GPUs) is built, not run on an NVIDIA GPU (ADR 0023): `./couchdogs setup` detects the vendor, the compose override and the runner ask the NVIDIA Container Toolkit for the GPU, and the server encodes with NVENC. Tests cover the settings, the compose override, the runner's container bodies and setup's output only.
+M7d (NVIDIA GPUs) is built, not run on an NVIDIA GPU (ADR 0023): `./couchdogs setup` detects the vendor, the compose override and the runner ask the NVIDIA Container Toolkit for the GPU, and the server encodes with NVENC. Tests cover the settings, the compose override, the runner's container bodies and setup's output only, and the NVENC options were only applied against a conda-forge FFmpeg, not the Debian one the server image ships (`stack/server/test.sh` on a Docker host settles that).
 
 ## M8: Moonlight fork
 
