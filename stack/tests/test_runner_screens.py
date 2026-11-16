@@ -1810,3 +1810,61 @@ def test_nvidia_viewer_has_no_gpu_request():
     # The viewer draws in software and gets no GPU device today.
     _, body = viewer.viewer_spec(DEVICE, 1003, {"IMAGE_PREFIX": "", "IMAGE_TAG": "local"})
     assert "DeviceRequests" not in body["HostConfig"]
+
+
+# --- Review of the join branch (ADR 0025) ---------------------------------
+
+
+def test_a_screen_someone_joined_does_not_stop_under_them(screens, docker, clock):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.open(OTHER, 1280, 720, 60)
+    screens.join(DEVICE, OTHER)
+    screens.release(OTHER)  # its owner left; DEVICE still plays there
+    clock.now += 40 * 60
+    screens.reconcile()
+    assert docker.containers[f"couchdogs-screen-{OTHER}"]["state"] == "running"
+    # Once the joiner leaves too, the usual idle time runs from then.
+    screens.release(DEVICE)
+    clock.now += 29 * 60
+    screens.reconcile()
+    assert docker.containers[f"couchdogs-screen-{OTHER}"]["state"] == "running"
+    clock.now += 2 * 60
+    screens.reconcile()
+    assert docker.containers[f"couchdogs-screen-{OTHER}"]["state"] == "exited"
+
+
+def test_away_minutes_count_from_the_release_while_the_tv_watches(screens, clock):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.open(OTHER, 1280, 720, 60)
+    screens.release(OTHER)
+    screens.tv_join(OTHER)  # keeps the screen alive, but its owner is still away
+    clock.now += 10 * 60
+    screens.reconcile()
+    away = {j["screen"]: j["away_minutes"] for j in screens.home(DEVICE)["join"]}
+    assert away[OTHER] == 10
+
+
+def test_a_screen_found_at_start_has_no_made_up_leave_time(env, docker, padd, clock, tv):
+    first = Screens0(env, docker, padd, clock=clock, sleep=clock.sleep,
+                     spawn=lambda fn: fn(), budget_lock=tv._budget_lock, tv=tv)
+    first.open(DEVICE, 1280, 720, 60)
+    first.open(OTHER, 1280, 720, 60)
+    clock.now += 60 * 60  # both still connected when the runner restarts
+    again = Screens0(env, docker, padd, clock=clock, sleep=clock.sleep,
+                     spawn=lambda fn: fn(), budget_lock=tv._budget_lock, tv=tv)
+    again.reconcile()
+    away = {j["screen"]: j["away_minutes"] for j in again.home(DEVICE)["join"]}
+    assert away[OTHER] is None
+
+
+def test_a_device_the_tv_shows_is_not_offered_the_tv(screens):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.tv_join(DEVICE)
+    assert [j["screen"] for j in screens.home(DEVICE)["join"]] == []
+
+
+def test_the_tv_cannot_show_a_test_screen(screens, docker):
+    screens.open(DEVICE, 1280, 720, 60, test=True)
+    with pytest.raises(screens_mod.ScreenError, match="test screen"):
+        screens.tv_join(DEVICE)
+    assert VIEWER not in docker.containers

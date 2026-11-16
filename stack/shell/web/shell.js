@@ -1293,6 +1293,8 @@ function input(action) {
 function update(home) {
   // Keep focus on the same app when the list changes.
   const current = apps[focus] && apps[focus].id;
+  // The Join page keeps its focus on the same screen, not the same column.
+  const onScreen = joinPage && joinList[joinPage.col] && joinList[joinPage.col].screen;
   // Only /api/home GET carries the join list; the runner's other answers keep
   // the tile that is already there.
   if (Array.isArray(home.join)) {
@@ -1300,12 +1302,15 @@ function update(home) {
     noteShared(home);
   }
   const joinTile = joinList.length ? [{ ...JOIN_TILE, badge: joinList.length }] : [];
-  apps = joinTile.concat(home.apps, [STORE_TILE]);
+  apps = home.apps.concat(joinTile, [STORE_TILE]);
   const again = apps.findIndex((a) => a.id === current);
   focus = again >= 0 ? again : Math.min(focus, Math.max(apps.length - 1, 0));
   for (const id of stopping) if (!(byId(id) || {}).running) stopping.delete(id);
   // A screen that left takes its column with it: keep the focus in the row.
-  if (joinPage && joinList.length) joinPage.col = Math.min(joinPage.col, joinList.length - 1);
+  if (joinPage && joinList.length) {
+    const same = joinList.findIndex((j) => j.screen === onScreen);
+    joinPage.col = same >= 0 ? same : Math.min(joinPage.col, joinList.length - 1);
+  }
   // A page whose list emptied (the screen stopped, or the device left) has
   // nothing left to show.
   if (joinPage && !joinList.length) closeJoin();

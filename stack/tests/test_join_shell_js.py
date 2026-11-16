@@ -89,12 +89,14 @@ const probe = `
     const all = [TV, PHONE, CLOCK];
 
     update(home(all));
+    focus = apps.findIndex((a) => a.id === "join");
     out.home = {
       ids: apps.map((a) => a.id),
-      tiles: kids().map(view),           // one Join tile, then the apps, the Store
+      tiles: kids().map(view),           // the apps, one Join tile, the Store
       hints: hintList(),
     };
-    out.home.joinTile = { badge: apps[0].badge, icon: apps[0].icon, title: apps[0].title };
+    const jt = apps.find((a) => a.id === "join");
+    out.home.joinTile = { badge: jt.badge, icon: jt.icon, title: jt.title };
 
     openJoin();
     out.page = { heading: kids()[0].textContent, tiles: kids().slice(1).map(view), hints: hintList(),
@@ -125,6 +127,11 @@ const probe = `
     joinPage.col = 2;
     update(home(all.slice(0, 2)));
     out.shorter = { col: joinPage.col, names: joinList.map((j) => j.title) };
+    // A screen that comes in ahead of the focused one must not move the focus
+    // to another screen (A would then open the wrong one).
+    joinPage.col = 1;                   // Phone
+    update(home([TV, CLOCK, PHONE]));
+    out.followed = joinList[joinPage.col].title;
     update(home([]));
     out.emptied = joinPage;
     out.emptiedIds = apps.map((a) => a.id);
@@ -152,7 +159,7 @@ def page(tmp_path_factory):
 
 def test_a_home_has_one_join_tile_and_no_tile_per_screen(page):
     # One tile for every screen, just before the Store: not one per screen.
-    assert page["home"]["ids"] == ["join", "es-de", "store"]
+    assert page["home"]["ids"] == ["es-de", "join", "store"]
     assert page["home"]["joinTile"]["title"] == "Join"
     assert page["home"]["joinTile"]["icon"] == "icons/join-device.svg"
 
@@ -204,6 +211,10 @@ def test_a_page_whose_list_empties_closes(page):
     assert page["emptied"] is None
     # And the home is a home with no Join tile any more.
     assert page["emptiedIds"] == ["es-de", "store"]
+
+
+def test_the_focus_stays_on_the_same_screen_when_the_row_changes(page):
+    assert page["followed"] == "Phone"
 
 
 def test_join_posts_the_screen_to_the_runner(page):

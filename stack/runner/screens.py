@@ -197,6 +197,9 @@ class Screens:
         self._runners: dict[str, Runner] = {}
         self._opening: dict[str, threading.Lock] = {}
         self._idle_at: dict[str, float] = {}  # device -> stop time
+        # device -> when its owner left (release). Not derived from _idle_at:
+        # a watched or joined screen's deadline moves while its owner is away.
+        self._left_at: dict[str, float] = {}
         # Screens whose idle deadline has been decided: one opened here (its
         # stream owns it) or one found running at start (armed once).
         self._seen: set[str] = set()
@@ -254,6 +257,7 @@ class Screens:
             # stop a screen under a player (Important I1).
             with self._lock:
                 self._idle_at.pop(device, None)
+                self._left_at.pop(device, None)
             if not self._wait_ready(device):
                 # Left running for a retry, but if the client gives up nobody
                 # releases it: no screen may stay up forever.
@@ -276,7 +280,9 @@ class Screens:
             self._starter_gone(device)
             return {"screen": device}
         with self._lock:
-            self._idle_at[device] = self.clock() + self.idle_seconds
+            now = self.clock()
+            self._idle_at[device] = now + self.idle_seconds
+            self._left_at[device] = now
         self._starter_gone(device)
         log(f"{device}: released, stopping the screen after {self.idle_seconds / 60:g} min unused")
         return {"screen": device}
@@ -359,7 +365,8 @@ class Screens:
         has a picture, then every other live device screen with one, by title.
         A test screen is never offered, and never the device's own screen."""
         offered = []
-        if self._tv_has_picture():
+        # Not while the TV shows this device: it would see itself (join refuses).
+        if self._tv_has_picture() and self._watching() != device:
             offered.append({"screen": "tv", "title": TV_NAME,
                             "front_title": self.tv.front_title() if self.tv else None,
                             "away_minutes": None})
@@ -381,11 +388,10 @@ class Screens:
         if device == "tv":
             return None
         with self._lock:
-            deadline = self._idle_at.get(device)
-        if deadline is None:
+            left_at = self._left_at.get(device)
+        if left_at is None:  # here, or found running at start: not known
             return None
-        released_at = deadline - self.idle_seconds
-        return max(0, int((self.clock() - released_at) // 60))
+        return max(0, int((self.clock() - left_at) // 60))
 
     def _tv_has_picture(self) -> bool:
         """The TV's PipeWire publishes Gamescope's node, checked like a device
@@ -458,6 +464,8 @@ class Screens:
                 joined = self._joins.get(device)
             if joined == "tv":
                 raise ScreenUnavailable("this device has joined the TV: it shows the TV now")
+            if TEST_LABEL in (self._live_entries().get(device) or {}):
+                raise ScreenError("a test screen cannot be joined")
             if not self._has_picture(device, lambda: self._ready(device)):
                 raise ScreenUnavailable("that screen has no picture now")
             tv.watch(device)
@@ -922,6 +930,10 @@ class Screens:
             if watched is not None and watched in self._idle_at:
                 # Shown on the TV: in use even with no stream of its own.
                 self._idle_at[watched] = now + self.idle_seconds
+            for joiner, target in self._joins.items():
+                if target in self._idle_at and joiner not in self._idle_at:
+                    # A connected device plays there: in use the same way.
+                    self._idle_at[target] = now + self.idle_seconds
             for device in live:
                 if device not in self._seen:
                     # A runner restart loses the in-memory deadline, so every
@@ -1163,6 +1175,7 @@ class Screens:
                 if self._idle_at.get(device) != deadline or self.clock() < deadline:
                     return  # a launch since: it owns the screen now
                 del self._idle_at[device]
+                self._left_at.pop(device, None)
             try:
                 self._stop(device)
             except DockerError as e:  # one stuck screen must not stop the others
