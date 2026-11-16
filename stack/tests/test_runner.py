@@ -837,6 +837,44 @@ def test_remove_of_an_image_already_gone_is_not_an_error(r):
     assert r.docker.named("remove_image") == []
 
 
+def test_remove_of_an_image_the_daemon_lost_is_still_removed(r, capsys):
+    # A 404 on the delete is the same as an image that was already gone (the
+    # inspect and the delete are two calls, and the image can go between).
+    def gone(image):
+        raise runner_mod.DockerError(404, "No such image: " + image)
+    r.docker.remove_image = gone
+    assert r.remove_app("es-de") == {"removed": "es-de"}
+    assert "failed" in capsys.readouterr().err
+
+
+def test_remove_of_an_image_a_closing_container_hugs_is_409_and_plain(r, capsys):
+    # Docker's conflict names a container id, which the household must never
+    # see: it gets a plain sentence, the log gets the detail.
+    def conflict(image):
+        raise runner_mod.DockerError(
+            409, "conflict: unable to delete 6f3d9a (cannot be forced) - image is in use by "
+                 "stopped container 9a1b7c")
+    r.docker.remove_image = conflict
+    with pytest.raises(runner_mod.StoreBusy) as e:
+        r.remove_app("es-de")
+    assert str(e.value) == "EmulationStation is still closing, try again in a moment"
+    err = capsys.readouterr().err
+    assert "9a1b7c" in err and "9a1b7c" not in str(e.value)
+
+
+def test_remove_when_docker_fails_is_a_runner_error_without_its_text(r, capsys):
+    # A daemon failure is not something the household can act on, so it is no
+    # 409 and no Docker text: 400 with a plain sentence, the detail logged.
+    def broken(image):
+        raise runner_mod.DockerError(500, "error gathering device information")
+    r.docker.remove_image = broken
+    with pytest.raises(runner_mod.RunnerError) as e:
+        r.remove_app("es-de")
+    assert not isinstance(e.value, runner_mod.StoreBusy)
+    assert str(e.value) == "EmulationStation could not be removed (see the runner log)"
+    assert "device information" in capsys.readouterr().err
+
+
 def test_remove_refuses_while_the_app_runs_on_any_screen(r):
     # A device screen, not the TV: the store is the household's, so an app
     # running anywhere keeps its image.
@@ -861,6 +899,85 @@ def test_remove_of_an_unknown_or_storeless_app_is_a_runner_error(r):
     with pytest.raises(runner_mod.RunnerError, match="Big is not in the Store"):
         r.remove_app("big")
     assert r.docker.named("remove_image") == []
+
+
+def test_store_does_not_dress_a_docker_failure_as_a_400(r):
+    # The API answers 500 for anything that is not a RunnerError: a daemon
+    # problem is the runner's, not something the household can fix.
+    def broken(image):
+        raise runner_mod.DockerError(0, "daemon not reachable")
+    r.docker.image_inspect = broken
+    with pytest.raises(runner_mod.DockerError):
+        r.store()
+
+
+def test_remove_cannot_take_the_image_from_under_a_launch(r):
+    # A launch holds the budget lock from before it decides what to stop until
+    # its container runs; a Remove waits for it instead of deleting the image
+    # the launch is about to use.
+    r.budget = 20 * GB
+    entered, gate = threading.Event(), threading.Event()
+    real_create = r.docker.create
+
+    def slow_create(name, body):
+        entered.set()
+        gate.wait(5)
+        return real_create(name, body)
+    r.docker.create = slow_create
+    launched = []
+    launch = threading.Thread(target=lambda: launched.append(r.launch("plex")))
+    launch.start()
+    assert entered.wait(5)  # the launch holds the lock inside create
+    refused = []
+
+    def remove():
+        try:
+            r.remove_app("plex")
+        except runner_mod.StoreBusy as e:
+            refused.append(str(e))
+    remover = threading.Thread(target=remove)
+    remover.start()
+    remover.join(0.3)
+    assert remover.is_alive()  # waiting for the lock, not deleting the image
+    gate.set()
+    launch.join(5)
+    remover.join(5)
+    assert launched == [{"started": "plex"}]
+    assert refused == ["Plex is running on the TV: close it first"]
+    assert "couchdogs-plex:local" in r.docker.images
+    assert r.docker.named("remove_image") == []
+
+
+def test_a_launch_that_lost_its_image_under_the_lock_stops_nothing(r):
+    # The launch checked its image, then another screen's Remove took it, then
+    # the launch got the lock. It must stop nothing (it would have stopped
+    # es-de for room) and say the app is not installed.
+    r.launch("es-de")  # 6g of the 8g budget: plex would have to stop it
+    checked, refused = threading.Event(), []
+    real_inspect = r.docker.image_inspect
+
+    def inspect(image):
+        if image == "couchdogs-plex:local":
+            checked.set()
+        return real_inspect(image)
+    r.docker.image_inspect = inspect
+
+    def launch_plex():
+        try:
+            r.launch("plex")
+        except runner_mod.RunnerError as e:
+            refused.append(str(e))
+    with r._budget_lock:  # the launch's image check happens, then it waits here
+        launch = threading.Thread(target=launch_plex)
+        launch.start()
+        assert checked.wait(5)
+        r.docker.images.discard("couchdogs-plex:local")
+    launch.join(5)
+    assert refused == ["Plex is not installed: install it from the Store"]
+    assert r.docker.named("stop") == [] and r.docker.named("remove") == []
+    assert [c[1] for c in r.docker.named("create")] == ["couchdogs-tv-es-de"]
+    assert r.docker.containers["couchdogs-tv-es-de"]["state"] == "running"
+    assert r.front() == "es-de"
 
 
 # --- A screen restart (ADR 0016) -------------------------------------------

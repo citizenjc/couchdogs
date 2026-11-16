@@ -333,21 +333,22 @@ class Runner:
     def store(self) -> dict:
         """The store's catalogue: every recipe with a store block, and how far
         it is from running here (install, installed, update, waiting,
-        installing, failed)."""
+        installing, failed).
+
+        A Docker failure is not caught: it is a 500 (the daemon is the
+        runner's problem, not the household's), not a 400.
+        """
         recipes, _ = self._recipes()
         listed = [r for r in recipes.values() if r.store is not None]
         # Watch before Play, the store's two rows, then by title.
         listed.sort(key=lambda r: (STORE_KINDS.index(r.store.kind), r.title.lower()))
         apps = []
-        try:
-            for recipe in listed:
-                state, progress, error = self.installer.status(recipe)
-                apps.append({"id": recipe.id, "title": recipe.title, "icon": recipe.icon,
-                             "about": recipe.store.about, "kind": recipe.store.kind,
-                             "size": recipe.store.size, "state": state,
-                             "progress": progress, "error": error})
-        except DockerError as e:
-            raise RunnerError(str(e)) from None
+        for recipe in listed:
+            state, progress, error = self.installer.status(recipe)
+            apps.append({"id": recipe.id, "title": recipe.title, "icon": recipe.icon,
+                         "about": recipe.store.about, "kind": recipe.store.kind,
+                         "size": recipe.store.size, "state": state,
+                         "progress": progress, "error": error})
         return {"apps": apps}
 
     def install(self, app_id: str) -> dict:
@@ -366,32 +367,42 @@ class Runner:
         """Remove the app's image, so it leaves the home.
 
         That is all: never a container's volumes, a profile folder or a
-        household folder. An image something still uses is refused, so the
-        app must not run on any screen and must not be installing.
+        household folder. An image something still uses is refused, so the app
+        must not run on any screen and must not be installing.
+
+        The running check and the delete are under the budget lock, which a
+        launch holds from before it decides what to stop until its container
+        runs. Without it a launch that had checked its image would find it gone
+        at create, after it had stopped other apps to make room.
         """
         recipe = self._store_recipe(app_id)
         if self.installer.busy(app_id):
             raise StoreBusy(f"{recipe.title} is installing: remove it when the install finishes")
-        try:
+        with self._budget_lock:
             running = self._running(self._apps(), all_screens=True)
-        except DockerError as e:
-            raise RunnerError(str(e)) from None
-        if app_id in running:
-            screen = running[app_id]["Labels"]["couchdogs.screen"]
-            where = "the TV" if screen == SCREEN else f"screen {screen!r}"
-            raise StoreBusy(f"{recipe.title} is running on {where}: close it first")
-        try:
-            if self.docker.image_inspect(recipe.image) is None:
-                # Already gone (removed from another screen between two polls):
-                # what was asked for is true, so it is not an error.
-                log(f"{app_id}: no image left to remove")
-                return {"removed": app_id}
-            self.docker.remove_image(recipe.image)
-        except DockerError as e:
-            # Not forced: the daemon refuses an image a container still uses,
-            # which is the answer the household wants.
-            raise StoreBusy(str(e)) from None
-        log(f"{app_id}: removed image {recipe.image}")
+            if app_id in running:
+                screen = running[app_id]["Labels"]["couchdogs.screen"]
+                where = "the TV" if screen == SCREEN else f"screen {screen!r}"
+                raise StoreBusy(f"{recipe.title} is running on {where}: close it first")
+            try:
+                if self.docker.image_inspect(recipe.image) is None:
+                    # Already gone (removed from another screen between two
+                    # polls): what was asked for is true, so it is not an error.
+                    log(f"{app_id}: no image left to remove")
+                else:
+                    self.docker.remove_image(recipe.image)
+                    log(f"{app_id}: removed image {recipe.image}")
+            except DockerError as e:
+                # Docker's own text names container ids: log it, never return it.
+                log(f"{app_id}: removing {recipe.image} failed: {e}")
+                if e.status == 404:
+                    pass  # lost between the inspect and the delete: still gone
+                elif e.status == 409:
+                    # A container that is still shutting down holds the image;
+                    # reconcile removes it within a second.
+                    raise StoreBusy(f"{recipe.title} is still closing, try again in a moment") from None
+                else:
+                    raise RunnerError(f"{recipe.title} could not be removed (see the runner log)") from None
         return {"removed": app_id}
 
     # --- Front and Home --------------------------------------------------
@@ -520,7 +531,12 @@ class Runner:
 
         with self._budget_lock:
             # Read again under the lock: another screen may have started or
-            # stopped an app since the list above.
+            # stopped an app since the list above, and a store Remove holds this
+            # same lock, so the image checked above can be gone by now. Checked
+            # here, before anything is stopped: a launch must not cost another
+            # app its place for an image that is not there.
+            if self.docker.image_inspect(recipe.image) is None:
+                raise RunnerError(f"{recipe.title} is not installed: install it from the Store")
             all_running = self._running(self._apps(), all_screens=True)
             stop = self._to_stop(recipe.mem_limit, all_running, recipes)
             if stop and not confirm_stop:
