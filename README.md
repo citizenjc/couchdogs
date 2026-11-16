@@ -50,13 +50,13 @@ An install is one folder anywhere, holding `compose.yml`, `.env`, `couchdogs`, `
 curl -fsSL https://raw.githubusercontent.com/citizenjc/couchdogs/main/install.sh | DRY=0 bash -s -- ~/couchdogs
 ```
 
-Without `DRY=0` it only prints the plan. It downloads `compose.yml`, `.env.example` and `couchdogs` into the folder and runs `./couchdogs setup`. `COUCHDOGS_REF=v1.2.0` takes a release: its images are pinned (`IMAGE_TAG=1.2.0`). By hand: save those three files (`stack/compose.yml`, `stack/.env.example`, `couchdogs`), `chmod +x couchdogs`, run `./couchdogs setup`. The script and the pulls need the repository and its packages to be public; CI publishes the images when a `v*` tag is pushed. Then `docker compose up -d` in the folder. Update with `docker compose pull && docker compose up -d --remove-orphans` (it stops containers of services that no longer exist, such as an older install's Wolf).
+Without `DRY=0` it only prints the plan. It downloads `compose.yml`, `compose.nvidia.yml`, `.env.example` and `couchdogs` into the folder and runs `./couchdogs setup`. `COUCHDOGS_REF=v1.2.0` takes a release: its images are pinned (`IMAGE_TAG=1.2.0`). By hand: save those four files (`stack/compose.yml`, `stack/compose.nvidia.yml`, `stack/.env.example`, `couchdogs`), `chmod +x couchdogs`, run `./couchdogs setup`. The script and the pulls need the repository and its packages to be public; CI publishes the images when a `v*` tag is pushed. Then `docker compose up -d` in the folder. Update with `docker compose pull && docker compose up -d --remove-orphans` (it stops containers of services that no longer exist, such as an older install's Wolf).
 
 `./couchdogs setup` finds the GPU, its HDMI sound and the TV's resolution, asks for two folders, writes `.env` and creates the folders:
 
 ```
 <install folder>/
-  compose.yml  .env  couchdogs
+  compose.yml  compose.nvidia.yml  .env  couchdogs
   data/                  DATA_DIR: everything Couchdogs keeps
     apps/<app id>/       each app's settings and saves (es-de, plex, jellyfin, steam, vacuumtube)
     server/              pairing: certificate, key, paired devices (mode 0700)

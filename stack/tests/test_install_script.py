@@ -99,3 +99,26 @@ def test_main_ref_leaves_image_tag_alone(tmp_path):
     out = tmp_path / "install"
     assert run(out, tmp_path).returncode == 0
     assert (out / "setup-env").read_text().strip() == "tag="
+
+
+def test_nvidia_compose_file_lands_in_the_folder(tmp_path):
+    # Setup writes COMPOSE_FILE=compose.yml:compose.nvidia.yml on NVIDIA, so an
+    # install folder without the file could not start.
+    out = tmp_path / "install"
+    r = run(out, tmp_path)
+    assert r.returncode == 0, r.stderr
+    assert (out / "compose.nvidia.yml").read_text() == (REPO / "stack/compose.nvidia.yml").read_text()
+
+
+def test_no_terminal_with_a_release_ref_names_the_image_tag(tmp_path):
+    out = tmp_path / "install"
+    r = run(out, tmp_path, tty=False, COUCHDOGS_REF="v1.2.0")
+    assert r.returncode == 0, r.stderr
+    assert "IMAGE_TAG=1.2.0 ./couchdogs setup" in r.stdout
+
+
+def test_no_terminal_without_a_release_ref_has_no_image_tag(tmp_path):
+    out = tmp_path / "install"
+    r = run(out, tmp_path, tty=False)
+    assert r.returncode == 0, r.stderr
+    assert "IMAGE_TAG" not in r.stdout

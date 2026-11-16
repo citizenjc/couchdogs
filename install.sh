@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Sets up a Couchdogs install folder: compose.yml, .env.example and the
-# couchdogs script, then runs `./couchdogs setup` there. The images are pulled
+# Sets up a Couchdogs install folder: compose.yml, compose.nvidia.yml,
+# .env.example and the couchdogs script, then runs `./couchdogs setup` there. The images are pulled
 # from ghcr.io/citizenjc by `docker compose up`, so nothing is built.
 #
 #   curl -fsSL https://raw.githubusercontent.com/citizenjc/couchdogs/main/install.sh | DRY=0 bash -s -- <folder>
@@ -26,8 +26,10 @@ TTY=${COUCHDOGS_TTY:-/dev/tty}
 
 # source path in the repo -> file name in the install folder. compose.yml is
 # last: it is what marks a folder as installed, so it only appears once the
-# other files are in place.
-files=(couchdogs:couchdogs stack/.env.example:.env.example stack/compose.yml:compose.yml)
+# other files are in place. compose.nvidia.yml is always fetched: setup adds it
+# to COMPOSE_FILE when it finds an NVIDIA card (ADR 0023).
+files=(couchdogs:couchdogs stack/.env.example:.env.example
+    stack/compose.nvidia.yml:compose.nvidia.yml stack/compose.yml:compose.yml)
 
 # Never replace an existing install: compose.yml may be edited and .env holds
 # the owner's settings.
@@ -81,4 +83,5 @@ elif { : <"$TTY"; } 2>/dev/null; then
     exec $SETUP <"$TTY"
 fi
 say "Files are in place in $folder, but there is no terminal to ask setup's questions."
-say "Run ./couchdogs setup in $folder."
+# The release pin above lives only in this shell, so the hint carries it.
+say "Run ${IMAGE_TAG:+IMAGE_TAG=$IMAGE_TAG }./couchdogs setup in $folder."
