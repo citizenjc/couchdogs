@@ -165,3 +165,18 @@ def test_finish_wizard_persists_and_keeps_password(tmp_path):
     # Setting a password later does not reset the wizard.
     again.set_password("another long password")
     assert again.wizard_done is True
+
+
+def test_concurrent_writes_lose_nothing(tmp_path):
+    # set_password and finish_wizard each read, change one key and write: the
+    # lock keeps one from writing back the other's old copy.
+    import threading
+    for i in range(10):
+        h = make(tmp_path / str(i))
+        threads = [threading.Thread(target=h.set_password, args=("acid acorn acre",)),
+                   threading.Thread(target=h.finish_wizard)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert h.password_set is True and h.wizard_done is True

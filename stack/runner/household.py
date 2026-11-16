@@ -21,6 +21,7 @@ import os
 import secrets
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -55,6 +56,9 @@ class Household:
         # The last bad content logged: state is read on every home poll, so one
         # bad file must cost one log line, not one per second.
         self._logged = None
+        # The API server is threaded: two writes that each read the file, change
+        # one key and write it back would lose one of the changes.
+        self._lock = threading.Lock()
 
     # -- reading ----------------------------------------------------------
 
@@ -181,16 +185,18 @@ class Household:
         if not isinstance(password, str) or not MIN_LEN <= len(password.strip()) <= MAX_LEN:
             raise ValueError(f"password must be {MIN_LEN} to {MAX_LEN} characters")
         salt = secrets.token_bytes(16)
-        data = self._read()
-        data["password"] = {"salt": salt.hex(),
-                            "hash": _scrypt(password, salt, **SCRYPT).hex(), **SCRYPT}
-        data["secret"] = secrets.token_hex(32)  # ends every old session
-        self._write(data)
+        digest = _scrypt(password, salt, **SCRYPT).hex()  # slow: before the lock
+        with self._lock:
+            data = self._read()
+            data["password"] = {"salt": salt.hex(), "hash": digest, **SCRYPT}
+            data["secret"] = secrets.token_hex(32)  # ends every old session
+            self._write(data)
 
     def finish_wizard(self) -> None:
-        data = self._read()
-        data["wizard_done"] = True
-        self._write(data)
+        with self._lock:
+            data = self._read()
+            data["wizard_done"] = True
+            self._write(data)
 
     def _write(self, data: dict) -> None:
         self._logged = None
