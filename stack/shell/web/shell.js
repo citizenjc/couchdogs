@@ -6,7 +6,7 @@
 //   OK        A / Enter (remote OK)          play or resume the focused app
 //   Options   Start / ContextMenu (remote Menu, "m" for testing)
 //   Back      B / Escape / Backspace (remote Back)
-// Options opens a small menu over the focused app: Play or Resume, and Stop
+// Options opens a small menu over the focused app: Open or Resume, and Stop
 // when it runs or Uninstall when it does not. A stop is two deliberate steps (Options, then Stop), so it
 // needs no second confirmation. When the runner must close other apps to
 // make room (memory budget), it asks first in the same kind of card.
@@ -23,9 +23,13 @@
 // Watch, Play, the household password, then Install. Options also holds
 // "Household password" to change it later. Any refusal from /api/household
 // (a device's shell, the runner down, an older runner) means no wizard.
-// header names the devices that joined the TV; every join tile has
-// Options "Home on ..." and "Quit ... on ..."; a launch refused because the app
+// header names the devices that joined the TV; the Join page's card has
+// "Home on ..." and "Quit ... on ..."; a launch refused because the app
 // runs on another screen opens a card offering to join it or start a copy.
+// Joining (ADR 0025): every home has one "Join" tile beside the Store, only
+// while there is a screen to join, and A opens a page in the Store's tiles:
+// the TV first, then the other devices, each with what runs there and, for a
+// device that disconnected, how long ago. A on a screen opens its card.
 
 const COLS = 6;
 // Tiles grouped by what an app is for (Watch, then Play), on the home and in
@@ -66,6 +70,16 @@ const GAMES_NOTE = "Games come from the games folder set with ./couchdogs setup.
 // The last tile on every home; it is not an app, it opens the store page.
 const STORE_TILE = { id: "store", store: true, icon: "icons/store.svg", title: "Store",
                      running: false, front: false, shown: false };
+// The one Join tile on every home (ADR 0025), just before the Store and only
+// while there is a screen to join; it is not an app, it opens the Join page.
+const JOIN_TILE = { id: "join", joinPage: true, icon: "icons/join-device.svg", title: "Join",
+                    running: false, front: false, shown: false };
+// The screens this home can join, from the last GET /api/home. One tile for
+// all of them: a tile per screen filled the home once two screens were up.
+let joinList = [];
+// The open Join page (ADR 0025): {col}. A page of its own, like the Store's,
+// and it is drawn from the home poll: no endpoint of its own.
+let joinPage = null;
 // What the last GET /api/home said about shared screens (the runner's other
 // answers do not carry it): who joined, the setting, the member's own request.
 let shared = { members: [], setting: null, ask: null, joined: null, names: {} };
@@ -107,23 +121,8 @@ async function api(path, body) {
 
 function byId(id) { return apps.find((a) => a.id === id); }
 
-// A remote device's home also lists the screens it can join (M6c: the TV).
-// Each is a tile before the apps; A joins: the device then sees that screen and
-// its pad is a player there, until Home on the pad brings it back here.
-// A device's join tile on the TV (M6c2) titles itself with the paired name;
-// el() sets it as text, so a name can never become markup.
-function joinTiles(home) {
-  return (home.join || []).map((j) => {
-    const tv = j.screen === "tv";
-    return {
-      id: "join:" + j.screen, join: j.screen,
-      icon: tv ? "icons/join-tv.svg" : "icons/join-device.svg",
-      title: tv ? "Join the TV" : "Join " + j.title,
-      frontTitle: j.front_title || null, // what runs there, for "Quit ... on ..."
-    };
-  });
-}
-
+// A remote device's home also lists the screens it can join (ADR 0025: the TV
+// and the other devices). They are one tile and one page, not a tile each.
 // Remember what the runner said about shared screens, and draw the header's
 // "With: ..." and the member's ask line. Names are text only (textContent).
 function noteShared(home) {
@@ -164,8 +163,36 @@ function showAsk(ask) {
 function render() {
   if (wizard) renderWizard();
   else if (store) renderStore();
+  else if (joinPage) renderJoin();
   else renderHome();
+  drawPage();
   keepInView();
+}
+
+// The page we are on, beside the logo: its icon and name.
+function pageView() {
+  if (wizard) return { icon: "", title: "Setup" };
+  if (store) return { icon: "icons/store.svg", title: "Store" };
+  if (joinPage) return { icon: "icons/join-device.svg", title: "Join" };
+  return { icon: "icons/home.svg", title: "Home" };
+}
+
+let pageDrawn = "";
+function drawPage() {
+  const view = pageView();
+  const key = JSON.stringify(view);
+  if (key === pageDrawn) return;
+  pageDrawn = key;
+  const kids = [];
+  if (view.icon) {
+    const img = el("img");
+    img.src = view.icon;
+    img.alt = "";
+    img.onerror = () => img.remove();
+    kids.push(img);
+  }
+  kids.push(el("span", "", view.title));
+  $("page").replaceChildren(...kids);
 }
 
 // The page is exactly one screen tall and the grid scrolls inside its own
@@ -263,7 +290,7 @@ function renderHome() {
       kids.push(...group.items.map((app) => homeTile(app, apps.indexOf(app))));
     });
     $("apps").replaceChildren(...kids);
-    if (apps.length && !apps.some((a) => !a.store && !a.join)) {
+    if (apps.length && !apps.some((a) => !a.store && !a.joinPage)) {
       $("apps").append(el("p", "empty", "No apps here yet: add them from the Store."));
     }
   }
@@ -283,6 +310,8 @@ function homeTile(app, i) {
     tile.append(el("span", "badge", "Stopping"), el("span", "ring"));
   } else if (app.running) {
     tile.append(el("span", "badge", "Running"));
+  } else if (app.badge) {
+    tile.append(el("span", "badge", String(app.badge))); // screens to join
   }
   tile.append(el("span", "name", app.title));
   tile.onclick = () => { focus = i; render(); play(app); };
@@ -312,14 +341,11 @@ function hints() {
     if (app) list = [["ok", "Details"]];
     if (app && canRemove(app)) list.push(["menu", "Options"]);
     list.push(["back", "Home"]);
-  } else {
+  } else if (joinPage) list = [["ok", "Open"], ["back", "Home"]];
+  else {
     const app = apps[focus];
-    if (app && app.store) list = [["ok", "Open"]];
-    else if (app && app.join) {
-      list = [["ok", "Join"]];
-      list.push(["menu", "Options"]); // Home and Quit on that screen, always offered
-    }
-    else if (app && !stopping.has(app.id)) list = [["ok", app.running ? "Resume" : "Play"], ["menu", "Options"]];
+    if (app && (app.store || app.joinPage)) list = [["ok", "Open"]];
+    else if (app && !stopping.has(app.id)) list = [["ok", app.running ? "Resume" : "Open"], ["menu", "Options"]];
   }
   const key = JSON.stringify(list);
   if (key === hinted) return;
@@ -464,12 +490,13 @@ function progressPct(app) {
   return p && p.steps ? Math.round(100 * p.step / p.steps) : 0;
 }
 
-// The tile's chip: every card says whether the app is here.
+// The tile's chip, only for what needs a look.
 function chipText(app) {
   if (app.state === "installing") return progressPct(app) + "%";
-  const labels = { install: "Not installed", installed: "Installed", update: "Update", waiting: "Waiting",
-                   failed: "Failed" };
-  return labels[app.state] || app.state;
+  // Installed or not needs no words: an installed tile carries a small check
+  // (CSS, from the tile's state class), one that is not has nothing.
+  const labels = { install: "", installed: "", update: "Update", waiting: "Waiting", failed: "Failed" };
+  return app.state in labels ? labels[app.state] : app.state;
 }
 
 // The details card's state line. The base stage runs once for every app, so
@@ -482,7 +509,7 @@ function stateText(app) {
   }
   if (app.state === "failed") return "Failed" + (noteText(app) ? ": " + noteText(app) : "");
   const labels = { install: "Not installed", installed: "Installed", update: "Update ready", waiting: "Waiting" };
-  return labels[app.state] || app.state;
+  return app.state in labels ? labels[app.state] : app.state;
 }
 
 // A failed entry carries the last 30 build log lines; the card shows only the
@@ -513,7 +540,9 @@ function renderStore() {
           img.onerror = () => img.remove(); // the name still shows
           tile.append(img);
         }
-        tile.append(el("span", "badge", chipText(app)), el("span", "name", app.title));
+        const chip = chipText(app);
+        if (chip) tile.append(el("span", "badge", chip));
+        tile.append(el("span", "name", app.title));
         if (app.state === "installing") {
           const bar = el("span", "progress");
           bar.style.setProperty("--done", progressPct(app) + "%");
@@ -671,6 +700,89 @@ function storeInput(action) {
   if (!next) return;
   [store.row, store.col] = next;
   render();
+}
+
+// --- The Join page (ADR 0025) ------------------------------------------------
+
+// "Left N min ago": a device that disconnected keeps its screen running with
+// the game in it, and its row says for how long (0 is "just now").
+function awayText(minutes) {
+  return minutes >= 1 ? "Left " + minutes + " min ago" : "Left just now";
+}
+
+// The Store's own look, in one row: the TV first, then the devices, each with
+// what runs there. It is drawn from the home poll, so a screen that stops or a
+// device that leaves is gone from it on the next one.
+function renderJoin() {
+  const key = JSON.stringify([joinList, joinPage.col]);
+  if (key !== drawn) {
+    drawn = key;
+    $("apps").className = "store";
+    const kids = [el("h2", "srow", "Screens")];
+    joinList.forEach((j, i) => {
+      const tile = el("div", "tile" + (i === joinPage.col ? " focus" : ""));
+      const img = el("img");
+      img.src = j.screen === "tv" ? "icons/join-tv.svg" : "icons/join-device.svg";
+      img.alt = "";
+      img.onerror = () => img.remove(); // the name still shows
+      tile.append(img);
+      tile.append(el("span", "badge", j.front_title || "Home"));
+      tile.append(el("span", "name", j.title)); // a name as text, never markup
+      if (j.away_minutes !== null && j.away_minutes !== undefined) {
+        tile.append(el("span", "away", awayText(j.away_minutes)));
+      }
+      // A click is the page's own testing path (the TV has no mouse).
+      tile.onclick = () => { joinPage.col = i; render(); joinPlay(); };
+      kids.push(tile);
+    });
+    $("apps").replaceChildren(...kids);
+  }
+  hints();
+}
+
+function openJoin() {
+  if (joinPage) return;
+  joinPage = { col: 0 };
+  drawn = "";
+  hinted = "";
+  render();
+  refreshSoon();
+}
+
+function closeJoin() {
+  if (!joinPage) return;
+  joinPage = null;
+  drawn = "";
+  hinted = "";
+  render(); // the home from the last poll; refreshSoon brings it up to date
+  refreshSoon();
+}
+
+// A on a screen opens its card, in the same shape as the Store's: the screen's
+// name, what runs there, then what may be done (joining is the first item, so
+// a stray A never joins by accident).
+function joinPlay() {
+  const j = joinList[joinPage.col];
+  if (!j) return;
+  let meta = j.front_title ? "Playing " + j.front_title : "On its home";
+  if (j.away_minutes !== null && j.away_minutes !== undefined) meta += " · " + awayText(j.away_minutes);
+  const items = [{ label: "Join " + j.title, run: () => join(j.screen) }];
+  items.push(...joinedItems(j.screen, j.front_title));
+  items.push({ label: "Close", run: () => {} });
+  open({ kind: "menu", title: j.title, meta, items, sel: 0 });
+}
+
+function joinInput(action) {
+  if (action === "back") return closeJoin();
+  if (!joinList.length) return;
+  if (action === "ok") return joinPlay();
+  const steps = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] };
+  if (!steps[action]) return;
+  const next = gridStep([{ title: "", items: joinList }], 0, joinPage.col, ...steps[action]);
+  if (next) {
+    joinPage.col = next[1];
+    render();
+  }
 }
 
 // --- First run: the wizard and the household password (M7c) -------------------
@@ -982,13 +1094,11 @@ function syncPairing(pending) {
 // --- Actions ---------------------------------------------------------------
 
 function options(app) {
-  if (app && app.store) return; // the store tile has no menu of its own
+  if (app && (app.store || app.joinPage)) return; // these tiles have no menu of their own
   if (app && stopping.has(app.id)) return;
   const items = [];
-  if (app && app.join) {
-    items.push(...joinedItems(app));
-  } else if (app) {
-    items.push({ label: app.running ? "Resume" : "Play", run: () => play(app) });
+  if (app) {
+    items.push({ label: app.running ? "Resume" : "Open", run: () => play(app) });
     if (app.running) items.push({ label: "Stop", note: "Unsaved progress is lost", run: () => stop(app) });
     else items.push({ label: "Uninstall", run: () => askUninstall(app) });
   }
@@ -1019,17 +1129,16 @@ function controlItem() {
   return item;
 }
 
-// Home and Quit on every screen this home offers to join, joined or not (a
-// join tile is only listed when the screen is offered). The runner decides who
-// may: 403 names who can, 202 means the starter was asked.
-function joinedItems(tile) {
-  const name = screenName(tile.join);
-  const items = [{ label: "Home on " + name, run: () => sharedAction(tile.join, "home") }];
-  if (tile.frontTitle) {
+// Home and Quit on a screen this home offers to join, joined or not. The
+// runner decides who may: 403 names who can, 202 means the starter was asked.
+function joinedItems(screen, frontTitle) {
+  const name = screenName(screen);
+  const items = [{ label: "Home on " + name, run: () => sharedAction(screen, "home") }];
+  if (frontTitle) {
     items.push({
-      label: "Quit " + tile.frontTitle + " on " + name,
+      label: "Quit " + frontTitle + " on " + name,
       note: "Unsaved progress is lost", // the same note as the own Stop
-      run: () => sharedAction(tile.join, "quit"),
+      run: () => sharedAction(screen, "quit"),
     });
   }
   return items;
@@ -1051,7 +1160,7 @@ function screenName(screen) {
 let cancelled = null; // app id whose start card was cancelled while the launch was out
 function play(app, confirm = false, own = false) {
   if (app && app.store) return openStore();
-  if (app && app.join) return join(app);
+  if (app && app.joinPage) return openJoin();
   if (!app || launching || stopping.has(app.id)) return;
   launching = true;
   cancelled = null;
@@ -1083,12 +1192,15 @@ function play(app, confirm = false, own = false) {
 // The stream switches to the joined screen within a second (the server asks
 // the runner), so there is no card: this page is about to leave the picture.
 let joining = false;
-function join(tile) {
+function join(screen) {
   if (joining) return;
   joining = true;
-  api("/api/join", { screen: tile.join }).then(() => { joining = false; }, (e) => {
+  api("/api/join", { screen }).then(() => {
     joining = false;
-    fail("Cannot join " + screenName(tile.join), e);
+    closeJoin(); // the home again; Home on the pad leaves the join
+  }, (e) => {
+    joining = false;
+    fail("Cannot join " + screenName(screen), e);
   });
 }
 
@@ -1097,7 +1209,7 @@ function join(tile) {
 function askBusy(app, busy) {
   const name = screenName(busy.screen);
   const items = [];
-  if (busy.join) items.push({ label: "Join " + name, run: () => join({ join: busy.screen }) });
+  if (busy.join) items.push({ label: "Join " + name, run: () => join(busy.screen) });
   if (busy.own) items.push({ label: "Start my own", note: "A second copy, separate from " + name, run: () => play(app, false, true) });
   items.push({ label: "Close", run: () => {} });
   open({
@@ -1169,6 +1281,7 @@ function input(action) {
   if (card) return cardInput(action);
   if (wizard) return wizardInput(action);
   if (store) return storeInput(action);
+  if (joinPage) return joinInput(action);
   const moves = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] };
   if (moves[action]) move(...moves[action]);
   else if (action === "ok") play(apps[focus]);
@@ -1180,15 +1293,28 @@ function input(action) {
 function update(home) {
   // Keep focus on the same app when the list changes.
   const current = apps[focus] && apps[focus].id;
+  // The Join page keeps its focus on the same screen, not the same column.
+  const onScreen = joinPage && joinList[joinPage.col] && joinList[joinPage.col].screen;
   // Only /api/home GET carries the join list; the runner's other answers keep
-  // the tiles that are already there.
-  if (home.join) noteShared(home);
-  const joins = home.join ? joinTiles(home) : apps.filter((a) => a.join);
-  apps = joins.concat(home.apps, [STORE_TILE]);
+  // the tile that is already there.
+  if (Array.isArray(home.join)) {
+    joinList = home.join;
+    noteShared(home);
+  }
+  const joinTile = joinList.length ? [{ ...JOIN_TILE, badge: joinList.length }] : [];
+  apps = home.apps.concat(joinTile, [STORE_TILE]);
   const again = apps.findIndex((a) => a.id === current);
   focus = again >= 0 ? again : Math.min(focus, Math.max(apps.length - 1, 0));
   for (const id of stopping) if (!(byId(id) || {}).running) stopping.delete(id);
-  render();
+  // A screen that left takes its column with it: keep the focus in the row.
+  if (joinPage && joinList.length) {
+    const same = joinList.findIndex((j) => j.screen === onScreen);
+    joinPage.col = same >= 0 ? same : Math.min(joinPage.col, joinList.length - 1);
+  }
+  // A page whose list emptied (the screen stopped, or the device left) has
+  // nothing left to show.
+  if (joinPage && !joinList.length) closeJoin();
+  else render();
   // Broken recipes and similar: each one a card once, when no other card is
   // open; other apps still work.
   const fresh = (home.errors || []).filter((text) => !errorsSeen.has(text));

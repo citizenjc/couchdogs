@@ -23,5 +23,5 @@ security:
 store:
   about: "Plex HTPC: your Plex server's films, shows and music"
   kind: watch
-  size: 2g
+  size: 3g  # measured 3.1 GB on the host (2026-11-16)
   build: plex

@@ -6,9 +6,10 @@ published there, no token; also on the host's loopback only, as
 RUNNER_HOST_PORT, for our own server on the host network):
 
   GET  /home                          the apps for the page (Runner.state),
-                                      plus "join": the device screens with a
-                                      picture [{screen, title}], and "joined":
-                                      the device the TV shows, or null
+                                      plus "join": the screens the TV can show
+                                      [{screen, title, front_title,
+                                      away_minutes}], and "joined": the device
+                                      the TV shows, or null
   POST /home                          shell in front (Guide, from padd); ends
                                       showing a device
   POST /join {screen}                 the TV shows that device's screen and
@@ -46,20 +47,22 @@ The household (M7c; the web service and the shell call these, TV paths only):
 
 A remote device's own screen (M6a, screens.py; the server calls these):
 
-  POST /screens {device,width,height,fps,name?}
+  POST /screens {device,width,height,fps,name?,test?}
                                       {"screen", "pipewire"} once the screen
                                       streams (up to 30 s), else 503 with the
                                       screen left running for a retry; name
                                       (the paired client's) titles it on the
-                                      TV
+                                      TV; test true opens a screen no join
+                                      list shows and nothing may join
   POST /screens/<device>/release      stop it after SCREEN_IDLE_MINUTES unused
   GET  /screens/<device>/home         that screen's apps
   POST /screens/<device>/home|launch|stop
                                       as above, on that screen; home also
                                       ends the device's join
   POST /screens/<device>/join {screen}
-                                      the device sees and plays on that
-                                      screen ("tv" only, M6c step 1)
+                                      the device sees and plays on that screen:
+                                      "tv" or another device's (M6c step 1,
+                                      ADR 0025)
   GET  /screens/<device>/source       {"screen", "pipewire"} the device's
                                       stream shows; the server polls it
   GET  /screens/<device>/store        the household's store, from any screen
@@ -215,7 +218,8 @@ class _Handler(BaseHTTPRequestHandler):
             return self.reply(400, {"error": 'expected {"device", "width", "height", "fps"}'})
         width, height = size
         name = body.get("name")  # odd values are dropped, not refused
-        self.call(lambda: registry.open(device, width, height, fps, name=name))
+        test = body.get("test") is True  # the same: only true opens a test screen
+        self.call(lambda: registry.open(device, width, height, fps, name=name, test=test))
 
     def household(self, runner: Runner, path: str):
         """POST /household/words|password|login|session|wizard."""

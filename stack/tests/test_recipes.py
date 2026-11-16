@@ -245,7 +245,7 @@ def test_shipped_stores():
     assert recipes["es-de"].store == recipes_mod.Store(
         "Retro games from your ROM folder, with the emulators", "play", 6 * 1024**3, "es-de")
     assert recipes["plex"].store == recipes_mod.Store(
-        "Plex HTPC: your Plex server's films, shows and music", "watch", 2 * 1024**3, "plex")
+        "Plex HTPC: your Plex server's films, shows and music", "watch", 3 * 1024**3, "plex")
     assert recipes["vacuumtube"].store == recipes_mod.Store(
         "YouTube's TV app, with controller support", "watch", 2 * 1024**3, "vacuumtube")
     assert recipes["jellyfin"].store == recipes_mod.Store(

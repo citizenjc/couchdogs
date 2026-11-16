@@ -616,18 +616,22 @@ def test_a_device_joins_the_tv(screens, padd):
 def test_a_device_home_offers_the_tv_and_the_tv_home_does_not(screens, tv):
     screens.open(DEVICE, 1280, 720, 60)
     home = screens.home(DEVICE)
-    assert home["join"] == [{"screen": "tv", "title": "TV", "front_title": None}]
+    assert home["join"] == [{"screen": "tv", "title": "The TV",
+                             "front_title": None, "away_minutes": None}]
     assert home["joined"] is None
     assert "apps" in home
     assert "join" not in tv.state() and "joined" not in tv.state()
 
 
-def test_only_the_tv_can_be_joined(screens):
+def test_a_join_needs_a_screen_that_is_there_and_is_not_your_own(screens):
     screens.open(DEVICE, 1280, 720, 60)
     with pytest.raises(screens_mod.ScreenError, match="unknown screen"):
-        screens.join(DEVICE, "d000000000001")
-    with pytest.raises(screens_mod.ScreenError, match="unknown screen"):
+        screens.join(DEVICE, "kitchen")
+    with pytest.raises(screens_mod.ScreenError, match="own screen"):
         screens.join(DEVICE, DEVICE)
+    # A device id with no screen running is not something to join.
+    with pytest.raises(screens_mod.ScreenError, match="no open screen"):
+        screens.join(DEVICE, OTHER)
 
 
 def test_join_and_source_of_a_screen_never_opened(screens):
@@ -681,6 +685,145 @@ def test_join_over_http(server, screens):
     assert request(server + "/screens/d000000000001/source")[0] == 404
 
 
+# --- any screen joins any other (ADR 0025) ----------------------------------
+
+THIRD = "d000000000a11"
+
+
+def test_a_device_joins_another_device(screens, docker, padd):
+    screens.open(DEVICE, 1280, 720, 60, name="Handheld")
+    screens.open(OTHER, 1280, 720, 60, name="Phone")
+    state = screens.join(DEVICE, OTHER)
+    assert state["joined"] == OTHER
+    # The server swaps the stream to that screen's own PipeWire socket.
+    assert screens.source(DEVICE) == {"screen": OTHER,
+                                      "pipewire": f"{SOCKET}/{OTHER}/run/pipewire-0"}
+    assert joins_sent(padd)[-1] == {DEVICE: OTHER}
+    # The players on that screen are told who came in.
+    assert toasts(docker) == [(f"couchdogs-screen-{OTHER}", "Handheld joined", "4")]
+
+
+def test_two_devices_may_join_each_other(screens, padd):
+    # A device screen only ever shows its own apps, so D -> E while E -> D is
+    # no loop: each sees the other's screen (ADR 0025).
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.open(OTHER, 1280, 720, 60)
+    screens.join(DEVICE, OTHER)
+    screens.join(OTHER, DEVICE)
+    assert screens.source(DEVICE)["screen"] == OTHER
+    assert screens.source(OTHER)["screen"] == DEVICE
+    assert joins_sent(padd)[-1] == {DEVICE: OTHER, OTHER: DEVICE}
+
+
+def test_a_join_to_a_device_with_no_picture_is_409(screens, docker):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.open(OTHER, 1280, 720, 60)
+    docker.no_picture.add(f"couchdogs-screen-{OTHER}")
+    assert [j["screen"] for j in screens.home(DEVICE)["join"]] == ["tv"]
+    with pytest.raises(screens_mod.ScreenUnavailable, match="no picture"):
+        screens.join(DEVICE, OTHER)
+    assert screens.source(DEVICE)["screen"] == DEVICE
+
+
+def test_a_device_join_over_http(screens, server):
+    for device in (DEVICE, OTHER):
+        assert request(server + "/screens", "POST", {"device": device, "width": 1280,
+                                                      "height": 720, "fps": 60})[0] == 200
+    code, home = request(server + f"/screens/{DEVICE}/join", "POST", {"screen": OTHER})
+    assert code == 200 and home["joined"] == OTHER
+    assert request(server + f"/screens/{DEVICE}/source") == (
+        200, {"screen": OTHER, "pipewire": f"{SOCKET}/{OTHER}/run/pipewire-0"})
+    assert request(server + f"/screens/{DEVICE}/join", "POST", {"screen": DEVICE}) == (
+        400, {"error": "a device cannot join its own screen"})
+
+
+def test_a_join_ends_when_the_screen_joined_stops(screens, docker, padd, capsys):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.open(OTHER, 1280, 720, 60)
+    screens.join(DEVICE, OTHER)
+    padd.calls.clear()
+    # The screen stops (idle, or Gamescope ended): the device is back home and
+    # its pads must follow it there.
+    docker.containers[f"couchdogs-screen-{OTHER}"]["state"] = "exited"
+    screens.reconcile()
+    assert joins_sent(padd)[-1] == {}
+    assert screens.source(DEVICE)["screen"] == DEVICE
+    assert f"{DEVICE}: {OTHER}'s screen stopped, back home" in capsys.readouterr().err
+
+
+def test_a_released_device_says_how_long_its_owner_has_been_away(screens, clock):
+    screens.open(DEVICE, 1280, 720, 60, name="Handheld")
+    screens.open(OTHER, 1280, 720, 60, name="Phone")
+    assert screens.home(DEVICE)["join"][1]["away_minutes"] is None  # it is here
+    screens.release(OTHER)  # it keeps running, with the game in it
+    assert screens.home(DEVICE)["join"][1]["away_minutes"] == 0
+    clock.now += 5 * 60 + 40
+    assert screens.home(DEVICE)["join"][1]["away_minutes"] == 5
+
+
+def test_a_device_home_lists_the_tv_first_then_the_devices_by_title(screens):
+    screens.open(DEVICE, 1280, 720, 60, name="Handheld")
+    screens.open(OTHER, 1280, 720, 60, name="Phone")
+    screens.open(THIRD, 1280, 720, 60, name="Alarm clock")
+    home = screens.home(DEVICE)
+    assert [j["title"] for j in home["join"]] == ["The TV", "Alarm clock", "Phone"]
+    # Never its own screen, and one shape on every home.
+    assert [j["screen"] for j in screens.home(OTHER)["join"]] == ["tv", THIRD, DEVICE]
+    assert set(home["join"][0]) == {"screen", "title", "front_title", "away_minutes"}
+
+
+def test_members_of_a_device_screen_are_those_who_joined_it(screens):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.open(OTHER, 1280, 720, 60)
+    screens.join(OTHER, DEVICE)
+    assert screens.members(DEVICE) == [OTHER]
+    assert screens.controller(DEVICE) == DEVICE  # the starter still has its screen
+    assert [m["title"] for m in screens.home(DEVICE)["members"]] == ["Device beef"]
+    screens.tv_join(DEVICE)
+    assert screens.members(DEVICE) == [OTHER, "tv"]
+    screens.release(DEVICE)  # the starter gone: the first member controls it
+    assert screens.controller(DEVICE) == OTHER
+
+
+def test_a_device_joined_to_a_device_may_act_on_that_screen(screens, docker):
+    screens.open(DEVICE, 1280, 720, 60, name="Handheld")
+    screens.open(OTHER, 1280, 720, 60, name="Phone")
+    screens.join(OTHER, DEVICE)
+    screens.runner(DEVICE).launch("plex")
+    assert screens.shared(OTHER, DEVICE, "home") == {"done": "home"}
+    assert screens.runner(DEVICE).front() is None
+    # The person playing there hears who did it.
+    assert toasts(docker)[-1] == (f"couchdogs-screen-{DEVICE}", "Phone went Home", "4")
+    screens.set_shared_control("starter")
+    screens.runner(DEVICE).launch("plex")
+    with pytest.raises(screens_mod.SharedDenied):
+        screens.shared(OTHER, DEVICE, "home")
+
+
+def test_a_test_screen_is_never_offered_and_cannot_be_joined(screens, docker):
+    screens.open(DEVICE, 1280, 720, 60, name="Handheld")
+    screens.open(OTHER, 1280, 720, 60, name="Test rig", test=True)
+    screen = f"couchdogs-screen-{OTHER}"
+    assert docker.containers[screen]["labels"]["couchdogs.test"] == "1"
+    assert "couchdogs.test" not in docker.containers[f"couchdogs-screen-{DEVICE}"]["labels"]
+    # A reused screen keeps what it was opened as, like its name.
+    screens.open(OTHER, 1280, 720, 60)
+    assert docker.containers[screen]["labels"]["couchdogs.test"] == "1"
+    assert [j["screen"] for j in screens.home(DEVICE)["join"]] == ["tv"]
+    assert [j["screen"] for j in screens.tv_home()["join"]] == [DEVICE]
+    with pytest.raises(screens_mod.ScreenError, match="test screen"):
+        screens.join(DEVICE, OTHER)
+    assert screens._join_ok(DEVICE, OTHER) is False
+
+
+@pytest.mark.parametrize("value,tested", [(True, True), ("yes", False), (1, False), (None, False)])
+def test_only_a_true_test_key_opens_a_test_screen(server, docker, value, tested):
+    body = {"device": DEVICE, "width": 1280, "height": 720, "fps": 60, "test": value}
+    assert request(server + "/screens", "POST", body)[0] == 200
+    labels = docker.containers[f"couchdogs-screen-{DEVICE}"]["labels"]
+    assert ("couchdogs.test" in labels) is tested
+
+
 TV_SCREEN = "couchdogs-screen-tv-1"
 
 
@@ -695,7 +838,8 @@ def test_a_tv_without_a_picture_is_not_offered(screens, docker, clock):
     assert screens.source(DEVICE)["screen"] == DEVICE
     docker.no_picture.clear()
     clock.now += 5  # past the cached answer
-    assert screens.home(DEVICE)["join"] == [{"screen": "tv", "title": "TV", "front_title": None}]
+    assert screens.home(DEVICE)["join"] == [{"screen": "tv", "title": "The TV",
+                                            "front_title": None, "away_minutes": None}]
     assert screens.join(DEVICE, "tv")["joined"] == "tv"
 
 
@@ -752,8 +896,10 @@ def test_tv_home_lists_the_devices_with_a_picture(screens, docker, clock):
     screens.open(OTHER, 1280, 720, 60)
     home = screens.tv_home()
     assert "apps" in home and home["joined"] is None
-    assert home["join"] == [{"screen": OTHER, "title": "Device beef", "front_title": None},
-                            {"screen": DEVICE, "title": "Living room handheld", "front_title": None}]
+    assert home["join"] == [{"screen": OTHER, "title": "Device beef", "front_title": None,
+                             "away_minutes": None},
+                            {"screen": DEVICE, "title": "Living room handheld",
+                             "front_title": None, "away_minutes": None}]
     docker.no_picture.add(f"couchdogs-screen-{OTHER}")
     clock.now += 5  # past the cached answer
     assert [j["screen"] for j in screens.tv_home()["join"]] == [DEVICE]
@@ -955,7 +1101,8 @@ def test_tv_join_over_http(server, docker):
                                                   "height": 720, "fps": 60,
                                                   "name": "Handheld"})[0] == 200
     code, home = request(server + "/home")
-    assert code == 200 and home["join"] == [{"screen": DEVICE, "title": "Handheld", "front_title": None}]
+    assert code == 200 and home["join"] == [{"screen": DEVICE, "title": "Handheld",
+                                             "front_title": None, "away_minutes": None}]
     assert home["joined"] is None
     assert request(server + "/join", "POST", {"screen": OTHER})[0] == 404
     assert request(server + "/join", "POST", {"screen": "../x"})[0] == 400
@@ -1085,9 +1232,11 @@ def test_join_entries_carry_the_front_title_and_homes_have_ask(screens, tv):
     screens.open(DEVICE, 1280, 720, 60, name="Handheld")
     tv.launch("plex")
     tv_home = screens.tv_home()
-    assert tv_home["join"] == [{"screen": DEVICE, "title": "Handheld", "front_title": None}]
+    assert tv_home["join"] == [{"screen": DEVICE, "title": "Handheld",
+                                "front_title": None, "away_minutes": None}]
     home = screens.home(DEVICE)
-    assert home["join"] == [{"screen": "tv", "title": "TV", "front_title": "Plex"}]
+    assert home["join"] == [{"screen": "tv", "title": "The TV",
+                             "front_title": "Plex", "away_minutes": None}]
     tv.stop("plex")  # the budget fits one of the two
     screens.runner(DEVICE).launch("es-de")
     assert screens.tv_home()["join"][0]["front_title"] == "EmulationStation"
@@ -1481,7 +1630,7 @@ def test_shared_over_http(server, shared, tv):
 
 # --- a busy launch -----------------------------------------------------------
 
-def test_busy_join_is_true_between_the_tv_and_a_device_but_not_two_devices(screens, tv):
+def test_busy_join_is_true_between_two_screens_with_a_picture(screens, tv):
     screens.open(DEVICE, 1280, 720, 60)
     screens.open(OTHER, 1280, 720, 60)
     tv.launch("plex")
@@ -1493,9 +1642,10 @@ def test_busy_join_is_true_between_the_tv_and_a_device_but_not_two_devices(scree
     with pytest.raises(runner_mod.RunnerBusy) as e:
         tv.launch("es-de")
     assert e.value.busy == {"screen": OTHER, "title": "EmulationStation", "join": True, "own": False}
+    # Device to device too (ADR 0025): the app runs on a screen this one can join.
     with pytest.raises(runner_mod.RunnerBusy) as e:
         screens.runner(DEVICE).launch("es-de")
-    assert e.value.busy["join"] is False and e.value.busy["screen"] == OTHER
+    assert e.value.busy["join"] is True and e.value.busy["screen"] == OTHER
 
 
 def test_busy_join_needs_a_picture(screens, tv, docker):
@@ -1660,3 +1810,61 @@ def test_nvidia_viewer_has_no_gpu_request():
     # The viewer draws in software and gets no GPU device today.
     _, body = viewer.viewer_spec(DEVICE, 1003, {"IMAGE_PREFIX": "", "IMAGE_TAG": "local"})
     assert "DeviceRequests" not in body["HostConfig"]
+
+
+# --- Review of the join branch (ADR 0025) ---------------------------------
+
+
+def test_a_screen_someone_joined_does_not_stop_under_them(screens, docker, clock):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.open(OTHER, 1280, 720, 60)
+    screens.join(DEVICE, OTHER)
+    screens.release(OTHER)  # its owner left; DEVICE still plays there
+    clock.now += 40 * 60
+    screens.reconcile()
+    assert docker.containers[f"couchdogs-screen-{OTHER}"]["state"] == "running"
+    # Once the joiner leaves too, the usual idle time runs from then.
+    screens.release(DEVICE)
+    clock.now += 29 * 60
+    screens.reconcile()
+    assert docker.containers[f"couchdogs-screen-{OTHER}"]["state"] == "running"
+    clock.now += 2 * 60
+    screens.reconcile()
+    assert docker.containers[f"couchdogs-screen-{OTHER}"]["state"] == "exited"
+
+
+def test_away_minutes_count_from_the_release_while_the_tv_watches(screens, clock):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.open(OTHER, 1280, 720, 60)
+    screens.release(OTHER)
+    screens.tv_join(OTHER)  # keeps the screen alive, but its owner is still away
+    clock.now += 10 * 60
+    screens.reconcile()
+    away = {j["screen"]: j["away_minutes"] for j in screens.home(DEVICE)["join"]}
+    assert away[OTHER] == 10
+
+
+def test_a_screen_found_at_start_has_no_made_up_leave_time(env, docker, padd, clock, tv):
+    first = Screens0(env, docker, padd, clock=clock, sleep=clock.sleep,
+                     spawn=lambda fn: fn(), budget_lock=tv._budget_lock, tv=tv)
+    first.open(DEVICE, 1280, 720, 60)
+    first.open(OTHER, 1280, 720, 60)
+    clock.now += 60 * 60  # both still connected when the runner restarts
+    again = Screens0(env, docker, padd, clock=clock, sleep=clock.sleep,
+                     spawn=lambda fn: fn(), budget_lock=tv._budget_lock, tv=tv)
+    again.reconcile()
+    away = {j["screen"]: j["away_minutes"] for j in again.home(DEVICE)["join"]}
+    assert away[OTHER] is None
+
+
+def test_a_device_the_tv_shows_is_not_offered_the_tv(screens):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.tv_join(DEVICE)
+    assert [j["screen"] for j in screens.home(DEVICE)["join"]] == []
+
+
+def test_the_tv_cannot_show_a_test_screen(screens, docker):
+    screens.open(DEVICE, 1280, 720, 60, test=True)
+    with pytest.raises(screens_mod.ScreenError, match="test screen"):
+        screens.tv_join(DEVICE)
+    assert VIEWER not in docker.containers

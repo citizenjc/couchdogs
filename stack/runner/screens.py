@@ -19,19 +19,22 @@ they get on a normal stop, and then the shell and the screen are stopped and
 kept (never removed, so no volume data can go with them). The next launch
 starts them again.
 
-A device can join the TV (M6c step 1): it then sees and hears the TV and its
-pad is another TV player, while its own screen keeps running behind. The joins
-live here; padd gets the whole map on every change and every second, and the
-server asks `source` once a second per stream, so a restart of either side
-converges instead of drifting. Home on the device or releasing its screen
-ends its join.
+A join targets a screen, not what a person sees (ADR 0025). A device joins the
+TV (M6c step 1) or another device's screen: its stream then shows that screen
+(the server switches its source) and its pad is a player there, while its own
+screen keeps running behind. The TV shows a device's screen through a viewer
+app (viewer.py) and padd's map gets `"tv": <device>` so the TV's pads play
+there. Two devices may join each other: a device's screen only ever shows its
+own apps, so there is no loop. Refused: joining yourself, a device joining the
+TV while the TV shows it, the TV showing a device that joined the TV.
 
-The TV can join a device's screen too (M6c step 2): the TV's runner shows it
-through a viewer app (viewer.py), the TV's home lists the device screens that
-have a picture under the name the server sent, and padd's map gets
-`"tv": <device>` so the TV's pads play there. A device that joined the TV
-cannot be joined by the TV, and the reverse (no cycles). A watched screen is
-not stopped for being idle.
+The joins live here; padd gets the whole map on every change and every second,
+and the server asks `source` once a second per stream, so a restart of either
+side converges instead of drifting. Home on the device or releasing its screen
+ends its join, and so does the target screen stopping. A screen opened as a
+test (label `couchdogs.test`) is never offered and cannot be joined: a test
+screen would otherwise sit on every home in the house. A watched screen is not
+stopped for being idle.
 """
 import random
 import re
@@ -66,10 +69,9 @@ DEFAULT_SHELL_MEM = "2g"
 DEFAULT_IDLE_MINUTES = 30
 READY_TIMEOUT = 30  # s: a cold screen starts PipeWire and Gamescope in a few
 POLL = 0.2
-# The screens a device can join, with the name its shell shows (M6c step 1:
-# the TV only; c2 adds device screens). The TV's PipeWire socket as the server
-# sees it: compose mounts the TV's runtime volume there, read-only.
-JOINABLE = {"tv": "TV"}
+# The TV's PipeWire socket as the server sees it: compose mounts the TV's
+# runtime volume there, read-only. A device joined to another device is
+# captured through that screen's own socket (SCREENS_DIR, below).
 TV_PIPEWIRE = "/run/couchdogs-tv/pipewire-0"
 NODE = ["pw-cli", "ls", "Node"]  # Gamescope's node.name is "gamescope" (session_manager.hpp)
 TV_SCREEN = "couchdogs-screen-tv-1"  # compose project couchdogs, service screen-tv
@@ -81,6 +83,10 @@ TV_READY_CACHE = 2.0
 NAME_MAX = 64
 NAME_LABEL = "couchdogs.name"
 TV_NAME = "The TV"
+# A screen opened for a test (the server sends "test": true) carries this
+# label: no join list shows it and no device can join it (ADR 0025). It is set
+# at create like the name, so a reused screen keeps what it was opened as.
+TEST_LABEL = "couchdogs.test"
 # Where the runner keeps its settings (`DATA_DIR/runner` in compose).
 STATE_DIR = "/state"
 # A toast is one short exec (the overlay returns once its window shows);
@@ -191,6 +197,9 @@ class Screens:
         self._runners: dict[str, Runner] = {}
         self._opening: dict[str, threading.Lock] = {}
         self._idle_at: dict[str, float] = {}  # device -> stop time
+        # device -> when its owner left (release). Not derived from _idle_at:
+        # a watched or joined screen's deadline moves while its owner is away.
+        self._left_at: dict[str, float] = {}
         # Screens whose idle deadline has been decided: one opened here (its
         # stream owns it) or one found running at start (armed once).
         self._seen: set[str] = set()
@@ -204,8 +213,9 @@ class Screens:
         # not to a screen, so a device's store sees the TV's queue. The TV's
         # runner has one; a runner without a TV makes its own here.
         self.installer = installer or (tv.installer if tv is not None else Installer(env, docker))
-        # A join either way checks the other way first: one at a time, so two
-        # at once cannot make a cycle.
+        # A TV join checks the other way first: one at a time, so two at once
+        # cannot make a cycle. Device to device needs no such check (a device
+        # screen only ever shows its own apps, ADR 0025).
         self._cycle_lock = threading.Lock()
         # Asks by the screen they are about (one at a time per screen), and the
         # numbering of prompts. A prompt goes up and comes down on spawned
@@ -221,11 +231,13 @@ class Screens:
 
     # --- The API behind /screens -----------------------------------------
 
-    def open(self, device: str, width: int, height: int, fps: int, name=None) -> dict:
+    def open(self, device: str, width: int, height: int, fps: int, name=None,
+             test: bool = False) -> dict:
         """Start (or reuse) the device's screen and shell; wait until streaming.
 
-        `name` (the paired client's) is kept as the screen's label at create:
-        a reused screen keeps its first one."""
+        `name` (the paired client's) and `test` (a screen no join list may
+        offer, ADR 0025) are kept as the screen's labels at create: a reused
+        screen keeps its first ones."""
         _check(device)
         with self._open_lock(device):
             with self._lock:
@@ -233,7 +245,8 @@ class Screens:
             # Docker refuses a volume subpath that does not exist.
             (self.root / device / "x11").mkdir(parents=True, exist_ok=True)
             (self.root / device / "run").mkdir(parents=True, exist_ok=True)
-            self._ensure(*self._screen_spec(device, width, height, fps, clean_name(name)))
+            self._ensure(*self._screen_spec(device, width, height, fps,
+                                           clean_name(name), test))
             self._ensure(*self._shell_spec(device), replace_old=True)
             # Builds the per-screen runner (front recovery) once the shell
             # exists: it may exec into the screen, which is now running.
@@ -244,6 +257,7 @@ class Screens:
             # stop a screen under a player (Important I1).
             with self._lock:
                 self._idle_at.pop(device, None)
+                self._left_at.pop(device, None)
             if not self._wait_ready(device):
                 # Left running for a retry, but if the client gives up nobody
                 # releases it: no screen may stay up forever.
@@ -266,36 +280,57 @@ class Screens:
             self._starter_gone(device)
             return {"screen": device}
         with self._lock:
-            self._idle_at[device] = self.clock() + self.idle_seconds
+            now = self.clock()
+            self._idle_at[device] = now + self.idle_seconds
+            self._left_at[device] = now
         self._starter_gone(device)
         log(f"{device}: released, stopping the screen after {self.idle_seconds / 60:g} min unused")
         return {"screen": device}
 
-    # --- Joining another screen (M6c step 1) ---------------------------
+    # --- Joining another screen (M6c step 1, ADR 0025) -------------------
 
     def join(self, device: str, screen: str) -> dict:
-        """The device sees and plays on `screen` until its Home or release."""
+        """The device sees and plays on `screen` (the TV or another device's
+        screen) until its Home or release."""
         _check(device)
-        if screen not in JOINABLE:
-            raise ScreenError(f"unknown screen: {screen!r}")
         self._known(device)
-        # The pad would move to the TV while the stream stays on the device's
-        # own screen (the server cannot capture a TV with no picture).
-        if not self._tv_has_picture():
-            raise ScreenUnavailable(f"the {JOINABLE[screen]} is not on")
-        with self._cycle_lock:
-            if self._watching() == device:
-                # The TV would show this device showing the TV.
-                raise ScreenUnavailable("the TV shows this device's screen now")
-            with self._lock:
-                changed = self._joins.get(device) != screen
-                self._joins[device] = screen
-        log(f"{device}: joined the {JOINABLE[screen]}")
+        if screen == "tv":
+            # The pad would move to the TV while the stream stays on the
+            # device's own screen (the server cannot capture a TV with no
+            # picture).
+            if not self._tv_has_picture():
+                raise ScreenUnavailable("the TV is not on")
+            with self._cycle_lock:
+                if self._watching() == device:
+                    # The TV would show this device showing the TV.
+                    raise ScreenUnavailable("the TV shows this device's screen now")
+        else:
+            self._joinable_device(device, screen)
+        with self._lock:
+            changed = self._joins.get(device) != screen
+            self._joins[device] = screen
+        log(f"{device}: joined {self._display(screen)}")
         self._send_joins()
         # After the locks are released: the toast is an exec.
         if changed:  # a double press in the shell must not announce twice
             self.toast(screen, f"{self._display(device)} joined")
         return self.home(device)
+
+    def _joinable_device(self, device: str, target: str):
+        """Refuse a join to a screen that is not there to join (400), or one
+        with no picture now (409). Two devices may join each other: a device
+        screen only ever shows its own apps (ADR 0025)."""
+        if not isinstance(target, str) or not DEVICE_RE.fullmatch(target):
+            raise ScreenError(f"unknown screen: {target!r}")
+        if target == device:
+            raise ScreenError("a device cannot join its own screen")
+        labels = self._live_entries().get(target)
+        if labels is None:
+            raise ScreenError(f"no open screen for {target}")
+        if TEST_LABEL in labels:
+            raise ScreenError("a test screen cannot be joined")
+        if not self._has_picture(target, lambda: self._ready(target)):
+            raise ScreenUnavailable("that screen has no picture now")
 
     def source(self, device: str) -> dict:
         """The screen the device's stream shows, for the server's poll."""
@@ -305,6 +340,8 @@ class Screens:
             joined = self._joins.get(device)
         if joined == "tv":
             return {"screen": "tv", "pipewire": TV_PIPEWIRE}
+        if joined is not None:
+            return {"screen": joined, "pipewire": f"{SCREENS_DIR}/{joined}/run/pipewire-0"}
         return {"screen": device, "pipewire": f"{SCREENS_DIR}/{device}/run/pipewire-0"}
 
     def home(self, device: str) -> dict:
@@ -320,11 +357,41 @@ class Screens:
     def _with_joins(self, device: str, state: dict) -> dict:
         with self._lock:
             joined = self._joins.get(device)
-        offered = JOINABLE.items() if self._tv_has_picture() else ()
-        tv_front = self.tv.front_title() if self.tv else None
-        return {**state,
-                "join": [{"screen": s, "title": t, "front_title": tv_front} for s, t in offered],
-                "joined": joined, **self._sharing(device, with_setting=False)}
+        return {**state, "join": self._device_joins(device), "joined": joined,
+                **self._sharing(device, with_setting=False)}
+
+    def _device_joins(self, device: str) -> list[dict]:
+        """The screens this home offers, in one shape: the TV first while it
+        has a picture, then every other live device screen with one, by title.
+        A test screen is never offered, and never the device's own screen."""
+        offered = []
+        # Not while the TV shows this device: it would see itself (join refuses).
+        if self._tv_has_picture() and self._watching() != device:
+            offered.append({"screen": "tv", "title": TV_NAME,
+                            "front_title": self.tv.front_title() if self.tv else None,
+                            "away_minutes": None})
+        live = [(other, labels) for other, labels in self._live_entries().items()
+                if other != device and TEST_LABEL not in labels]
+        for other, labels in sorted(live, key=lambda item: (_title(*item).lower(), item[0])):
+            if not self._has_picture(other, lambda d=other: self._ready(d)):
+                continue
+            offered.append({"screen": other, "title": _title(other, labels),
+                            "front_title": self.runner(other).front_title(),
+                            "away_minutes": self._away_minutes(other)})
+        return offered
+
+    def _away_minutes(self, device: str) -> int | None:
+        """Whole minutes since the device's screen was released, or None while
+        its owner is connected (and for the TV, which is always there). A
+        released screen keeps running for SCREEN_IDLE_MINUTES with real
+        content, so its home tile says how long the owner has been away."""
+        if device == "tv":
+            return None
+        with self._lock:
+            left_at = self._left_at.get(device)
+        if left_at is None:  # here, or found running at start: not known
+            return None
+        return max(0, int((self.clock() - left_at) // 60))
 
     def _tv_has_picture(self) -> bool:
         """The TV's PipeWire publishes Gamescope's node, checked like a device
@@ -379,9 +446,12 @@ class Screens:
                                      key=lambda item: (_title(*item).lower(), item[0])):
             if device in joined_tv:
                 continue  # it shows the TV: the TV would show itself
+            if TEST_LABEL in labels:
+                continue  # a test screen is never offered (ADR 0025)
             if self._has_picture(device, lambda d=device: self._ready(d)):
                 offered.append({"screen": device, "title": _title(device, labels),
-                                "front_title": self.runner(device).front_title()})
+                                "front_title": self.runner(device).front_title(),
+                                "away_minutes": self._away_minutes(device)})
         return {**state, "join": offered, "joined": self._watching(), **self._sharing("tv")}
 
     def tv_join(self, device: str) -> dict:
@@ -394,6 +464,8 @@ class Screens:
                 joined = self._joins.get(device)
             if joined == "tv":
                 raise ScreenUnavailable("this device has joined the TV: it shows the TV now")
+            if TEST_LABEL in (self._live_entries().get(device) or {}):
+                raise ScreenError("a test screen cannot be joined")
             if not self._has_picture(device, lambda: self._ready(device)):
                 raise ScreenUnavailable("that screen has no picture now")
             tv.watch(device)
@@ -417,9 +489,24 @@ class Screens:
             left = self._joins.pop(device, None)
         self._drop_asks_by(device)
         if left is not None:
-            log(f"{device}: left the {JOINABLE.get(left, left)}")
+            log(f"{device}: left {self._display(left)}")
             self._send_joins()
             self.toast(left, f"{self._display(device)} left")
+
+    def _drop_stopped_joins(self, live: list[str]):
+        """A join to a device screen that stopped is over: there is no picture
+        to show, its pads would play in a container that is gone, and the
+        owner is back on its own screen. No toast: the screen it would go to
+        is the one that stopped."""
+        with self._lock:
+            gone = [(d, s) for d, s in self._joins.items() if s != "tv" and s not in live]
+            for device, _ in gone:
+                del self._joins[device]
+        for device, target in gone:
+            log(f"{device}: {target}'s screen stopped, back home")
+            self._drop_asks_by(device)
+        if gone:
+            self._send_joins()
 
     def _send_joins(self):
         with self._lock:
@@ -431,16 +518,22 @@ class Screens:
 
     def _join_ok(self, frm: str, on: str) -> bool:
         """Whether `frm` could join `on` now, for a busy launch: the TV and a
-        device with a picture can join each other; device to device is not a
-        thing (M6c3)."""
+        device with a picture can join each other, and so can two devices with
+        a picture (ADR 0025). A test screen is never offered."""
         try:
-            if frm == "tv" and on != "tv":
+            if frm == on:
+                return False
+            if on == "tv":  # only a device joins the TV
+                return frm != "tv" and self._watching() != frm and self._tv_has_picture()
+            labels = self._live_entries().get(on) if DEVICE_RE.fullmatch(on) else None
+            if labels is None or TEST_LABEL in labels:
+                return False
+            if frm == "tv":
                 with self._lock:
-                    joined_tv = self._joins.get(on) == "tv"  # it shows the TV: no cycle
-                return (bool(DEVICE_RE.fullmatch(on)) and not joined_tv
-                        and self._has_picture(on, lambda: self._ready(on)))
-            if frm != "tv" and on == "tv":
-                return self._watching() != frm and self._tv_has_picture()
+                    shows_tv = self._joins.get(on) == "tv"  # it shows the TV: no cycle
+                if shows_tv:
+                    return False
+            return self._has_picture(on, lambda: self._ready(on))
         except Exception as e:  # noqa: BLE001  a refusal's detail must not turn into a 500
             log(f"join check {frm} -> {on}: {e}")
         return False
@@ -497,13 +590,14 @@ class Screens:
 
     def members(self, screen: str) -> list[str]:
         """Who else is on `screen` ("tv" or a device), in join order: the
-        devices that joined the TV and have not left it, or ["tv"] for a device
-        screen the TV shows. The starter is not a member."""
-        if screen == "tv":
-            with self._lock:
-                joined = [d for d, s in self._joins.items() if s == "tv"]
-            return [d for d in joined if self._present(d)]
-        return ["tv"] if self._watching() == screen else []
+        devices that joined it and have not left it, plus "tv" when the TV
+        shows it. The starter is not a member."""
+        with self._lock:
+            joined = [d for d, s in self._joins.items() if s == screen]
+        members = [d for d in joined if self._present(d)]
+        if screen != "tv" and self._watching() == screen:
+            members.append("tv")
+        return members
 
     def controller(self, screen: str) -> str:
         """Who may act on `screen` now: the one that opened it (the TV for its
@@ -588,8 +682,8 @@ class Screens:
 
     def shared(self, member: str, screen: str, action: str) -> dict:
         """`member` wants Home or Quit on `screen`. It is a device on that
-        screen or offered it as a join tile, or "tv" for a device screen the TV
-        shows or could show. What happens follows the household's setting:
+        screen or offered it on the Join page, or "tv" for a device screen the
+        TV shows or could show. What happens follows the household's setting:
         `everyone` does it; `starter` only for the controller; `ask` for the
         controller too, and for anyone else puts a question to the starter.
         Answers {"done": action} or {"asked": True}. When someone other than
@@ -630,7 +724,7 @@ class Screens:
 
     def _may_act_on(self, actor: str, screen: str) -> bool:
         """Whether `actor` may use the shared actions on `screen`: it is on it
-        already, or the screen is offered to it now (its join tile), so Home
+        already, or the screen is offered to it now (on its Join page), so Home
         and Quit work without joining first. A screen is never its own actor's
         shared screen, and a device this runner never opened is nobody."""
         if actor in self.members(screen):
@@ -820,6 +914,7 @@ class Screens:
         """
         self._expire_asks()
         live = self._live()
+        self._drop_stopped_joins(live)
         now = self.clock()
         watched = self._watching()
         if watched is not None and watched not in live:
@@ -835,6 +930,10 @@ class Screens:
             if watched is not None and watched in self._idle_at:
                 # Shown on the TV: in use even with no stream of its own.
                 self._idle_at[watched] = now + self.idle_seconds
+            for joiner, target in self._joins.items():
+                if target in self._idle_at and joiner not in self._idle_at:
+                    # A connected device plays there: in use the same way.
+                    self._idle_at[target] = now + self.idle_seconds
             for device in live:
                 if device not in self._seen:
                     # A runner restart loses the in-memory deadline, so every
@@ -940,11 +1039,13 @@ class Screens:
         return name
 
     def _screen_spec(self, device: str, width: int, height: int, fps: int,
-                     title: str | None = None) -> tuple[str, dict]:
+                     title: str | None = None, test: bool = False) -> tuple[str, dict]:
         name = f"couchdogs-screen-{device}"
         labels = {"couchdogs.screen": device, "couchdogs.role": "screen"}
         if title is not None:
             labels[NAME_LABEL] = title
+        if test:
+            labels[TEST_LABEL] = "1"
         body = {
             "Image": core_image("screen", self.env),
             "Hostname": name,
@@ -1074,6 +1175,7 @@ class Screens:
                 if self._idle_at.get(device) != deadline or self.clock() < deadline:
                     return  # a launch since: it owns the screen now
                 del self._idle_at[device]
+                self._left_at.pop(device, None)
             try:
                 self._stop(device)
             except DockerError as e:  # one stuck screen must not stop the others
