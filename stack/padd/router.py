@@ -290,16 +290,21 @@ class Router:
             known = self._reals.get(path)
             if known is not None:
                 return known.player
-            own = player if player is not None else self._free_player(screen)
+            own = player if player is not None else self._free_home_player(screen)
+            # A guest (a joined device's pad) holding that number makes way: a
+            # screen's own pad that slept and woke up is its old player again.
+            guest = next((r for r in self._reals.values()
+                          if r.screen == screen and r.home != screen and r.player == own), None)
             real = _Real(own, screen, home=screen, own_player=own)
             self._reals[path] = real
+            jobs = [self._renumber(guest)] if guest is not None else []
             # A pad of a device that already joined the TV goes straight there.
             target = self._target(screen)
             if target != screen:
                 real.screen, real.player = target, self._free_player(target)
             front = self._fronts.get(real.screen)
-            job = self._plug_job(real.player, front, at_rest=True) if front is not None else None
-        self._spawn_all([job])
+            jobs.append(self._plug_job(real.player, front, at_rest=True) if front is not None else None)
+        self._spawn_all(jobs)
         return own
 
     def real_removed(self, path: str):
@@ -361,6 +366,31 @@ class Router:
     def _free_player(self, screen: str) -> int:
         taken = {r.player for r in self._reals.values() if r.screen == screen}
         return next(n for n in range(1, len(taken) + 2) if n not in taken)
+
+    def _free_home_player(self, screen: str) -> int:
+        """The lowest number no pad of this screen's own holds: guests do not
+        count, they move (see _renumber)."""
+        taken = {r.player for r in self._reals.values()
+                 if r.screen == screen and r.home == screen}
+        return next(n for n in range(1, len(taken) + 2) if n not in taken)
+
+    def _renumber(self, guest: _Real) -> Callable[[], None] | None:
+        """Gives a guest the lowest number free on its screen (the one it held
+        is wanted by the screen's own pad): its old pad is let go of, the new
+        number gets one at rest. Returns the plug job."""
+        front = self._fronts.get(guest.screen)
+        if front is not None:
+            key = (guest.player, front)
+            self._latest[key] = PadState()
+            pad = self._pads.get(key)
+            if pad is not None:
+                pad.set(PadState())
+        guest.tap_until = None
+        guest.sent = PadState()
+        guest.player = next(n for n in range(1, len(self._reals) + 2)
+                            if n not in {r.player for r in self._reals.values()
+                                         if r is not guest and r.screen == guest.screen})
+        return self._plug_job(guest.player, front, at_rest=True) if front is not None else None
 
     def _target(self, home: str) -> str:
         """The screen a pad that arrived on `home` plays on: the joined one, else home."""

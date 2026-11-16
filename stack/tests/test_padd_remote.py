@@ -344,3 +344,28 @@ def test_rumble_target_follows_the_real_pad(rig):
     # device (as before joins), the TV its local pad.
     assert rumble_target(rig.router, DEVICE_SHELL, 4) == ("remote", DEVICE, 3)
     assert rumble_target(rig.router, TV_SHELL, 2) == ("local", 2)
+
+
+def test_tv_pad_back_from_sleep_gets_its_number_from_a_guest(rig):
+    # The TV pad slept, a device joined and took player 1, the TV pad woke up:
+    # the TV's own pad is player 1 again and the guest moves to 2.
+    rig.router.real_added(LOCAL_PAD)
+    rig.router.real_removed(LOCAL_PAD)
+    remote = Remote(rig.router)
+    remote.remote_message(arrive())
+    rig.router.set_joins({DEVICE: "tv"})
+    remote.remote_message(state(buttons=A))
+    assert rig.router.owner(TV_SHELL, 1) == "remote:dabc:0"
+
+    assert rig.router.real_added(LOCAL_PAD) == 1
+    assert rig.router.owner(TV_SHELL, 1) == LOCAL_PAD
+    assert rig.router.owner(TV_SHELL, 2) == "remote:dabc:0"
+    # The guest's held A was let go of on player 1, not left for the TV pad.
+    assert rig.pad(TV_SHELL, 1).last == PadState()
+    remote.remote_message(state(buttons=B))
+    assert rig.pad(TV_SHELL, 2).last == PadState(buttons=B)
+
+    rig.router.set_joins({})
+    rig.router.update(LOCAL_PAD, PadState(buttons=X))
+    assert rig.router.owner(TV_SHELL, 1) == LOCAL_PAD
+    assert rig.pad(TV_SHELL, 1).last == PadState(buttons=X)

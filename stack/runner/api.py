@@ -56,10 +56,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from dockerapi import Docker, DockerError
 from focus import Screen
 from runner import PaddClient, Runner, RunnerError, log
-from screens import NoSuchScreen, ScreenError, ScreenNotReady, Screens
+from screens import TV_SCREEN, NoSuchScreen, ScreenError, ScreenNotReady, Screens, ScreenUnavailable
 
 MIN_TOKEN = 16
-SCREEN_CONTAINER = "couchdogs-screen-tv-1"  # compose project couchdogs, service screen-tv
+SCREEN_CONTAINER = TV_SCREEN
 RECONCILE_EVERY = 1.0  # s
 MAX_BODY = 64 * 1024
 # A device screen's size and rate: Moonlight's own range, with room to spare.
@@ -128,6 +128,8 @@ class _Handler(BaseHTTPRequestHandler):
             self.reply(code, fn())
         except NoSuchScreen as e:
             self.reply(404, {"error": str(e)})
+        except ScreenUnavailable as e:
+            self.reply(409, {"error": str(e)})
         except ScreenNotReady as e:
             # The screen runs; it is just not streaming yet. A retry reuses it.
             self.reply(503, {"error": str(e)})

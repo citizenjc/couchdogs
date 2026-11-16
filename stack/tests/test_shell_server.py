@@ -237,6 +237,13 @@ def test_join_shows_the_runners_refusal(http, runner_api):
     assert post(http + "/api/join", {"screen": "d000000000001"}) == (400, {"error": "unknown screen"})
 
 
+def test_join_shows_why_the_tv_cannot_be_joined(http, runner_api):
+    # The runner's 409 when the TV has no picture: the page says it as is.
+    runner_api["replies"][("POST", "/join")] = (409, {"error": "the TV is not on"})
+    status, reply = post(http + "/api/join", {"screen": "tv"})
+    assert status >= 400 and reply == {"error": "the TV is not on"}
+
+
 @pytest.mark.parametrize("body", [{}, {"screen": 7}, {"screen": ""}, "tv"])
 def test_join_needs_a_screen(http, runner_api, body):
     status, reply = post(http + "/api/join", body)

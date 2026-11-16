@@ -48,6 +48,7 @@ class Docker(BaseDocker):
         self.exec_output = 'node.name = "gamescope"\n'
         self.execs = []
         self.networks = {}  # container name -> NetworkSettings.Networks
+        self.no_picture = set()  # containers whose PipeWire has no Gamescope node
 
     def inspect(self, name):
         info = super().inspect(name)
@@ -58,7 +59,7 @@ class Docker(BaseDocker):
     def exec(self, name, cmd, user="root", timeout=30):
         self.execs.append((name, list(cmd)))
         if cmd[:2] == ["pw-cli", "ls"]:
-            return 0, self.exec_output
+            return 0, "" if name in self.no_picture else self.exec_output
         return 0, ""
 
     def start(self, name):
@@ -619,3 +620,36 @@ def test_join_over_http(server, screens):
     assert request(server + f"/screens/{DEVICE}/join", "POST", {})[0] == 400
     assert request(server + f"/screens/{DEVICE}/home", "POST", {})[1]["joined"] is None
     assert request(server + "/screens/d000000000001/source")[0] == 404
+
+
+TV_SCREEN = "couchdogs-screen-tv-1"
+
+
+def test_a_tv_without_a_picture_is_not_offered(screens, docker, clock):
+    screens.open(DEVICE, 1280, 720, 60)
+    docker.no_picture.add(TV_SCREEN)
+    # Joining a TV that shows nothing would move the pad there and leave the
+    # device's stream on its own screen: a dead pad (final review I1).
+    assert screens.home(DEVICE)["join"] == []
+    with pytest.raises(screens_mod.ScreenUnavailable, match="the TV is not on"):
+        screens.join(DEVICE, "tv")
+    assert screens.source(DEVICE)["screen"] == DEVICE
+    docker.no_picture.clear()
+    clock.now += 5  # past the cached answer
+    assert screens.home(DEVICE)["join"] == [{"screen": "tv", "title": "TV"}]
+    assert screens.join(DEVICE, "tv")["joined"] == "tv"
+
+
+def test_tv_readiness_is_cached_briefly(screens, docker, clock):
+    screens.open(DEVICE, 1280, 720, 60)
+    before = sum(1 for name, _ in docker.execs if name == TV_SCREEN)
+    for _ in range(5):
+        screens.home(DEVICE)
+    assert sum(1 for name, _ in docker.execs if name == TV_SCREEN) - before == 1
+
+
+def test_join_a_tv_without_a_picture_is_409_over_http(server, docker):
+    request(server + "/screens", "POST", {"device": DEVICE, "width": 1280, "height": 720, "fps": 60})
+    docker.no_picture.add(TV_SCREEN)
+    assert request(server + f"/screens/{DEVICE}/join", "POST", {"screen": "tv"}) == (
+        409, {"error": "the TV is not on"})

@@ -63,10 +63,19 @@ POLL = 0.2
 JOINABLE = {"tv": "TV"}
 TV_PIPEWIRE = "/run/couchdogs-tv/pipewire-0"
 NODE = ["pw-cli", "ls", "Node"]  # Gamescope's node.name is "gamescope" (session_manager.hpp)
+TV_SCREEN = "couchdogs-screen-tv-1"  # compose project couchdogs, service screen-tv
+# How long a "the TV has a picture" answer is reused: every device home and
+# join asks, and each check is a docker exec.
+TV_READY_CACHE = 2.0
 
 
 class ScreenError(Exception):
     """A /screens request the caller got wrong: 400."""
+
+
+class ScreenUnavailable(Exception):
+    """A join to a screen that has no picture now (the TV's Gamescope is
+    down): 409, the device stays home."""
 
 
 class NoSuchScreen(Exception):
@@ -124,6 +133,7 @@ class Screens:
         self._seen: set[str] = set()
         self._network_name: str | None = None
         self._joins: dict[str, str] = {}  # device -> the screen it joined
+        self._tv_ready: tuple[float, bool] | None = None  # (checked at, answer)
 
     # --- The API behind /screens -----------------------------------------
 
@@ -180,6 +190,10 @@ class Screens:
         if screen not in JOINABLE:
             raise ScreenError(f"unknown screen: {screen!r}")
         self._known(device)
+        # The pad would move to the TV while the stream stays on the device's
+        # own screen (the server cannot capture a TV with no picture).
+        if not self._tv_has_picture():
+            raise ScreenUnavailable(f"the {JOINABLE[screen]} is not on")
         with self._lock:
             self._joins[device] = screen
         log(f"{device}: joined the {JOINABLE[screen]}")
@@ -209,8 +223,28 @@ class Screens:
     def _with_joins(self, device: str, state: dict) -> dict:
         with self._lock:
             joined = self._joins.get(device)
-        return {**state, "join": [{"screen": s, "title": t} for s, t in JOINABLE.items()],
+        offered = JOINABLE.items() if self._tv_has_picture() else ()
+        return {**state, "join": [{"screen": s, "title": t} for s, t in offered],
                 "joined": joined}
+
+    def _tv_has_picture(self) -> bool:
+        """The TV's PipeWire publishes Gamescope's node, checked like a device
+        screen's (_ready) and cached for TV_READY_CACHE seconds."""
+        now = self.clock()
+        with self._lock:
+            cached = self._tv_ready
+        if cached is not None and 0 <= now - cached[0] < TV_READY_CACHE:
+            return cached[1]
+        try:
+            code, out = self.docker.exec(TV_SCREEN, NODE, timeout=5)
+            ready = code == 0 and any("node.name" in line and "gamescope" in line
+                                      for line in out.splitlines())
+        except DockerError as e:
+            log(f"tv: {e}")
+            ready = False
+        with self._lock:
+            self._tv_ready = (now, ready)
+        return ready
 
     def _leave(self, device: str):
         with self._lock:
