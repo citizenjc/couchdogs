@@ -37,7 +37,7 @@ import sys
 import threading
 import time
 import urllib.request
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Mapping
 
 import catalogue
@@ -47,7 +47,7 @@ from household import MAX_LEN as MAX_PASSWORD, MIN_LEN as MIN_PASSWORD, Househol
 from install import DEFAULT_STATE_DIR, Installer
 from recipes import STORE_KINDS, Recipe, RecipeError, from_registry, load_recipes
 from sizes import ConfigError, parse_size
-from spec import GID, UID, container_spec
+from spec import GID, UID, USER, container_spec
 from images import core_image
 from viewer import VIEWER_APP, WATCH_LABEL, viewer_spec
 
@@ -560,18 +560,41 @@ class Runner:
 
     # --- Launch and stop -------------------------------------------------
 
-    def _ensure_home(self, app_id: str) -> None:
-        """Make the app's home folder (owned by the app user) when it is missing."""
-        home = Path(APPS_DIR) / app_id
-        if home.exists():
-            return
-        try:
-            home.mkdir(mode=0o755, parents=True)
-            os.chmod(home, 0o755)  # mkdir's mode is cut by the umask
-            os.chown(home, UID, GID)
-        except OSError as e:
-            raise RunnerError(f"cannot make {home}: {e}") from None
-        log(f"made {home} for {app_id}")
+    def _ensure_home(self, recipe: Recipe) -> None:
+        """Make the app's home folder, and the folders a mount target needs
+        inside it, owned by the app user.
+
+        A mount target under /home/retro (Steam's games folder) is a mountpoint
+        inside the home bind: Docker would create the missing folders on the
+        way as root, and the app could not write beside them. Done on every
+        launch, since the home may exist already.
+        """
+        apps = Path(APPS_DIR)
+        if not apps.is_dir():
+            # No parents=True here: a missing mount would be made inside the
+            # runner container, and Docker would then make a root-owned
+            # DATA_DIR/apps/<id> on the host.
+            raise RunnerError(f"{APPS_DIR} is not there: the runner must mount DATA_DIR/apps "
+                              "(check the compose file and DATA_DIR in .env)")
+        home = apps / recipe.id
+        wanted = [home]
+        prefix = f"/home/{USER}"
+        for mount in recipe.mounts:
+            target = PurePosixPath(mount.target)
+            if target == PurePosixPath(prefix) or PurePosixPath(prefix) not in target.parents:
+                continue
+            rel = target.relative_to(prefix)
+            wanted += [home.joinpath(*rel.parts[:n]) for n in range(1, len(rel.parts) + 1)]
+        for folder in wanted:
+            if folder.is_dir():
+                continue
+            try:
+                folder.mkdir(mode=0o755)
+                os.chmod(folder, 0o755)  # mkdir's mode is cut by the umask
+                os.chown(folder, UID, GID)
+            except OSError as e:
+                raise RunnerError(f"cannot make {folder}: {e}") from None
+            log(f"made {folder} for {recipe.id}")
 
     def _size(self, entry: dict, recipes: dict[str, Recipe]) -> int:
         app_id = entry["Labels"]["couchdogs.app"]
@@ -663,6 +686,8 @@ class Runner:
                 name, body = container_spec(recipe, self.screen_id, appid, self.env)
             except RecipeError as e:
                 raise RunnerError(f"{recipe.title}: {e}") from None
+            # Also before stopping anything: a failure here must not cost one.
+            self._ensure_home(recipe)
 
             for other_id in stop:
                 log(f"stopping {other_id} to make room for {app_id}")
@@ -670,7 +695,6 @@ class Runner:
 
             if self.docker.inspect(name) is not None:  # exited, not cleaned up yet
                 self.docker.remove(name)
-            self._ensure_home(app_id)
             self.docker.create(name, body)
             try:
                 self.docker.start(name)

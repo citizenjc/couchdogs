@@ -397,6 +397,42 @@ def test_launch_creates_app_home(r, tmp_path):
     assert (apps / "plex" / "saves").read_text() == "x"
 
 
+def test_launch_makes_the_folders_a_mount_target_needs_inside_the_home(r, env):
+    steam = Path(runner_mod.APPS_DIR) / "steam"
+    Path(env["RECIPES_DIR"], "steam.yaml").write_text(
+        "id: steam\ntitle: Steam\nimage: couchdogs-steam:local\nmem_limit: 1g\n"
+        "mounts: [{folder: games, target: /home/retro/.local/share/Steam/steamapps, "
+        "read_only: false, optional: true}, {folder: bios, target: /bios, optional: true}]\n")
+    # The home exists already: the folders inside it are still made.
+    r.docker.images.add("couchdogs-steam:local")
+    steam.mkdir()
+    assert r.launch("steam") == {"started": "steam"}
+    inside = [steam / ".local", steam / ".local/share", steam / ".local/share/Steam",
+              steam / ".local/share/Steam/steamapps"]
+    assert all(p.is_dir() for p in inside)
+    assert [c for c in r.chowned if c[0] != steam] == [(p, 1000, 1000) for p in inside]
+    assert not (steam / "bios").exists()
+
+
+def test_launch_refuses_when_the_apps_folder_is_not_mounted(r, tmp_path, monkeypatch):
+    monkeypatch.setattr(runner_mod, "APPS_DIR", str(tmp_path / "missing"))
+    with pytest.raises(runner_mod.RunnerError, match="DATA_DIR/apps"):
+        r.launch("es-de")
+    assert not (tmp_path / "missing").exists()
+    assert r.docker.named("create") == []
+
+
+def test_a_home_that_cannot_be_made_stops_nothing(r, monkeypatch):
+    r.launch("plex")
+    def deny(path, uid, gid):
+        raise PermissionError("no")
+    monkeypatch.setattr(runner_mod.os, "chown", deny)
+    with pytest.raises(runner_mod.RunnerError, match="cannot make"):
+        r.launch("es-de", confirm_stop=True)  # 4g + 6g: plex would have to stop
+    assert r.docker.named("stop") == []
+    assert r.docker.containers["couchdogs-tv-plex"]["state"] == "running"
+
+
 def test_copies_one_never_second_container(r):
     r.launch("es-de")
     r.launch("es-de")
