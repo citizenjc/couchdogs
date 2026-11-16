@@ -205,6 +205,10 @@ void Stream::start() {
   pacer_ = std::make_unique<Pacer>(settings_.config.fps, clock_);
   video_source_ = factory_.video(settings_.pipewire_socket, settings_.screen_node);
   audio_source_ = factory_.audio(settings_.pipewire_socket, settings_.config.audio_channels);
+  {
+    std::lock_guard lock(recovery_mutex_);
+    source_socket_ = settings_.pipewire_socket;
+  }
 
   video_thread_ = std::thread([this] { run_video(); });
   audio_thread_ = std::thread([this] { run_audio(); });
@@ -241,6 +245,33 @@ void Stream::stop() {
 }
 
 void Stream::request_idr() { idr_requested_.store(true, std::memory_order_release); }
+
+bool Stream::switch_source(const std::filesystem::path &pipewire_socket) {
+  std::lock_guard serial(switch_mutex_);
+  {
+    std::lock_guard lock(recovery_mutex_);
+    if (stopped() || pipewire_socket == source_socket_) {
+      return false;
+    }
+  }
+  // Outside the lock: opening a capture waits for the PipeWire daemon. A throw
+  // leaves the current capture alone; the caller logs it (once per streak, as it
+  // asks every second).
+  auto video = factory_.video(pipewire_socket, settings_.screen_node);
+  auto audio = factory_.audio(pipewire_socket, settings_.config.audio_channels);
+  std::lock_guard lock(recovery_mutex_);
+  if (stopped()) {
+    return false;
+  }
+  // Delivered the way a recovery delivers: the workers take them on their next
+  // frame, video with an IDR, and a capture lost from now on is recovered on the
+  // new screen.
+  pending_video_ = std::move(video);
+  pending_audio_ = std::move(audio);
+  source_socket_ = pipewire_socket;
+  ++source_generation_;
+  return true;
+}
 
 std::optional<udp::endpoint> Stream::wait_for_ping(RtpChannel channel) {
   std::unique_lock lock(ping_mutex_);
@@ -405,10 +436,22 @@ void Stream::recover() {
         settings_.reopen_screen();
       }
       // Both captures, always: they share the screen's daemon, so when one lost
-      // it the other did too, or will within a moment.
-      auto video = factory_.video(settings_.pipewire_socket, settings_.screen_node);
-      auto audio = factory_.audio(settings_.pipewire_socket, settings_.config.audio_channels);
+      // it the other did too, or will within a moment. On the screen captured
+      // now, which a switch_source may have changed.
+      std::filesystem::path socket;
+      {
+        std::lock_guard lock(recovery_mutex_);
+        socket = source_socket_;
+      }
+      auto video = factory_.video(socket, settings_.screen_node);
+      auto audio = factory_.audio(socket, settings_.config.audio_channels);
       std::lock_guard lock(recovery_mutex_);
+      if (socket != source_socket_) {
+        // A switch moved the stream meanwhile and already delivered captures of
+        // the new screen: these are of the old one.
+        recovering_ = false;
+        return;
+      }
       // Replaces a capture an earlier recovery left for a worker that never took
       // it (an audio worker still waiting for its ping).
       pending_video_ = std::move(video);

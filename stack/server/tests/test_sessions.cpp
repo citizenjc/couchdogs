@@ -18,9 +18,11 @@
 #include <functional>
 #include <future>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -70,6 +72,42 @@ public:
     std::lock_guard lock(mutex_);
     released_.push_back(device);
     calls_.push_back("released:" + device);
+  }
+
+  /// The screen the runner says the device's stream shows: unset is the
+  /// runner's 404 (the device's own screen).
+  std::optional<couchdogs::ScreenInfo> source(const std::string &device) override {
+    std::lock_guard lock(mutex_);
+    ++source_calls_;
+    if (source_error_) {
+      throw std::runtime_error("the runner is unreachable for /screens/" + device + "/source");
+    }
+    const auto it = sources_.find(device);
+    if (it == sources_.end()) {
+      return std::nullopt;
+    }
+    return it->second;
+  }
+
+  /// Makes the runner answer `screen` for the device (a join), or nothing.
+  void set_source(const std::string &device, std::optional<couchdogs::ScreenInfo> screen) {
+    std::lock_guard lock(mutex_);
+    if (screen) {
+      sources_[device] = *screen;
+    } else {
+      sources_.erase(device);
+    }
+  }
+
+  /// Makes every source() call throw, like a runner that is down.
+  void fail_sources(bool fail) {
+    std::lock_guard lock(mutex_);
+    source_error_ = fail;
+  }
+
+  int source_calls() const {
+    std::lock_guard lock(mutex_);
+    return source_calls_;
   }
 
   std::vector<Open> opens() const {
@@ -127,6 +165,9 @@ private:
   std::vector<Open> opens_;
   std::vector<std::string> released_;
   std::vector<std::string> calls_;
+  std::map<std::string, couchdogs::ScreenInfo> sources_;
+  bool source_error_ = false;
+  int source_calls_ = 0;
   std::string held_device_;
   bool blocked_ = false;
   bool gate_open_ = true;
@@ -141,12 +182,16 @@ struct Manager {
 
   /// `keepalive` is the screen keepalive interval; the default is the server's
   /// five minutes, far longer than a case runs.
-  explicit Manager(std::chrono::milliseconds keepalive = std::chrono::minutes(5))
-      : sessions(settings(keepalive), runner, parts.factory()) {
+  /// `source_poll` is how often the server asks the runner which screen a stream
+  /// shows; the default is the server's second.
+  explicit Manager(std::chrono::milliseconds keepalive = std::chrono::minutes(5),
+                   std::chrono::milliseconds source_poll = std::chrono::seconds(1))
+      : sessions(settings(keepalive, source_poll), runner, parts.factory()) {
     sessions.start();
   }
 
-  static couchdogs::SessionManager::Settings settings(std::chrono::milliseconds keepalive) {
+  static couchdogs::SessionManager::Settings settings(std::chrono::milliseconds keepalive,
+                                                      std::chrono::milliseconds source_poll) {
     couchdogs::SessionManager::Settings settings;
     // Only the RTSP url uses the base port; the two UDP sockets get their own
     // ephemeral ports below, because a test must not need a fixed one.
@@ -155,6 +200,7 @@ struct Manager {
     settings.audio_port = 0;
     settings.render_node = "/dev/dri/renderD128";
     settings.screen_keepalive = keepalive;
+    settings.source_poll = source_poll;
     return settings;
   }
 };
@@ -557,6 +603,49 @@ TEST_CASE("the keepalive stops after the device left", "[sessions]") {
   CHECK(manager.runner.opens().size() == after_leave);
 }
 
+TEST_CASE("the source poll moves a stream to the screen its device joined", "[sessions][switch]") {
+  Manager manager(std::chrono::minutes(5), 30ms);
+  manager.sessions.launch(launch_request());
+  manager.sessions.announce("dtest", stream_config());
+  const auto target = manager.sessions.target_for_ip("127.0.0.1");
+  REQUIRE(target.has_value());
+  fake::ClientSocket client;
+  client.send_to(fake::payload_ping(target->ping_payload), manager.sessions.video_port());
+  REQUIRE(fake::readable(client.socket, 2s));
+  const std::filesystem::path own = "/run/couchdogs-screens/dtest/run/pipewire-0";
+  const std::filesystem::path tv = "/run/couchdogs-tv/pipewire-0";
+  REQUIRE(manager.parts.opened_sockets().back() == own);
+
+  // Joined: the next poll captures the TV.
+  manager.runner.set_source("dtest", couchdogs::ScreenInfo{"tv", tv});
+  REQUIRE(wait_until([&] { return manager.parts.opened_sockets().back() == tv; }));
+
+  // A runner that errors leaves the stream on the TV.
+  manager.runner.fail_sources(true);
+  const auto opened = manager.parts.opened_sockets().size();
+  const auto calls = manager.runner.source_calls();
+  REQUIRE(wait_until([&] { return manager.runner.source_calls() >= calls + 3; }));
+  CHECK(manager.parts.opened_sockets().size() == opened);
+  CHECK(manager.sessions.streaming("dtest"));
+
+  // Left (or a restarted runner that answers 404): back on its own screen.
+  manager.runner.fail_sources(false);
+  manager.runner.set_source("dtest", std::nullopt);
+  REQUIRE(wait_until([&] { return manager.parts.opened_sockets().back() == own; }));
+  CHECK(manager.runner.opens().size() == 1);
+  manager.sessions.cancel("dtest");
+}
+
+TEST_CASE("the source poll can be turned off", "[sessions][switch]") {
+  Manager manager(std::chrono::minutes(5), 0ms);
+  manager.sessions.launch(launch_request());
+  manager.sessions.announce("dtest", stream_config());
+  manager.runner.set_source("dtest", couchdogs::ScreenInfo{"tv", "/run/couchdogs-tv/pipewire-0"});
+  std::this_thread::sleep_for(200ms);
+  CHECK(manager.runner.source_calls() == 0);
+  manager.sessions.cancel("dtest");
+}
+
 TEST_CASE("min_fec_packets 256 is clamped before the packetizer", "[sessions]") {
   Manager manager;
   manager.sessions.launch(launch_request());
@@ -593,6 +682,19 @@ TEST_CASE("the runner client opens and releases a screen over HTTP", "[sessions]
     response->write(SimpleWeb::StatusCode::success_ok,
                     R"({"screen":"dtest","pipewire":"/run/couchdogs-screens/dtest/run/pipewire-0"})",
                     {{"Content-Type", "application/json"}});
+  };
+  // M6c's source poll: dtest joined the TV, dgone is unknown (404), dbad errors.
+  runner.resource["^/screens/([^/]+)/source$"]["GET"] = [&](auto response, auto request) {
+    const auto device = request->path_match[1].str();
+    if (device == "dtest") {
+      response->write(SimpleWeb::StatusCode::success_ok,
+                      R"({"screen":"tv","pipewire":"/run/couchdogs-tv/pipewire-0"})",
+                      {{"Content-Type", "application/json"}});
+    } else if (device == "dgone") {
+      response->write(SimpleWeb::StatusCode::client_error_not_found, R"({"error":"unknown screen"})");
+    } else {
+      response->write(SimpleWeb::StatusCode::server_error_internal_server_error, "{}");
+    }
   };
   runner.resource["^/screens/([^/]+)/release$"]["POST"] = [&](auto response, auto request) {
     std::lock_guard lock(mutex);
@@ -633,6 +735,13 @@ TEST_CASE("the runner client opens and releases a screen over HTTP", "[sessions]
   CHECK(screen->screen == "dtest");
   CHECK(screen->pipewire_socket == "/run/couchdogs-screens/dtest/run/pipewire-0");
   client.release_screen("dtest");
+
+  const auto joined = client.source("dtest");
+  REQUIRE(joined.has_value());
+  CHECK(joined->screen == "tv");
+  CHECK(joined->pipewire_socket == "/run/couchdogs-tv/pipewire-0");
+  CHECK_FALSE(client.source("dgone").has_value());
+  CHECK_THROWS_AS(client.source("dbad"), std::runtime_error);
 
   {
     std::lock_guard lock(mutex);

@@ -420,7 +420,13 @@ void SessionManager::retire(std::shared_ptr<Stream> stream) {
 }
 
 void SessionManager::screen_worker() {
-  const auto interval = settings_.screen_keepalive;
+  using Clock = std::chrono::steady_clock;
+  const auto keepalive = settings_.screen_keepalive;
+  const auto poll = settings_.source_poll;
+  // Each periodic job has its own deadline; the thread sleeps until the nearer
+  // one (or a queued stop or release).
+  auto next_keepalive = keepalive.count() > 0 ? Clock::now() + keepalive : Clock::time_point::max();
+  auto next_poll = poll.count() > 0 ? Clock::now() + poll : Clock::time_point::max();
   std::unique_lock lock(worker_mutex_);
   const auto queued = [this] {
     return worker_stop_ || !retired_streams_.empty() || !pending_releases_.empty();
@@ -443,16 +449,28 @@ void SessionManager::screen_worker() {
       lock.lock();
       continue;
     }
-    if (interval.count() <= 0) {
-      // The keepalive is off: only a release wakes this thread.
+    const auto deadline = std::min(next_keepalive, next_poll);
+    if (deadline == Clock::time_point::max()) {
+      // Both periodic jobs are off: only a release wakes this thread.
       worker_cv_.wait(lock, queued);
       continue;
     }
-    if (!worker_cv_.wait_for(lock, interval, queued) && !worker_stop_) {
-      lock.unlock();
-      keepalive_once();
-      lock.lock();
+    if (worker_cv_.wait_until(lock, deadline, queued)) {
+      continue;
     }
+    const auto now = Clock::now();
+    const bool run_keepalive = now >= next_keepalive;
+    const bool run_poll = now >= next_poll;
+    lock.unlock();
+    if (run_keepalive) {
+      keepalive_once();
+      next_keepalive = Clock::now() + keepalive;
+    }
+    if (run_poll) {
+      poll_sources_once();
+      next_poll = Clock::now() + poll;
+    }
+    lock.lock();
   }
 }
 
@@ -514,6 +532,66 @@ void SessionManager::keepalive_once() {
                 entry.device, *failure);
     } else if (!failure && was_failing) {
       logs::log(logs::info, "[session {}] the screen keepalive reaches the runner again", entry.device);
+    }
+  }
+}
+
+void SessionManager::poll_sources_once() {
+  struct Running {
+    std::string device;
+    std::filesystem::path own_screen;
+    std::shared_ptr<Stream> stream;
+  };
+
+  std::vector<Running> running;
+  {
+    std::lock_guard lock(mutex_);
+    for (const auto &[device, launch] : launches_) {
+      if (launch->stream && !launch->stream->failed()) {
+        running.push_back({device, launch->screen.pipewire_socket, launch->stream});
+      }
+    }
+  }
+
+  for (const auto &entry : running) {
+    bool was_failing = false;
+    {
+      std::lock_guard lock(mutex_);
+      const auto it = launches_.find(entry.device);
+      if (it == launches_.end() || it->second->stream != entry.stream) {
+        continue; // cancelled, disconnected or relaunched since the list was made
+      }
+      was_failing = it->second->source_failed;
+    }
+
+    std::optional<std::string> failure;
+    try {
+      // No answer for the device means the runner does not know its screen (it
+      // restarted): the device sees its own screen, the one it launched on.
+      const auto info = runner_.source(entry.device);
+      const auto socket = info ? info->pipewire_socket : entry.own_screen;
+      if (entry.stream->switch_source(socket)) {
+        logs::log(logs::info, "[session {}] the stream now shows screen {}", entry.device,
+                  info ? info->screen : entry.device);
+      }
+    } catch (const std::exception &error) {
+      // Never fatal: the stream keeps showing the screen it has.
+      failure = error.what();
+    }
+
+    {
+      std::lock_guard lock(mutex_);
+      const auto it = launches_.find(entry.device);
+      if (it != launches_.end()) {
+        it->second->source_failed = failure.has_value();
+      }
+    }
+    // One line per failing streak: this runs every second.
+    if (failure && !was_failing) {
+      logs::log(logs::warning, "[session {}] asking the runner for the stream's screen failed: {}",
+                entry.device, *failure);
+    } else if (!failure && was_failing) {
+      logs::log(logs::info, "[session {}] the runner answers the stream's screen again", entry.device);
     }
   }
 }

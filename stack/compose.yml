@@ -144,6 +144,9 @@ services:
       # Each device's screen: its PipeWire socket and Gamescope node, under
       # <device>/ (runner/screens.py).
       - screens:/run/couchdogs-screens
+      # The TV screen's PipeWire socket, read-only: a device that joined the TV
+      # (M6c) streams the TV's picture and sound from it.
+      - tv-run:/run/couchdogs-tv:ro
       # padd's remote pad sockets, one bound by each side, so either can
       # restart alone.
       - padd-sock:/run/couchdogs-padd

@@ -203,6 +203,15 @@ struct Parts {
   std::mutex lost_mutex;
   std::vector<std::shared_ptr<std::atomic<bool>>> lost_flags;
 
+  /// The PipeWire sockets video captures opened, in order (M6c's source switch).
+  std::mutex socket_mutex;
+  std::vector<std::filesystem::path> video_sockets;
+
+  std::vector<std::filesystem::path> opened_sockets() {
+    std::lock_guard lock(socket_mutex);
+    return video_sockets;
+  }
+
   /// The screen's daemon went away: every capture built so far is lost.
   void lose_screen() {
     std::lock_guard lock(lost_mutex);
@@ -219,10 +228,14 @@ struct Parts {
 
   couchdogs::StreamFactory factory() {
     couchdogs::StreamFactory factory;
-    factory.video = [this](const std::filesystem::path & /*socket*/, const std::string & /*node*/) {
+    factory.video = [this](const std::filesystem::path &socket, const std::string & /*node*/) {
       if (refused_sources->load() > 0) {
         refused_sources->fetch_sub(1);
         throw std::runtime_error("pipewire: cannot connect");
+      }
+      {
+        std::lock_guard lock(socket_mutex);
+        video_sockets.push_back(socket);
       }
       sources->fetch_add(1);
       return std::unique_ptr<couchdogs::FrameSource>(std::make_unique<FakeFrameSource>(latest, 0x20, new_lost_flag()));

@@ -11,6 +11,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <optional>
 #include <string>
 
 namespace couchdogs {
@@ -41,23 +42,47 @@ public:
   /// Releases the device's screen: the runner stops it once it has been idle for
   /// its own time (Task 10), so a relaunch can reuse it.
   virtual void release_screen(const std::string &device) = 0;
+
+  /// Which screen the device's stream shows now (M6c: its own, or the TV's once
+  /// it joined). Nullopt when the runner does not know the device's screen (a
+  /// runner that restarted): the stream then shows the device's own screen.
+  /// Throws std::runtime_error when the runner refuses or does not answer; the
+  /// caller then leaves the stream as it is. The default is for runners and
+  /// fakes without joins.
+  virtual std::optional<ScreenInfo> source(const std::string & /*device*/) { return std::nullopt; }
 };
 
 /// Talks to the runner over HTTP: `POST {url}/screens` with the device and its
-/// size, and `POST {url}/screens/<device>/release`.
+/// size, `POST {url}/screens/<device>/release` and `GET
+/// {url}/screens/<device>/source`.
 class HttpRunnerClient final : public RunnerClient {
 public:
   /// `url` is RUNNER_URL, for example `http://runner:8980`. The default timeout
   /// is above the 30 s a cold screen can take to start.
-  explicit HttpRunnerClient(std::string url, std::chrono::milliseconds timeout = std::chrono::seconds(35));
+  /// `source_timeout` bounds the once-a-second source poll, so a runner that
+  /// hangs holds up the server's screen worker for that long, not for `timeout`.
+  explicit HttpRunnerClient(std::string url,
+                            std::chrono::milliseconds timeout = std::chrono::seconds(35),
+                            std::chrono::milliseconds source_timeout = std::chrono::seconds(2));
 
   ScreenInfo open_screen(const std::string &device, int width, int height, int fps) override;
   void release_screen(const std::string &device) override;
+  std::optional<ScreenInfo> source(const std::string &device) override;
 
 private:
+  struct Answer {
+    /// Simple-Web-Server's status line, for example "200 OK".
+    std::string status;
+    std::string body;
+  };
+
+  /// One request, answering the status and body. Throws std::runtime_error on a
+  /// refused connection or a timeout.
+  Answer request(const std::string &method, const std::string &path, const std::string &body,
+                 std::chrono::milliseconds timeout);
+
   /// One POST with a JSON body, answering the response body. Throws
-  /// std::runtime_error on a refused connection, a timeout or a status that is
-  /// not 200.
+  /// std::runtime_error as request() does, and on a status that is not 200.
   std::string post(const std::string &path, const std::string &body);
 
   /// The runner's base url without a trailing slash.
@@ -65,6 +90,7 @@ private:
   /// The same url as `host:port`, which is what Simple-Web-Server's client takes.
   std::string host_port_;
   std::chrono::milliseconds timeout_;
+  std::chrono::milliseconds source_timeout_;
 };
 
 } // namespace couchdogs

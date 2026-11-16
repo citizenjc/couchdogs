@@ -32,10 +32,30 @@ std::string required_string(const boost::json::object &object, std::string_view 
   return std::string(value->as_string());
 }
 
+/// The runner's `{"screen", "pipewire"}` answer.
+ScreenInfo parse_screen(const std::string &body) {
+  boost::json::value parsed;
+  try {
+    parsed = boost::json::parse(body);
+  } catch (const std::exception &) {
+    throw std::runtime_error("the runner's screen answer is not JSON");
+  }
+  if (!parsed.is_object()) {
+    throw std::runtime_error("the runner's screen answer is not a JSON object");
+  }
+  const auto &object = parsed.as_object();
+  ScreenInfo screen;
+  screen.screen = required_string(object, "screen");
+  screen.pipewire_socket = required_string(object, "pipewire");
+  return screen;
+}
+
 } // namespace
 
-HttpRunnerClient::HttpRunnerClient(std::string url, std::chrono::milliseconds timeout)
-    : url_(std::move(url)), timeout_(timeout) {
+HttpRunnerClient::HttpRunnerClient(std::string url,
+                                   std::chrono::milliseconds timeout,
+                                   std::chrono::milliseconds source_timeout)
+    : url_(std::move(url)), timeout_(timeout), source_timeout_(source_timeout) {
   while (!url_.empty() && url_.back() == '/') {
     url_.pop_back();
   }
@@ -59,22 +79,7 @@ ScreenInfo HttpRunnerClient::open_screen(const std::string &device, int width, i
   request["height"] = height;
   request["fps"] = fps;
 
-  const auto body = post("/screens", boost::json::serialize(request));
-
-  boost::json::value parsed;
-  try {
-    parsed = boost::json::parse(body);
-  } catch (const std::exception &) {
-    throw std::runtime_error("the runner's screen answer is not JSON");
-  }
-  if (!parsed.is_object()) {
-    throw std::runtime_error("the runner's screen answer is not a JSON object");
-  }
-  const auto &object = parsed.as_object();
-  ScreenInfo screen;
-  screen.screen = required_string(object, "screen");
-  screen.pipewire_socket = required_string(object, "pipewire");
-  return screen;
+  return parse_screen(post("/screens", boost::json::serialize(request)));
 }
 
 void HttpRunnerClient::release_screen(const std::string &device) {
@@ -82,27 +87,48 @@ void HttpRunnerClient::release_screen(const std::string &device) {
   (void)post("/screens/" + device + "/release", "{}");
 }
 
-std::string HttpRunnerClient::post(const std::string &path, const std::string &body) {
+std::optional<ScreenInfo> HttpRunnerClient::source(const std::string &device) {
+  const auto path = "/screens/" + device + "/source";
+  const auto answer = request("GET", path, "", source_timeout_);
+  // 404: the runner has no screen for the device (it restarted, or released it).
+  // The stream then shows the device's own screen, which is what it opened.
+  if (answer.status.starts_with("404")) {
+    return std::nullopt;
+  }
+  if (!answer.status.starts_with("200")) {
+    throw std::runtime_error(std::format("the runner answered {} for {}", answer.status, path));
+  }
+  return parse_screen(answer.body);
+}
+
+HttpRunnerClient::Answer HttpRunnerClient::request(const std::string &method,
+                                                   const std::string &path,
+                                                   const std::string &body,
+                                                   std::chrono::milliseconds timeout) {
   std::shared_ptr<SimpleWeb::Client<SimpleWeb::HTTP>::Response> response;
   try {
     SimpleWeb::Client<SimpleWeb::HTTP> client(host_port_);
-    client.config.timeout = timeout_seconds(timeout_);
+    client.config.timeout = timeout_seconds(timeout);
     client.config.timeout_connect = client.config.timeout;
-    response = client.request("POST", path, body, {{"Content-Type", "application/json"}, {"Accept", "application/json"}});
+    response = client.request(method, path, body, {{"Content-Type", "application/json"}, {"Accept", "application/json"}});
   } catch (const std::exception &error) {
     // A refused connection, a timeout or a protocol error: Simple-Web-Server
     // throws its own error type, which must not escape as one the RTSP and HTTP
     // layers do not know.
     throw std::runtime_error(std::format("the runner is unreachable for {}: {}", path, error.what()));
   }
-
   // Simple-Web-Server's status_code is the whole line ("200 OK"), not the number.
-  if (!response->status_code.starts_with("200")) {
+  return {response->status_code, response->content.string()};
+}
+
+std::string HttpRunnerClient::post(const std::string &path, const std::string &body) {
+  auto answer = request("POST", path, body, timeout_);
+  if (!answer.status.starts_with("200")) {
     // The status only: the runner's body is its own business and the log this
     // ends up in must not grow a copy of it.
-    throw std::runtime_error(std::format("the runner answered {} for {}", response->status_code, path));
+    throw std::runtime_error(std::format("the runner answered {} for {}", answer.status, path));
   }
-  return response->content.string();
+  return std::move(answer.body);
 }
 
 } // namespace couchdogs

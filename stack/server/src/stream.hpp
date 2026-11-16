@@ -176,6 +176,16 @@ public:
   /// lost the picture (Wolf's IDRRequestEvent).
   void request_idr();
 
+  /// Captures another screen from now on (M6c: a device that joined the TV sees
+  /// the TV's screen, and its own again when it leaves). Opens both captures on
+  /// `pipewire_socket` and hands them to the workers like a recovery does, so the
+  /// next frame is an IDR and a size change rebuilds the encoder. False when the
+  /// stream already captures that socket or has stopped. Throws when the screen
+  /// is not reachable; the current capture stays and the caller asks again
+  /// later. May block while the captures open; not for the ping or control
+  /// threads.
+  bool switch_source(const std::filesystem::path &pipewire_socket);
+
   /// The ping for `channel` arrived from `sender`. The first one decides where
   /// that channel sends; the worker then starts. Called from the ping thread.
   void on_ping(RtpChannel channel, const boost::asio::ip::udp::endpoint &sender);
@@ -260,6 +270,11 @@ private:
   std::chrono::steady_clock::time_point recovered_at_{};
   std::unique_ptr<FrameSource> pending_video_;
   std::unique_ptr<AudioSource> pending_audio_;
+  /// The screen the stream captures now: settings_.pipewire_socket until a
+  /// switch_source. A recovery reconnects to this one.
+  std::filesystem::path source_socket_;
+  /// Serialises switch_source calls, so two switches never open captures at once.
+  std::mutex switch_mutex_;
   std::thread recovery_thread_;
 };
 

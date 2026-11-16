@@ -67,6 +67,12 @@ public:
     /// runner's own idle timer would stop a screen someone is playing on.
     /// Zero turns the keepalive off; the tests use a short interval.
     std::chrono::milliseconds screen_keepalive = std::chrono::minutes(5);
+    /// How often, while a device's stream runs, the server asks the runner which
+    /// screen that stream shows (M6c: the device's own, or the TV's once it
+    /// joined), and swaps the capture when the answer changed. The runner owns
+    /// joins; asking keeps a restarted server or runner in step within one poll.
+    /// Zero turns the poll off.
+    std::chrono::milliseconds source_poll = std::chrono::seconds(1);
   };
 
   SessionManager(Settings settings, RunnerClient &runner, StreamFactory factory);
@@ -168,6 +174,8 @@ private:
     bool left = false;
     /// The last keepalive failed, so a failing streak is logged once.
     bool keepalive_failed = false;
+    /// The last source poll failed, so a failing streak is logged once.
+    bool source_failed = false;
   };
 
   /// Removes and returns the device's launch, so its stream can be stopped
@@ -203,6 +211,11 @@ private:
 
   /// One keepalive pass: re-calls open_screen for every device whose stream runs.
   void keepalive_once();
+
+  /// One source pass: asks the runner which screen every running stream shows
+  /// and switches the streams whose answer changed. A runner that errors leaves
+  /// the stream as it is.
+  void poll_sources_once();
 
   /// Stops `stream` without waiting for it, and hands the wait to the screen
   /// worker. For callers that must answer at once: a stream recovering its

@@ -295,3 +295,80 @@ TEST_CASE("a second lost screen is opened again too", "[stream][recovery]") {
   CHECK_FALSE(stream.failed());
   stream.stop();
 }
+
+// M6c: a device that joins the TV sees the TV's screen. The session layer tells
+// the stream to capture another screen's PipeWire socket; the client stays
+// connected and gets an IDR from the new screen.
+
+TEST_CASE("switch_source captures the new screen and starts it with an IDR", "[stream][switch]") {
+  couchdogs::RtpPorts ports(0, 0);
+  fake::Parts parts;
+  auto reopens = std::make_shared<std::atomic<int>>(0);
+  auto s = recovering_settings(reopens);
+  s.pipewire_socket = "/run/couchdogs-screens/dtest/run/pipewire-0";
+  couchdogs::Stream stream(s, ports, parts.factory());
+  fake::ClientSocket client;
+
+  stream.start();
+  stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
+  require_first_idr(client);
+  REQUIRE(parts.video->wait_for_calls(2, 2s));
+  const auto before = parts.video->calls();
+
+  CHECK(stream.switch_source("/run/couchdogs-tv/pipewire-0"));
+  REQUIRE(parts.video->wait_for_idr_after(before, 2s));
+  CHECK(parts.opened_sockets().back() == "/run/couchdogs-tv/pipewire-0");
+  // The same screen again changes nothing.
+  const auto sources = parts.sources->load();
+  CHECK_FALSE(stream.switch_source("/run/couchdogs-tv/pipewire-0"));
+  CHECK(parts.sources->load() == sources);
+  // Back home is a switch like any other.
+  CHECK(stream.switch_source("/run/couchdogs-screens/dtest/run/pipewire-0"));
+  CHECK(parts.opened_sockets().back() == "/run/couchdogs-screens/dtest/run/pipewire-0");
+  CHECK(reopens->load() == 0);
+  CHECK_FALSE(stream.failed());
+  stream.stop();
+}
+
+TEST_CASE("a switch to an unreachable screen keeps the current one", "[stream][switch]") {
+  couchdogs::RtpPorts ports(0, 0);
+  fake::Parts parts;
+  auto reopens = std::make_shared<std::atomic<int>>(0);
+  couchdogs::Stream stream(recovering_settings(reopens), ports, parts.factory());
+  fake::ClientSocket client;
+
+  stream.start();
+  stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
+  require_first_idr(client);
+
+  parts.refused_sources->store(1);
+  CHECK_THROWS(stream.switch_source("/run/couchdogs-tv/pipewire-0"));
+  const auto calls = parts.video->calls();
+  REQUIRE(parts.video->wait_for_calls(calls + 3, 2s));
+  // The next poll tries again.
+  CHECK(stream.switch_source("/run/couchdogs-tv/pipewire-0"));
+  CHECK_FALSE(stream.failed());
+  stream.stop();
+}
+
+TEST_CASE("a screen lost after a switch is recovered on the switched screen", "[stream][switch]") {
+  couchdogs::RtpPorts ports(0, 0);
+  fake::Parts parts;
+  auto reopens = std::make_shared<std::atomic<int>>(0);
+  couchdogs::Stream stream(recovering_settings(reopens), ports, parts.factory());
+  fake::ClientSocket client;
+
+  stream.start();
+  stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
+  require_first_idr(client);
+  REQUIRE(stream.switch_source("/run/couchdogs-tv/pipewire-0"));
+  const auto before = parts.video->calls();
+  REQUIRE(parts.video->wait_for_idr_after(before, 2s));
+
+  const auto sources = parts.sources->load();
+  parts.lose_screen();
+  REQUIRE(wait_until([&] { return parts.sources->load() >= sources + 2; }, 2s));
+  CHECK(parts.opened_sockets().back() == "/run/couchdogs-tv/pipewire-0");
+  CHECK_FALSE(stream.failed());
+  stream.stop();
+}
