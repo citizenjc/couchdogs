@@ -856,8 +856,9 @@ def make_api(router, host: str, port: int,
                 fronts.forget(container)
                 return self.reply(200, {"forgot": container})
             if self.path == "/joins":
-                # M6c: the runner's whole join map, device screen -> joined screen.
-                usage = '{"joins": {"<device>": "<screen>"}}'
+                # M6c: the runner's whole join map, a device -> "tv" (it joined
+                # the TV) and "tv" -> a device (the TV shows it).
+                usage = '{"joins": {"<device>": "tv", "tv": "<device>"}}'
                 body = self.body(usage)
                 if body is None:
                     return

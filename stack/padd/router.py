@@ -67,7 +67,15 @@ TV's front. Guide on a joined pad goes Home on the pad's own screen, the
 device's: only that device leaves the TV (the runner then clears its join),
 the game on the TV goes on. Rumble follows the real pad (owner()), not the
 screen of the container that rumbles.
+
+The TV can show a device's screen too (M6c step 2): the map's "tv" entry
+names that device, and the TV's pads play there as its guests, the same way
+(the device's own pads keep their numbers). A device that joined the TV
+follows one level further, to the device the TV shows. The TV's front is
+then the viewer (VIEWER), which never gets a pad: it only shows a picture.
+Guide on a TV pad still goes Home on the TV, which ends the watching.
 """
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -75,7 +83,8 @@ from dataclasses import dataclass, replace
 from typing import Protocol
 
 SCREEN_TV = "tv"  # the screen the TV's physical pads belong to
-JOINABLE = {SCREEN_TV}  # screens a device can join (M6c step 1: only the TV)
+DEVICE_RE = re.compile(r"^d[0-9a-f]{12}$")  # a remote device's screen (runner's screens.py)
+VIEWER = "couchdogs-tv-watch"  # the runner's viewer of a device screen (viewer.py)
 
 # PadState.buttons bits: inputtino's Joypad::CONTROLLER_BTN (input.hpp, and the
 # Python bindings' ControllerButton) at inputtino d28ec79, so padd passes
@@ -208,13 +217,20 @@ class Router:
             return self._container_screens.get(container)
 
     def set_joins(self, joins: dict[str, str]):
-        """The runner's whole join map, device screen -> joined screen. Pads of
-        a device that joined move there; pads of one no longer in the map go
-        back to their own screen. A target that is not joinable is ignored
-        (the device stays home). The same map again changes nothing."""
+        """The runner's whole join map: a device -> "tv" (it joined the TV),
+        "tv" -> a device (the TV shows it). Pads of a screen in the map move
+        to where it points; pads of one no longer in it go back to their own
+        screen. Any other entry is ignored, and so is a cycle (the runner
+        refuses those): those screens stay home. The same map again changes
+        nothing."""
         with self._lock:
-            self._joins = {device: target for device, target in joins.items()
-                           if target in JOINABLE and device != target}
+            kept = {screen: target for screen, target in joins.items()
+                    if (target == SCREEN_TV and _is_device(screen))
+                    or (screen == SCREEN_TV and _is_device(target))}
+            watched = kept.get(SCREEN_TV)
+            if watched is not None and kept.get(watched) == SCREEN_TV:
+                del kept[SCREEN_TV], kept[watched]
+            self._joins = kept
             jobs = [self._move(real, self._target(real.home))
                     for real in self._reals.values()]
         self._spawn_all(jobs)
@@ -393,8 +409,11 @@ class Router:
         return self._plug_job(guest.player, front, at_rest=True) if front is not None else None
 
     def _target(self, home: str) -> str:
-        """The screen a pad that arrived on `home` plays on: the joined one, else home."""
-        return self._joins.get(home, home)
+        """The screen a pad that arrived on `home` plays on: the joined one,
+        and if that one shows another (the TV showing a device), that one;
+        else home."""
+        target = self._joins.get(home, home)
+        return self._joins.get(target, target) if target != home else home
 
     def _move(self, real: _Real, target: str) -> Callable[[], None] | None:
         """Moves `real` to `target`'s screen: the pad left behind is let go of,
@@ -490,7 +509,8 @@ class Router:
         at_rest: the finished pad starts released instead of with the
         player's latest state (plugs not started by an event)."""
         key = (player, container)
-        if self._closed or key in self._pads or key in self._plugging or not self.may_plug(container):
+        if (self._closed or container == VIEWER or key in self._pads or key in self._plugging
+                or not self.may_plug(container)):
             return None
         token = _Plug(at_rest)
         self._plugging[key] = token
@@ -553,6 +573,10 @@ class Router:
         for (_, owner), pad in self._pads.items():
             if owner == container:
                 pad.set(PadState())
+
+
+def _is_device(screen) -> bool:
+    return isinstance(screen, str) and DEVICE_RE.fullmatch(screen) is not None
 
 
 def _thread(job: Callable[[], None]):
