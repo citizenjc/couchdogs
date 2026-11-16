@@ -16,6 +16,11 @@
 // typed with the pad (Up/Down wheel a digit, Left/Right move, A sends), because
 // the TV has no keyboard. The card never covers another card: the PIN is asked
 // on the home screen, and an app in front is not interrupted.
+// Shared screens (M6c step 3): the TV's Options also hold "Shared screens: ..."
+// (A cycles who may go Home or quit on a screen several devices share); the
+// header names the devices that joined the TV; a joined screen's tile has
+// Options "Home on ..." and "Quit ... on ..."; a launch refused because the app
+// runs on another screen opens a card offering to join it or start a copy.
 
 const COLS = 6;
 const POLL_MS = 3000;
@@ -35,6 +40,14 @@ const stopping = new Set(); // app ids with a stop request out
 const ignoredPairs = new Set(); // pair ids the player closed (Back), until they leave the list
 let drawn = ""; // what the tiles show, so polling only redraws on a change
 let hinted = "";
+// What the last GET /api/home said about shared screens (the runner's other
+// answers do not carry it): who joined, the setting, the member's own request.
+let shared = { members: [], setting: null, ask: null, joined: null, names: {} };
+const CONTROL = [
+  ["everyone", "Everyone", "Anyone can go Home or quit on a shared screen"],
+  ["starter", "The starter", "Only the device that opened the screen"],
+  ["ask", "Ask the starter", "Others ask, the starter answers with A or B"],
+];
 
 const $ = (id) => document.getElementById(id);
 document.documentElement.style.setProperty("--cols", COLS);
@@ -60,7 +73,11 @@ async function api(path, body) {
   };
   const r = await fetch(path, opts);
   const data = await r.json();
-  if (!r.ok) throw new Error(data.error || r.status);
+  if (!r.ok) {
+    const err = new Error(data.error || r.status);
+    if (data.busy) err.busy = data.busy; // the launch refusal the busy card draws
+    throw err;
+  }
   return data;
 }
 
@@ -78,8 +95,32 @@ function joinTiles(home) {
       id: "join:" + j.screen, join: j.screen,
       icon: tv ? "icons/join-tv.svg" : "icons/join-device.svg",
       title: tv ? "Join the TV" : "Join " + j.title,
+      frontTitle: j.front_title || null, // what runs there, for "Quit ... on ..."
     };
   });
+}
+
+// Remember what the runner said about shared screens, and draw the header's
+// "With: ..." and the member's ask line. Names are text only (textContent).
+function noteShared(home) {
+  const names = { tv: "the TV" };
+  for (const j of home.join) names[j.screen] = j.screen === "tv" ? "the TV" : j.title;
+  shared = {
+    members: home.members || [], setting: home.shared_control || null,
+    ask: home.ask || null, joined: home.joined || null, names,
+  };
+  const who = shared.members.map((m) => m.title).join(", ");
+  $("with").textContent = who ? "With: " + who : "";
+  const ask = shared.ask;
+  let line = "";
+  if (ask) {
+    const starter = screenName(ask.screen);
+    const what = ask.action === "quit" ? "quit" : "go Home";
+    if (ask.state === "waiting") line = "Asked " + starter + " to " + what + "...";
+    else if (ask.state === "allowed") line = starter + " said yes";
+    else if (ask.state === "refused") line = starter + " said no";
+  }
+  $("ask").textContent = line;
 }
 
 // --- Tiles -----------------------------------------------------------------
@@ -125,7 +166,10 @@ function hints() {
   else if (card && card.kind === "pair") list = [["ok", "Send"], ["back", "Close"]];
   else {
     const app = apps[focus];
-    if (app && app.join) list = [["ok", "Join"]];
+    if (app && app.join) {
+      list = [["ok", "Join"]];
+      if (shared.setting || shared.joined === app.join) list.push(["menu", "Options"]);
+    }
     else if (app && !stopping.has(app.id)) list = [["ok", app.running ? "Resume" : "Play"], ["menu", "Options"]];
   }
   const key = JSON.stringify(list);
@@ -182,20 +226,25 @@ function open(next) {
   }
   if (card.items) {
     const list = el("div", "items");
-    card.items.forEach((item, i) => {
-      const row = el("div", "item" + (i === card.sel ? " sel" : ""), item.label);
-      if (item.note) row.append(el("small", "", item.note));
-      row.onclick = () => { card.sel = i; pick(); };
-      list.append(row);
-    });
+    list.id = "items";
     parts.push(list);
   }
   box.replaceChildren(...parts);
+  if (card.items) drawItems();
   // Re-adding the class restarts the fade, also when one card replaces another.
   $("overlay").className = "";
   void $("overlay").offsetWidth;
   $("overlay").className = "open";
   hints();
+}
+// Also called when an item's label changes while the menu stays open.
+function drawItems() {
+  $("items").replaceChildren(...card.items.map((item, i) => {
+    const row = el("div", "item" + (i === card.sel ? " sel" : ""), item.label);
+    if (item.note) row.append(el("small", "", item.note));
+    row.onclick = () => { card.sel = i; pick(); };
+    return row;
+  }));
 }
 function close() { open(null); }
 
@@ -205,6 +254,7 @@ function message(title, text, app) {
 
 function pick() {
   const item = card.items[card.sel];
+  if (item.keep) return item.run();
   close();
   item.run();
 }
@@ -311,16 +361,67 @@ function syncPairing(pending) {
 // --- Actions ---------------------------------------------------------------
 
 function options(app) {
-  if (!app || app.join || stopping.has(app.id)) return;
-  const items = [{ label: app.running ? "Resume" : "Play", run: () => play(app) }];
-  if (app.running) items.push({ label: "Stop", note: "Unsaved progress is lost", run: () => stop(app) });
-  open({ kind: "menu", app, title: app.title, items, sel: 0 });
+  if (app && stopping.has(app.id)) return;
+  const items = [];
+  if (app && app.join) {
+    items.push(...joinedItems(app));
+  } else if (app) {
+    items.push({ label: app.running ? "Resume" : "Play", run: () => play(app) });
+    if (app.running) items.push({ label: "Stop", note: "Unsaved progress is lost", run: () => stop(app) });
+  }
+  // The household's setting lives on the TV's menus only (its home has the value).
+  if (shared.setting) items.push(controlItem());
+  if (!items.length) return;
+  open({ kind: "menu", app, title: app ? app.title : "Options", items, sel: 0 });
+}
+
+// "Shared screens: Everyone": A cycles and the menu stays open, so the value
+// can be read and changed again.
+function controlItem() {
+  const at = () => Math.max(CONTROL.findIndex(([v]) => v === shared.setting), 0);
+  const item = {
+    keep: true,
+    label: "Shared screens: " + CONTROL[at()][1], note: CONTROL[at()][2],
+    run: () => {
+      const next = CONTROL[(at() + 1) % CONTROL.length];
+      api("/api/settings", { shared_control: next[0] }).then(() => {
+        shared.setting = next[0];
+        item.label = "Shared screens: " + next[1];
+        item.note = next[2];
+        if (card && card.items && card.items.includes(item)) drawItems();
+      }, (e) => say("Cannot change it: " + e.message));
+    },
+  };
+  return item;
+}
+
+// Home and Quit for a screen this device joined (the runner decides who may:
+// 403 names who can, 202 means the starter was asked).
+function joinedItems(tile) {
+  if (shared.joined !== tile.join) return [];
+  const name = screenName(tile.join);
+  const items = [{ label: "Home on " + name, run: () => sharedAction(tile.join, "home") }];
+  if (tile.frontTitle) {
+    items.push({ label: "Quit " + tile.frontTitle + " on " + name, run: () => sharedAction(tile.join, "quit") });
+  }
+  return items;
+}
+
+function sharedAction(screen, action) {
+  api("/api/shared", { screen, action }).then((r) => {
+    if (r.asked) say("Asked " + screenName(screen) + "...");
+    refreshSoon();
+  }, (e) => say(e.message));
+}
+
+function screenName(screen) {
+  return shared.names[screen] || (screen === "tv" ? "the TV" : "the starter");
 }
 
 // The start card waits for the runner's "shown": the window really in
 // front, which can take many seconds after the launch answer.
 let cancelled = null; // app id whose start card was cancelled while the launch was out
-function play(app, confirm = false) {
+function play(app, confirm = false, own = false) {
   if (app && app.join) return join(app);
   if (!app || launching || stopping.has(app.id)) return;
   launching = true;
@@ -328,6 +429,7 @@ function play(app, confirm = false) {
   open({ kind: "start", app, what: app.running ? "Opening" : "Starting", title: app.title, since: null });
   const body = { app_id: app.id };
   if (confirm) body.confirm_stop = true;
+  if (own) body.own = true;
   api("/api/launch", body).then((r) => {
     launching = false;
     if (r.needs_stop && r.needs_stop.length) {
@@ -343,6 +445,7 @@ function play(app, confirm = false) {
     }
   }, (e) => {
     launching = false;
+    if (e.busy && card && card.kind === "start" && cancelled !== app.id) return askBusy(app, e.busy);
     if (card && card.kind === "start") message(app.title + " could not start", e.message, app);
     else say(app.title + " could not start: " + e.message);
   });
@@ -358,6 +461,20 @@ function join(tile) {
   api("/api/join", { screen: tile.join }).then(() => { joining = false; }, (e) => {
     joining = false;
     say("Cannot join: " + e.message);
+  });
+}
+
+// The app runs on another screen: say where, and offer what exists (the runner
+// sets `join` and `own`; Close is always there).
+function askBusy(app, busy) {
+  const name = screenName(busy.screen);
+  const items = [];
+  if (busy.join) items.push({ label: "Join " + name, run: () => join({ join: busy.screen }) });
+  if (busy.own) items.push({ label: "Start my own", note: "A second copy, separate from " + name, run: () => play(app, false, true) });
+  items.push({ label: "Close", run: () => {} });
+  open({
+    kind: "menu", app, what: "Already running", title: (busy.title || app.title) + " is open on " + name,
+    text: items.length > 1 ? "Join it or start your own." : "Close it there first.", items, sel: 0,
   });
 }
 
@@ -433,6 +550,7 @@ function update(home) {
   const current = apps[focus] && apps[focus].id;
   // Only /api/home GET carries the join list; the runner's other answers keep
   // the tiles that are already there.
+  if (home.join) noteShared(home);
   const joins = home.join ? joinTiles(home) : apps.filter((a) => a.join);
   apps = joins.concat(home.apps);
   const again = apps.findIndex((a) => a.id === current);

@@ -396,3 +396,70 @@ def test_pair_without_the_socket_is_an_error_for_the_card(pair_http, tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+# --- shared screens (M6c step 3) ----------------------------------------------
+
+@pytest.fixture
+def shell_url(runner_api, tmp_path):
+    web = tmp_path / "web"
+    web.mkdir()
+    srv = server.make_server(runner_shell(runner_api), web, "127.0.0.1", 0)
+    threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}"
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_settings_reach_the_runner(shell_url, runner_api):
+    runner_api["replies"][("POST", "/settings")] = (200, {"shared_control": "ask"})
+    assert post(shell_url + "/api/settings", {"shared_control": "ask"}) == (200, {"shared_control": "ask"})
+    assert runner_api["posts"] == [("/settings", {"shared_control": "ask"})]
+
+
+def test_settings_refusals_map_to_400(shell_url, runner_api):
+    # A device's shell has no such route (404) and a bad value is 400: the page
+    # shows the message either way.
+    runner_api["replies"][("POST", "/settings")] = (404, {"error": "not found"})
+    assert post(shell_url + "/api/settings", {"shared_control": "ask"}) == (400, {"error": "not found"})
+    runner_api["replies"][("POST", "/settings")] = (503, {"error": "cannot save the setting"})
+    assert post(shell_url + "/api/settings", {"shared_control": "ask"}) == (400, {"error": "cannot save the setting"})
+    assert post(shell_url + "/api/settings", {"nope": 1})[0] == 400
+    assert post(shell_url + "/api/settings", "x")[0] == 400
+
+
+def test_shared_done_asked_and_refused(shell_url, runner_api):
+    runner_api["replies"][("POST", "/shared")] = (200, {"done": "home"})
+    assert post(shell_url + "/api/shared", {"screen": "tv", "action": "home"}) == (200, {"done": "home"})
+    assert runner_api["posts"] == [("/shared", {"screen": "tv", "action": "home"})]
+    runner_api["replies"][("POST", "/shared")] = (202, {"asked": True})
+    assert post(shell_url + "/api/shared", {"screen": "tv", "action": "quit"}) == (202, {"asked": True})
+    runner_api["replies"][("POST", "/shared")] = (403, {"error": "only The TV can quit on this screen"})
+    assert post(shell_url + "/api/shared", {"screen": "tv", "action": "quit"}) == (
+        403, {"error": "only The TV can quit on this screen"})
+    runner_api["replies"][("POST", "/shared")] = (409, {"error": "already asking"})
+    assert post(shell_url + "/api/shared", {"screen": "tv", "action": "quit"}) == (409, {"error": "already asking"})
+
+
+def test_shared_checks_its_body(shell_url, runner_api):
+    for body in ({"screen": "tv"}, {"screen": "", "action": "home"}, {"screen": "tv", "action": "x"}, "x"):
+        assert post(shell_url + "/api/shared", body)[0] == 400
+    assert runner_api["posts"] == []
+
+
+def test_launch_passes_own(shell_url, runner_api):
+    assert post(shell_url + "/api/launch", {"app_id": "plex", "own": True})[0] == 200
+    assert post(shell_url + "/api/launch", {"app_id": "plex"})[0] == 200
+    assert runner_api["posts"] == [("/launch", {"app_id": "plex", "confirm_stop": False, "own": True}),
+                                   ("/launch", {"app_id": "plex", "confirm_stop": False})]
+
+
+def test_busy_409_is_relayed_unchanged(shell_url, runner_api):
+    reply = {"error": "Plex runs on the TV", "busy": {"screen": "tv", "title": "Plex", "join": True, "own": False}}
+    runner_api["replies"][("POST", "/launch")] = (409, reply)
+    assert post(shell_url + "/api/launch", {"app_id": "plex"}) == (409, reply)
+
+
+def test_launch_409_without_busy_stays_400(shell_url, runner_api):
+    runner_api["replies"][("POST", "/launch")] = (409, {"error": "something else"})
+    assert post(shell_url + "/api/launch", {"app_id": "plex"}) == (400, {"error": "something else"})

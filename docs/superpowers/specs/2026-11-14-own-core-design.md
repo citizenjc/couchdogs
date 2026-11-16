@@ -98,6 +98,7 @@ Apps:    [runner]     starts/stops containers with memory caps from recipes
   2. **The starter controls:** only the device that started the screen can go Home or quit; joined devices are players. If the starter disconnects, control passes to the device that joined first.
   3. **Ask the starter:** a joined device's Home or quit shows a prompt on the starter's screen.
   The screen shows who joined. No approval prompt to join at first.
+  How M6c step 3 builds this (who is starter, member and controller, the ask prompt, the setting's place in the TV's Options, the busy card): [plan, Design notes](../plans/2026-11-16-m6c3-shared-screens.md).
 - **(my call)** C++ or Python with inputtino's Python bindings: Python first if the bindings cover joypads and rumble, C++ otherwise. Bluetooth pairing stays BlueZ on the host, driven from the shell (M3 step 3).
 
 ### 5. Remote: our Moonlight server

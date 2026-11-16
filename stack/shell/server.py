@@ -15,6 +15,14 @@ calls to the runner's internal API at RUNNER_URL:
                                             start card's Back); the runner's state
   POST /api/pair   {id, pin}                {"ok": true} | 409 {"error": text}
   POST /api/join   {screen}                 the runner's home state, now joined
+  POST /api/settings {shared_control}       TV only: "everyone" | "starter" | "ask"
+  POST /api/shared {screen, action}         "home" | "quit" on a joined screen:
+                                            200 done, 202 {"asked": true}, 403, 409
+  POST /api/launch {.., own: true}          a second copy of an app that runs on
+                                            another screen; a launch refused for
+                                            that reason answers 409 {"error",
+                                            "busy": {screen, title, join, own}}
+                                            as the runner sent it
 
 A remote device's shell (M6c) gets `join` and `joined` in its home: the screens
 it can join (the TV) and the one it has joined. Joining shows the device that
@@ -52,7 +60,14 @@ mimetypes.add_type("font/ttf", ".ttf")
 
 
 class ShellError(Exception):
-    pass
+    """Something to tell the couch. `code` and `body` are set only where the page
+    must tell the runner's answer apart (a busy launch, a shared action's 403
+    and 409); every other refusal reaches the page as a plain 400."""
+
+    def __init__(self, message: str, code: int | None = None, body: dict | None = None):
+        super().__init__(message)
+        self.code = code
+        self.body = body
 
 
 class RunnerShell:
@@ -63,7 +78,7 @@ class RunnerShell:
         self.pair = PairSocket(env)
 
     def _runner(self, method: str, path: str, body: dict | None = None,
-                timeout: float = RUNNER_TIMEOUT) -> dict:
+                timeout: float = RUNNER_TIMEOUT, relay: tuple = ()) -> dict:
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(self.url + path, data=data, method=method,
                                      headers={"Content-Type": "application/json"} if data else {})
@@ -73,10 +88,18 @@ class RunnerShell:
         except urllib.error.HTTPError as e:
             # The runner's 400s carry a message for the couch.
             try:
-                message = json.loads(e.read()).get("error")
+                answer = json.loads(e.read())
+                message = answer.get("error")
             except (ValueError, AttributeError):
-                message = None
-            raise ShellError(message or f"runner answered {e.code}") from None
+                answer, message = None, None
+            text = message or f"runner answered {e.code}"
+            # A launch refused because the app runs on another screen carries
+            # what the busy card offers; it must reach the page as sent.
+            if e.code == 409 and isinstance(answer, dict) and isinstance(answer.get("busy"), dict):
+                raise ShellError(text, 409, answer) from None
+            if e.code in relay:
+                raise ShellError(text, e.code) from None
+            raise ShellError(text) from None
         except OSError as e:
             raise ShellError(f"runner is not reachable ({e.__class__.__name__})") from None
 
@@ -90,9 +113,20 @@ class RunnerShell:
             pass
         return home
 
-    def launch(self, app_id: str, confirm_stop: bool = False) -> dict:
-        return self._runner("POST", "/launch", {"app_id": app_id, "confirm_stop": confirm_stop},
-                            timeout=RUNNER_ACTION_TIMEOUT)
+    def launch(self, app_id: str, confirm_stop: bool = False, own: bool = False) -> dict:
+        body = {"app_id": app_id, "confirm_stop": confirm_stop}
+        if own:
+            body["own"] = True  # a second copy ("Start my own")
+        return self._runner("POST", "/launch", body, timeout=RUNNER_ACTION_TIMEOUT)
+
+    def settings(self, shared_control: str) -> dict:
+        return self._runner("POST", "/settings", {"shared_control": shared_control})
+
+    def shared(self, screen: str, action: str) -> dict:
+        # 403 (not allowed, names the controller) and 409 (not a member, already
+        # asking) mean different things to the person; the runner's 202 (asked)
+        # arrives as a normal answer with "asked": true.
+        return self._runner("POST", "/shared", {"screen": screen, "action": action}, relay=(403, 409))
 
     def stop(self, app_id: str) -> dict:
         return self._runner("POST", "/stop", {"app_id": app_id}, timeout=RUNNER_ACTION_TIMEOUT)
@@ -175,9 +209,13 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
 
         def api(self, call, error_code: int = 400) -> None:
             try:
-                self.reply(200, call())
+                answer = call()
+                self.reply(202 if isinstance(answer, dict) and answer.get("asked") is True else 200, answer)
             except ShellError as e:
-                self.reply(error_code, {"error": str(e)})
+                if e.body is not None:
+                    self.reply(e.code, e.body)
+                else:
+                    self.reply(e.code or error_code, {"error": str(e)})
             except Exception as e:  # an unexpected reply; the page must still hear about it
                 traceback.print_exc()
                 self.reply(500, {"error": f"internal error ({e.__class__.__name__}), see the shell log"})
@@ -201,7 +239,8 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
         def do_POST(self):
             if self.path == "/api/home":  # no body needed
                 return self.api(shell.go_home)
-            if self.path not in ("/api/launch", "/api/stop", "/api/pair", "/api/join"):
+            if self.path not in ("/api/launch", "/api/stop", "/api/pair", "/api/join",
+                             "/api/settings", "/api/shared"):
                 return self.reply(404, {"error": "not found"})
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
@@ -221,6 +260,17 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
                 if not isinstance(screen, str) or not screen:
                     return self.reply(400, {"error": 'expected {"screen": "tv"}'})
                 return self.api(lambda: shell.join(screen))
+            if self.path == "/api/settings":
+                value = body.get("shared_control") if isinstance(body, dict) else None
+                if not isinstance(value, str) or not value:
+                    return self.reply(400, {"error": 'expected {"shared_control": "everyone"|"starter"|"ask"}'})
+                return self.api(lambda: shell.settings(value))
+            if self.path == "/api/shared":
+                screen = body.get("screen") if isinstance(body, dict) else None
+                action = body.get("action") if isinstance(body, dict) else None
+                if not isinstance(screen, str) or not screen or action not in ("home", "quit"):
+                    return self.reply(400, {"error": 'expected {"screen": "tv", "action": "home"|"quit"}'})
+                return self.api(lambda: shell.shared(screen, action))
             try:
                 app_id = str(body["app_id"])
             except (TypeError, KeyError):
@@ -228,6 +278,8 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
             if self.path == "/api/stop":
                 return self.api(lambda: shell.stop(app_id))
             confirm = body.get("confirm_stop") is True
+            if body.get("own") is True:
+                return self.api(lambda: shell.launch(app_id, confirm_stop=confirm, own=True))
             self.api(lambda: shell.launch(app_id, confirm_stop=confirm))
 
         def log_message(self, fmt, *args):
