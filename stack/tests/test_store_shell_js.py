@@ -66,7 +66,8 @@ const probe = `
     for (const state of ["install", "waiting", "installing", "update", "failed", "installed"]) {
       const app = { id: "x", title: "X", kind: "play", state, about: "About X", size: 6 * 1024 ** 3,
                     progress: { stage: "app", step: 2, steps: 5, line: "building" }, error: "one\\nlast line" };
-      store = { apps: [app], row: 1, col: 0 };
+      store = { apps: [app], row: 0, col: 0 };
+      focusStoreApp("x");
       card = null;
       hinted = "";
       hints();

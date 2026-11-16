@@ -62,6 +62,7 @@ class FakeDocker:
         self.containers = {}  # name -> {"labels", "state", "mounts", "memory"}
         self.images = {"couchdogs-es-de:local", "couchdogs-plex:local"}
         self.image_labels = {}  # image -> the labels its build left
+        self.image_sizes = {}  # image -> Docker's Size in bytes (none: no Size field)
         self.image_ids = {}  # image -> its Id, when a test rebuilt it (default: the name)
         self.calls = []
 
@@ -92,8 +93,11 @@ class FakeDocker:
     def image_inspect(self, image):
         if image not in self.images:
             return None
-        return {"Id": self.image_ids.get(image, image),
-                "Config": {"Labels": dict(self.image_labels.get(image, {}))}}
+        found = {"Id": self.image_ids.get(image, image),
+                 "Config": {"Labels": dict(self.image_labels.get(image, {}))}}
+        if image in self.image_sizes:
+            found["Size"] = self.image_sizes[image]
+        return found
 
     def remove_image(self, image):
         self.calls.append(("remove_image", image))
@@ -308,7 +312,7 @@ def test_state_has_no_side_effects(r):
     assert r.screen.base_sets == sets and r.padd.calls == padd
     assert all(c[0] == "list" for c in r.docker.calls[len(calls):])
     apps = {a["id"]: a for a in first["apps"]}
-    assert apps["es-de"] == {"id": "es-de", "title": "EmulationStation", "icon": "",
+    assert apps["es-de"] == {"id": "es-de", "title": "EmulationStation", "icon": "", "kind": "play",
                              "running": True, "front": True, "shown": False}
     assert apps["plex"]["running"] is False and apps["plex"]["front"] is False
     assert "broken" not in apps
@@ -831,11 +835,31 @@ def test_store_lists_the_catalogue_with_its_state(r):
         # Watch before Play, as the store's rows, then by title.
         {"id": "plex", "title": "Plex", "icon": "",
          "about": "Your Plex server's films, shows and music", "kind": "watch",
-         "size": 2 * GB, "state": "install", "progress": None, "error": None},
+         "size": 2 * GB, "measured": False, "state": "install", "progress": None, "error": None},
         {"id": "es-de", "title": "EmulationStation", "icon": "",
          "about": "Retro games from your ROM folder", "kind": "play",
-         "size": 6 * GB, "state": "installed", "progress": None, "error": None},
+         "size": 6 * GB, "measured": False, "state": "installed", "progress": None, "error": None},
     ]}
+
+
+def test_an_installed_app_shows_its_image_size(r):
+    # Docker's own figure for the image replaces the recipe's estimate; an app
+    # not installed keeps the estimate.
+    mark_installed(r, "es-de", "couchdogs-es-de:local")
+    r.docker.image_sizes["couchdogs-es-de:local"] = 3_400_000_000
+    r.docker.images.discard("couchdogs-plex:local")
+    apps = {a["id"]: a for a in r.store()["apps"]}
+    assert (apps["es-de"]["size"], apps["es-de"]["measured"]) == (3_400_000_000, True)
+    assert (apps["plex"]["size"], apps["plex"]["measured"]) == (2 * GB, False)
+
+
+def test_a_removed_image_falls_back_to_the_estimate(r):
+    mark_installed(r, "es-de", "couchdogs-es-de:local")
+    r.docker.image_sizes["couchdogs-es-de:local"] = 3_400_000_000
+    r.store()
+    r.docker.images.discard("couchdogs-es-de:local")
+    apps = {a["id"]: a for a in r.store()["apps"]}
+    assert (apps["es-de"]["size"], apps["es-de"]["measured"]) == (6 * GB, False)
 
 
 def test_a_rebuilt_build_folder_shows_as_an_update(r):

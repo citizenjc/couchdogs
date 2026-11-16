@@ -63,7 +63,7 @@ class Mount:
 class Store:
     about: str  # one line, shown on the store card
     kind: str  # a STORE_KINDS row
-    size: int  # approximate disk use after install, for the free-space check
+    size: int  # approximate disk use after install: the free-space check, and the card until installed
     build: str | None = None  # folder under stack/images/, for our own images
 
 

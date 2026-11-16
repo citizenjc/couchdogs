@@ -328,7 +328,7 @@ def test_a_device_store_needs_no_open_screen(tmp_path):
         assert registry.runner("d0123456789ab").installer is run.installer
         assert request(url + "/screens/d0123456789ab/store") == (
             200, {"apps": [{"id": "plex", "title": "Plex", "icon": "", "about": "Plex",
-                            "kind": "watch", "size": 2 * 1024**3, "state": "install",
+                            "kind": "watch", "size": 2 * 1024**3, "measured": False, "state": "install",
                             "progress": None, "error": None}]})
         assert request(url + "/screens/d0123456789ab/store/install", "POST",
                        {"app_id": "plex"}) == (202, {"queued": "plex"})
