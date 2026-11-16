@@ -33,14 +33,13 @@ const STORE_MS = 1000; // the store's own poll: progress moves every second
 const FAST_MS = 500; // while a start card waits or a stop runs
 const START_MS = 60000; // after the launch answer: no window by then is an error
 const ASK_MS = 15000; // no answer to "close ... to make room?" cancels
-const SAY_MS = 8000;
 const PAIR_GUARD_MS = 600; // see openPair: the A that opened a tile must not send 0000
 const AXIS = 0.6;
 const REPEAT_MS = [400, 120]; // first repeat, then every
 
 let apps = [];
 let focus = 0;
-let card = null; // the open card: {kind: "menu" | "start" | "message" | "pair", ...}
+let card = null; // the open card: {kind: "menu" | "start" | "wait" | "message" | "pair", ...}
 let launching = false; // a launch request is out (it can take minutes: pulls)
 const stopping = new Set(); // app ids with a stop request out
 const ignoredPairs = new Set(); // pair ids the player closed (Back), until they leave the list
@@ -81,12 +80,10 @@ function el(tag, cls, text) {
 }
 
 // Short notes (a failed poll, "no apps"), gone after a while.
-let sayTimer;
-function say(text, keep = false) {
-  $("status").textContent = text;
-  clearTimeout(sayTimer);
-  if (!keep) sayTimer = setTimeout(() => { $("status").textContent = ""; }, SAY_MS);
-}
+// Every message is a centred card (message() below): nothing is drawn between
+// the cards and the bottom bar. A card already open is not replaced by a later
+// message unless it is one of these errors.
+function fail(title, e, app) { message(title, e.message, app); }
 
 async function api(path, body) {
   const opts = body === undefined ? {} : {
@@ -132,16 +129,28 @@ function noteShared(home) {
   };
   const who = shared.members.map((m) => m.title).join(", ");
   $("with").textContent = who ? "With: " + who : "";
-  const ask = shared.ask;
-  let line = "";
-  if (ask) {
-    const starter = screenName(ask.screen);
-    const what = ask.action === "quit" ? "quit" : "go Home";
-    if (ask.state === "waiting") line = "Asked " + starter + " to " + what + "...";
-    else if (ask.state === "allowed") line = starter + " said yes";
-    else if (ask.state === "refused") line = starter + " said no";
+  showAsk(shared.ask);
+}
+
+// "Quit" or "Home" on a screen someone else started: while the starter is
+// asked, a waiting card (B closes it, the question stays with the starter);
+// a no is an OK card; a yes needs no card, the screen changes.
+let askSeen = "";
+function showAsk(ask) {
+  const key = ask ? JSON.stringify([ask.screen, ask.action, ask.state]) : "";
+  if (key === askSeen) return;
+  if (card && card.kind === "wait") close();
+  // Another card open: keep the news for a later poll, once it is closed.
+  if (ask && card) return;
+  askSeen = key;
+  if (!ask) return;
+  const starter = screenName(ask.screen);
+  const what = ask.action === "quit" ? "quit" : "go Home";
+  if (ask.state === "waiting") {
+    open({ kind: "wait", what: "Waiting for " + starter, title: "Asked " + starter + " to " + what });
+  } else if (ask.state === "refused") {
+    message(starter[0].toUpperCase() + starter.slice(1) + " said no", "");
   }
-  $("ask").textContent = line;
 }
 
 // --- Tiles -----------------------------------------------------------------
@@ -171,6 +180,9 @@ function render() {
       tile.onclick = () => { focus = i; render(); play(app); };
       return tile;
     }));
+    if (apps.length && !apps.some((a) => !a.store && !a.join)) {
+      $("apps").append(el("p", "empty", "No apps here yet: add them from the Store."));
+    }
   }
   hints();
 }
@@ -186,6 +198,7 @@ function hints() {
   let list = [];
   if (card && card.kind === "menu") list = [["ok", "Select"], ["back", "Close"]];
   else if (card && card.kind === "start") list = [["cancel", "Cancel"]];
+  else if (card && card.kind === "wait") list = [["back", "Close"]];
   else if (card && card.kind === "message") list = [["ok", "OK"]];
   else if (card && card.kind === "pair") list = [["ok", "Send"], ["back", "Close"]];
   else if (card && card.kind === "password") {
@@ -252,7 +265,7 @@ function open(next) {
     words.id = "words";
     parts.push(words);
   }
-  if (card.kind === "start") {
+  if (card.kind === "start" || card.kind === "wait") {
     const bar = el("div", "bar");
     bar.append(el("span"));
     parts.push(bar);
@@ -304,6 +317,10 @@ function pick() {
 function cardInput(action) {
   if (card.kind === "start") {
     if (action === "back") cancelStart();
+    return;
+  }
+  if (card.kind === "wait") {
+    if (action === "back" || action === "menu") close();
     return;
   }
   if (card.kind === "pair") return pairInput(action);
@@ -424,20 +441,12 @@ function clampStore() {
   store.col = Math.min(store.col, Math.max(row.length - 1, 0));
 }
 
-// The store page's own notes stay on screen (unlike a toast), so they must be
-// taken down when they stop being true, and B must not leave one on the home.
-const STORE_NOTES = ["Loading the Store...", "Nothing in the Store yet."];
-function clearStoreNote() {
-  if (STORE_NOTES.includes($("status").textContent)) say("", true);
-}
-
 function openStore() {
   if (store) return;
   store = { apps: null, row: 0, col: 0 };
   drawn = "";
   hinted = "";
   render();
-  say("Loading the Store...", true);
   // The home poll keeps running while this page is open (see refresh): a
   // device waiting to pair raises its PIN card here too, and it gives up
   // after 2 minutes, so browsing the store must not hide it.
@@ -451,7 +460,6 @@ function closeStore() {
   clearTimeout(storeTimer);
   drawn = "";
   hinted = "";
-  clearStoreNote();
   render(); // the home from the last poll; refreshSoon brings it up to date
   refreshSoon();
 }
@@ -469,11 +477,10 @@ async function storePoll() {
     store.apps = data.apps || [];
     // Keep the focus on the same app id, not the same row and column.
     if (!focused || !focusStoreApp(focused)) clampStore();
-    if (!store.apps.length) say("Nothing in the Store yet.", true);
-    else clearStoreNote();
     render();
   } catch (e) {
-    if (store) say("Cannot load the Store: " + e.message);
+    // Shown once, not every second while the runner is away.
+    if (store && !(card && card.kind === "message")) fail("Cannot load the Store", e);
   } finally {
     storePolling = false;
     if (store) storeTimer = setTimeout(storePoll, STORE_MS);
@@ -488,16 +495,14 @@ function storePlay() {
 
 function installApp(app) {
   api("/api/store/install", { app_id: app.id }).then(() => {
-    say(app.title + ": " + (app.state === "update" ? "update queued" : "install queued"));
-    storePoll();
-  }, (e) => say(e.message));
+    storePoll(); // the card shows Waiting, then Installing
+  }, (e) => fail("Cannot install " + app.title, e, app));
 }
 
 function removeApp(app) {
   api("/api/store/remove", { app_id: app.id }).then(() => {
-    say(app.title + " removed");
     storePoll();
-  }, (e) => say("Cannot remove " + app.title + ": " + e.message));
+  }, (e) => fail("Cannot remove " + app.title, e, app));
 }
 
 // Options on a card whose image is here - installed, or here from another
@@ -654,7 +659,7 @@ function wizardFetchWords() {
     if (!wizard || token !== wizard.wordsToken) return;
     wizard.words = r.words;
     render();
-  }, (e) => { if (wizard && token === wizard.wordsToken) say("Cannot get words: " + e.message); });
+  }, (e) => { if (wizard && token === wizard.wordsToken) fail("Cannot get words", e); });
 }
 
 function wizardGo(page) {
@@ -704,10 +709,10 @@ function wizardStart() {
   const password = wizard.passwordSet ? null : wizard.words.join(" ");
   const picked = apps.length;
   api("/api/household/wizard", { apps, password })
-    .then(() => wizardDone(picked ? "Installing your picks: watch the Store" : "All set"), (e) => {
+    .then(() => wizardDone(picked), (e) => {
       if (wizard) { wizard.busy = false; render(); }
-      if (/already done/.test(e.message)) return wizardDone("");
-      say("Cannot finish: " + e.message);
+      if (/already done/.test(e.message)) return wizardDone(false);
+      fail("Cannot finish", e);
       wizardRecheckPassword();
     });
 }
@@ -724,12 +729,13 @@ function wizardRecheckPassword() {
   }, () => {});
 }
 
-function wizardDone(text) {
+// With picks the Store opens, where the installs show their progress.
+function wizardDone(installing) {
   wizard = null;
   wizardDecided = true;
   drawn = "";
   hinted = "";
-  if (text) say(text);
+  if (installing) return openStore();
   render();
   refreshSoon();
 }
@@ -750,7 +756,7 @@ function passwordFetch() {
     if (!card || card.kind !== "password" || token !== passwordToken) return;
     card.words = r.words;
     $("words").textContent = wordsText(r.words);
-  }, (e) => { if (token === passwordToken) say("Cannot get words: " + e.message); });
+  }, (e) => { if (token === passwordToken) fail("Cannot get words", e); });
 }
 
 function passwordInput(action) {
@@ -768,7 +774,7 @@ function passwordInput(action) {
       card.title = "Saved";
       card.text = "Saved. Signed-in phones must sign in again.";
       open(card);
-    }, (e) => say("Cannot save it: " + e.message));
+    }, (e) => fail("Cannot save it", e));
   }
 }
 
@@ -827,14 +833,14 @@ function sendPin() {
   close();
   api("/api/pair", { id, pin }).then(() => {
     // The server says the PIN reached the waiting device, not that pairing
-    // worked: a wrong PIN fails on the device (Moonlight shows it there).
-    say("PIN sent to " + name + ": check the device");
+    // worked: a wrong PIN fails on the device (Moonlight shows it there), so
+    // there is nothing to say here.
   }, (e) => {
     // The PIN never reached it (a stale card, or the server refused): let the card
     // come back while that device still waits, so the household can try again,
     // instead of the device being hidden until it leaves the list.
     ignoredPairs.delete(id);
-    say(e.message);
+    fail("PIN not sent to " + name, e);
   });
 }
 
@@ -884,7 +890,7 @@ function controlItem() {
         item.label = "Shared screens: " + next[1];
         item.note = next[2];
         if (card && card.items && card.items.includes(item)) drawItems();
-      }, (e) => say("Cannot change it: " + e.message));
+      }, (e) => fail("Cannot change it", e));
     },
   };
   return item;
@@ -908,9 +914,9 @@ function joinedItems(tile) {
 
 function sharedAction(screen, action) {
   api("/api/shared", { screen, action }).then((r) => {
-    if (r.asked) say("Asked " + screenName(screen) + "...");
+    // r.asked: the next poll carries the ask, which opens the waiting card.
     refreshSoon();
-  }, (e) => say(e.message));
+  }, (e) => fail("Cannot do that on " + screenName(screen), e));
 }
 
 function screenName(screen) {
@@ -947,7 +953,7 @@ function play(app, confirm = false, own = false) {
     launching = false;
     if (e.busy && card && card.kind === "start" && cancelled !== app.id) return askBusy(app, e.busy);
     if (card && card.kind === "start") message(app.title + " could not start", e.message, app);
-    else say(app.title + " could not start: " + e.message);
+    else fail(app.title + " could not start", e, app);
   });
 }
 
@@ -957,10 +963,9 @@ let joining = false;
 function join(tile) {
   if (joining) return;
   joining = true;
-  say("Joining...");
   api("/api/join", { screen: tile.join }).then(() => { joining = false; }, (e) => {
     joining = false;
-    say("Cannot join: " + e.message);
+    fail("Cannot join " + screenName(tile.join), e);
   });
 }
 
@@ -984,7 +989,7 @@ function cancelStart() {
   home();
 }
 function home() {
-  api("/api/home", {}).catch((e) => say("Cannot go Home: " + e.message));
+  api("/api/home", {}).catch((e) => fail("Cannot go Home", e));
 }
 
 function stop(app) {
@@ -1059,10 +1064,13 @@ function update(home) {
   focus = again >= 0 ? again : Math.min(focus, Math.max(apps.length - 1, 0));
   for (const id of stopping) if (!(byId(id) || {}).running) stopping.delete(id);
   render();
-  // Broken recipes and similar: shown until fixed, other apps still work.
-  $("errors").textContent = (home.errors || []).join("; ");
-  if (!home.apps.length) say("No apps here yet.", true);
-  else if ($("status").textContent === "No apps here yet.") say("", true);
+  // Broken recipes and similar: each one a card once, when no other card is
+  // open; other apps still work.
+  const fresh = (home.errors || []).filter((text) => !errorsSeen.has(text));
+  if (fresh.length && !card) {
+    fresh.forEach((text) => errorsSeen.add(text));
+    message("Something needs fixing", fresh.join("\n"));
+  }
   // Only /api/home GET carries the list; the runner's own answers have none.
   if (home.pairing) syncPairing(home.pairing);
   watchStart();
@@ -1082,6 +1090,8 @@ function watchStart() {
   }
 }
 
+const errorsSeen = new Set();
+let homeDown = false;
 let pollTimer;
 let polling = false;
 async function refresh() {
@@ -1099,8 +1109,11 @@ async function refresh() {
     } else {
       update(home);
     }
+    homeDown = false;
   } catch (e) {
-    if (!store) say("Cannot load the apps: " + e.message);
+    // One card when the apps stop loading, not one per poll.
+    if (!store && !homeDown && !card) fail("Cannot load the apps", e);
+    homeDown = true;
   } finally {
     polling = false;
     const fast = (card && card.kind === "start") || stopping.size;
