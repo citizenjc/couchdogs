@@ -49,7 +49,8 @@ main { display: grid; grid-template-columns: repeat(var(--cols, 5), 1fr); gap: 3
 #apps.store { grid-template-columns: repeat(5, 1fr); }
 #apps.store .srow { grid-column: 1 / -1; margin: 1vh 0 0; color: var(--dim);
                     font: 700 3vh Quicksand, system-ui, sans-serif; }
-#apps.store .empty { grid-column: 1 / -1; color: var(--dim); font-size: 2.4vh; }
+/* An empty home or store: plain dim text across the grid, no box. */
+#apps .empty { grid-column: 1 / -1; margin: 6vh 0 0; color: var(--dim); font-size: 2.6vh; text-align: center; }
 .tile.store { aspect-ratio: 1 / 1; justify-content: flex-start; gap: .8vh; padding: 1.6vh; }
 .tile.store img { width: 22%; }
 .tile.store .name { font-size: 2.1vh; }
@@ -77,17 +78,6 @@ main { display: grid; grid-template-columns: repeat(var(--cols, 5), 1fr); gap: 3
 #apps.wizard .wabout { margin-left: auto; color: var(--dim); font-size: 2vh; }
 /* The password card's words, read from the couch. */
 #card .words { margin: 0; font: 700 6vh Quicksand, system-ui, sans-serif; text-align: center; }
-
-/* Messages float over the cards just above the bar: in the page flow they
-   pushed the bar off the bottom of a full Store page. */
-#bottom { position: relative; }
-#notes { position: absolute; z-index: 2; bottom: 100%; left: 0; right: 0; display: flex;
-         flex-direction: column; gap: 1.5vh; padding-bottom: 1.5vh; }
-#errors, #status, #ask { margin-left: 6vw; margin-right: 6vw; }
-#errors { margin-top: 0; margin-bottom: 0; color: var(--dim); font-size: 1.8vh; }
-#errors:empty, #status:empty, #ask:empty { display: none; }
-#status, #ask { margin-top: 0; margin-bottom: 0; align-self: flex-start; padding: 1vh 2vh; border-radius: 1vh; background: var(--tile);
-          color: var(--text); font-size: 2.4vh; border-left: .6vh solid var(--focus); }
 
 /* Button hints: one chip per action, the pad's button and the remote's key
    together, so the same line works for both. */
@@ -125,7 +115,7 @@ h1 .dogs { color: var(--dogs); }
 #card .icon.small { width: 10vh; height: 10vh; }
 #card h2 { margin: 0; font: 700 4.4vh/1.15 Quicksand, system-ui, sans-serif; text-align: center; }
 #card .what { margin: 0; color: var(--dim); font: 700 2.6vh Quicksand, system-ui, sans-serif; }
-#card .text { margin: 0; max-width: 60vh; color: var(--dim); font-size: 2.6vh; text-align: center; }
+#card .text { margin: 0; max-width: 60vh; color: var(--dim); font-size: 2.6vh; text-align: center; white-space: pre-line; }
 #card .items { display: flex; flex-direction: column; gap: 1.2vh; align-self: stretch; margin-top: 1vh; }
 #card .item { padding: 1.6vh 3vh; border-radius: 1.5vh; font: 700 3.4vh Quicksand, system-ui, sans-serif;
               background: rgba(250, 247, 242, .06); }
