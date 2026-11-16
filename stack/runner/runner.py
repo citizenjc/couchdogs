@@ -479,7 +479,7 @@ class Runner:
             if owner:
                 self._clean_up(apps)
                 self._drop_viewer_behind(apps)
-            self._home_if_front_gone(self._running(apps))
+            self._home_if_front_gone(self._running(apps), owner)
         except DockerError as e:
             log(f"reconcile: {e}")
             return
@@ -515,9 +515,14 @@ class Runner:
         except DockerError as e:
             log(f"reconcile: {e}")
 
-    def _home_if_front_gone(self, running: dict[str, dict]):
+    def _home_if_front_gone(self, running: dict[str, dict], owner: bool):
         front = self.front()
         if front is None or front in running:
+            return
+        # Switching devices replaces the viewer under the launch lock with
+        # the front staying "watch": a missing viewer then is the switch, not
+        # an end. The first pass that gets the lock decides.
+        if front == VIEWER_APP and not owner:
             return
         # The list may predate a launch that just made this app the front:
         # ask Docker about this one container now (a launch sets the front

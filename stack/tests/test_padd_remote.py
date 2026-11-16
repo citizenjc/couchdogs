@@ -493,3 +493,35 @@ def test_a_cycle_in_the_map_keeps_both_home(rig):
 
     assert rig.pad(TV_SHELL, 1).last == PadState(buttons=A)
     assert rig.pad(DEVICE_SHELL, 1).last == PadState(buttons=B)
+
+
+SECOND_PAD = "/dev/input/event21"
+
+
+def test_a_tv_pad_that_connects_while_watching_gets_its_own_number_back_home(rig):
+    # Final review I1: the first TV pad plays on the device, so a free-number
+    # count of the TV's screen alone gave the second one player 1 too.
+    rig.router.real_added(LOCAL_PAD)
+    watching(rig)
+    assert rig.router.real_added(SECOND_PAD) == 2
+    rig.router.set_front("tv", TV_SHELL, "short")
+    rig.router.set_joins({})
+
+    assert rig.router.owner(TV_SHELL, 1) == LOCAL_PAD
+    assert rig.router.owner(TV_SHELL, 2) == SECOND_PAD
+
+
+def test_a_tv_pad_coming_home_moves_a_guest_off_its_number(rig):
+    # Final review I1: OTHER joined the TV before the TV pad woke up, the TV
+    # shows DEVICE; on Home OTHER's pad must not keep the TV pad's player 1.
+    rig.router.set_front(OTHER, OTHER_SHELL, "short")
+    remote = Remote(rig.router)
+    remote.remote_message(arrive(device=OTHER))
+    rig.router.real_added(LOCAL_PAD)
+    rig.router.set_front("tv", VIEWER, "short")
+    rig.router.set_joins({"tv": DEVICE, OTHER: "tv"})
+    rig.router.set_front("tv", TV_SHELL, "short")
+    rig.router.set_joins({OTHER: "tv"})
+
+    assert rig.router.owner(TV_SHELL, 1) == LOCAL_PAD
+    assert rig.router.owner(TV_SHELL, 2) == f"remote:{OTHER}:0"

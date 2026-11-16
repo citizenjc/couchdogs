@@ -394,7 +394,8 @@ class Screens:
         now = self.clock()
         watched = self._watching()
         if watched is not None and watched not in live:
-            # Its viewer ends with the screen's PipeWire; this is the net.
+            # The viewer keeps running when the screen's PipeWire goes away,
+            # so this is what brings the TV home.
             log(f"tv: {watched}'s screen stopped, back to the TV's home")
             try:
                 self._tv_runner().go_home()

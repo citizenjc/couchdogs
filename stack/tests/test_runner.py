@@ -541,7 +541,7 @@ def test_launch_blocked_in_pull_front_exit_goes_home(r):
 def test_reconcile_does_not_send_a_fresh_launch_home(r):
     # The container list was read just before a launch made es-de the front.
     r.launch("es-de")
-    r._home_if_front_gone({})
+    r._home_if_front_gone({}, owner=True)
     assert r.front() == "es-de" and r.screen.base == 1000
 
 

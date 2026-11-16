@@ -9,8 +9,10 @@
 # window full screen. Sound comes from the device screen's sink monitor
 # ("couchdogs", stack/screen/entry.sh) and plays on the TV's PulseAudio.
 #
-# gst-launch exits when either side goes away (the device screen stopped),
-# and the container with it: the runner then brings the TV back home.
+# gst-launch does not exit when the device screen stops (the host check saw it
+# still running 30 s later): the runner brings the TV home when the watched
+# screen's container is gone (Screens.reconcile). If gst-launch does exit, the
+# container ends and the runner's Home-when-the-front-is-gone covers it too.
 set -euo pipefail
 
 if [[ -z "${WATCH_PIPEWIRE:-}" ]]; then

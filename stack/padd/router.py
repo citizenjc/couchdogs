@@ -231,8 +231,11 @@ class Router:
             if watched is not None and kept.get(watched) == SCREEN_TV:
                 del kept[SCREEN_TV], kept[watched]
             self._joins = kept
-            jobs = [self._move(real, self._target(real.home))
-                    for real in self._reals.values()]
+            # Pads going back home move first: their numbers are theirs, so a
+            # guest moving in after them gets a free one.
+            reals = sorted(self._reals.values(),
+                           key=lambda r: self._target(r.home) != r.home)
+            jobs = [job for real in reals for job in self._move(real, self._target(real.home))]
         self._spawn_all(jobs)
 
     def owner(self, container: str, player: int) -> str | None:
@@ -385,9 +388,10 @@ class Router:
 
     def _free_home_player(self, screen: str) -> int:
         """The lowest number no pad of this screen's own holds: guests do not
-        count, they move (see _renumber)."""
-        taken = {r.player for r in self._reals.values()
-                 if r.screen == screen and r.home == screen}
+        count, they move (see _renumber). A pad of its own playing elsewhere
+        (the TV showing a device) still holds its number for when it comes
+        back."""
+        taken = {r.own_player for r in self._reals.values() if r.home == screen}
         return next(n for n in range(1, len(taken) + 2) if n not in taken)
 
     def _renumber(self, guest: _Real) -> Callable[[], None] | None:
@@ -415,11 +419,11 @@ class Router:
         target = self._joins.get(home, home)
         return self._joins.get(target, target) if target != home else home
 
-    def _move(self, real: _Real, target: str) -> Callable[[], None] | None:
+    def _move(self, real: _Real, target: str) -> list[Callable[[], None] | None]:
         """Moves `real` to `target`'s screen: the pad left behind is let go of,
-        and the new screen's front gets one at rest. Returns the plug job."""
+        and the new screen's front gets one at rest. Returns the plug jobs."""
         if real.screen == target:
-            return None
+            return []
         old_front = self._fronts.get(real.screen)
         if old_front is not None:
             key = (real.player, old_front)
@@ -429,12 +433,21 @@ class Router:
                 pad.set(PadState())
         real.tap_until = None  # a Guide tap belongs to the app left behind
         real.sent = PadState()
+        jobs = []
         if target == real.home:
+            # A guest that took this number while the pad was away makes way,
+            # as when a pad wakes up (real_added).
+            guest = next((r for r in self._reals.values()
+                          if r is not real and r.screen == target and r.home != target
+                          and r.player == real.own_player), None)
             real.screen, real.player = target, real.own_player
+            if guest is not None:
+                jobs.append(self._renumber(guest))
         else:
             real.screen, real.player = target, self._free_player(target)
         front = self._fronts.get(target)
-        return self._plug_job(real.player, front, at_rest=True) if front is not None else None
+        jobs.append(self._plug_job(real.player, front, at_rest=True) if front is not None else None)
+        return jobs
 
     def _home_for(self, real: _Real) -> str | None:
         """The screen to send Home to, or None while the runner has not named one

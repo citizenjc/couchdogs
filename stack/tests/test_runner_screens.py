@@ -909,3 +909,17 @@ def test_tv_join_over_http(server, docker):
     code, home = request(server + "/home", "POST", {})
     assert code == 200 and home["joined"] is None
     assert VIEWER not in docker.containers
+
+
+def test_a_pass_during_a_watch_switch_leaves_the_viewer_alone(screens, tv, docker):
+    # Final review I2: switching devices removes the old viewer before the new
+    # one starts, under the launch lock; a pass in that gap must not go Home
+    # (and remove the new viewer). The next free pass still does.
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.tv_join(DEVICE)
+    with tv._launch_lock:
+        del docker.containers[VIEWER]  # the old viewer gone, the new one not yet started
+        tv.reconcile()
+        assert tv.front() == "watch"
+    tv.reconcile()
+    assert tv.front() is None and tv.screen.base == runner_mod.SHELL_APPID
