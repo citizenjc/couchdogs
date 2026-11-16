@@ -56,6 +56,17 @@ would otherwise arrive pressed in the new app, and its release would read
 as a press there. It gets real state from the player's next event; an
 event that arrives while the plug is pending makes the finished pad get
 the latest state, as a plug started by an event does.
+
+Joining (M6c): a remote device can join the TV. The runner owns who joined
+what and sends the whole map (set_joins) on every change and every second.
+A joined device's pads move to the TV screen as extra players: each takes
+the lowest player number free there, so the TV's own pad 1 keeps its
+number, and back on its own screen it is Moonlight's number again. A move
+lets go of the pad in the app left behind and plugs one at rest in the
+TV's front. Guide on a joined pad goes Home on the pad's own screen, the
+device's: only that device leaves the TV (the runner then clears its join),
+the game on the TV goes on. Rumble follows the real pad (owner()), not the
+screen of the container that rumbles.
 """
 import threading
 import time
@@ -64,6 +75,7 @@ from dataclasses import dataclass, replace
 from typing import Protocol
 
 SCREEN_TV = "tv"  # the screen the TV's physical pads belong to
+JOINABLE = {SCREEN_TV}  # screens a device can join (M6c step 1: only the TV)
 
 # PadState.buttons bits: inputtino's Joypad::CONTROLLER_BTN (input.hpp, and the
 # Python bindings' ControllerButton) at inputtino d28ec79, so padd passes
@@ -105,8 +117,10 @@ class VirtualPad(Protocol):
 
 @dataclass
 class _Real:
-    player: int
-    screen: str                       # the screen this pad belongs to
+    player: int                       # its player number on `screen`
+    screen: str                       # the screen it plays on now
+    home: str = ""                    # the screen it arrived on (Guide goes Home there)
+    own_player: int = 0               # its player number on `home`
     guide_since: float | None = None  # Guide went down at; None when up
     guide_used: bool = False          # this press already went Home
     tap_until: float | None = None    # a passed-through Guide tap is down until
@@ -165,6 +179,7 @@ class Router:
         # container -> its screen, kept after the front moves so a plug that
         # finishes late still knows where its pad belongs (see screen_for).
         self._container_screens: dict[str, str] = {}
+        self._joins: dict[str, str] = {}  # device screen -> the screen it joined
         self._closed = False  # shutdown() ran: no new pads
 
     # -- runner side --
@@ -191,6 +206,30 @@ class Router:
         have the same player number."""
         with self._lock:
             return self._container_screens.get(container)
+
+    def set_joins(self, joins: dict[str, str]):
+        """The runner's whole join map, device screen -> joined screen. Pads of
+        a device that joined move there; pads of one no longer in the map go
+        back to their own screen. A target that is not joinable is ignored
+        (the device stays home). The same map again changes nothing."""
+        with self._lock:
+            self._joins = {device: target for device, target in joins.items()
+                           if target in JOINABLE and device != target}
+            jobs = [self._move(real, self._target(real.home))
+                    for real in self._reals.values()]
+        self._spawn_all(jobs)
+
+    def owner(self, container: str, player: int) -> str | None:
+        """The real pad (its path or remote key) that plays `player` in
+        `container`'s screen now, or None. A rumble goes to that pad: a
+        joined device's pad rumbles in the device's hands, not on a TV pad
+        that happens to share the player number."""
+        with self._lock:
+            screen = self._container_screens.get(container)
+            for path, real in self._reals.items():
+                if real.screen == screen and real.player == player:
+                    return path
+            return None
 
     def forget(self, container: str):
         """The container stopped: its virtual pads go. remove() and close()
@@ -251,14 +290,17 @@ class Router:
             known = self._reals.get(path)
             if known is not None:
                 return known.player
-            if player is None:
-                taken = {r.player for r in self._reals.values() if r.screen == screen}
-                player = next(n for n in range(1, len(taken) + 2) if n not in taken)
-            self._reals[path] = _Real(player, screen)
-            front = self._fronts.get(screen)
-            job = self._plug_job(player, front, at_rest=True) if front is not None else None
+            own = player if player is not None else self._free_player(screen)
+            real = _Real(own, screen, home=screen, own_player=own)
+            self._reals[path] = real
+            # A pad of a device that already joined the TV goes straight there.
+            target = self._target(screen)
+            if target != screen:
+                real.screen, real.player = target, self._free_player(target)
+            front = self._fronts.get(real.screen)
+            job = self._plug_job(real.player, front, at_rest=True) if front is not None else None
         self._spawn_all([job])
-        return player
+        return own
 
     def real_removed(self, path: str):
         with self._lock:
@@ -316,10 +358,40 @@ class Router:
     def _players_on(self, screen: str) -> list[int]:
         return sorted({r.player for r in self._reals.values() if r.screen == screen})
 
+    def _free_player(self, screen: str) -> int:
+        taken = {r.player for r in self._reals.values() if r.screen == screen}
+        return next(n for n in range(1, len(taken) + 2) if n not in taken)
+
+    def _target(self, home: str) -> str:
+        """The screen a pad that arrived on `home` plays on: the joined one, else home."""
+        return self._joins.get(home, home)
+
+    def _move(self, real: _Real, target: str) -> Callable[[], None] | None:
+        """Moves `real` to `target`'s screen: the pad left behind is let go of,
+        and the new screen's front gets one at rest. Returns the plug job."""
+        if real.screen == target:
+            return None
+        old_front = self._fronts.get(real.screen)
+        if old_front is not None:
+            key = (real.player, old_front)
+            self._latest[key] = PadState()
+            pad = self._pads.get(key)
+            if pad is not None:
+                pad.set(PadState())
+        real.tap_until = None  # a Guide tap belongs to the app left behind
+        real.sent = PadState()
+        if target == real.home:
+            real.screen, real.player = target, real.own_player
+        else:
+            real.screen, real.player = target, self._free_player(target)
+        front = self._fronts.get(target)
+        return self._plug_job(real.player, front, at_rest=True) if front is not None else None
+
     def _home_for(self, real: _Real) -> str | None:
         """The screen to send Home to, or None while the runner has not named one
-        (nothing to go home to yet; a later event or tick still can)."""
-        return real.screen if real.screen in self._screens else None
+        (nothing to go home to yet; a later event or tick still can). A joined
+        pad's Home is its own screen's: only that device leaves the TV."""
+        return real.home if real.home in self._screens else None
 
     def _held_long(self, real: _Real) -> tuple[bool, str | None]:
         """Whether this is the hold that completes a Guide press, and the screen

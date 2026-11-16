@@ -565,6 +565,23 @@ def remote_key(device: str, pad: int) -> str:
     return f"remote:{device}:{pad}"
 
 
+def rumble_target(router, container: str, player: int) -> tuple:
+    """Where a virtual pad's rumble goes: ("remote", device, pad) back to a
+    device's Moonlight, or ("local", player) to a physical pad. It follows the
+    real pad that plays `player` there now (a device that joined the TV rumbles
+    in its own hands, M6c); with none, a device's screen still means its device
+    and anything else the local pad with that number."""
+    owner = router.owner(container, player)
+    if owner is not None and owner.startswith("remote:"):
+        _, device, pad = owner.split(":")
+        return "remote", device, int(pad)
+    if owner is None:
+        screen = router.screen_for(container)
+        if screen is not None and screen != SCREEN_TV:
+            return "remote", screen, player - 1  # Moonlight's pad N is player N + 1
+    return "local", player
+
+
 def _bounded(value, lo: int, hi: int) -> int:
     try:
         number = int(value)
@@ -838,6 +855,18 @@ def make_api(router, host: str, port: int,
                     return self.reply(400, {"error": 'expected {"container"}'})
                 fronts.forget(container)
                 return self.reply(200, {"forgot": container})
+            if self.path == "/joins":
+                # M6c: the runner's whole join map, device screen -> joined screen.
+                usage = '{"joins": {"<device>": "<screen>"}}'
+                body = self.body(usage)
+                if body is None:
+                    return
+                joins = body.get("joins")
+                if not isinstance(joins, dict) or not all(
+                        isinstance(k, str) and isinstance(v, str) for k, v in joins.items()):
+                    return self.reply(400, {"error": f"expected {usage}"})
+                router.set_joins(joins)
+                return self.reply(200, {"joins": joins})
             self.reply(404, {"error": "not found"})
 
         def log_message(self, fmt, *args):
@@ -900,14 +929,19 @@ def main():
     backoff = Backoff()
     pads: Pads | None = None
 
+    def rumble(container: str, player: int, low: int, high: int):
+        # Asked at rumble time: a pad can join the TV or leave it after its
+        # virtual pad was made.
+        target = rumble_target(router, container, player)
+        if target[0] == "remote":
+            if link is not None:
+                link.remote.rumble(target[1], target[2], low, high)
+        else:
+            pads.rumble(target[1], low, high)
+
     def make_pad(container: str, player: int):
         backoff.check(container)
-        screen = router.screen_for(container)
-        if link is not None and screen is not None and screen != SCREEN_TV:
-            # Moonlight's pad N is player N + 1 (Remote.remote_message).
-            return make_inputtino_pad(
-                lambda low, high: link.remote.rumble(screen, player - 1, low, high))
-        return make_inputtino_pad(lambda low, high: pads.rumble(player, low, high))
+        return make_inputtino_pad(lambda low, high: rumble(container, player, low, high))
 
     def inject(container: str, pad):
         try:

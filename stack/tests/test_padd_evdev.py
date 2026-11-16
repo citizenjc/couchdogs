@@ -474,6 +474,9 @@ class RecRouter:
         if self.error:
             raise self.error
 
+    def set_joins(self, joins):
+        self.calls.append(("joins", joins))
+
 
 @pytest.fixture
 def server():
@@ -592,6 +595,9 @@ def test_api_forget_error_is_logged_not_fatal(server, capsys):
     ("/front", json.dumps({"screen": "tv", "container": "", "gesture": "short"}).encode()),
     ("/front", json.dumps({"screen": "tv", "container": 3, "gesture": "short"}).encode()),
     ("/forget", json.dumps({}).encode()),
+    ("/joins", json.dumps({}).encode()),
+    ("/joins", json.dumps({"joins": ["dabc"]}).encode()),
+    ("/joins", json.dumps({"joins": {"dabc": 3}}).encode()),
 ])
 def test_api_bad_requests(server, path, body):
     router = RecRouter()
@@ -610,6 +616,16 @@ def test_api_negative_content_length(server):
     conn.endheaders()
     assert conn.getresponse().status == 400
     conn.close()
+
+
+def test_api_joins(server):
+    # M6c: the runner's whole join map, passed to the router as is.
+    router = RecRouter()
+    url = server(router)
+    status, body = post(url + "/joins", json.dumps({"joins": {"d000000000001": "tv"}}).encode())
+    assert status == 200 and body == {"joins": {"d000000000001": "tv"}}
+    assert post(url + "/joins", json.dumps({"joins": {}}).encode())[0] == 200
+    assert router.calls == [("joins", {"d000000000001": "tv"}), ("joins", {})]
 
 
 def test_api_unknown_path(server):

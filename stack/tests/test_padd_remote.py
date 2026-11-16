@@ -11,7 +11,7 @@ import socket
 import time
 
 import pytest
-from padd import HOME_FLAG, Remote, RemoteLink, moonlight_buttons
+from padd import HOME_FLAG, Remote, RemoteLink, moonlight_buttons, rumble_target
 from router import (A, B, BACK, DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT, DPAD_UP, HOME, LEFT_BUTTON,
                     LEFT_STICK, RIGHT_BUTTON, RIGHT_STICK, START, X, Y, PadState, Router)
 
@@ -204,3 +204,143 @@ def test_tv_pads_unchanged(rig):
 
     assert rig.pad("couchdogs-tv-shell").last == PadState(buttons=A)
     assert [p.container for p in rig.made] == ["couchdogs-tv-shell"]
+
+
+# -- M6c1: a device that joined the TV (the runner's /joins) --
+
+TV_SHELL = "couchdogs-tv-shell"
+DEVICE_SHELL = f"couchdogs-{DEVICE}-shell"
+
+
+def test_joined_pad_is_the_next_tv_player(rig):
+    # The TV's own pad keeps player 1; the joined pad takes the lowest free one.
+    rig.router.real_added(LOCAL_PAD)
+    remote = Remote(rig.router)
+    remote.remote_message(arrive())
+    rig.router.set_joins({DEVICE: "tv"})
+    remote.remote_message(state(buttons=A))
+
+    assert rig.pad(TV_SHELL, 2).last == PadState(buttons=A)
+    assert rig.pad(TV_SHELL, 2).states[0] == PadState()  # plugged at rest
+    # The device's own app is let go of, not left with a held button.
+    assert rig.pad(DEVICE_SHELL, 1).last == PadState()
+
+
+def test_pad_arriving_after_the_join_goes_to_the_tv(rig):
+    rig.router.set_joins({DEVICE: "tv"})
+    remote = Remote(rig.router)
+    remote.remote_message(state(buttons=B))
+
+    assert rig.pad(TV_SHELL, 1).last == PadState(buttons=B)
+    assert all(p.container == TV_SHELL for p in rig.made)
+
+
+def test_leaving_the_join_puts_the_pad_back_as_moonlight_numbers_it(rig):
+    rig.router.real_added(LOCAL_PAD)
+    remote = Remote(rig.router)
+    remote.remote_message(arrive(pad=1))
+    rig.router.set_joins({DEVICE: "tv"})
+    remote.remote_message({**state(buttons=A), "pad": 1})
+    rig.router.set_joins({})
+    remote.remote_message({**state(buttons=X), "pad": 1})
+
+    assert rig.pad(TV_SHELL, 2).last == PadState()  # released on the TV
+    assert rig.pad(DEVICE_SHELL, 2).last == PadState(buttons=X)  # pad 1 is player 2 again
+
+
+def test_guide_on_a_joined_pad_goes_home_on_the_device(rig):
+    remote = Remote(rig.router)
+    clock = [100.0]
+    rig.router.clock = lambda: clock[0]
+    remote.remote_message(arrive())
+    rig.router.set_joins({DEVICE: "tv"})
+    remote.remote_message(state(buttons=HOME_FLAG))
+    clock[0] += 0.2
+    remote.remote_message(state())
+
+    # Only that device leaves the shared screen; the TV's front is untouched.
+    assert rig.home == [DEVICE]
+
+
+def test_long_guide_hold_on_a_joined_pad_goes_home_on_the_device(rig):
+    remote = Remote(rig.router)
+    clock = [100.0]
+    rig.router.clock = lambda: clock[0]
+    remote.remote_message(arrive())
+    rig.router.set_joins({DEVICE: "tv"})
+    remote.remote_message(state(buttons=HOME_FLAG))
+    clock[0] += 1.5
+    rig.router.tick()
+
+    assert rig.home == [DEVICE]
+
+
+def test_joined_pad_rumble_goes_to_its_device(rig):
+    rig.router.real_added(LOCAL_PAD)
+    remote = Remote(rig.router)
+    remote.remote_message(arrive(pad=1))
+    rig.router.set_joins({DEVICE: "tv"})
+
+    assert rig.router.owner(TV_SHELL, 2) == "remote:dabc:1"
+    assert rig.router.owner(TV_SHELL, 1) == LOCAL_PAD
+    rig.router.set_joins({})
+    assert rig.router.owner(TV_SHELL, 2) is None
+    assert rig.router.owner(DEVICE_SHELL, 2) == "remote:dabc:1"
+
+
+def test_leave_while_joined_releases_it_on_the_tv(rig):
+    remote = Remote(rig.router)
+    remote.remote_message(arrive())
+    rig.router.set_joins({DEVICE: "tv"})
+    remote.remote_message(state(buttons=A, ls=(32767, 0)))
+    remote.remote_message({"op": "leave", "device": DEVICE, "pad": 0})
+
+    assert rig.pad(TV_SHELL, 1).last == PadState()
+    assert rig.router.owner(TV_SHELL, 1) is None
+
+
+def test_the_same_joins_twice_change_nothing(rig):
+    remote = Remote(rig.router)
+    remote.remote_message(arrive())
+    rig.router.set_joins({DEVICE: "tv"})
+    remote.remote_message(state(buttons=A))
+    made, states = len(rig.made), list(rig.pad(TV_SHELL, 1).states)
+    rig.router.set_joins({DEVICE: "tv"})
+
+    assert len(rig.made) == made
+    assert rig.pad(TV_SHELL, 1).states == states  # A still held, no release
+
+
+def test_joins_to_an_unknown_screen_are_ignored(rig):
+    # c1 joins only the TV; a device "joining" another device stays home.
+    remote = Remote(rig.router)
+    remote.remote_message(arrive())
+    rig.router.set_joins({DEVICE: "d000000000001"})
+    remote.remote_message(state(buttons=A))
+
+    assert rig.pad(DEVICE_SHELL, 1).last == PadState(buttons=A)
+
+
+def test_tv_physical_pad_never_moves(rig):
+    rig.router.real_added(LOCAL_PAD)
+    rig.router.set_joins({"tv": "tv", DEVICE: "tv"})
+    rig.router.update(LOCAL_PAD, PadState(buttons=A))
+
+    assert rig.pad(TV_SHELL, 1).last == PadState(buttons=A)
+
+
+def test_rumble_target_follows_the_real_pad(rig):
+    rig.router.real_added(LOCAL_PAD)
+    remote = Remote(rig.router)
+    remote.remote_message(arrive(pad=1))
+    rig.router.set_joins({DEVICE: "tv"})
+
+    # The TV's player 2 is the device's Moonlight pad 1: rumble goes back there.
+    assert rumble_target(rig.router, TV_SHELL, 2) == ("remote", DEVICE, 1)
+    assert rumble_target(rig.router, TV_SHELL, 1) == ("local", 1)
+    rig.router.set_joins({})
+    assert rumble_target(rig.router, DEVICE_SHELL, 2) == ("remote", DEVICE, 1)
+    # Nobody plays that number any more: a device's screen still rumbles its
+    # device (as before joins), the TV its local pad.
+    assert rumble_target(rig.router, DEVICE_SHELL, 4) == ("remote", DEVICE, 3)
+    assert rumble_target(rig.router, TV_SHELL, 2) == ("local", 2)
