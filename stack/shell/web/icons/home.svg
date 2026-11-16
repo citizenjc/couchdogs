@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke="#FAF7F2" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Couchdogs' own: a house, for the Home page's name in the header. -->
+  <path d="M8 30L32 10l24 20"/>
+  <path d="M16 24v30h32V24"/>
+  <path d="M27 54V40h10v14"/>
+</svg>

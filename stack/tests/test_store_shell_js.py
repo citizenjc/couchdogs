@@ -83,6 +83,7 @@ const probe = `
         items: options,
         sel: optionsSel,
         chip: chipText(app),
+        page: pageView().title,
         detail: card && { title: card.title, text: card.text, meta: card.meta,
                           items: card.items.map((item) => item.label), sel: card.sel },
       };
@@ -94,6 +95,8 @@ const probe = `
       return card ? card.items.map((item) => item.label) : null;
     };
     out.home = { idle: home(false), running: home(true) };
+    store = null;
+    out.home.page = pageView().title;
     card = null;
     options({ id: "x", title: "X", running: false });
     card.items.find((item) => item.label === "Uninstall").run();
@@ -157,10 +160,11 @@ def test_the_details_card_offers_what_the_state_allows(offered, state, items, se
 
 
 @pytest.mark.parametrize("state,chip", [
-    ("install", "Not installed"), ("installed", "Installed"), ("update", "Update"),
+    ("install", ""), ("installed", ""), ("update", "Update"),
     ("waiting", "Waiting"), ("installing", "40%"), ("failed", "Failed"),
 ])
-def test_every_store_tile_shows_whether_the_app_is_installed(offered, state, chip):
+def test_a_store_tile_has_a_chip_only_when_it_needs_a_look(offered, state, chip):
+    # Installed or not shows as a small CSS check (the tile's state class), no words.
     assert offered[state]["chip"] == chip
 
 
@@ -170,7 +174,7 @@ def test_the_details_card_shows_progress_and_the_last_log_line(offered):
 
 
 def test_home_options_offer_uninstall_on_an_app_that_is_not_running(offered):
-    assert offered["home"]["idle"] == ["Play", "Uninstall"]
+    assert offered["home"]["idle"] == ["Open", "Uninstall"]
     # A running app has to be stopped first (the runner refuses anyway).
     assert offered["home"]["running"] == ["Resume", "Stop"]
 
@@ -180,3 +184,13 @@ def test_uninstall_from_home_asks_first_and_starts_on_keep(offered):
     assert ask["title"] == "Uninstall X?"
     assert ask["items"] == ["Uninstall", "Keep"]
     assert ask["sel"] == 1
+
+
+def test_the_header_names_the_page(offered):
+    assert offered["install"]["page"] == "Store"
+    assert offered["home"]["page"] == "Home"
+
+
+def test_an_installed_store_tile_has_its_check_in_css():
+    css = (SHELL_JS.parent / "shell.css").read_text()
+    assert "#apps.store .tile.installed::after" in css

@@ -6,7 +6,7 @@
 //   OK        A / Enter (remote OK)          play or resume the focused app
 //   Options   Start / ContextMenu (remote Menu, "m" for testing)
 //   Back      B / Escape / Backspace (remote Back)
-// Options opens a small menu over the focused app: Play or Resume, and Stop
+// Options opens a small menu over the focused app: Open or Resume, and Stop
 // when it runs or Uninstall when it does not. A stop is two deliberate steps (Options, then Stop), so it
 // needs no second confirmation. When the runner must close other apps to
 // make room (memory budget), it asks first in the same kind of card.
@@ -165,7 +165,34 @@ function render() {
   else if (store) renderStore();
   else if (joinPage) renderJoin();
   else renderHome();
+  drawPage();
   keepInView();
+}
+
+// The page we are on, beside the logo: its icon and name.
+function pageView() {
+  if (wizard) return { icon: "", title: "Setup" };
+  if (store) return { icon: "icons/store.svg", title: "Store" };
+  if (joinPage) return { icon: "icons/join-device.svg", title: "Join" };
+  return { icon: "icons/home.svg", title: "Home" };
+}
+
+let pageDrawn = "";
+function drawPage() {
+  const view = pageView();
+  const key = JSON.stringify(view);
+  if (key === pageDrawn) return;
+  pageDrawn = key;
+  const kids = [];
+  if (view.icon) {
+    const img = el("img");
+    img.src = view.icon;
+    img.alt = "";
+    img.onerror = () => img.remove();
+    kids.push(img);
+  }
+  kids.push(el("span", "", view.title));
+  $("page").replaceChildren(...kids);
 }
 
 // The page is exactly one screen tall and the grid scrolls inside its own
@@ -318,7 +345,7 @@ function hints() {
   else {
     const app = apps[focus];
     if (app && (app.store || app.joinPage)) list = [["ok", "Open"]];
-    else if (app && !stopping.has(app.id)) list = [["ok", app.running ? "Resume" : "Play"], ["menu", "Options"]];
+    else if (app && !stopping.has(app.id)) list = [["ok", app.running ? "Resume" : "Open"], ["menu", "Options"]];
   }
   const key = JSON.stringify(list);
   if (key === hinted) return;
@@ -463,12 +490,13 @@ function progressPct(app) {
   return p && p.steps ? Math.round(100 * p.step / p.steps) : 0;
 }
 
-// The tile's chip: every card says whether the app is here.
+// The tile's chip, only for what needs a look.
 function chipText(app) {
   if (app.state === "installing") return progressPct(app) + "%";
-  const labels = { install: "Not installed", installed: "Installed", update: "Update", waiting: "Waiting",
-                   failed: "Failed" };
-  return labels[app.state] || app.state;
+  // Installed or not needs no words: an installed tile carries a small check
+  // (CSS, from the tile's state class), one that is not has nothing.
+  const labels = { install: "", installed: "", update: "Update", waiting: "Waiting", failed: "Failed" };
+  return app.state in labels ? labels[app.state] : app.state;
 }
 
 // The details card's state line. The base stage runs once for every app, so
@@ -481,7 +509,7 @@ function stateText(app) {
   }
   if (app.state === "failed") return "Failed" + (noteText(app) ? ": " + noteText(app) : "");
   const labels = { install: "Not installed", installed: "Installed", update: "Update ready", waiting: "Waiting" };
-  return labels[app.state] || app.state;
+  return app.state in labels ? labels[app.state] : app.state;
 }
 
 // A failed entry carries the last 30 build log lines; the card shows only the
@@ -512,7 +540,9 @@ function renderStore() {
           img.onerror = () => img.remove(); // the name still shows
           tile.append(img);
         }
-        tile.append(el("span", "badge", chipText(app)), el("span", "name", app.title));
+        const chip = chipText(app);
+        if (chip) tile.append(el("span", "badge", chip));
+        tile.append(el("span", "name", app.title));
         if (app.state === "installing") {
           const bar = el("span", "progress");
           bar.style.setProperty("--done", progressPct(app) + "%");
@@ -1068,7 +1098,7 @@ function options(app) {
   if (app && stopping.has(app.id)) return;
   const items = [];
   if (app) {
-    items.push({ label: app.running ? "Resume" : "Play", run: () => play(app) });
+    items.push({ label: app.running ? "Resume" : "Open", run: () => play(app) });
     if (app.running) items.push({ label: "Stop", note: "Unsaved progress is lost", run: () => stop(app) });
     else items.push({ label: "Uninstall", run: () => askUninstall(app) });
   }

@@ -97,7 +97,8 @@ const probe = `
     out.home.joinTile = { badge: apps[0].badge, icon: apps[0].icon, title: apps[0].title };
 
     openJoin();
-    out.page = { heading: kids()[0].textContent, tiles: kids().slice(1).map(view), hints: hintList() };
+    out.page = { heading: kids()[0].textContent, tiles: kids().slice(1).map(view), hints: hintList(),
+                 name: pageView().title };
 
     joinPlay();
     out.card = { title: card.title, meta: card.meta, items: card.items.map((i) => i.label), sel: card.sel };
@@ -163,6 +164,7 @@ def test_the_join_tile_says_how_many_screens_there_are(page):
 
 def test_a_on_the_join_tile_opens_the_page_in_the_stores_tiles(page):
     assert page["page"]["heading"] == "Screens"
+    assert page["page"]["name"] == "Join"  # the header says where we are
     assert [t["name"] for t in page["page"]["tiles"]] == ["The TV", "Phone", "Alarm clock"]
     assert page["page"]["tiles"][0]["icon"] == "icons/join-tv.svg"
     assert page["page"]["tiles"][1]["icon"] == "icons/join-device.svg"

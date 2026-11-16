@@ -1,9 +1,10 @@
 /* Brand colours and font from brand/ (generate.py); the web copies of the
    mark and font live in web/brand/ because only stack/shell is mounted into
    the shell app. The page is a neutral charcoal (a navy page looked bright
-   blue on the TV); the logo keeps its own colours on a warm white bar at the
-   bottom (the square logo's background), with the button hints. Tiles and
-   cards are the logo's navy.
+   blue on the TV); the logo keeps its own colours on a warm white block (the
+   square logo's background) flush with the top-left edge, the page's icon and
+   name beside it; the button hints sit on a warm white bar at the bottom.
+   Tiles and cards are the logo's navy.
    Servo renders this page, so only widely supported CSS: flex, grid,
    transforms, opacity, keyframes. No backdrop-filter, :has() or container
    queries. Sizes are in vh so the page reads the same from the couch at any
@@ -13,14 +14,19 @@
         --dogs: #F46A3A; --dim: #A3A6B0; --band: #FAF7F2; --navy: #13203D;
         /* Fixed heights of the top line and the bottom bar; cards centre in the
            space above the bar. */
-        --top-h: 9vh; --bar-h: 10vh; }
+        --top-h: 12vh; --bar-h: 10vh; }
 * { box-sizing: border-box; }
 /* Exactly one screen tall: the header and the bar stay put and only the grid
    scrolls (shell.js keepInView moves it with the focus). */
 body { margin: 0; height: 100vh; overflow: hidden; background: var(--bg); color: var(--text);
        font: 2.2vh/1.3 system-ui, sans-serif; cursor: none; display: flex; flex-direction: column; }
 
-header { display: flex; justify-content: flex-end; align-items: center; height: var(--top-h); padding: 0 6vw; }
+header { display: flex; align-items: center; gap: 3vw; height: var(--top-h); padding: 0 6vw 0 0; }
+/* The logo on its own background, touching the screen's left edge. */
+header h1 { height: 8vh; padding: 0 3vh 0 6vw; border-radius: 0 4vh 4vh 0; background: var(--band); color: var(--navy); }
+/* Where we are: Home, Store, Join. */
+#page { margin: 0; display: flex; align-items: center; gap: 1.4vh; font: 700 3.4vh Quicksand, system-ui, sans-serif; }
+#page img { height: 4.4vh; }
 /* Who joined the TV; the clock stays on the right. */
 #with { margin: 0 auto 0 0; font: 700 2.6vh Quicksand, system-ui, sans-serif; color: var(--dim); }
 #clock { margin: 0; font: 700 3.4vh Quicksand, system-ui, sans-serif; color: var(--dim); }
@@ -53,8 +59,12 @@ main { display: grid; grid-template-columns: repeat(var(--cols, 5), 1fr); gap: 3
 #apps .srow { grid-column: 1 / -1; margin: 1vh 0 0; color: var(--dim);
               font: 700 3vh Quicksand, system-ui, sans-serif; }
 #apps .gbreak { grid-column: 1 / -1; height: 0; }
-/* The store page: the home's tiles. The chip says whether the app is here; a
-   bar on the bottom edge while it installs. */
+/* The store page: the home's tiles. An installed app has a small check in the
+   corner, one that is not has nothing; a chip only for what needs a look
+   (Update, Waiting, N%, Failed); a bar on the bottom edge while it installs. */
+#apps.store .tile.installed::after { content: ""; position: absolute; top: 1.4vh; right: 2.2vh; width: 1.1vh;
+                                     height: 2.2vh; border: solid var(--dim); border-width: 0 .5vh .5vh 0;
+                                     transform: rotate(45deg); }
 /* An empty home or store: plain dim text across the grid, no box. */
 #apps .empty { grid-column: 1 / -1; margin: 6vh 0 0; color: var(--dim); font-size: 2.6vh; text-align: center; }
 .tile.install .badge, .tile.waiting .badge { background: var(--dim); }
@@ -87,9 +97,9 @@ main { display: grid; grid-template-columns: repeat(var(--cols, 5), 1fr); gap: 3
 
 /* Button hints: one chip per action, the pad's button and the remote's key
    together, so the same line works for both. */
-/* The bar sits above the card overlay, so the hints and the logo stay
+/* The bar sits above the card overlay, so the hints stay
    readable in every state. */
-#bar { position: relative; z-index: 2; display: flex; justify-content: space-between; align-items: center;
+#bar { position: relative; z-index: 2; display: flex; align-items: center;
        height: var(--bar-h); padding: 0 6vw; background: var(--band); color: var(--navy); }
 #hints { display: flex; gap: 5vh; align-items: center; font: 700 2.6vh Quicksand, system-ui, sans-serif; }
 h1 { margin: 0; display: flex; align-items: center; gap: 1.4vh; font: 700 3.6vh/1 Quicksand, system-ui, sans-serif; }
