@@ -44,5 +44,16 @@ cd /
 rm -rf "$work"
 EOF2
 
+# Steam runs inside its own nested Gamescope, as on a Steam Deck: in Big
+# Picture mode it tags its windows with appid 769 and drives Gamescope's
+# focus atoms itself, which would fight the runner on the screen's Gamescope.
+# The screen then sees one window from this container. Same pinned version as
+# the screen image. Its file capability (cap_sys_nice, for realtime priority)
+# is dropped: exec of a file-capability binary fails without that cap, and
+# the container gets none; Gamescope then only warns.
+RUN dnf -y install gamescope-3.16.29-1.fc45 \
+    && dnf clean all \
+    && setcap -r /usr/bin/gamescope
+
 COPY --chmod=755 start.sh /usr/local/bin/couchdogs-start
 CMD ["/usr/local/bin/couchdogs-start"]

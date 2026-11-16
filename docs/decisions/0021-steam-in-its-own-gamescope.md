@@ -1,0 +1,15 @@
+# 0021: Steam runs in its own nested Gamescope
+
+Status: Proposed (my call, 2026-11-16)
+
+## Context
+
+Steam in Big Picture mode (`-gamepadui`) acts as it does on a Steam Deck: it tags its own windows `STEAM_GAME` 769 and drives Gamescope's focus atoms itself. 769 is also the shell's appid on our screen (the runner's focus, ADR 0015's screen). Tried on the host under a throwaway screen: Steam's windows came up as the shell's, its main window stayed 200x200 and nothing showed, with or without `XDG_CURRENT_DESKTOP=gamescope`. Options: change the shell's appid and let the runner retag Steam's windows (a fight with Steam, which sets them again and also tags the games it starts); hide Gamescope from Steam (the atoms sit on the shared X server, so it cannot be hidden); give Steam a Gamescope of its own, as on a Deck and as Wildlife's Steam image does.
+
+## Decision
+
+The Steam image installs Gamescope at the screen's pinned version and `start.sh` runs Steam inside it (`--backend sdl -e`, 1920x1080), with a private `XDG_RUNTIME_DIR` so the screen's `gamescope-0` socket stays out of Steam's sight. Gamescope's file capability is removed in the image, because the container has no `SYS_NICE` and exec of a file-capability binary fails without it.
+
+## Consequences
+
+The runner sees one window from the Steam container and tags it like any app; Steam and its games stay inside. Tried on the host: Big Picture full screen at the sign-in page, about 900 MB. Steam needs the runner's `IpcMode: host` (its web helper failed to allocate shared memory without it). Games render at 1080p and the screen scales them; no realtime priority for the inner Gamescope. Not yet checked: pads, sound, a game.

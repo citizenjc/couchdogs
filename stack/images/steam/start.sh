@@ -1,6 +1,7 @@
 #!/bin/bash
-# Starts Steam in Big Picture mode as an X11 client of the screen container's
-# Gamescope (DISPLAY comes from the runner). After Wildlife's steam.sh (Games
+# Starts Steam in Big Picture mode in its own nested Gamescope, itself an X11
+# client of the screen container's Gamescope (DISPLAY comes from the runner;
+# ADR 0021). After Wildlife's steam.sh (Games
 # on Whales, MIT, github.com/games-on-whales/gow apps/steam/build-fedora at
 # c6f3f3d).
 set -euo pipefail
@@ -28,5 +29,15 @@ fi
 # answer; with this desktop name they only log them (bin_steam.sh).
 export XDG_CURRENT_DESKTOP=gamescope
 cd "$steam_dir"
+
+# The nested Gamescope gets a private runtime folder: the shared one holds the
+# screen's own gamescope-0 socket, which Steam would otherwise find. Sound
+# still goes to the screen (PULSE_SERVER comes from the runner).
+runtime=$(mktemp -d /tmp/couchdogs-steam-XXXXXX)
+chmod 700 "$runtime"
+export XDG_RUNTIME_DIR=$runtime
+# -e: Steam integration (Steam sets the focus atoms of this Gamescope). 1080p
+# inside; the screen's Gamescope scales the window to the TV.
 # steam.sh restarts itself when the client asks (exit code 42, an update).
-exec dbus-run-session -- ./steam.sh -gamepadui "$@"
+exec gamescope --backend sdl -e -f -W 1920 -H 1080 -w 1920 -h 1080 -- \
+    dbus-run-session -- ./steam.sh -gamepadui "$@"

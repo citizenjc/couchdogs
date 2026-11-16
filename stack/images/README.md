@@ -10,7 +10,7 @@ Every image Couchdogs runs an app in is built on our own base. Upstream images a
 | `couchdogs-plex:local` | `plex/` | Plex HTPC from Flathub, app and runtime pinned to a commit |
 | `couchdogs-vacuumtube:local` | `vacuumtube/` | VacuumTube 2.1.0 (YouTube's TV interface in Electron), release tarball pinned by hash |
 | `couchdogs-jellyfin:local` | `jellyfin/` | Jellyfin Desktop from Flathub, app and KDE runtime pinned to a commit |
-| `couchdogs-steam:local` | `steam/` | Steam's 32- and 64-bit libraries and Valve's launcher 1.0.0.87 (pinned by hash); the client itself downloads into the profile on first start. Never published: Valve's terms allow no redistribution |
+| `couchdogs-steam:local` | `steam/` | Steam's 32- and 64-bit libraries, Gamescope at the screen's version (Steam runs nested in it, ADR 0021) and Valve's launcher 1.0.0.87 (pinned by hash); the client itself downloads into the profile on first start. Never published: Valve's terms allow no redistribution |
 | `couchdogs-viewer:local` | `viewer/` | GStreamer with PipeWire's plugin and `view.sh`, which shows a device screen on the TV (ADR 0018); the runner starts it |
 
 ## Entrypoint

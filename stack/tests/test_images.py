@@ -246,3 +246,15 @@ def test_screen_image_installs_the_overlay():
     assert "gtk3" in text.split() and "python3-gobject" in text.split()
     assert "overlay.py /usr/local/bin/couchdogs-overlay" in text
     assert (IMAGES / "screen" / "overlay.py").is_file()
+
+
+def test_steam_runs_in_a_nested_gamescope_pinned_like_the_screen():
+    # Big Picture tags its windows 769 (the shell's appid) and sets Gamescope's
+    # focus atoms itself; in its own Gamescope that stays inside (ADR 0021).
+    pin = re.compile(r"gamescope-\d[\w.]*")
+    steam = (IMAGES / "steam" / "Dockerfile").read_text()
+    screen = (IMAGES / "screen" / "Dockerfile").read_text()
+    assert pin.findall(steam) and set(pin.findall(steam)) == set(pin.findall(screen))
+    assert "setcap -r /usr/bin/gamescope" in steam
+    start = (IMAGES / "steam" / "start.sh").read_text()
+    assert "exec gamescope" in start and "XDG_RUNTIME_DIR=$runtime" in start
