@@ -500,3 +500,59 @@ def test_nvidia_merges_with_build_compose_file(repo, tmp_path):
     set_vendor(sysroot, "0x1002")
     r = run(repo, sysroot, stdin="rewrite\ny\nn\n")
     assert read_env(repo)["COMPOSE_FILE"] == "compose.yml:compose.build.yml"
+
+
+def fake_docker(tmp_path, ps_output, log):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    (bin_dir / "docker").write_text(
+        f'#!/bin/bash\nprintf "%s\\n" "$@" >> {log}\n[[ "$1" == ps ]] && echo "{ps_output}"\nexit 0\n'
+    )
+    (bin_dir / "docker").chmod(0o755)
+    return bin_dir
+
+
+def import_wolf(repo, tmp_path, bin_dir, **env):
+    return subprocess.run(
+        [str(repo / "couchdogs"), "import-wolf", str(tmp_path / "wolfdir")], capture_output=True,
+        text=True, stdin=subprocess.DEVNULL, timeout=20,
+        env={"PATH": f"{bin_dir}:{os.environ['PATH']}", **env},
+    )
+
+
+def test_import_wolf_refuses_while_app_runs(repo, tmp_path):
+    (tmp_path / "wolfdir").mkdir()
+    (repo / "stack/.env").write_text(f"DATA_DIR={tmp_path}/data\n")
+    log = tmp_path / "docker.args"
+    r = import_wolf(repo, tmp_path, fake_docker(tmp_path, "abc123", log))
+    assert r.returncode != 0
+    assert "app is running" in r.stderr
+    assert "run" not in log.read_text().splitlines()
+
+
+def test_import_wolf_needs_setup_first(repo, tmp_path):
+    (tmp_path / "wolfdir").mkdir()
+    r = import_wolf(repo, tmp_path, fake_docker(tmp_path, "", tmp_path / "log"))
+    assert r.returncode != 0 and "run ./couchdogs setup first" in r.stderr
+
+
+@pytest.mark.parametrize("env_lines,image", [
+    ("", "ghcr.io/citizenjc/couchdogs-server:latest"),
+    ("IMAGE_PREFIX=\nIMAGE_TAG=local\n", "couchdogs-server:local"),
+    ("IMAGE_PREFIX=reg/\nIMAGE_TAG=\n", "reg/couchdogs-server:latest"),
+])
+def test_import_wolf_runs_dry_in_the_server_image(repo, tmp_path, env_lines, image):
+    (tmp_path / "wolfdir").mkdir()
+    (repo / "stack/.env").write_text(f"DATA_DIR={tmp_path}/data\n{env_lines}")
+    log = tmp_path / "docker.args"
+    r = import_wolf(repo, tmp_path, fake_docker(tmp_path, "", log))
+    assert r.returncode == 0, r.stderr
+    args = log.read_text().splitlines()
+    assert args[args.index("run"):] == [
+        "run", "--rm", "--memory", "256m", "-e", "DRY=1", "-v", f"{tmp_path}/wolfdir:/wolf:ro",
+        "-v", f"{tmp_path}/data:/data:ro", image,
+        "python3", "/usr/local/lib/couchdogs/wolf_profiles.py", "/wolf", "/data",
+    ]
+    log.unlink()
+    r = import_wolf(repo, tmp_path, fake_docker(tmp_path, "", log), DRY="0")
+    assert "DRY=0" in log.read_text() and f"{tmp_path}/data:/data\n" in log.read_text()

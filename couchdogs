@@ -8,6 +8,8 @@
 # `./couchdogs pair` pairs a Moonlight device from a shell, for a host with no
 # TV in front of it (the TV's home screen is the usual way, M6b).
 # `./couchdogs password` sets the household password for the LAN page (M7c).
+# `./couchdogs import-wolf DIR` copies a Wolf install's pairings and shared app
+# profiles into the data folder (dry run unless DRY=0).
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -17,6 +19,9 @@ ENV_FILE=$COMPOSE_DIR/.env
 ENV_NAME=${ENV_FILE#"$HERE"/}
 SYSFS_ROOT=${SYSFS_ROOT:-/sys}
 ASSUME_YES=${ASSUME_YES:-0}
+# import-wolf is the other way round: it copies, so it is a dry run unless
+# DRY=0 is given (read before the setup default below overwrites DRY).
+WOLF_DRY=${DRY:-1}
 # Print what would be written and stop. Off by default: setup only writes
 # .env, and only after the user confirms.
 DRY=${DRY:-0}
@@ -27,6 +32,7 @@ usage() {
     echo "usage: ./couchdogs setup          detect the TV's GPU and write .env" >&2
     echo "       ./couchdogs pair [ID] [PIN]  list devices waiting to pair, or send one its PIN" >&2
     echo "       ./couchdogs password         set the household password (for the LAN page)" >&2
+    echo "       ./couchdogs import-wolf DIR  copy a Wolf data folder's pairings and app profiles (DRY=0 to act)" >&2
     exit 2
 }
 
@@ -318,9 +324,33 @@ password() {
         python /app/household.py set
 }
 
+# Copies only (never moves or deletes), so Wolf stays the rollback. Runs in the
+# server image: it has the import code, and it can write the 0700 server folder.
+import_wolf() {  # import_wolf WOLF_DIR
+    [[ -n "${1:-}" ]] || usage
+    [[ -d "$1" ]] || die "$1 is not a folder"
+    local wolf data prefix tag image mode=
+    wolf=$(abs_path "$1")
+    data=$(keep DATA_DIR "")
+    [[ -n "$data" ]] || die "DATA_DIR is not set in $ENV_NAME: run ./couchdogs setup first"
+    [[ -z "$(docker ps --filter label=couchdogs.app -q)" ]] \
+        || die "an app is running; quit it first (the profiles must not change while they are copied)"
+    # Same rule as compose.yml: an empty IMAGE_PREFIX (a clone) means no prefix,
+    # only an unset one means the published images.
+    if has_key IMAGE_PREFIX; then prefix=$(keep IMAGE_PREFIX ""); else prefix=ghcr.io/citizenjc/; fi
+    tag=$(keep IMAGE_TAG "")
+    image=${prefix}couchdogs-server:${tag:-latest}
+    # A dry run cannot write: mount the data folder read-only to make sure.
+    [[ "$WOLF_DRY" == 0 ]] || mode=:ro
+    exec docker run --rm --memory 256m -e "DRY=$WOLF_DRY" -v "$wolf:/wolf:ro" \
+        -v "$data:/data$mode" "$image" \
+        python3 /usr/local/lib/couchdogs/wolf_profiles.py /wolf /data
+}
+
 case ${1:-} in
     setup) setup ;;
     pair) shift; pair "$@" ;;
     password) password ;;
+    import-wolf) shift; import_wolf "$@" ;;
     *) usage ;;
 esac

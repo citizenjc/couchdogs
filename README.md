@@ -53,6 +53,8 @@ Needs a Linux host with Docker Compose and a GPU wired to the TV over HDMI or Di
 
 Point `WOLF_DIR` at Wolf's old data folder. On its first start the server imports Wolf's certificate, key and pairings from its `cfg/` folder, once, so devices paired with Wolf keep working without a new PIN; it never replaces an identity devices have already paired with. Wolf itself is not part of the stack.
 
+To copy the app profiles too (ES-DE and Steam settings and saves from Wolf UI's `user` profile), run `./couchdogs import-wolf <Wolf data folder>`. It is a dry run that lists what it would copy, skip and leave behind; add `DRY=0` to copy. It only copies, skips an app folder that already has files, and refuses while an app is running.
+
 An ES-DE profile from Wolf's image may carry custom find rules pointing at that image's `/Applications/*.AppImage` emulators; ES-DE then reports "emulator not found". The ES-DE hook sets such a file aside (`es_find_rules.xml.before-couchdogs`) so ES-DE finds the emulators our image ships.
 
 Updating: rebuild the images whose folders changed, then `cd stack && docker compose up -d --remove-orphans`. `--remove-orphans` stops containers of services that no longer exist (an older install's `wolf`, `wolf-config` and `couchdogs-tv-1`; Wolf would hold the server's ports, the old TV client the TV output).
