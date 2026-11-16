@@ -450,10 +450,6 @@ def make_inputtino_pad(rumble: Callable[[int, int], None]) -> InputtinoPad:
 
 # -- into the app container --
 
-def _is_event(node: str) -> bool:
-    return os.path.basename(node).startswith("event")
-
-
 class Injector:
     """Plugs a virtual pad's nodes into a container and unplugs them (hotplug.py)."""
 
@@ -486,15 +482,17 @@ class Injector:
         # retry: cleared first, in its own exec so Wolf's plug command stays as is.
         for node, major, minor, syspath in nodes:
             stale = udev_events(node, major, minor, syspath, "remove")[0]
-            self._run(container, clear_cmd(node, (major, minor) if _is_event(node) else None, remove=stale))
+            self._run(container, clear_cmd(node, (major, minor), remove=stale))
         written, plugged = [], []
         try:
             # As Wolf: the hwdb files first, so libudev has the properties when
-            # the "add" event arrives. Wolf writes one, for the event node.
-            for node, major, minor, _ in nodes:
-                if _is_event(node):
-                    self._run(container, hwdb_write_cmd(major, minor))
-                    written.append((major, minor))
+            # the "add" event arrives. Wolf writes one, for the event node (SDL
+            # reads only that); we write one per node, because Chromium
+            # (Electron apps such as VacuumTube) connects a pad only through
+            # its js node and drops a node without ID_INPUT_JOYSTICK.
+            for _node, major, minor, _ in nodes:
+                self._run(container, hwdb_write_cmd(major, minor))
+                written.append((major, minor))
             for node, major, minor, syspath in nodes:
                 for event in udev_events(node, major, minor, syspath, "add"):
                     self._run(container, plug_cmd(event))
@@ -523,8 +521,7 @@ class Injector:
             for node, major, minor, syspath in self._nodes(pad):
                 for event in udev_events(node, major, minor, syspath, "remove"):
                     self._run(container, unplug_cmd(event))
-                if _is_event(node):
-                    self._run(container, hwdb_remove_cmd(major, minor))
+                self._run(container, hwdb_remove_cmd(major, minor))
         except DockerError as e:
             if e.status in (404, 409):  # gone or stopped: nothing left to unplug
                 return

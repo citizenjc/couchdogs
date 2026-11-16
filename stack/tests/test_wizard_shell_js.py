@@ -108,7 +108,8 @@ const CARDS = {
   await press("ok");                                       // Start
   out.pages = pages;
   out.posts = posts.filter((p) => p[0] !== "/api/household/words");
-  out.afterStart = { wizard: run("wizard"), decided: run("wizardDecided") };
+  out.afterStart = { wizard: run("wizard"), decided: run("wizardDecided"), store: run("store !== null") };
+  run("closeStore()");  // the next scenarios start from Home
 
   // Password already set, a web_url, and zero picks.
   posts.length = 0;
@@ -135,6 +136,8 @@ const CARDS = {
   household = { status: 200, body: { password_set: true, wizard: true, web_port: 8970, watch: [], play: [] } };
   await press("ok"); await tick(); await tick();           // Start: refused
   out.raceAfter = { open: run("wizard !== null"), passwordSet: run("wizard.passwordSet") };
+  out.raceCard = run("card && [card.kind, card.title]");
+  await press("ok");                                       // closes the error card
   await press("back");
   out.raceView = view();
   wizardReply = { status: 200, body: {} };
@@ -221,13 +224,14 @@ def test_install_lists_the_picks_and_back_returns_to_the_password(seen):
     assert seen["backToPassword"] == "password"
 
 
-def test_start_posts_picks_in_order_with_the_words_and_goes_home(seen):
+def test_start_posts_picks_in_order_with_the_words_and_opens_the_store(seen):
     assert len(seen["posts"]) == 1
     path, body = seen["posts"][0]
     assert path == "/api/household/wizard"
     assert body["apps"] == ["plex", "es-de"]
     assert body["password"] == seen["words2"]
-    assert seen["afterStart"] == {"wizard": None, "decided": True}
+    # With picks the Store opens, where the installs show their progress.
+    assert seen["afterStart"] == {"wizard": None, "decided": True, "store": True}
 
 
 def test_a_password_already_set_sends_null_and_shows_web_url_page(seen):
@@ -259,6 +263,7 @@ def test_no_em_dashes_in_the_page():
 def test_a_password_set_meanwhile_is_read_again_after_a_refused_start(seen):
     assert seen["raceWordsShown"]
     assert seen["raceAfter"] == {"open": True, "passwordSet": True}
+    assert seen["raceCard"] == ["message", "Cannot finish"]
     assert seen["raceView"]["text"] == "A household password is set" and seen["raceView"]["words"] is None
     first, second = seen["racePosts"]
     assert first[1]["password"] == seen["raceWordsShown"]

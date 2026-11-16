@@ -393,12 +393,16 @@ def test_inject_writes_hwdb_then_plugs_each_node(tmp_path):
     assert cmds[0].startswith("if [ -e /dev/input/event40 ]; then /opt/couchdogs-tools/fake-udev -m ")
     assert cmds[0].endswith("; fi; rm -f /dev/input/event40 /run/udev/data/c13:104")
     assert "ACTION=remove\0" in base64.b64decode(cmds[0].split(" -m ")[1].split(";")[0]).decode()
-    assert cmds[1].startswith("if [ -e /dev/input/js3 ]; then ") and cmds[1].endswith("; fi; rm -f /dev/input/js3")
+    assert cmds[1].startswith("if [ -e /dev/input/js3 ]; then ")
+    assert cmds[1].endswith("; fi; rm -f /dev/input/js3 /run/udev/data/c13:3")
+    # Both nodes get udev data: Chromium (Electron apps) connects a pad only
+    # through its js node, and only if libudev gives it ID_INPUT_JOYSTICK.
     assert cmds[2].startswith("mkdir -p /run/udev/data && printf") and cmds[2].endswith("/run/udev/data/c13:104")
-    assert cmds[3].startswith("mkdir -p /dev/input && mknod /dev/input/event40 c 13 104 && chmod 777")
-    assert cmds[4].startswith("mkdir -p /dev/input && mknod /dev/input/js3 c 13 3 && chmod 777")
-    assert len(cmds) == 5
-    msg = base64.b64decode(cmds[3].rsplit(" ", 1)[1]).decode()
+    assert cmds[3].startswith("mkdir -p /run/udev/data && printf") and cmds[3].endswith("/run/udev/data/c13:3")
+    assert cmds[4].startswith("mkdir -p /dev/input && mknod /dev/input/event40 c 13 104 && chmod 777")
+    assert cmds[5].startswith("mkdir -p /dev/input && mknod /dev/input/js3 c 13 3 && chmod 777")
+    assert len(cmds) == 6
+    msg = base64.b64decode(cmds[4].rsplit(" ", 1)[1]).decode()
     assert "DEVPATH=/devices/virtual/input/input99/event40\0" in msg
     assert all(name == "couchdogs-tv-es-de" and timeout == padd.EXEC_TIMEOUT for name, _, timeout in docker.calls)
 
@@ -420,12 +424,12 @@ def test_inject_unplugs_what_it_plugged_when_a_later_step_fails(tmp_path):
     with pytest.raises(padd.PaddError, match="exit 1"):
         injector(tmp_path, docker).inject("couchdogs-tv-es-de", NodePad())
     cmds = [c for _, c, _ in docker.calls]
-    assert cmds[4].startswith("mkdir -p /dev/input && mknod /dev/input/js3")
-    rollback = cmds[5:]
-    assert len(rollback) == 2
+    assert cmds[5].startswith("mkdir -p /dev/input && mknod /dev/input/js3")
+    rollback = cmds[6:]
+    assert len(rollback) == 3
     assert rollback[0].startswith(FAKE_UDEV + " -m ") and rollback[0].endswith("&& rm /dev/input/event40")
     assert "ACTION=remove" in base64.b64decode(rollback[0].split(" -m ")[1].split(" ")[0]).decode()
-    assert rollback[1] == "rm -f /run/udev/data/c13:104"
+    assert rollback[1:] == ["rm -f /run/udev/data/c13:104", "rm -f /run/udev/data/c13:3"]
 
 
 def test_remove_unplugs_and_ignores_a_gone_container(tmp_path):
@@ -434,7 +438,7 @@ def test_remove_unplugs_and_ignores_a_gone_container(tmp_path):
     inj.remove("couchdogs-tv-es-de", NodePad())
     cmds = [c for _, c, _ in docker.calls]
     assert cmds[0].endswith("&& rm /dev/input/event40") and cmds[1] == "rm -f /run/udev/data/c13:104"
-    assert cmds[2].endswith("&& rm /dev/input/js3")
+    assert cmds[2].endswith("&& rm /dev/input/js3") and cmds[3] == "rm -f /run/udev/data/c13:3"
     for status in (404, 409):
         padd.Injector(FakeDocker(error=DockerError(status, "gone")), stat=fake_stat,
                       sysfs=str(tmp_path)).remove("x", NodePad())  # no raise
