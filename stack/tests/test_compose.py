@@ -34,7 +34,7 @@ def test_shell_image_built_by_compose():
 SERVICES = COMPOSE["services"]
 # Our own server replaced Wolf (ADR 0012): a plain `up` starts it with the TV.
 RUNTIME_SERVICES = {"screen-tv", "shell", "runner", "padd", "server"}
-BUILD_SERVICES = {"shell-image", "base-image", "screen-image", "es-de-image", "plex-image",
+BUILD_SERVICES = {"shell-image", "base-image", "screen-image", "es-de-image", "plex-image", "viewer-image",
                   "runner-image", "padd-image", "server-image"}
 
 

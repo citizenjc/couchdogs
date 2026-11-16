@@ -75,6 +75,19 @@ services:
     mem_limit: 64m
     memswap_limit: 64m
 
+  # The TV's viewer of a device screen (ADR 0018); the runner starts it.
+  viewer-image:
+    build:
+      context: ./images/viewer
+      additional_contexts:
+        "couchdogs-base:local": "service:base-image"
+    image: couchdogs-viewer:local
+    profiles: [build]
+    restart: "no"
+    entrypoint: ["true"]
+    mem_limit: 64m
+    memswap_limit: 64m
+
   # runner and padd copy files from several stack/ folders, so their context
   # is stack/ (.dockerignore keeps app profiles and saves out of it).
   runner-image:

@@ -27,7 +27,7 @@ def is_comment(line: str) -> bool:
 
 
 def test_images_exist():
-    assert {p.parent.name for p in DOCKERFILES} >= {"base", "screen", "es-de", "plex"}
+    assert {p.parent.name for p in DOCKERFILES} >= {"base", "screen", "es-de", "plex", "viewer"}
 
 
 def test_every_image_is_built_on_our_base():
@@ -82,7 +82,7 @@ def test_every_download_is_checked():
 
 
 def test_build_services_in_compose():
-    for name in ("base", "screen", "es-de", "plex"):
+    for name in ("base", "screen", "es-de", "plex", "viewer"):
         svc = COMPOSE["services"][f"{name}-image"]
         assert svc["build"]["context"] == f"./images/{name}", name
         assert svc["image"] == f"couchdogs-{name}:local", name

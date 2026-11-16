@@ -8,6 +8,7 @@ Every image Couchdogs runs an app in is built on our own base. Upstream images a
 | `couchdogs-screen:local` | `screen/` | Gamescope, PipeWire with WirePlumber, `pactl`, `xprop`/`xwininfo`; runs as root with `HOME=/root` (it drives the TV); compose's `screen-tv` mounts `stack/screen/entry.sh` as its command |
 | `couchdogs-es-de:local` | `es-de/` | ES-DE 3.5.0, Dolphin 2609a, PCSX2 2.8.2, Cemu 2.6 (AppImages, extracted), RetroArch from Fedora |
 | `couchdogs-plex:local` | `plex/` | Plex HTPC from Flathub, app and runtime pinned to a commit |
+| `couchdogs-viewer:local` | `viewer/` | GStreamer with PipeWire's plugin and `view.sh`, which shows a device screen on the TV (ADR 0018); the runner starts it |
 
 ## Entrypoint
 
@@ -27,7 +28,7 @@ out=$HOME/.cache/couchdogs/base-oci
 docker buildx build --builder couchdogs-builder -t couchdogs-base:local \
     --output type=oci,dest="$out",tar=false base
 docker buildx build --builder couchdogs-builder --load -t couchdogs-base:local base
-for app in screen es-de plex; do
+for app in screen es-de plex viewer; do
     docker buildx build --builder couchdogs-builder --load -t "couchdogs-$app:local" \
         --build-context couchdogs-base:local=oci-layout://"$out":local "$app"
 done
@@ -35,7 +36,7 @@ done
 
 The second base build comes from the builder's cache; it loads the base into Docker so `docker run couchdogs-base:local` works for checks.
 
-Compose does the same through `additional_contexts` (`service:base-image`): `docker compose --profile build build base-image screen-image es-de-image plex-image` (set `BUILDX_BUILDER=couchdogs-builder` first).
+Compose does the same through `additional_contexts` (`service:base-image`): `docker compose --profile build build base-image screen-image es-de-image plex-image viewer-image` (set `BUILDX_BUILDER=couchdogs-builder` first).
 
 ### The stack's own images
 
