@@ -532,3 +532,90 @@ def test_launches_over_budget_on_two_screens_start_one(env, screens, docker, pad
         device.join(5)
     assert started["device"] == {"started": "es-de"}
     assert "couchdogs-tv-plex" not in docker.containers
+
+
+# --- joining the TV (M6c step 1) ---------------------------------------------
+
+TV_PIPEWIRE = "/run/couchdogs-tv/pipewire-0"
+
+
+def joins_sent(padd):
+    return [c[1] for c in padd.calls if c[0] == "joins"]
+
+
+def test_a_device_joins_the_tv(screens, padd):
+    screens.open(DEVICE, 1280, 720, 60)
+    assert screens.source(DEVICE) == {"screen": DEVICE, "pipewire": f"{SOCKET}/{DEVICE}/run/pipewire-0"}
+    state = screens.join(DEVICE, "tv")
+    assert state["joined"] == "tv"
+    assert screens.source(DEVICE) == {"screen": "tv", "pipewire": TV_PIPEWIRE}
+    # padd hears the whole map, so a padd restart converges on the next send.
+    assert joins_sent(padd)[-1] == {DEVICE: "tv"}
+
+
+def test_a_device_home_offers_the_tv_and_the_tv_home_does_not(screens, tv):
+    screens.open(DEVICE, 1280, 720, 60)
+    home = screens.home(DEVICE)
+    assert home["join"] == [{"screen": "tv", "title": "TV"}]
+    assert home["joined"] is None
+    assert "apps" in home
+    assert "join" not in tv.state() and "joined" not in tv.state()
+
+
+def test_only_the_tv_can_be_joined(screens):
+    screens.open(DEVICE, 1280, 720, 60)
+    with pytest.raises(screens_mod.ScreenError, match="unknown screen"):
+        screens.join(DEVICE, "d000000000001")
+    with pytest.raises(screens_mod.ScreenError, match="unknown screen"):
+        screens.join(DEVICE, DEVICE)
+
+
+def test_join_and_source_of_a_screen_never_opened(screens):
+    with pytest.raises(screens_mod.NoSuchScreen):
+        screens.join(DEVICE, "tv")
+    with pytest.raises(screens_mod.NoSuchScreen):
+        screens.source(DEVICE)
+
+
+def test_home_on_the_device_leaves_the_tv(screens, padd):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.join(DEVICE, "tv")
+    # Guide on a joined pad: padd asks for the device's home (spec section 4).
+    state = screens.go_home(DEVICE)
+    assert state["joined"] is None
+    assert screens.source(DEVICE)["screen"] == DEVICE
+    assert joins_sent(padd)[-1] == {}
+    assert ("front", DEVICE, f"couchdogs-{DEVICE}-shell", "short") in padd.calls
+
+
+def test_release_leaves_the_tv(screens, padd):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.join(DEVICE, "tv")
+    screens.release(DEVICE)
+    # A reconnect lands on the device's own home, not inside the TV.
+    assert screens.source(DEVICE)["screen"] == DEVICE
+    assert joins_sent(padd)[-1] == {}
+
+
+def test_reconcile_resends_the_joins(screens, padd):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.join(DEVICE, "tv")
+    padd.calls.clear()
+    screens.reconcile()
+    assert joins_sent(padd) == [{DEVICE: "tv"}]
+
+
+def test_join_over_http(server, screens):
+    assert request(server + f"/screens/{DEVICE}/join", "POST", {"screen": "tv"})[0] == 404
+    request(server + "/screens", "POST", {"device": DEVICE, "width": 1280, "height": 720, "fps": 60})
+    assert request(server + f"/screens/{DEVICE}/source") == (
+        200, {"screen": DEVICE, "pipewire": f"{SOCKET}/{DEVICE}/run/pipewire-0"})
+    code, state = request(server + f"/screens/{DEVICE}/join", "POST", {"screen": "tv"})
+    assert code == 200 and state["joined"] == "tv"
+    assert request(server + f"/screens/{DEVICE}/source") == (200, {"screen": "tv", "pipewire": TV_PIPEWIRE})
+    assert request(server + f"/screens/{DEVICE}/home")[1]["joined"] == "tv"
+    assert request(server + f"/screens/{DEVICE}/join", "POST", {"screen": "kitchen"}) == (
+        400, {"error": "unknown screen: 'kitchen'"})
+    assert request(server + f"/screens/{DEVICE}/join", "POST", {})[0] == 400
+    assert request(server + f"/screens/{DEVICE}/home", "POST", {})[1]["joined"] is None
+    assert request(server + "/screens/d000000000001/source")[0] == 404

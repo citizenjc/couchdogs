@@ -83,6 +83,10 @@ class PaddClient:
     def forget(self, container: str):
         self._post("/forget", {"container": container})
 
+    def joins(self, joins: dict[str, str]):
+        """The whole device -> joined screen map (M6c step 1)."""
+        self._post("/joins", {"joins": joins})
+
 
 def _gb(size: int) -> str:
     return f"{size / GB:g}"

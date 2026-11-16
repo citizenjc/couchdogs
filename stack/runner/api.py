@@ -19,7 +19,13 @@ A remote device's own screen (M6a, screens.py; the server calls these):
   POST /screens/<device>/release      stop it after SCREEN_IDLE_MINUTES unused
   GET  /screens/<device>/home         that screen's apps
   POST /screens/<device>/home|launch|stop
-                                      as above, on that screen
+                                      as above, on that screen; home also
+                                      ends the device's join
+  POST /screens/<device>/join {screen}
+                                      the device sees and plays on that
+                                      screen ("tv" only, M6c step 1)
+  GET  /screens/<device>/source       {"screen", "pipewire"} the device's
+                                      stream shows; the server polls it
 
 The bare paths are the TV's.
 
@@ -50,7 +56,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from dockerapi import Docker, DockerError
 from focus import Screen
 from runner import PaddClient, Runner, RunnerError, log
-from screens import ScreenError, ScreenNotReady, Screens
+from screens import NoSuchScreen, ScreenError, ScreenNotReady, Screens
 
 MIN_TOKEN = 16
 SCREEN_CONTAINER = "couchdogs-screen-tv-1"  # compose project couchdogs, service screen-tv
@@ -61,7 +67,7 @@ MAX_BODY = 64 * 1024
 MAX_DIM = 8192
 MAX_FPS = 240
 # /screens/<device>/<action>; the bare paths are the TV's.
-SCREEN_PATH = re.compile(r"^/screens/([^/]+)(?:/(release|home|launch|stop))?$")
+SCREEN_PATH = re.compile(r"^/screens/([^/]+)(?:/(release|home|launch|stop|join|source))?$")
 
 
 def reconcile_forever(runner: Runner, stop: threading.Event, every: float = RECONCILE_EVERY):
@@ -120,6 +126,8 @@ class _Handler(BaseHTTPRequestHandler):
     def call(self, fn, code: int = 200):
         try:
             self.reply(code, fn())
+        except NoSuchScreen as e:
+            self.reply(404, {"error": str(e)})
         except ScreenNotReady as e:
             # The screen runs; it is just not streaming yet. A retry reuses it.
             self.reply(503, {"error": str(e)})
@@ -145,14 +153,19 @@ class _Handler(BaseHTTPRequestHandler):
         self.call(lambda: registry.open(device, width, height, fps))
 
     def screen_action(self, registry: Screens, device: str, action: str):
-        """POST /screens/<device>/release|home|launch|stop."""
+        """POST /screens/<device>/release|home|launch|stop|join."""
         if action == "release":
             return self.call(lambda: registry.release(device))
         if action == "home":
-            return self.call(lambda: registry.runner(device).go_home())
+            return self.call(lambda: registry.go_home(device))
         body = self.body()
         if body is None:
             return
+        if action == "join":
+            screen = body.get("screen")
+            if not isinstance(screen, str):
+                return self.reply(400, {"error": 'expected {"screen": ...}'})
+            return self.call(lambda: registry.join(device, screen))
         app_id = body.get("app_id")
         if not isinstance(app_id, (str, int)) or isinstance(app_id, bool) or app_id == "":
             return self.reply(400, {"error": 'expected {"app_id": ...}'})
@@ -179,7 +192,10 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
             match = SCREEN_PATH.match(self.path)
             if match and match.group(2) in (None, "home"):
                 device = match.group(1)
-                return self.call(lambda: registry().runner(device).state())
+                return self.call(lambda: registry().home(device))
+            if match and match.group(2) == "source":
+                device = match.group(1)
+                return self.call(lambda: registry().source(device))
             self.reply(404, {"error": "not found"})
 
         def do_POST(self):
@@ -188,7 +204,7 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
             if self.path == "/screens":
                 return self.open_screen(registry())
             match = SCREEN_PATH.match(self.path)
-            if match and match.group(2) is not None:
+            if match and match.group(2) not in (None, "source"):
                 return self.screen_action(registry(), match.group(1), match.group(2))
             if self.path not in ("/launch", "/stop"):
                 return self.reply(404, {"error": "not found"})

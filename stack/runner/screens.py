@@ -18,6 +18,13 @@ SCREEN_IDLE_MINUTES (default 30): then its apps are stopped with the grace
 they get on a normal stop, and then the shell and the screen are stopped and
 kept (never removed, so no volume data can go with them). The next launch
 starts them again.
+
+A device can join the TV (M6c step 1): it then sees and hears the TV and its
+pad is another TV player, while its own screen keeps running behind. The joins
+live here; padd gets the whole map on every change and every second, and the
+server asks `source` once a second per stream, so a restart of either side
+converges instead of drifting. Home on the device or releasing its screen
+ends its join.
 """
 import re
 import socket
@@ -50,11 +57,20 @@ DEFAULT_SHELL_MEM = "2g"
 DEFAULT_IDLE_MINUTES = 30
 READY_TIMEOUT = 30  # s: a cold screen starts PipeWire and Gamescope in a few
 POLL = 0.2
+# The screens a device can join, with the name its shell shows (M6c step 1:
+# the TV only; c2 adds device screens). The TV's PipeWire socket as the server
+# sees it: compose mounts the TV's runtime volume there, read-only.
+JOINABLE = {"tv": "TV"}
+TV_PIPEWIRE = "/run/couchdogs-tv/pipewire-0"
 NODE = ["pw-cli", "ls", "Node"]  # Gamescope's node.name is "gamescope" (session_manager.hpp)
 
 
 class ScreenError(Exception):
     """A /screens request the caller got wrong: 400."""
+
+
+class NoSuchScreen(Exception):
+    """A join or source for a device with no open screen: 404."""
 
 
 class ScreenNotReady(Exception):
@@ -107,6 +123,7 @@ class Screens:
         # stream owns it) or one found running at start (armed once).
         self._seen: set[str] = set()
         self._network_name: str | None = None
+        self._joins: dict[str, str] = {}  # device -> the screen it joined
 
     # --- The API behind /screens -----------------------------------------
 
@@ -141,8 +158,12 @@ class Screens:
         return {"screen": device, "pipewire": f"{SCREENS_DIR}/{device}/run/pipewire-0"}
 
     def release(self, device: str) -> dict:
-        """Nobody streams from the screen now: stop it if it stays unused."""
+        """Nobody streams from the screen now: stop it if it stays unused.
+
+        Ends the device's join too, so a reconnect lands on its own home.
+        """
         _check(device)
+        self._leave(device)
         info = self.docker.inspect(f"couchdogs-screen-{device}")
         if info is None:
             return {"screen": device}
@@ -150,6 +171,64 @@ class Screens:
             self._idle_at[device] = self.clock() + self.idle_seconds
         log(f"{device}: released, stopping the screen after {self.idle_seconds / 60:g} min unused")
         return {"screen": device}
+
+    # --- Joining another screen (M6c step 1) ---------------------------
+
+    def join(self, device: str, screen: str) -> dict:
+        """The device sees and plays on `screen` until its Home or release."""
+        _check(device)
+        if screen not in JOINABLE:
+            raise ScreenError(f"unknown screen: {screen!r}")
+        self._known(device)
+        with self._lock:
+            self._joins[device] = screen
+        log(f"{device}: joined the {JOINABLE[screen]}")
+        self._send_joins()
+        return self.home(device)
+
+    def source(self, device: str) -> dict:
+        """The screen the device's stream shows, for the server's poll."""
+        _check(device)
+        self._known(device)
+        with self._lock:
+            joined = self._joins.get(device)
+        if joined == "tv":
+            return {"screen": "tv", "pipewire": TV_PIPEWIRE}
+        return {"screen": device, "pipewire": f"{SCREENS_DIR}/{device}/run/pipewire-0"}
+
+    def home(self, device: str) -> dict:
+        """The device shell's page: its apps, and the screens it can join."""
+        return self._with_joins(device, self.runner(device).state())
+
+    def go_home(self, device: str) -> dict:
+        """Home on the device (Guide, from padd): leave any join, shell in front."""
+        _check(device)
+        self._leave(device)
+        return self._with_joins(device, self.runner(device).go_home())
+
+    def _with_joins(self, device: str, state: dict) -> dict:
+        with self._lock:
+            joined = self._joins.get(device)
+        return {**state, "join": [{"screen": s, "title": t} for s, t in JOINABLE.items()],
+                "joined": joined}
+
+    def _leave(self, device: str):
+        with self._lock:
+            left = self._joins.pop(device, None)
+        if left is not None:
+            log(f"{device}: left the {JOINABLE.get(left, left)}")
+            self._send_joins()
+
+    def _send_joins(self):
+        with self._lock:
+            joins = dict(self._joins)
+        self.padd.joins(joins)
+
+    def _known(self, device: str):
+        """A device screen this runner opened or found running."""
+        with self._lock:
+            if device not in self._runners:
+                raise NoSuchScreen(f"no screen for {device}")
 
     def runner(self, device: str) -> Runner:
         """The screen's own runner (apps, front, focus), built on first use."""
@@ -194,6 +273,8 @@ class Screens:
         for device, at in due:
             self.spawn(lambda d=device, a=at: self._stop_if_still_idle(d, a))
         stopping = {device for device, _ in due}
+        # The whole map every second: a padd restart gets it back at once.
+        self._send_joins()
         for device in live:
             if device in stopping:
                 continue  # its runner goes with the stop
@@ -414,6 +495,7 @@ class Screens:
         with self._lock:
             self._runners.pop(device, None)
             self._seen.discard(device)
+        self._leave(device)
         log(f"{device}: idle screen stopped")
 
     # --- Readiness and focus ---------------------------------------------

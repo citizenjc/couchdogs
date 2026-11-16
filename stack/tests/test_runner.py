@@ -156,6 +156,9 @@ class FakePadd:
     def forget(self, container):
         self.calls.append(("forget", container))
 
+    def joins(self, joins):
+        self.calls.append(("joins", dict(joins)))
+
 
 class Clock:
     def __init__(self):
