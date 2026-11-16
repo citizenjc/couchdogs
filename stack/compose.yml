@@ -147,6 +147,8 @@ services:
       BASE_PORT: ${SERVER_BASE_PORT:-47989}
       STATE_DIR: /var/lib/couchdogs-server
       RENDER_NODE: ${RENDER_NODE:?run ./couchdogs setup}
+      # nvidia selects NVENC (ADR 0023); empty, amd and intel use VAAPI.
+      GPU_VENDOR: ${GPU_VENDOR:-}
       # The runner's internal API, published on the host's loopback above.
       RUNNER_URL: http://127.0.0.1:${RUNNER_HOST_PORT:-8980}
       PADD_SOCKET_DIR: /run/couchdogs-padd

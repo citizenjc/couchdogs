@@ -50,7 +50,7 @@ from sizes import ConfigError, parse_size
 from runner import Runner, RunnerError, log
 from viewer import VIEWER_APP
 from settings import Settings
-from spec import RUN_DIR, SCREENS_VOLUME, volume_mount
+from spec import RUN_DIR, SCREENS_VOLUME, gpu_requests, volume_mount
 
 # d + the first 12 hex chars of sha256 of the client certificate's DER
 # (global constraints). Never build a container name, path or URL from
@@ -955,7 +955,7 @@ class Screens:
         labels = {"couchdogs.screen": device, "couchdogs.role": "screen"}
         if title is not None:
             labels[NAME_LABEL] = title
-        return name, {
+        body = {
             "Image": SCREEN_IMAGE,
             "Hostname": name,
             "Cmd": ["bash", "/usr/local/bin/couchdogs-screen"],
@@ -990,13 +990,15 @@ class Screens:
                 "NetworkMode": "bridge",
             },
         }
+        self._with_gpu(body)
+        return name, body
 
     def _shell_spec(self, device: str) -> tuple[str, dict]:
         """The screen's shell: the home screen padd plugs a remote pad into."""
         name = f"couchdogs-{device}-shell"
         stack = self._stack()
         mem = self._shell_mem()
-        return name, {
+        body = {
             "Image": SHELL_IMAGE,
             "Hostname": name,
             "Entrypoint": ["bash", "/couchdogs/shell/screen-entry.sh"],
@@ -1022,6 +1024,15 @@ class Screens:
                 "NetworkMode": self.network(),
             },
         }
+        self._with_gpu(body)
+        return name, body
+
+    def _with_gpu(self, body: dict):
+        """On NVIDIA ask the container toolkit for the GPU (ADR 0023); nothing
+        otherwise, so AMD and Intel bodies stay as they were."""
+        requests = gpu_requests(self.env)
+        if requests:
+            body["HostConfig"]["DeviceRequests"] = requests
 
     @staticmethod
     def _mounts(device: str, tools: bool = False) -> list[dict]:
