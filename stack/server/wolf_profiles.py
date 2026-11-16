@@ -19,6 +19,10 @@ Steam's installed games (WolfSteam's steamapps) are not copied: they can be
 hundreds of GB and belong in the library. The script names the folder for
 GAMES_DIR, as the host sees it (WOLF_HOST_DIR, set by ./couchdogs).
 
+Crash dumps (core, core.<pid>) at the top of a profile are not copied either:
+an app that crashed leaves them in its home, and one can be tens of GB
+(sparse, but a copy writes it out). They are named so a person can delete them.
+
 Output never carries a key, a certificate or a client id. Each step is
 printed when it is done, so a failure later still shows what was copied.
 
@@ -27,6 +31,7 @@ printed when it is done, so a failure later still shows what was copied.
 """
 
 import os
+import re
 import shutil
 import sys
 import tomllib
@@ -44,6 +49,8 @@ MAPPED_PROFILE = "user"
 WOLF_OWN = ("cfg", "profile-data")
 # Inside a profile folder: installed games, left where they are (see above).
 NOT_COPIED = {"WolfSteam": Path(".local/share/Steam/steamapps")}
+# The kernel's default core_pattern, at the top of a profile (the app's home).
+CRASH_DUMP = re.compile(r"core(\.\d+)?")
 
 
 @dataclass(frozen=True)
@@ -77,9 +84,18 @@ def count(root: Path) -> tuple[int, int]:
     return files, size
 
 
+def crash_dumps(folder: Path) -> list[Path]:
+    """Core files at the top of a profile; a folder or link of that name is kept."""
+    return sorted(p for p in folder.iterdir()
+                  if CRASH_DUMP.fullmatch(p.name) and p.is_file() and not p.is_symlink())
+
+
 def count_profile(folder: Path) -> tuple[int, int]:
-    """count() without the part of a profile that is not copied (NOT_COPIED)."""
+    """count() without the parts of a profile that are not copied (NOT_COPIED,
+    crash dumps)."""
     files, size = count(folder)
+    for dump in crash_dumps(folder):
+        files, size = files - 1, size - dump.lstat().st_size
     skipped = NOT_COPIED.get(folder.name)
     if skipped is not None and (folder / skipped).is_dir() and not (folder / skipped).is_symlink():
         less_files, less_size = count(folder / skipped)
@@ -151,14 +167,18 @@ def _copy_owner_and_mode(src: Path, dst: Path) -> None:
 
 
 def _ignore_for(src: Path):
-    """copytree's ignore: leaves out the profile's NOT_COPIED folder."""
+    """copytree's ignore: leaves out the profile's NOT_COPIED folder and its
+    crash dumps."""
     skipped = NOT_COPIED.get(src.name)
-    if skipped is None:
-        return None
-    parent, name = src / skipped.parent, skipped.name
+    dumps = {p.name for p in crash_dumps(src)}
 
     def ignore(dirpath: str, names: list[str]) -> list[str]:
-        return [name] if Path(dirpath) == parent and name in names else []
+        left_out = []
+        if Path(dirpath) == src:
+            left_out += [n for n in names if n in dumps]
+        if skipped is not None and Path(dirpath) == src / skipped.parent and skipped.name in names:
+            left_out.append(skipped.name)
+        return left_out
     return ignore
 
 
@@ -172,8 +192,9 @@ def _copy_tree(src: Path, dst: Path) -> None:
     # times are not disturbed by the entries made inside them.
     dirs = []
     for dirpath, dirnames, filenames in os.walk(src):
-        if ignore is not None:
-            dirnames[:] = [d for d in dirnames if d not in ignore(dirpath, dirnames)]
+        left_out = set(ignore(dirpath, dirnames + filenames))
+        dirnames[:] = [d for d in dirnames if d not in left_out]
+        filenames = [f for f in filenames if f not in left_out]
         rel = Path(dirpath).relative_to(src)
         for name in filenames + [d for d in dirnames if os.path.islink(os.path.join(dirpath, d))]:
             _copy_owner_and_mode(Path(dirpath) / name, dst / rel / name)
@@ -281,6 +302,11 @@ def main(argv: list[str], env: dict[str, str]) -> int:
         return 1
     host_dir = env.get("WOLF_HOST_DIR") or str(wolf_dir)
     for step in done:
+        dumps = crash_dumps(step.source) if step.kind == "copy" else []
+        if dumps:
+            where = f"{host_dir.rstrip('/')}/{step.source.relative_to(wolf_dir)}"
+            size = sum(d.lstat().st_size for d in dumps)
+            print(f"crash dumps not copied: {len(dumps)} core files ({human(size)}) in {where}")
         skipped = NOT_COPIED.get(step.source.name)
         if step.kind in ("copy", "skip-target") and skipped and (step.source / skipped).is_dir():
             games = f"{host_dir.rstrip('/')}/{step.source.relative_to(wolf_dir)}/{skipped}"
