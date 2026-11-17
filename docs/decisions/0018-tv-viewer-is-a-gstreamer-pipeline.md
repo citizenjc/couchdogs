@@ -17,3 +17,7 @@ The viewer is a GStreamer pipeline in its own image (`couchdogs-viewer:local`, o
 No code of ours draws or plays anything; the pipeline is one command a test can read. GStreamer stays out of the server (ADR 0015), only the viewer uses it. If the pipeline needs control it cannot give (latency tuning, a picture that changes size mid-stream), we replace it with our own binary behind the same container contract.
 
 2026-11-17: the video sink runs with `qos=false`. Gamescope stamps every PipeWire frame with the same timestamp, so the sink's first QoS report ("late up to T") made videoconvert and videoscale drop every later frame and the TV froze on its second frame while the device kept moving. `sync=false` already draws frames as they come.
+
+## Amendment (2026-11-17): the marker
+
+The TV shows the same "On ..." marker a device on the TV sees, drawn by the server's marker script, so the two sides of a join look alike. Its pill gives way to the glyph after 5 s, a change `gst-launch` cannot make in a running pipeline, so a small `view.py` (PyGObject) runs the same pipeline and swaps the two overlays. The pipeline itself is still built by `view.sh`, where a test reads it.

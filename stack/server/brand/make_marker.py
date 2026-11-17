@@ -1,5 +1,6 @@
 """The "On the TV" marker's art: a pill with the TV glyph and its words, and the
-glyph alone.
+glyph alone. The TV's viewer draws its "On <device>" pill with this same script
+(handheld glyph, the device's name), so both sides of a join look alike.
 
 A device that joined the TV sees the TV's picture and needs to know it is not
 looking at its own screen; src/marker.hpp has the design and the server draws
@@ -12,10 +13,16 @@ Writes on-tv-pill.png and on-tv-glyph.png next to this file:
 
     uv run --no-project --with pillow python stack/server/brand/make_marker.py
 
+The viewer (stack/images/viewer/view.sh) runs it at start with its own words,
+glyph, frame height and font path, and writes pill.png and glyph.png:
+
+    make_marker.py --words "On Phone" --glyph handheld --height 720 --font F --out DIR
+
 Every size below is in 1080p pixels. The mockup's 2 px border and 5 px padding
 belong to its smaller preview; here the pill is 72 px tall, so the border is 4 px
 and the vertical padding 6 px, and the proportions hold.
 """
+import argparse
 import os
 import sys
 
@@ -32,6 +39,7 @@ WHITE = (250, 247, 242, 255)      # #FAF7F2
 ORANGE = (252, 119, 73, 255)      # #FC7749
 BG = (18, 19, 24, 217)            # rgba(18, 19, 24, 0.85)
 
+ART_HEIGHT = 1080   # kMarkerArtHeight in src/marker.hpp
 PILL_H = 72
 BORDER = 4
 PAD_LEFT = 10
@@ -54,17 +62,30 @@ def draw_glyph(draw, x, y, size):
                            radius=1.5 * f, fill=ORANGE)
 
 
-def words_font(word_size):
+def draw_handheld(draw, x, y, size):
+    """The handheld glyph for the TV's "On <device>" pill, same style as the TV:
+    a warm white landscape body with an orange screen in its middle."""
+    f = size / 64.0
+    draw.rounded_rectangle([x + 2 * f, y + 16 * f, x + 62 * f, y + 48 * f],
+                           radius=12 * f, fill=WHITE)
+    draw.rounded_rectangle([x + 18 * f, y + 21 * f, x + 46 * f, y + 43 * f],
+                           radius=1.5 * f, fill=ORANGE)
+
+
+GLYPHS = {"tv": draw_glyph, "handheld": draw_handheld}
+
+
+def words_font(word_size, words=WORDS, font_path=FONT):
     """The words' font, their measured width and the offsets that centre them on
     the glyph rather than on the font's ascent and descent, which Quicksand's
     caps and lowercase do not fill evenly."""
-    font = ImageFont.truetype(FONT, word_size)
-    left, top, right, bottom = font.getbbox(WORDS)
+    font = ImageFont.truetype(font_path, word_size)
+    left, top, right, bottom = font.getbbox(words)
     return font, right - left, left, top, bottom
 
 
-def make():
-    font, words_w, left, top, bottom = words_font(TEXT_PX * SS)
+def make(words=WORDS, glyph_fn=draw_glyph, font_path=FONT):
+    font, words_w, left, top, bottom = words_font(TEXT_PX * SS, words, font_path)
     height = PILL_H * SS
     glyph = GLYPH * SS
     width = (PAD_LEFT + GLYPH + GAP) * SS + words_w + PAD_RIGHT * SS
@@ -75,27 +96,57 @@ def make():
     # shape and the server can place it at the mockup's 12 px margin.
     draw.rounded_rectangle([0, 0, width - 1, height - 1], radius=height / 2,
                            fill=BG, outline=ORANGE, width=BORDER * SS)
-    draw_glyph(draw, PAD_LEFT * SS, (height - glyph) / 2, glyph)
+    glyph_fn(draw, PAD_LEFT * SS, (height - glyph) / 2, glyph)
     text_x = (PAD_LEFT + GLYPH + GAP) * SS
     # getbbox returned offsets from the text origin; undo them and centre the
     # visible box on the pill's middle.
     text_y = (height - (top + bottom)) / 2
-    draw.text((text_x - left, text_y), WORDS, font=font, fill=WHITE)
+    draw.text((text_x - left, text_y), words, font=font, fill=WHITE)
     return image.resize((width // SS, height // SS), Image.LANCZOS)
 
 
-def make_glyph_only():
+def make_glyph_only(glyph_fn=draw_glyph):
     side = PILL_H * SS
     glyph = GLYPH * SS
     image = Image.new("RGBA", (side, side), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
     draw.rounded_rectangle([0, 0, side - 1, side - 1], radius=side / 2,
                            fill=BG, outline=ORANGE, width=BORDER * SS)
-    draw_glyph(draw, (side - glyph) / 2, (side - glyph) / 2, glyph)
+    glyph_fn(draw, (side - glyph) / 2, (side - glyph) / 2, glyph)
     return image.resize((side // SS, side // SS), Image.LANCZOS)
 
 
+def at_height(image, height):
+    """The 1080p art for a frame `height` tall, as the server scales it."""
+    if height == ART_HEIGHT:
+        return image
+    w, h = image.size
+    return image.resize((max(1, round(w * height / ART_HEIGHT)), max(1, round(h * height / ART_HEIGHT))),
+                        Image.LANCZOS)
+
+
+def viewer(argv):
+    """--words W --glyph tv|handheld --height H --font F --out DIR: the pill and
+    the glyph alone for a frame H tall, as pill.png and glyph.png in DIR."""
+    p = argparse.ArgumentParser(prog="make_marker.py")
+    p.add_argument("--words", required=True)
+    p.add_argument("--glyph", choices=sorted(GLYPHS), default="tv")
+    p.add_argument("--height", type=int, default=ART_HEIGHT)
+    p.add_argument("--font", default=FONT)
+    p.add_argument("--out", required=True)
+    a = p.parse_args(argv)
+    glyph_fn = GLYPHS[a.glyph]
+    pill = at_height(make(a.words, glyph_fn, a.font), a.height)
+    alone = at_height(make_glyph_only(glyph_fn), a.height)
+    pill.save(os.path.join(a.out, "pill.png"))
+    alone.save(os.path.join(a.out, "glyph.png"))
+    print(f"pill.png {pill.size[0]}x{pill.size[1]}, glyph.png {alone.size[0]}x{alone.size[1]}")
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1].startswith("--"):
+        viewer(sys.argv[1:])
+        return
     out = sys.argv[1] if len(sys.argv) > 1 else HERE
     full = make()
     glyph = make_glyph_only()

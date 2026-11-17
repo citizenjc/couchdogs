@@ -55,7 +55,9 @@ services:
   # The TV's viewer of a device screen (ADR 0018); the runner starts it.
   viewer-image:
     build:
-      context: ./images/viewer
+      # stack/: it copies the server's marker script and the shell's font.
+      context: .
+      dockerfile: images/viewer/Dockerfile
       additional_contexts:
         "couchdogs-base:local": "service:base-image"
     image: couchdogs-viewer:local

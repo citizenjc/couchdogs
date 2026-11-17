@@ -38,25 +38,30 @@ width=${size%x*}
 height=${size#*x}
 echo "view: showing $WATCH_PIPEWIRE at ${width}x${height}" >&2
 
-# "On <device>" in the bottom right corner while the TV shows another screen,
-# as a device that joined the TV sees "On the TV": without it the room
-# could not tell the TV from the handheld's screen. Drawn into the picture,
-# not as a Gamescope overlay, which has one slot that toasts and the touch
-# cursor need. The name is the owner's (Settings): gst-launch parses its
-# arguments as one string and textoverlay reads Pango markup, so quotes,
-# backslashes and markup characters are dropped, not escaped.
+# "On <device>" while the TV shows another screen: the same marker a device
+# that joined the TV sees ("On the TV", stack/server/src/marker.hpp), drawn by
+# the same script (stack/server/brand/make_marker.py) with the handheld glyph
+# and the device's name: the pill for $words_seconds s, then the glyph
+# alone, top left at the same 12 px margin (1080p). The server blends its marker
+# into a device's stream; the viewer has no server in its path, so it overlays
+# the PNGs here and view.py swaps them.
+marker=${VIEW_MARKER:-/usr/local/lib/couchdogs/make_marker.py}
+run=${VIEW_RUN:-/usr/local/lib/couchdogs/view.py}
+font=${VIEW_FONT:-/usr/local/share/couchdogs/Quicksand-Bold.ttf}
+words_seconds=5
 label=()
-name=$(printf '%s' "${WATCH_NAME:-}" | tr -d '\\"<>&')
-if [[ -n "$name" ]]; then
-    # About 2.8% of the picture's height: 30 px text at 1080p. auto-resize
-    # is off because textoverlay otherwise scales the font by the picture's
-    # width over 640 (three times the size at 1080p, the giant label). Bottom
-    # right is the one corner the home screen leaves empty (the logo is top
-    # left, the clock top right, the key hints bottom left).
-    size=$(( height * 28 / 1000 ))
-    label=(! textoverlay "text=On $name" valignment=bottom halignment=right auto-resize=false
-           xpad=$(( height / 40 )) ypad=$(( height / 40 )) shaded-background=true
-           "font-desc=DejaVu Sans Bold ${size}px")
+if [[ -n "${WATCH_NAME:-}" ]]; then
+    art=$(mktemp -d)
+    if python3 "$marker" --words "On $WATCH_NAME" --glyph handheld --height "$height" \
+            --font "$font" --out "$art" >&2; then
+        margin=$(( height * 12 / 1080 ))
+        label=(! gdkpixbufoverlay name=pill "location=$art/pill.png"
+               "offset-x=$margin" "offset-y=$margin"
+               ! gdkpixbufoverlay name=glyph "location=$art/glyph.png"
+               "offset-x=$margin" "offset-y=$margin" alpha=0)
+    else
+        echo "view: no marker art, showing the picture without it" >&2
+    fi
 fi
 
 export PIPEWIRE_REMOTE=$WATCH_PIPEWIRE
@@ -66,10 +71,10 @@ export PIPEWIRE_REMOTE=$WATCH_PIPEWIRE
 # do-timestamp=true: Gamescope stamps every frame with the same timestamp, and
 # any element that reads timestamps then drops all frames after the first or
 # second (the TV froze on the device's first picture twice: once from the
-# sink's QoS, once from textoverlay). Stamping each frame with the time it was
-# read gives them rising timestamps. qos=false stays: sync=false draws each
-# frame as it comes, so QoS has nothing to add.
-exec gst-launch-1.0 -q \
+# sink's QoS, once from a textoverlay label). Stamping each frame with the
+# time it was read gives them rising timestamps. qos=false stays: sync=false
+# draws each frame as it comes, so QoS has nothing to add.
+exec "$run" "$words_seconds" \
     pipewiresrc target-object=gamescope always-copy=true do-timestamp=true \
     ! queue max-size-buffers=2 leaky=downstream \
     ! videoconvert ! videoscale add-borders=true \

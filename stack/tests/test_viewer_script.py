@@ -1,6 +1,7 @@
-"""stack/images/viewer/view.sh with fake xwininfo and gst-launch-1.0 (ADR 0018)."""
+"""stack/images/viewer/view.sh with fake xwininfo, marker script and pipeline runner (ADR 0018)."""
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -20,10 +21,18 @@ ROOT_1080 = """xwininfo: Window id: 0x2b5 (the root window) (has no name)
 def bin_dir(tmp_path: Path) -> Path:
     d = tmp_path / "bin"
     d.mkdir()
-    # gst-launch prints how it was started, so a test reads the pipeline.
-    (d / "gst-launch-1.0").write_text(
+    # The pipeline runner (view.py) prints how it was started, so a test reads
+    # the pipeline.
+    (d / "view-run").write_text(
         '#!/bin/bash\necho "PIPEWIRE_REMOTE=$PIPEWIRE_REMOTE"\nprintf "%s\\n" "$@"\n')
-    (d / "gst-launch-1.0").chmod(0o755)
+    (d / "view-run").chmod(0o755)
+    # python3 stands in for the marker script: it logs its arguments and writes
+    # the two PNGs into --out (FAIL_MARKER=1 makes it fail).
+    (d / "python3").write_text(
+        '#!/bin/bash\necho "marker: $*" >&2\n[[ -z "${FAIL_MARKER:-}" ]] || exit 1\n'
+        'while [[ $# -gt 0 ]]; do [[ $1 == --out ]] && out=$2; shift; done\n'
+        'touch "$out/pill.png" "$out/glyph.png"\n')
+    (d / "python3").chmod(0o755)
     return d
 
 
@@ -35,7 +44,8 @@ def fake_root(bin_dir: Path, text: str | None):
 
 def run(bin_dir: Path, **env: str) -> subprocess.CompletedProcess:
     base = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "WATCH_PIPEWIRE": "/run/watch/pipewire-0",
-            "VIEW_WAIT": "1"}
+            "VIEW_WAIT": "1", "VIEW_RUN": str(bin_dir / "view-run"), "VIEW_MARKER": "/m/make_marker.py",
+            "VIEW_FONT": "/f/Quicksand-Bold.ttf"}
     return subprocess.run(["bash", str(VIEW)], env={**base, **env},
                           capture_output=True, text=True, timeout=10)
 
@@ -46,6 +56,8 @@ def test_pipeline_scales_to_the_tv_root(bin_dir):
     assert r.returncode == 0, r.stderr
     args = r.stdout.splitlines()
     assert args[0] == "PIPEWIRE_REMOTE=/run/watch/pipewire-0"
+    # The runner's first argument is how long the marker's words stay up.
+    assert args[1] == "5"
     assert "add-borders=true" in args
     assert "video/x-raw,width=1920,height=1080,pixel-aspect-ratio=1/1" in args
     assert "ximagesink" in args and "sync=false" in args
@@ -82,25 +94,60 @@ def test_the_tv_says_whose_screen_it_shows(bin_dir):
     r = run(bin_dir, WATCH_NAME="João's handheld")
     assert r.returncode == 0, r.stderr
     args = r.stdout.splitlines()
-    # Drawn after the scale, so it sits in the TV picture's corner at TV size.
-    assert args.index("textoverlay") > args.index("video/x-raw,width=1920,height=1080,pixel-aspect-ratio=1/1")
-    assert args.index("textoverlay") < args.index("ximagesink")
-    assert "text=On João's handheld" in args
-    # The real size: textoverlay's auto-resize tripled it at 1080p.
-    assert "font-desc=DejaVu Sans Bold 30px" in args
-    assert "auto-resize=false" in args
-    assert "valignment=bottom" in args and "halignment=right" in args
+    # The same marker a device on the TV sees, from the same script: the
+    # handheld glyph and the device's name, drawn for the TV's height.
+    assert ("marker: /m/make_marker.py --words On João's handheld --glyph handheld "
+            "--height 1080 --font /f/Quicksand-Bold.ttf --out ") in r.stderr
+    caps = args.index("video/x-raw,width=1920,height=1080,pixel-aspect-ratio=1/1")
+    # Drawn after the scale, so it sits in the TV picture's corner at TV size,
+    # the pill first and the glyph hidden until view.py swaps them.
+    assert args.count("gdkpixbufoverlay") == 2
+    assert caps < args.index("name=pill") < args.index("name=glyph") < args.index("ximagesink")
+    assert any(a.startswith("location=") and a.endswith("/pill.png") for a in args)
+    assert any(a.startswith("location=") and a.endswith("/glyph.png") for a in args)
+    assert "alpha=0" in args
+    # Top left at the marker's 12 px margin at 1080p.
+    assert args.count("offset-x=12") == 2 and args.count("offset-y=12") == 2
+    # No text element any more: textoverlay was the giant label and a freeze.
+    assert "textoverlay" not in args
 
 
-def test_a_name_cannot_break_the_pipeline_or_the_markup(bin_dir):
-    fake_root(bin_dir, ROOT_1080)
-    r = run(bin_dir, WATCH_NAME='Phone "x" <b>&\\')
+def test_marker_scales_with_the_tv(bin_dir):
+    fake_root(bin_dir, ROOT_1080.replace("1920", "1280").replace("1080", "720"))
+    r = run(bin_dir, WATCH_NAME="Phone")
     assert r.returncode == 0, r.stderr
-    assert "text=On Phone x b" in r.stdout.splitlines()
+    assert "--height 720" in r.stderr
+    assert "offset-x=8" in r.stdout.splitlines()
+
+
+def test_no_marker_art_still_shows_the_picture(bin_dir):
+    fake_root(bin_dir, ROOT_1080)
+    r = run(bin_dir, WATCH_NAME="Phone", FAIL_MARKER="1")
+    assert r.returncode == 0, r.stderr
+    assert "no marker art" in r.stderr
+    args = r.stdout.splitlines()
+    assert "gdkpixbufoverlay" not in args and "ximagesink" in args
 
 
 def test_no_name_no_label(bin_dir):
     fake_root(bin_dir, ROOT_1080)
     r = run(bin_dir)
     assert r.returncode == 0, r.stderr
-    assert "textoverlay" not in r.stdout.splitlines()
+    assert "gdkpixbufoverlay" not in r.stdout.splitlines()
+    assert "marker:" not in r.stderr
+
+
+def test_the_marker_script_draws_the_viewers_pill(tmp_path):
+    # The real script, as the viewer runs it: one pill and one glyph, the
+    # marker's height scaled to the TV's (72 px at 1080p, 48 at 720p).
+    image = pytest.importorskip("PIL.Image")
+    script = STACK / "server/brand/make_marker.py"
+    font = STACK / "shell/web/brand/Quicksand-Bold.ttf"
+    r = subprocess.run([sys.executable, str(script), "--words", "On Phone", "--glyph", "handheld",
+                        "--height", "720", "--font", str(font), "--out", str(tmp_path)],
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    pill = image.open(tmp_path / "pill.png")
+    glyph = image.open(tmp_path / "glyph.png")
+    assert pill.size[1] == 48 and glyph.size == (48, 48)
+    assert pill.size[0] > pill.size[1] * 3

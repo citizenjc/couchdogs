@@ -80,7 +80,12 @@ def test_every_download_is_checked():
 def test_build_services_in_compose():
     for name in ("base", "screen", "viewer"):
         svc = COMPOSE["services"][f"{name}-image"]
-        assert svc["build"]["context"] == f"./images/{name}", name
+        if name == "viewer":
+            # stack/: it copies the server's marker script and the shell's font.
+            assert svc["build"]["context"] == ".", name
+            assert svc["build"]["dockerfile"] == "images/viewer/Dockerfile", name
+        else:
+            assert svc["build"]["context"] == f"./images/{name}", name
         assert svc["image"] == f"couchdogs-{name}:local", name
         assert svc["restart"] == "no", name
         assert svc["profiles"] == ["build"], name

@@ -1,12 +1,13 @@
-# Only the runner and padd builds use stack/ as their context. stack/ can hold
-# app profiles and saves (./data), so send only what their Dockerfiles copy.
-# The other images build from their own folders.
+# The runner, padd and viewer builds use stack/ as their context. stack/ can
+# hold app profiles and saves (./data), so send only what their Dockerfiles
+# copy. The other images build from their own folders.
 *
 !runner/*.py
 !runner/words.txt
 !runner/Dockerfile
 !padd/*.py
 !padd/Dockerfile
+!server/brand/make_marker.py
 !rom-aliases
 !images
 !web

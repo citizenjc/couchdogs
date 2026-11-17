@@ -62,8 +62,11 @@ jobs:
           - name: screen
             context: stack/images/screen
             needs_base: true
+          # The viewer copies the server's marker script and the shell's
+          # font, so its context is stack/ too.
           - name: viewer
-            context: stack/images/viewer
+            context: stack
+            file: stack/images/viewer/Dockerfile
             needs_base: true
           - name: shell
             context: stack/shell
