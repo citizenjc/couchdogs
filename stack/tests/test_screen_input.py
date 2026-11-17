@@ -37,7 +37,9 @@ class FakeX:
         self.calls = []
         self.keymap = {}  # keycode -> keysyms per level
         self.codes = {}  # keysym -> keycode
-        self.spare = 200
+        # Free keycodes, highest first: the spare path rotates through them, so they
+        # must stay free unless something maps them.
+        self.spares = [200, 199, 198, 197]
         for code, levels in ((38, (0x61, 0x41)), (56, (0x62, 0x42)), (36, (0xFF0D,)),
                              (50, (0xFFE1,)), (10, (0x31, 0x21))):
             self.keymap[code] = levels
@@ -70,8 +72,8 @@ class FakeX:
     def levels(self, keycode):
         return self.keymap.get(keycode, ())
 
-    def spare_keycode(self):
-        return self.spare
+    def spare_keycodes(self, count):
+        return [code for code in self.spares if not self.keymap.get(code)][:count]
 
     def remap(self, keycode, keysyms):
         self.calls.append(("remap", keycode, tuple(keysyms)))
@@ -90,9 +92,22 @@ class FakeCursor:
     def hide(self):
         self.calls.append(("hide",))
 
+class FakeClock:
+    """Time the spare keycode's two seconds can be spent in without sleeping."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
 @pytest.fixture
 def x():
     return FakeX()
+
+@pytest.fixture
+def clock():
+    return FakeClock()
 
 @pytest.fixture
 def cursor():
@@ -212,11 +227,52 @@ def test_text_holds_shift_for_a_shifted_level(inp, x):
     assert x.calls == [("key", 50, True), ("key", 38, True), ("key", 38, False),
                        ("key", 50, False)]
 
-def test_text_remaps_a_spare_keycode_for_a_character_the_keyboard_lacks(inp, x):
+def test_text_remaps_a_spare_keycode_for_a_character_the_keyboard_lacks(x, clock):
+    inp = screen_input.Input(x, clock=clock)
     feed(inp, op="text", text="\u20ac")  # the euro sign: no key on this keyboard
     keysym = 0x01000000 + 0x20AC  # X's Unicode keysym range
+    # The mapping stays: clients fetch the keymap asynchronously, so reverting in
+    # the same burst as the press lost the character (the review's I2).
     assert x.calls == [("remap", 200, (keysym,)), ("key", 200, True),
-                       ("key", 200, False), ("remap", 200, (0,))]
+                       ("key", 200, False)]
+
+
+def test_a_spare_keycode_goes_back_after_two_seconds_without_text(x, clock):
+    inp = screen_input.Input(x, clock=clock)
+    feed(inp, op="text", text="\u20ac")
+    x.calls.clear()
+    # Another op a second later: still inside the hold, so nothing is reverted.
+    clock.now = 1.0
+    feed(inp, op="abs", x=0.5, y=0.5)
+    assert ("remap", 200, (0,)) not in x.calls
+    # And the next op after two seconds reverts it, before doing its own work.
+    clock.now = 2.5
+    x.calls.clear()
+    feed(inp, op="key", vk=0x41, down=True)
+    assert x.calls == [("remap", 200, (0,)), ("key", 38, True)]
+
+
+def test_the_worker_tick_reverts_it_with_no_op_at_all(x, clock):
+    inp = screen_input.Input(x, clock=clock)
+    feed(inp, op="text", text="\u20ac")
+    x.calls.clear()
+    clock.now = 3.0
+    inp.tick()
+    assert x.calls == [("remap", 200, (0,))]
+    # Twice is harmless: nothing is mapped any more.
+    x.calls.clear()
+    inp.tick()
+    assert x.calls == []
+
+
+def test_the_spare_keycodes_rotate(x, clock):
+    inp = screen_input.Input(x, clock=clock)
+    euro = 0x01000000 + 0x20AC
+    feed(inp, op="text", text="\u20ac\u00e7")
+    # Two different characters take two keycodes, so the first one's mapping is
+    # not pulled out from under a client that has not fetched it yet.
+    assert [call for call in x.calls if call[0] == "remap"] == [("remap", 200, (euro,)),
+                                                               ("remap", 199, (0xE7,))]
 
 def test_text_is_capped_at_one_moonlight_packet(inp, x):
     feed(inp, op="text", text="a" * 40)
@@ -225,6 +281,37 @@ def test_text_is_capped_at_one_moonlight_packet(inp, x):
 def test_text_that_is_not_a_string_is_ignored(inp, x):
     feed(inp, op="text", text=7)
     assert x.calls == []
+
+
+def test_text_releases_a_shift_the_pad_holds_and_presses_it_again(inp, x):
+    # A Shift held from a key op would upper-case a lower-case character, so it
+    # goes up around the press and back down after it (the review's M4).
+    feed(inp, op="key", vk=0x10, down=True)  # VK_SHIFT
+    assert x.calls == [("key", 50, True)]
+    x.calls.clear()
+    feed(inp, op="text", text="a")
+    assert x.calls == [("key", 50, False), ("key", 38, True), ("key", 38, False),
+                       ("key", 50, True)]
+
+
+def test_a_character_on_a_second_group_goes_through_a_spare_keycode(x, clock):
+    # "õ" is the third level of its key here (a group a plain shift cannot reach),
+    # so typing it as the level-0 symbol would be wrong (the review's M4).
+    x.keymap[90] = (0x6F, 0x4F, 0xF5, 0xD5)
+    for keysym in x.keymap[90]:
+        x.codes[keysym] = 90
+    inp = screen_input.Input(x, clock=clock)
+    feed(inp, op="text", text="\u00f5")
+    assert x.calls == [("remap", 200, (0xF5,)), ("key", 200, True), ("key", 200, False)]
+
+
+def test_the_key_table_has_the_iso_and_function_keys():
+    # VK_OEM_102 (the "<>" key on ISO keyboards), Clear, and F13 to F24: a
+    # hardware keyboard on a handheld sends these (the review's M5).
+    assert screen_input.VK_KEYSYMS[0xE2] == "less"
+    assert screen_input.VK_KEYSYMS[0x0C] == "Clear"
+    assert screen_input.VK_KEYSYMS[0x7C] == "F13"
+    assert screen_input.VK_KEYSYMS[0x87] == "F24"
 
 # --- touch ------------------------------------------------------------------
 
@@ -300,6 +387,72 @@ def test_scrolling_continues_when_a_finger_leaves(inp, x):
     feed(inp, op="touch", id=2, event="move", x=0.6, y=0.4)  # 72 px: two notches
     assert x.calls == [("button", 5, True), ("button", 5, False)] * 2
 
+
+def test_two_fingers_sideways_scroll_the_way_the_fingers_go(inp, x):
+    # Fingers to the left move the content left, which is the view going right:
+    # X's scroll right, button 7. The sign used to be the other way round (M2).
+    feed(inp, op="touch", id=1, event="down", x=0.5, y=0.5)
+    feed(inp, op="touch", id=2, event="down", x=0.5, y=0.6)
+    x.calls.clear()
+    feed(inp, op="touch", id=1, event="move", x=0.45, y=0.5)
+    feed(inp, op="touch", id=2, event="move", x=0.45, y=0.6)
+    assert x.calls == [("button", 7, True), ("button", 7, False)]
+
+
+def test_a_gesture_ends_with_no_scroll_banked(inp, x):
+    # A remainder from before must not complete the next notch (the review's M3).
+    feed(inp, op="scroll", dy=100)
+    feed(inp, op="touch", id=1, event="down", x=0.5, y=0.5)
+    feed(inp, op="touch", id=1, event="up", x=0.5, y=0.5)
+    x.calls.clear()
+    feed(inp, op="scroll", dy=20)
+    assert x.calls == []
+
+
+def test_a_second_down_for_a_finger_restarts_the_gesture(inp, x):
+    # Clients reuse pointer ids. A down for a finger still held is a new gesture:
+    # the old one lets go without a click, and the tap is at the new point (I1).
+    feed(inp, op="touch", id=0, event="down", x=0.3, y=0.3)
+    feed(inp, op="touch", id=0, event="move", x=0.3, y=0.5)  # a drag
+    x.calls.clear()
+    feed(inp, op="touch", id=0, event="down", x=0.8, y=0.8)
+    assert x.calls == [("button", 1, False), ("move_abs", 1024, 576)]
+    x.calls.clear()
+    feed(inp, op="touch", id=0, event="up", x=0.8, y=0.8)
+    assert x.calls == [("move_abs", 1024, 576), ("button", 1, True), ("button", 1, False)]
+
+
+# --- one screen, two devices -------------------------------------------------
+
+def test_two_devices_keep_their_own_fingers(inp, x):
+    # Both send pointer id 0. Without a device id the second finger would be a
+    # move of the first (the review's M1).
+    feed(inp, op="touch", id=0, event="down", x=0.5, y=0.5, dev="handheld")
+    feed(inp, op="touch", id=0, event="down", x=0.2, y=0.2, dev="phone")
+    assert x.calls == [("move_abs", 640, 360), ("move_abs", 256, 144)]
+
+
+def test_one_device_leaving_keeps_the_others_key_and_drag(inp, x):
+    feed(inp, op="key", vk=0x41, down=True, dev="handheld")
+    feed(inp, op="touch", id=0, event="down", x=0.5, y=0.5, dev="phone")
+    feed(inp, op="touch", id=0, event="move", x=0.5, y=0.6, dev="phone")
+    x.calls.clear()
+    feed(inp, op="release", dev="handheld")
+    assert x.calls == [("key", 38, False)]  # the key, and not the phone's button
+    x.calls.clear()
+    feed(inp, op="touch", id=0, event="up", x=0.5, y=0.6, dev="phone")
+    assert x.calls == [("button", 1, False)]
+
+
+def test_a_devices_scroll_remainder_is_its_own(inp, x):
+    feed(inp, op="scroll", dy=100, dev="handheld")
+    feed(inp, op="scroll", dy=100, dev="phone")
+    assert x.calls == []  # two halves must not add up to one notch
+    feed(inp, op="scroll", dy=20, dev="phone")
+    assert x.calls == [("button", 4, True), ("button", 4, False)]
+    feed(inp, op="scroll", dy=-120, dev="phone")
+    assert x.calls[-2:] == [("button", 5, True), ("button", 5, False)]
+
 # --- letting go -------------------------------------------------------------
 
 def test_release_lets_go_of_every_held_button_and_key(inp, x):
@@ -324,6 +477,21 @@ def test_release_ends_a_touch_gesture(inp, x):
     assert x.calls == [("button", 1, False)]
     feed(inp, op="touch", id=1, event="up", x=0.5, y=0.6)
     assert x.calls == [("button", 1, False)]
+
+
+def test_the_screen_size_is_read_again_on_a_point(x, clock):
+    # A TV mode change moves every fraction if the size is kept from the start
+    # (the review's M7). Once a second is enough.
+    inp = screen_input.Input(x, clock=clock)
+    feed(inp, op="abs", x=0.5, y=0.5)
+    assert x.calls == [("move_abs", 640, 360)]
+    x.width, x.height = 1920, 1080
+    clock.now = 0.5
+    feed(inp, op="abs", x=0.5, y=0.5)
+    assert x.calls[-1] == ("move_abs", 640, 360)  # not yet
+    clock.now = 1.0
+    feed(inp, op="abs", x=0.5, y=0.5)
+    assert x.calls[-1] == ("move_abs", 960, 540)
 
 # --- the socket -------------------------------------------------------------
 
@@ -369,6 +537,46 @@ def test_a_datagram_over_4k_is_not_a_datagram(tmp_path):
         assert daemon.handle(text) is False  # truncated: not JSON any more
     finally:
         sock.close()
+
+def test_the_reader_empties_the_socket_into_a_queue(tmp_path):
+    # The kernel refuses a send once ten datagrams wait, so recv must never wait
+    # for the X work: the reader only queues, the worker applies (the review's I1).
+    import threading
+    path = tmp_path / "input.sock"
+    sock = screen_input.bind(path)
+    inp = screen_input.Input(FakeX())
+    daemon = screen_input.Daemon(inp)
+    reader = threading.Thread(target=daemon.read_forever, args=(sock,), daemon=True)
+    reader.start()
+    sender = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    try:
+        deadline = 2.0
+        sent = 0
+        for step in range(20):
+            try:
+                sender.sendto(json.dumps({"op": "abs", "x": 0.5, "y": 0.5}).encode(), str(path))
+                sent += 1
+            except OSError:
+                break
+        while daemon.queue.qsize() < sent and deadline > 0:
+            threading.Event().wait(0.01)
+            deadline -= 0.01
+        assert daemon.queue.qsize() == sent == 20
+        # Nothing has been injected yet: the reader never touches X.
+        assert inp.backend.calls == []
+    finally:
+        sender.close()
+        sock.close()
+
+
+def test_a_bad_datagram_is_still_one_line(tmp_path):
+    daemon = screen_input.Daemon(screen_input.Input(FakeX()))
+    daemon.queue.put(b"not json")
+    daemon.queue.put(b"not json")
+    assert daemon.handle(daemon.queue.get(True)) is False
+    assert daemon.handle(daemon.queue.get(True)) is False
+    assert daemon.reported == {"a datagram that is not JSON"}
+
 
 def test_nothing_logs_a_key_or_a_coordinate(inp, logged):
     daemon = screen_input.Daemon(inp)

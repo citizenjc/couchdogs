@@ -14,4 +14,6 @@ Not chosen: a uinput touchscreen per device (no libinput in headless Gamescope, 
 
 ## Consequences
 
-No pinch or multi-finger gestures beyond scroll. A tap lands on X apps as a mouse click, so apps that ignore the mouse stay pad-only. Text is user content: the server and the daemon never log keys or text. The overlay cursor shares Gamescope's single overlay slot with toasts while it shows.
+Every datagram names the device it came from, so two devices on one screen (a handheld and a phone joined to the TV) each keep their own touch gesture, held keys, held buttons and scroll remainder, and one leaving lets go of its own only. A touch hover is ignored (Moonlight sends it while a pen moves without contact; placing a finger there would drag and then click).
+
+No pinch or multi-finger gestures beyond scroll. A tap lands on X apps as a mouse click, so apps that ignore the mouse stay pad-only. Text is user content: the server and the daemon never log keys or text. A character the keyboard has no keycode for borrows one for two seconds after the last text, because clients fetch the keymap asynchronously; the same is true of a character on a group beyond shift. The overlay cursor shares Gamescope's single overlay slot with toasts while it shows.
