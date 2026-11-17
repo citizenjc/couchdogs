@@ -644,3 +644,28 @@ def test_setup_not_root_chowns_nothing(repo, tmp_path):
     assert r.returncode == 0, r.stderr
     assert (lib / "games").is_dir()
     assert not (tmp_path / "chown.log").exists()
+
+
+def test_store_token_runs_the_stdin_client_in_the_runner_container(repo, tmp_path):
+    # ADR 0030: the token is typed, so it is read from stdin inside the runner
+    # (600, one line) and never appears as an argument.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "docker.args"
+    (bin_dir / "docker").write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" > {log}\n')
+    (bin_dir / "docker").chmod(0o755)
+    r = subprocess.run(
+        [str(repo / "couchdogs"), "store-token"], capture_output=True, text=True,
+        input="ghp_example\n", env={"PATH": f"{bin_dir}:{os.environ['PATH']}"}, timeout=20,
+    )
+    assert r.returncode == 0, r.stderr
+    assert log.read_text().splitlines() == [
+        "compose", "-f", str(repo / "stack/compose.yml"), "exec", "-T", "runner",
+        "python", "/app/storeindex.py", "token",
+    ]
+    assert "ghp_example" not in log.read_text()
+
+
+def test_usage_names_store_token(repo):
+    r = subprocess.run([str(repo / "couchdogs")], capture_output=True, text=True)
+    assert "store-token" in r.stderr

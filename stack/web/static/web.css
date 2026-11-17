@@ -24,5 +24,8 @@ button.quiet { background: #48484d; }
 button:disabled { opacity: 0.5; }
 #message { min-height: 1.4em; color: #f0c674; }
 #message.ok { color: #8fd18f; }
+/* The store's own line on the page and in the wizard: no token, not
+   reachable, signature refused. */
+.note { color: #f0c674; }
 .card { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; }
 .card input { margin-top: 6px; width: 1.2em; height: 1.2em; }

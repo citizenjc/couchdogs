@@ -1,9 +1,10 @@
-# Jellyfin Desktop in TV mode, on our own base image (stack/images/jellyfin/).
+# A copy of the store repo's apps/jellyfin/recipe.yaml from when the apps moved
+# there (ADR 0030), kept for the parser and container-spec tests.
+# Jellyfin Desktop in TV mode.
 id: jellyfin
 title: Jellyfin
-# Jellyfin Desktop's own icon (GPL-2.0), shipped with the shell:
-# stack/shell/web/icons/.
-icon: /icons/jellyfin.svg
+# Jellyfin Desktop's own icon (GPL-2.0).
+icon: jellyfin.svg
 image: couchdogs-jellyfin:local
 mem_limit: 2g
 devices: [gpu, sound]

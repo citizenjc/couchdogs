@@ -32,9 +32,15 @@ RUNNER_HOST_PORT, for our own server on the host network):
   POST /stop   {app_id}               the apps after the stop
 
   GET  /store                         the catalogue: every recipe with a store
-                                      block, its state, progress and error
-  POST /store/install {app_id}        202 {"queued"}; 507 no disk space, 400 a
-                                      recipe that cannot build
+                                      block, its state, progress and error, the
+                                      plain `uses` lines from the recipe and
+                                      `store_error` (the household's line when
+                                      the last fetch failed, else null)
+  GET  /store/icon/<id>               that app's icon from the verified cache,
+                                      content type from its extension; 404 for
+                                      an id the index does not list
+  POST /store/install {app_id}        202 {"queued"}; 507 no disk space, 400 an
+                                      app that cannot install
   POST /store/remove  {app_id}        {"removed"}; 409 while it runs on any
                                       screen or is installing. The image
                                       only: never volumes or household folders
@@ -105,10 +111,12 @@ import re
 import sys
 import threading
 import traceback
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from dockerapi import Docker, DockerError
 from focus import Screen
+import storeindex
 from install import DEFAULT_STATE_DIR, InstallError, Installer
 from runner import (APPS_DIR, HouseholdConflict, PaddClient, Runner, RunnerBusy, RunnerError, StoreBusy,
                     WrongPassword, log)
@@ -168,6 +176,17 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def send_bytes(self, code: int, data: bytes, ctype: str):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        # An SVG an <img> shows cannot script, but a browser that guessed
+        # another type might: say the type and mean it.
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(data)
 
@@ -318,6 +337,8 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 return self.call(lambda: registry().tv_home())
             if self.path == "/store":
                 return self.call(runner.store)
+            if self.path.startswith("/store/icon/"):
+                return self.store_icon(self.path[len("/store/icon/"):])
             if self.path == "/household":
                 return self.call(runner.household_view)
             match = SCREEN_PATH.match(self.path)
@@ -331,6 +352,14 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 device = match.group(1)
                 return self.call(lambda: registry().store(device))
             self.reply(404, {"error": "not found"})
+
+        def store_icon(self, raw: str):
+            """An icon the verified index lists: the id, never a path."""
+            found = runner.icon(urllib.parse.unquote(raw))
+            if found is None:
+                return self.reply(404, {"error": "no such icon"})
+            data, ctype = found
+            self.send_bytes(200, data, ctype)
 
         def do_POST(self):
             if self.path == "/home":  # no body needed
@@ -489,12 +518,14 @@ def main():
     docker = Docker()
     padd = PaddClient(env.get("PADD_URL") or "http://padd:8990")
     budget_lock = threading.Lock()
-    # One installer for the household: the TV's runner and every device
-    # runner share its queue, so an app building once shows once.
-    installer = Installer(env, docker)
+    # One installer and one store index for the household: the TV's runner and
+    # every device runner share the queue and the cache, so an app installs
+    # once and one fetch serves every screen.
+    store = storeindex.StoreIndex(env)
+    installer = Installer(env, docker, store=store)
     try:
         runner = Runner(env, docker, Screen(env.get("DISPLAY") or ":0"), padd,
-                        budget_lock=budget_lock, installer=installer)
+                        budget_lock=budget_lock, installer=installer, store=store)
         screens = Screens(env, docker, padd, budget_lock=budget_lock, tv=runner,
                           installer=installer)
     except RunnerError as e:
@@ -505,6 +536,14 @@ def main():
         threading.Thread(target=control.serve_forever, daemon=True).start()
     threading.Thread(target=reconcile_forever, args=(runner, threading.Event()), daemon=True).start()
     threading.Thread(target=screens_forever, args=(screens, threading.Event()), daemon=True).start()
+    # The first store fetch, on its own thread and after the loops above: a
+    # slow or unreachable registry and cosign must never keep the TV's home,
+    # its reconcile or a device screen waiting. The cache serves meanwhile,
+    # and the retry loop keeps trying without anyone opening the Store.
+    threading.Thread(target=runner.storeindex.retry_forever,
+                     args=(threading.Event(),), daemon=True,
+                     name="store-retry").start()
+    runner.storeindex.start_refresh(force=True)
     port = int(env.get("RUNNER_PORT", "8980"))
     log(f"api: listening on 0.0.0.0:{port}")
     make_api(runner, "0.0.0.0", port, screens).serve_forever()

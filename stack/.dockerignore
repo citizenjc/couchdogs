@@ -8,7 +8,6 @@
 !padd/*.py
 !padd/Dockerfile
 !rom-aliases
-!recipes
 !images
 !web
 !shell

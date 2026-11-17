@@ -1,0 +1,198 @@
+{
+  "version": 1,
+  "serial": 5,
+  "base_ref": "0df2de650d091cefcfc9209cf76a94b926672dfd",
+  "apps": [
+    {
+      "id": "es-de",
+      "recipe": {
+        "id": "es-de",
+        "title": "EmulationStation",
+        "icon": "es-de.svg",
+        "image": "couchdogs-es-de:local",
+        "mem_limit": "6g",
+        "devices": [
+          "gpu",
+          "sound"
+        ],
+        "copies": "one",
+        "mounts": [
+          {
+            "folder": "bios",
+            "target": "/bios"
+          },
+          {
+            "folder": "roms",
+            "target": "/ROMs",
+            "systems": true
+          }
+        ],
+        "store": {
+          "about": "Retro games from your ROM folder, with the emulators",
+          "kind": "play",
+          "size": "6g",
+          "build": "es-de"
+        }
+      },
+      "icon": "es-de.svg",
+      "redistribute": true,
+      "source": "b7578e26f8565200fcc41ed6f3f8abc480616f5140012925e8e59974e88fc16c",
+      "image": "ghcr.io/citizenjc/couchdogs-app-es-de@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+      "size": 1000
+    },
+    {
+      "id": "jellyfin",
+      "recipe": {
+        "id": "jellyfin",
+        "title": "Jellyfin",
+        "icon": "jellyfin.svg",
+        "image": "couchdogs-jellyfin:local",
+        "mem_limit": "2g",
+        "devices": [
+          "gpu",
+          "sound"
+        ],
+        "copies": "one",
+        "mounts": [
+          {
+            "folder": "media",
+            "target": "/media",
+            "optional": true
+          }
+        ],
+        "security": {
+          "security_opt": [
+            "seccomp=unconfined",
+            "apparmor=unconfined",
+            "systempaths=unconfined"
+          ],
+          "why": "Jellyfin runs in Flatpak's bwrap sandbox, which needs user namespaces and its own /proc"
+        },
+        "store": {
+          "about": "Jellyfin: your Jellyfin server's films, shows and music",
+          "kind": "watch",
+          "size": "4g",
+          "build": "jellyfin"
+        }
+      },
+      "icon": "jellyfin.svg",
+      "redistribute": true,
+      "source": "188413ebfeea8302326adc50cfe1eeabde04bcb4385e0369ee8f132f08c05e82",
+      "image": "ghcr.io/citizenjc/couchdogs-app-jellyfin@sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "size": 2000
+    },
+    {
+      "id": "plex",
+      "recipe": {
+        "id": "plex",
+        "title": "Plex",
+        "icon": "plex.png",
+        "image": "couchdogs-plex:local",
+        "mem_limit": "2g",
+        "devices": [
+          "gpu",
+          "sound"
+        ],
+        "copies": "one",
+        "mounts": [
+          {
+            "folder": "media",
+            "target": "/media",
+            "optional": true
+          }
+        ],
+        "security": {
+          "security_opt": [
+            "seccomp=unconfined",
+            "apparmor=unconfined",
+            "systempaths=unconfined"
+          ],
+          "why": "Plex runs in Flatpak's bwrap sandbox, which needs user namespaces and its own /proc"
+        },
+        "store": {
+          "about": "Plex HTPC: your Plex server's films, shows and music",
+          "kind": "watch",
+          "size": "3g",
+          "build": "plex",
+          "redistribute": false
+        }
+      },
+      "icon": "plex.png",
+      "redistribute": false,
+      "source": "6f7c05dd9ae1683aa114f3947a0b90a1a4f7ce6c23a58cd4a3e8d33085e4d7cf",
+      "image": null,
+      "size": null
+    },
+    {
+      "id": "steam",
+      "recipe": {
+        "id": "steam",
+        "title": "Steam",
+        "icon": "steam.png",
+        "image": "couchdogs-steam:local",
+        "mem_limit": "6g",
+        "devices": [
+          "gpu",
+          "sound"
+        ],
+        "copies": "one",
+        "mounts": [
+          {
+            "folder": "games",
+            "target": "/home/retro/.local/share/Steam/steamapps",
+            "read_only": false,
+            "optional": true
+          }
+        ],
+        "home_gesture": "long",
+        "security": {
+          "security_opt": [
+            "seccomp=unconfined",
+            "apparmor=unconfined",
+            "systempaths=unconfined"
+          ],
+          "why": "Steam runs games in its own bwrap container, which needs user namespaces and its own /proc"
+        },
+        "store": {
+          "about": "Steam in Big Picture mode; games install into your library's games folder",
+          "kind": "play",
+          "size": "3g",
+          "build": "steam",
+          "redistribute": false
+        }
+      },
+      "icon": "steam.png",
+      "redistribute": false,
+      "source": "c4b1596ae3ca86aa1f0bba448ca02b07d93e9f9a787d0967c7c323de32c6231a",
+      "image": null,
+      "size": null
+    },
+    {
+      "id": "vacuumtube",
+      "recipe": {
+        "id": "vacuumtube",
+        "title": "YouTube",
+        "icon": "vacuumtube.svg",
+        "image": "couchdogs-vacuumtube:local",
+        "mem_limit": "2g",
+        "devices": [
+          "gpu",
+          "sound"
+        ],
+        "copies": "one",
+        "pads": "one",
+        "store": {
+          "about": "YouTube's TV app, with controller support",
+          "kind": "watch",
+          "size": "2g",
+          "build": "vacuumtube"
+        }
+      },
+      "icon": "vacuumtube.svg",
+      "redistribute": true,
+      "source": "5320ebedba2ef6490af63f6d02279cb335cd43fe5eccd5792d0bbd825b806219",
+      "image": "ghcr.io/citizenjc/couchdogs-app-vacuumtube@sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "size": 3000
+    }
+  ]
+}

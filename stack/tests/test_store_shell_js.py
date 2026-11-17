@@ -65,8 +65,9 @@ const probe = `
     const out = {};
     for (const state of ["install", "waiting", "installing", "update", "failed", "installed"]) {
       const app = { id: "x", title: "X", kind: "play", state, about: "About X", size: 6 * 1024 ** 3,
-                    progress: { stage: "app", step: 2, steps: 5, line: "building" }, error: "one\\nlast line" };
-      store = { apps: [app], row: 0, col: 0 };
+                    progress: { stage: "app", step: 2, steps: 5, line: "building" }, error: "one\\nlast line",
+                    uses: ["Your media folder (read only)", "Why: a sandbox"] };
+      store = { apps: [app], row: 0, col: 0, storeError: "Store needs a token: run ./couchdogs store-token on the host" };
       focusStoreApp("x");
       card = null;
       hinted = "";
@@ -85,7 +86,8 @@ const probe = `
         chip: chipText(app),
         page: pageView().title,
         detail: card && { title: card.title, text: card.text, meta: card.meta,
-                          items: card.items.map((item) => item.label), sel: card.sel },
+                          items: card.items.map((item) => item.label), sel: card.sel,
+                          uses: card.uses, note: card.note },
       };
     }
     const home = (running) => {
@@ -95,6 +97,15 @@ const probe = `
       return card ? card.items.map((item) => item.label) : null;
     };
     out.home = { idle: home(false), running: home(true) };
+    // The store page's own line when the last fetch failed (ADR 0030).
+    store = { apps: [], row: 0, col: 0, storeError: "Store needs a token: run ./couchdogs store-token on the host" };
+    drawn = "";
+    renderStore();
+    out.storeError = $("apps").kids.map((k) => k.textContent);
+    store = { apps: [], row: 0, col: 0, storeError: "" };
+    drawn = "";
+    renderStore();
+    out.storeEmpty = $("apps").kids.map((k) => k.textContent);
     store = null;
     out.home.page = pageView().title;
     card = null;
@@ -196,3 +207,17 @@ def test_an_installed_chip_has_the_running_colour():
     css = (SHELL_JS.parent / "shell.css").read_text()
     assert ".tile.installed .badge" not in css
     assert "installed::after" not in css
+
+
+@pytest.mark.parametrize("state", ["install", "update", "failed", "installed", "waiting", "installing"])
+def test_the_details_card_lists_what_the_app_can_use(offered, state):
+    # ADR 0030: the card says what the app reaches, with the recipe's why.
+    detail = offered[state]["detail"]
+    assert detail["uses"] == ["Your media folder (read only)", "Why: a sandbox"]
+    # And the store's own line (no token here) rides on the card too.
+    assert detail["note"] == "Store needs a token: run ./couchdogs store-token on the host"
+
+
+def test_the_store_page_shows_the_household_line_instead_of_nothing(offered):
+    assert offered["storeError"] == ["Store needs a token: run ./couchdogs store-token on the host"]
+    assert offered["storeEmpty"] == ["Nothing in the Store yet."]

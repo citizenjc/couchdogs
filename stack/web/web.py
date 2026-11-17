@@ -19,6 +19,8 @@ come from the shell's code (mounted read-only), not a copy.
                                   device is (ADR 0029), the TV's PIN card asks
                                   the same and the server cleans it
   GET  /api/store, POST /api/store/install|remove {app_id}   as the runner answers
+  GET  /api/store/icon/<id>       that app's icon, from the runner's verified store
+                                  cache (ADR 0030)
   GET  /api/household, POST /api/household/words|wizard      as the runner answers
   POST /api/password {password}  sets it, then signs this browser in again
 
@@ -32,6 +34,7 @@ a URL; the token lives only in an HttpOnly cookie.
 import ipaddress
 import json
 import os
+import re
 import threading
 import sys
 import time
@@ -55,6 +58,8 @@ LOCKOUT_SECONDS = 60
 # A flood of addresses must not grow memory without bound.
 LOCKOUT_MAX_ADDRESSES = 1024
 CSP = "default-src 'self'"
+# An app's icon, by id only (the runner looks the id up in the verified index).
+ICON_PATH = re.compile(r"^/api/store/icon/([a-z0-9-]+)$")
 
 
 def allowed_hosts(env) -> set[str]:
@@ -268,6 +273,18 @@ def make_server(shell: RunnerShell, static: Path, host: str, port: int,
                             "wizard": bool(house.get("wizard"))}
                 return self.api(me, error_code=502)
             if path.startswith("/api/"):
+                icon = ICON_PATH.match(path)
+                if icon:
+                    try:
+                        if not self.signed_in():
+                            return self.reply(401, {"error": "not signed in"})
+                    except ShellError as e:
+                        return self.reply(502, {"error": str(e)})
+                    try:
+                        data, ctype = shell.icon(icon.group(1))
+                    except ShellError as e:
+                        return self.send(e.code or 502, b"no icon", "text/plain")
+                    return self.send(200, data, ctype)
                 routes = {"/api/pair": lambda: {"pending": shell.pair.pending()},
                           "/api/store": shell.store, "/api/household": shell.household}
                 if path not in routes:

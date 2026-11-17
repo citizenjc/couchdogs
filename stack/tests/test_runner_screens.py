@@ -13,6 +13,7 @@ import urllib.request
 from pathlib import Path
 
 import pytest
+from conftest import add_recipe, write_store
 
 import api
 import runner as runner_mod
@@ -82,12 +83,7 @@ class Docker(BaseDocker):
 
 @pytest.fixture
 def env(tmp_path: Path):
-    rdir = tmp_path / "recipes"
-    rdir.mkdir()
-    for rid, text in RECIPES.items():
-        (rdir / f"{rid}.yaml").write_text(text)
-    return {
-        "RECIPES_DIR": str(rdir),
+    env = {
         "DATA_DIR": "/data",
         "COUCHDOGS_MEM_BUDGET": "8g",
         "RENDER_NODE": "/dev/dri/renderD128",
@@ -101,6 +97,8 @@ def env(tmp_path: Path):
         "IMAGE_PREFIX": "",
         "IMAGE_TAG": "local",
     }
+    write_store(env, RECIPES)
+    return env
 
 
 @pytest.fixture
@@ -1373,8 +1371,8 @@ def test_busy_join_needs_a_picture(screens, tv, docker):
 
 
 def test_busy_over_http_and_own(server, screens, tv, env):
-    (Path(env["RECIPES_DIR"]) / "calc.yaml").write_text(
-        "id: calc\ntitle: Calc\nimage: couchdogs-es-de:local\nmem_limit: 1g\ncopies: many\n")
+    add_recipe(env, "calc",
+               "id: calc\ntitle: Calc\nimage: couchdogs-es-de:local\nmem_limit: 1g\ncopies: many\n")
     screens.open(DEVICE, 1280, 720, 60)
     tv.launch("calc")
     code, body = request(server + f"/screens/{DEVICE}/launch", "POST", {"app_id": "calc"})

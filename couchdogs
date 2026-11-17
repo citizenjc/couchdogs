@@ -9,6 +9,8 @@
 # TV in front of it (the TV's home screen is the usual way, M6b); `devices`,
 # `rename` and `forget` do what the TV's Settings > Devices page does (ADR 0029).
 # `./couchdogs password` sets the household password for the LAN page (M7c).
+# `./couchdogs store-token` saves the store's read-only registry token, typed at
+# the prompt (ADR 0030): never an argument, so it stays out of history.
 # `./couchdogs import-wolf DIR` copies a Wolf install's pairings and shared app
 # profiles into the data folder (dry run unless DRY=0).
 set -euo pipefail
@@ -37,6 +39,7 @@ usage() {
     echo "       ./couchdogs rename ID NAME   rename a paired device (Phone, Handheld, ... or any text)" >&2
     echo "       ./couchdogs forget ID [--yes] forget a paired device, so it must pair again" >&2
     echo "       ./couchdogs password         set the household password (for the LAN page)" >&2
+    echo "       ./couchdogs store-token      save the store's registry token (typed, never on the command line)" >&2
     echo "       ./couchdogs import-wolf DIR  copy a Wolf data folder's pairings and app profiles (DRY=0 to act)" >&2
     exit 2
 }
@@ -252,6 +255,7 @@ COUCHDOGS_MEM_BUDGET=$(keep COUCHDOGS_MEM_BUDGET 8g)
 INSTALL_MEM=$(keep INSTALL_MEM 4g)
 INSTALL_CACHE=$(keep INSTALL_CACHE 10g)
 DOCKER_ROOT=$(keep DOCKER_ROOT /var/lib/docker)
+STORE_INDEX=$(keep STORE_INDEX "")
 SHELL_MEM_LIMIT=$(keep SHELL_MEM_LIMIT 2g)
 SCREEN_IDLE_MINUTES=$(keep SCREEN_IDLE_MINUTES 30)
 WEB_PORT=$(keep WEB_PORT 8970)
@@ -354,6 +358,17 @@ password() {
         python /app/household.py set
 }
 
+# The store's registry token (ADR 0030): it is read from stdin inside the
+# runner, which writes DATA_DIR/runner/store-token (600, one line) and never
+# echoes it. An argument would land in the shell's history and the process
+# list, so there is none.
+store_token() {
+    local tty=()
+    [ -t 0 ] && [ -t 1 ] || tty=(-T)
+    exec docker compose -f "$COMPOSE_DIR/compose.yml" exec "${tty[@]}" runner \
+        python /app/storeindex.py token
+}
+
 # Copies only (never moves or deletes), so Wolf stays the rollback. Runs in the
 # server image: it has the import code, and it can write the 0700 server folder.
 import_wolf() {  # import_wolf WOLF_DIR
@@ -388,6 +403,7 @@ case ${1:-} in
     rename) shift; pair rename "$@" ;;
     forget) shift; pair forget "$@" ;;
     password) password ;;
+    store-token) store_token ;;
     import-wolf) shift; import_wolf "$@" ;;
     *) usage ;;
 esac

@@ -74,7 +74,13 @@ async function start() {
 async function refresh() {
   if (!signedIn) return;
   try { drawPair((await api("GET", "/api/pair")).pending); } catch (e) { drawPair([]); }
-  try { drawStore((await api("GET", "/api/store")).apps); } catch (e) { say(e.message); }
+  try {
+    const store = await api("GET", "/api/store");
+    drawStore(store.apps, store.store_error);
+  } catch (e) {
+    say(e.message);
+    drawStore([], "");
+  }
 }
 
 // What a device may be (ADR 0029), the same five kinds the TV's PIN card
@@ -124,7 +130,13 @@ function drawPair(pending) {
 const STATE_WORDS = { install: "Install", installed: "Installed", update: "Update", waiting: "Waiting",
                       installing: "Installing", failed: "Failed" };
 
-function drawStore(apps) {
+function drawStore(apps, storeError) {
+  // "Store needs a token", "Store signature check failed", "Store not
+  // reachable, showing the last list" or "Store not set up": the runner's own
+  // words, one line.
+  const note = $("store-note");
+  note.textContent = storeError || "";
+  note.hidden = !storeError;
   for (const kind of ["watch", "play"]) {
     const list = $("store-" + kind);
     list.replaceChildren();
@@ -135,6 +147,8 @@ function drawStore(apps) {
       if (app.state === "installing" && typeof app.progress === "number") detail += " " + Math.round(app.progress * 100) + "%";
       if (app.state === "failed" && app.error) detail += ": " + app.error;
       what.appendChild(el("small", detail));
+      // What the app can reach, from the recipe (ADR 0030).
+      if (app.uses && app.uses.length) what.appendChild(el("small", app.uses.join(" \u00b7 ")));
       li.appendChild(what);
       const act = (label, fn, cls) => {
         const b = el("button", label, cls);
@@ -168,6 +182,11 @@ async function buildWizard() {
   const house = await api("GET", "/api/household");
   const box = $("wizard-cards");
   box.replaceChildren();
+  // An empty store says why (no token, not reachable) instead of listing
+  // nothing.
+  const note = $("wizard-note");
+  note.textContent = house.store_error || "";
+  note.hidden = !house.store_error;
   for (const [heading, cards] of [["Watch", house.watch || []], ["Play", house.play || []]]) {
     box.appendChild(el("h3", heading));
     for (const c of cards) {

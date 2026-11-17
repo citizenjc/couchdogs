@@ -58,8 +58,9 @@ const stopping = new Set(); // app ids with a stop request out
 const ignoredPairs = new Set(); // pair ids the player closed (Back), until they leave the list
 let drawn = ""; // what the tiles show, so polling only redraws on a change
 let hinted = "";
-// The open store page (M7a): {apps: null until the first poll, row, col}. It is
-// a page of its own, not a card, so the pad moves between its two rows.
+// The open store page (M7a): {apps: null until the first poll, row, col,
+// storeError: the household's line when the last fetch failed}. It is a page
+// of its own, not a card, so the pad moves between its two rows.
 let store = null;
 let storeTimer;
 let storePolling = false;
@@ -385,6 +386,15 @@ function open(next) {
   parts.push(el("h2", "", card.title));
   if (card.text) parts.push(el("p", "text", card.text));
   if (card.meta) parts.push(el("p", "meta", card.meta));
+  // What the app can reach, read from the recipe (ADR 0030).
+  if (card.uses && card.uses.length) {
+    const list = el("div", "uses");
+    list.append(el("p", "what", "This app can use"));
+    card.uses.forEach((line) => list.append(el("p", "use", line)));
+    parts.push(list);
+  }
+  // The store's own line (no token, not reachable): shown on its cards too.
+  if (card.note) parts.push(el("p", "note", card.note));
   if (card.kind === "password") {
     const words = el("p", "words", wordsText(card.words));
     words.id = "words";
@@ -528,7 +538,7 @@ function noteText(app) {
 
 function renderStore() {
   const rows = storeRows();
-  const key = JSON.stringify([store.apps, store.row, store.col]);
+  const key = JSON.stringify([store.apps, store.row, store.col, store.storeError]);
   if (key !== drawn) {
     drawn = key;
     $("apps").className = "store";
@@ -559,7 +569,13 @@ function renderStore() {
         kids.push(tile);
       });
     });
-    if (store.apps && !store.apps.length) kids.push(el("p", "empty", "Nothing in the Store yet."));
+    if (store.apps && !store.apps.length && !store.storeError) {
+      kids.push(el("p", "empty", "Nothing in the Store yet."));
+    }
+    // "Store needs a token", "Store signature check failed", "Store not
+    // reachable, showing the last list" or "Store not set up": the runner's
+    // own words.
+    if (store.storeError) kids.push(el("p", "empty", store.storeError));
     $("apps").replaceChildren(...kids);
   }
   hints();
@@ -594,7 +610,7 @@ function clampStore() {
 
 function openStore() {
   if (store) return;
-  store = { apps: null, row: 0, col: 0 };
+  store = { apps: null, row: 0, col: 0, storeError: "" };
   drawn = "";
   hinted = "";
   render();
@@ -626,6 +642,7 @@ async function storePoll() {
     if (!store) return;
     const focused = (storeCard() || {}).id;
     store.apps = data.apps || [];
+    store.storeError = data.store_error || "";
     // Keep the focus on the same app id, not the same row and column.
     if (!focused || !focusStoreApp(focused)) clampStore();
     render();
@@ -652,6 +669,7 @@ function storePlay() {
   open({
     kind: "menu", app, title: app.title, text: app.about,
     meta: sizeText(app.size) + " · " + stateText(app), items,
+    uses: app.uses, note: store && store.storeError,
     // Installed: Close first, so A twice never starts an uninstall.
     sel: build ? 0 : items.length - 1,
   });
@@ -1007,8 +1025,8 @@ function wizardView() {
     view.rows = cards.map((c) => ({ id: c.id, label: c.title, about: c.about, size: sizeText(c.size),
                                     on: wizard.picks.has(c.id) }));
     view.rows.push({ label: "Next", next: true });
-    if (!cards.length) view.text = "Nothing to pick here yet.";
-    if (page === "play") view.note = GAMES_NOTE;
+    if (!cards.length) view.text = wizard.storeError || "Nothing to pick here yet.";
+    if (page === "play") view.note = wizard.storeError || GAMES_NOTE;
     const row = view.rows[wizard.row];
     view.hints = [["ok", row && row.next ? "Next" : row && row.on ? "Remove" : "Pick"], ["back", "Back"]];
   } else if (page === "password") {
@@ -1075,6 +1093,8 @@ async function checkWizard() {
       page: 0, row: 0, picks: new Set(), words: null, busy: false, wordsToken: 0,
       watch: data.watch || [], play: data.play || [], passwordSet: data.password_set === true,
       webPort: data.web_port, webUrl: data.web_url || "",
+      // With an empty store the wizard says why (no token, unreachable).
+      storeError: data.store_error || "",
     };
     drawn = "";
     hinted = "";

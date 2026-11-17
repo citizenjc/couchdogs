@@ -1,8 +1,10 @@
-# Steam in Big Picture mode, on our own base image (stack/images/steam/).
+# A copy of the store repo's apps/steam/recipe.yaml from when the apps moved
+# there (ADR 0030), kept for the parser and container-spec tests.
+# Steam in Big Picture mode.
 id: steam
 title: Steam
-# Valve's icon from its launcher, shipped with the shell: stack/shell/web/icons/.
-icon: /icons/steam.png
+# Valve's icon from its launcher.
+icon: steam.png
 image: couchdogs-steam:local
 # Steam's web helper alone takes a gigabyte or more; games run in the same
 # container.

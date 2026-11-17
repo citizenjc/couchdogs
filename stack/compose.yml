@@ -161,7 +161,6 @@ services:
     environment:
       # The host port is TV_CONTROL_PORT; inside it is always 8960.
       TV_CONTROL_PORT: "8960"
-      RECIPES_DIR: /couchdogs/recipes
       # The runner's read-only views of the library and of a ROMS_DIR override.
       LIBRARY_LIST_DIR: /library
       ROMS_LIST_DIR: /roms
@@ -183,6 +182,10 @@ services:
       INSTALL_MEM: ${INSTALL_MEM:-4g}
       # Room the builder's cache may take; it is trimmed after every install.
       INSTALL_CACHE: ${INSTALL_CACHE:-10g}
+      # The store (ADR 0030): the signed index's image in the owner's private
+      # repo. Empty until the store repo exists; the store then says it needs
+      # a token rather than listing nothing. See docs/host-setup.md.
+      STORE_INDEX: ${STORE_INDEX:-}
       # Where the household page lives, for the TV's wizard card to say.
       WEB_PORT: ${WEB_PORT:-8970}
       WEB_URL: ${WEB_URL:-}

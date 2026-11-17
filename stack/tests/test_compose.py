@@ -64,7 +64,9 @@ def test_build_services_in_build_file():
 SERVICES = {**COMPOSE["services"], **BUILD["services"]}
 # Our own server replaced Wolf (ADR 0012): a plain `up` starts it with the TV.
 RUNTIME_SERVICES = {"screen-tv", "shell", "runner", "padd", "server", "web", "viewer"}
-BUILD_SERVICES = {"shell-image", "base-image", "screen-image", "es-de-image", "plex-image", "viewer-image",
+# App images are built and signed by the store repo's CI (ADR 0030); Couchdogs
+# builds its own base, screen, viewer and the stack's services.
+BUILD_SERVICES = {"shell-image", "base-image", "screen-image", "viewer-image",
                   "runner-image", "padd-image", "server-image"}
 
 
@@ -235,8 +237,12 @@ def test_runner_and_padd_images_build_from_stack():
     # what the two Dockerfiles copy.
     rules = [l for l in (STACK / ".dockerignore").read_text().splitlines() if l and not l.startswith("#")]
     assert rules[0] == "*"
-    for rule in ("!rom-aliases", "!runner/*.py", "!runner/words.txt", "!padd/*.py", "!recipes", "!images", "!web", "!shell"):
+    # Recipes and app icons come from the store's signed index now (ADR
+    # 0030), so the context no longer carries them.
+    for rule in ("!rom-aliases", "!runner/*.py", "!runner/words.txt", "!padd/*.py",
+                 "!images", "!web", "!shell"):
         assert rule in rules, rule
+    assert "!recipes" not in rules
 
 
 def test_screen_tv_render_node_guarded():
@@ -440,3 +446,10 @@ def test_runner_sees_the_library_read_only():
     assert not any("LIBRARY_DIR:-}/roms" in str(v) for v in svc["volumes"])
     assert svc["environment"]["LIBRARY_LIST_DIR"] == "/library"
     assert svc["environment"]["ROMS_LIST_DIR"] == "/roms"
+
+
+def test_runner_reads_the_store_index_from_env():
+    # ADR 0030: the signed index's image; empty until the owner's repo exists,
+    # so the store says it cannot reach anything instead of inventing a repo.
+    assert SERVICES["runner"]["environment"]["STORE_INDEX"] == "${STORE_INDEX:-}"
+    assert "RECIPES_DIR" not in SERVICES["runner"]["environment"]

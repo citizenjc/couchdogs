@@ -67,6 +67,19 @@ def runner():
             self.reply(404, {"error": "unknown"})
 
         def do_GET(self):
+            if self.path.startswith("/store/icon/"):
+                if self.path != "/store/icon/plex":
+                    self.send_response(404)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                data = b"<svg/>"
+                self.send_response(200)
+                self.send_header("Content-Type", "image/svg+xml")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             self.answer("GET", None)
 
         def do_POST(self):
@@ -436,3 +449,13 @@ def test_allowed_names_come_from_web_url_and_web_hosts():
     assert web.allowed_hosts({"WEB_URL": "http://Couch.Home:8970/", "WEB_HOSTS": "box.lan, tv.lan"}) == {
         "couch.home", "box.lan", "tv.lan"}
     assert web.allowed_hosts({}) == set()
+
+
+def test_store_icon_needs_signing_in_and_relays_the_type(lan):
+    # ADR 0030: icons come from the runner's verified cache through this page.
+    resp, _body = lan.call("GET", "/api/store/icon/plex", headers={})
+    assert resp.status == 401
+    resp, body = lan.call("GET", "/api/store/icon/plex", headers=COOKIE)
+    assert resp.status == 200 and body == b"<svg/>"
+    assert resp.getheader("Content-Type") == "image/svg+xml"
+    assert lan.call("GET", "/api/store/icon/nope", headers=COOKIE)[0].status == 404

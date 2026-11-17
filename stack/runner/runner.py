@@ -32,6 +32,7 @@ it would take (install, update, waiting, installing, failed). One Installer
 not to a screen.
 """
 import json
+import mimetypes
 import os
 import sys
 import threading
@@ -40,12 +41,12 @@ import urllib.request
 from pathlib import Path, PurePosixPath
 from typing import Mapping
 
-import catalogue
+import storeindex
 from dockerapi import Docker, DockerError
 from focus import SHELL_APPID, Screen, assign
 from household import MAX_LEN as MAX_PASSWORD, MIN_LEN as MIN_PASSWORD, Household
-from install import DEFAULT_STATE_DIR, Installer
-from recipes import STORE_KINDS, Recipe, RecipeError, from_registry, load_recipes
+from install import DEFAULT_STATE_DIR, Installer, StoreApp
+from recipes import STORE_KINDS, Recipe, RecipeError, uses
 from sizes import ConfigError, parse_size
 from spec import GID, UID, USER, container_spec, drop_missing_bind, missing_bind_source
 from images import core_image
@@ -59,7 +60,8 @@ FIRST_APPID = 1000
 STARTING_WINDOW = 60  # s: untagged windows go to the app launched this recently
 GONE_STATES = ("exited", "dead")  # "created" is a launch in progress
 DEFAULT_BUDGET = "8g"
-DEFAULT_RECIPES = "/couchdogs/recipes"
+# An icon from the verified index's cache: a small image, not a download.
+MAX_ICON = 2 * 1024 * 1024
 # The runner's mount of DATA_DIR/apps: it makes each app's home here before
 # the first start (Docker would create it root-owned).
 APPS_DIR = "/couchdogs/apps"
@@ -174,7 +176,8 @@ class Runner:
     def __init__(self, env: Mapping[str, str], docker: Docker, screen: Screen,
                  padd: PaddClient, clock=time.time, screen_id: str = SCREEN,
                  budget_lock: threading.Lock | None = None,
-                 installer: Installer | None = None):
+                 installer: Installer | None = None,
+                 store: storeindex.StoreIndex | None = None):
         self.env = env
         self.docker = docker
         self.screen = screen
@@ -183,7 +186,12 @@ class Runner:
         # The TV is compose's screen-tv. A remote device gets a screen of its
         # own (screens.py); the rest of this class works the same for both.
         self.screen_id = screen_id
-        self.recipes_dir = Path(env.get("RECIPES_DIR") or DEFAULT_RECIPES)
+        # The store's signed index and its cache: the only source of recipes
+        # (ADR 0030). One instance for the household, shared with the
+        # Installer (main builds it once and screens.py hands both to device
+        # runners), so every screen sees one cache and one fetch.
+        self.storeindex = store or (installer.store if installer is not None
+                                    else storeindex.StoreIndex(env))
         budget = env.get("COUCHDOGS_MEM_BUDGET") or DEFAULT_BUDGET
         try:
             self.budget = parse_size(budget)
@@ -201,8 +209,8 @@ class Runner:
         # One Installer for the whole household (main() builds it, screens.py
         # hands it to device runners): an image is shared by every screen, so a
         # device's store must see the TV's queue. Built here when absent, so a
-        # bare Runner still has a store.
-        self.installer = installer or Installer(env, docker)
+        # bare Runner still has a store; both read the same token and key.
+        self.installer = installer or Installer(env, docker, store=self.storeindex)
         # The household's password and wizard state, in DATA_DIR/runner
         # beside settings.json. The TV runner's is the one the API serves.
         self.household = Household(Path(env.get("STATE_DIR") or DEFAULT_STATE_DIR) / "household.json")
@@ -247,9 +255,27 @@ class Runner:
 
     # --- Reading state ---------------------------------------------------
 
+    def _catalogue(self) -> tuple[list[StoreApp], list[str], str | None]:
+        """The verified cache's apps, its broken-recipe lines, the store line.
+
+        A StoreApp carries what only the index knows: the source a pulled
+        image must be labelled with, and the extracted build folder.
+        """
+        recipes_by_id, errors, _icons, builds, store_error = self.storeindex.load()
+        entries = self.storeindex.entries()
+        apps = []
+        for recipe in recipes_by_id.values():
+            entry = entries.get(recipe.id) or {}
+            source = entry.get("source")
+            pull = entry.get("image")
+            apps.append(StoreApp(recipe, source=source if isinstance(source, str) else "",
+                                 build_folder=builds.get(recipe.id),
+                                 pull_ref=pull if isinstance(pull, str) else ""))
+        return apps, errors, store_error
+
     def _recipes(self) -> tuple[dict[str, Recipe], list[str]]:
-        # Read on every call: a new or fixed recipe shows without a restart.
-        return load_recipes(self.recipes_dir)
+        apps, errors, _store_error = self._catalogue()
+        return {app.recipe.id: app.recipe for app in apps}, errors
 
     def _apps(self, containers: list[dict] | None = None) -> list[dict]:
         """App containers this runner started, on any screen, any state."""
@@ -329,20 +355,21 @@ class Runner:
     def state(self) -> dict:
         """Apps for the shell's page: the ones installed here. Reads only: the
         page polls it."""
-        recipes, errors = self._recipes()
+        catalogue_apps, errors, _store_error = self._catalogue()
         errors = list(errors)
         # A build folder can go with a repo edit. Say it where the other broken
         # recipes are said, before anyone presses Install: the household can do
         # nothing about it from the TV.
-        for recipe in recipes.values():
-            error = catalogue.check_build(self.installer.images_dir, recipe)
-            if error is not None and error not in errors:
-                errors.append(error)
+        for app in catalogue_apps:
+            problem = self._app_problem(app)
+            if problem is not None and problem not in errors:
+                errors.append(problem)
         # One image_inspect per recipe (two to five of them): the container list
         # does not say which images are loaded, and the page is polled, not a
         # hot path.
         installed: dict[str, Recipe] = {}
-        for recipe in recipes.values():
+        for app in catalogue_apps:
+            recipe = app.recipe
             try:
                 present = self.docker.image_inspect(recipe.image) is not None
             except DockerError as e:
@@ -365,13 +392,14 @@ class Runner:
             # to focus it, so the page keeps its start card up until then.
             on_screen = front is not None and self._focused == self._front_appid
         # "kind" (watch, play) lets the page group its tiles like the Store's
-        # (GROUP_BY_KIND in shell.js); an app outside the Store has none.
-        apps = [{"id": r.id, "title": r.title, "icon": r.icon,
-                 "kind": r.store.kind if r.store is not None else None,
-                 "running": r.id in running, "front": r.id == front,
-                 "shown": on_screen and r.id == front}
-                for r in installed.values()]
-        return {"apps": apps, "errors": errors}
+        # (GROUP_BY_KIND in shell.js); an app outside the Store has none. The
+        # icon comes from the verified cache, through this API (ADR 0030).
+        tiles = [{"id": r.id, "title": r.title, "icon": f"/api/store/icon/{r.id}",
+                  "kind": r.store.kind if r.store is not None else None,
+                  "running": r.id in running, "front": r.id == front,
+                  "shown": on_screen and r.id == front}
+                 for r in installed.values()]
+        return {"apps": tiles, "errors": errors}
 
     # --- The Store (M7a) -------------------------------------------------
 
@@ -385,51 +413,109 @@ class Runner:
             raise RunnerError(f"{recipe.title} is not in the Store")
         return recipe
 
+    def _app_problem(self, app: StoreApp) -> str | None:
+        """A build folder the app cannot build from, said in the home's errors.
+
+        Only a folder: a pull app's problem is the install's (no token, no
+        index entry, a failed signature), not a broken repo folder.
+        """
+        store = app.recipe.store
+        if store is None or store.build is None:
+            return None
+        return self.installer.ready(app)
+
+    def _store_apps(self) -> tuple[list[StoreApp], list[str], str | None]:
+        # A Store page draws the cache and asks for a fetch; never the other
+        # way round. The TV must not wait on the internet for its home, and a
+        # fetch that cannot start (no token, no index) is said at once.
+        self.storeindex.start_refresh()
+        apps, errors, store_error = self._catalogue()
+        return apps, errors, store_error or self.storeindex.offline_error()
+
+    def icon(self, app_id: str) -> tuple[bytes, str] | None:
+        """A cached icon of an app the verified index lists, and its type.
+
+        The id is looked up in the index and the file name comes from that
+        entry, so nothing from the request ever becomes a path.
+        """
+        entry = self.storeindex.entries().get(app_id)
+        if entry is None or not isinstance(entry.get("icon"), str):
+            return None
+        icon = entry["icon"]
+        if "/" in icon or "\\" in icon or icon in (".", ".."):
+            return None  # refresh() refuses these; belt and braces
+        try:
+            data = (self.storeindex.store / "icons" / app_id / icon).read_bytes()
+        except OSError:
+            return None
+        if len(data) > MAX_ICON:
+            return None
+        ctype = mimetypes.guess_type(icon)[0] or "application/octet-stream"
+        return data, ctype
+
+    def _store_recipe(self, app_id: str) -> Recipe:
+        return self._store_app(app_id).recipe
+
+    def _store_app(self, app_id: str) -> StoreApp:
+        apps, _errors, _store_error = self._catalogue()
+        for app in apps:
+            if app.recipe.id == app_id:
+                if app.recipe.store is None:
+                    # Without a store block the recipe is not ours to install
+                    # or remove.
+                    raise RunnerError(f"{app.recipe.title} is not in the Store")
+                return app
+        raise RunnerError(f"no app {app_id!r} (see the errors line for broken recipes)")
+
     def store(self) -> dict:
         """The store's catalogue: every recipe with a store block, and how far
         it is from running here (install, installed, update, waiting,
         installing, failed).
 
         A Docker failure is not caught: it is a 500 (the daemon is the
-        runner's problem, not the household's), not a 400.
+        runner's problem, not the household's), not a 400. `store_error` is
+        the one line the household sees when the last fetch did not work.
         """
-        recipes, _ = self._recipes()
-        listed = [r for r in recipes.values() if r.store is not None]
+        apps, _errors, store_error = self._store_apps()
+        listed = [a for a in apps if a.recipe.store is not None]
         # Watch before Play, the store's two rows, then by title.
-        listed.sort(key=lambda r: (STORE_KINDS.index(r.store.kind), r.title.lower()))
-        apps = []
-        for recipe in listed:
-            problem = catalogue.check_build(self.installer.images_dir, recipe)
+        listed.sort(key=lambda a: (STORE_KINDS.index(a.recipe.store.kind),
+                                   a.recipe.title.lower()))
+        out = []
+        for app in listed:
+            recipe = app.recipe
+            entry = {"id": recipe.id, "title": recipe.title,
+                     "icon": f"/api/store/icon/{recipe.id}",
+                     "about": recipe.store.about, "kind": recipe.store.kind,
+                     "uses": uses(recipe)}
+            problem = self.installer.ready(app)
             if problem is not None:
                 # The card says why, in the state a press would leave it in, so
                 # the reason is on the TV without a multi-GB attempt first (and
                 # Options still offers Remove for an image already here).
-                apps.append({"id": recipe.id, "title": recipe.title, "icon": recipe.icon,
-                             "about": recipe.store.about, "kind": recipe.store.kind,
-                             "size": recipe.store.size, "measured": False, "state": "failed",
-                             "progress": None, "error": problem})
+                out.append({**entry, "size": recipe.store.size, "measured": False,
+                            "state": "failed", "progress": None, "error": problem})
                 continue
-            state, progress, error = self.installer.status(recipe)
+            state, progress, error = self.installer.status(app)
             # An installed app shows what its image really takes; the recipe's
             # estimate stands in until then (and stays the disk check's figure).
             measured = self.installer.measured_size(recipe.id)
-            apps.append({"id": recipe.id, "title": recipe.title, "icon": recipe.icon,
-                         "about": recipe.store.about, "kind": recipe.store.kind,
-                         "size": measured or recipe.store.size, "measured": measured is not None,
-                         "state": state, "progress": progress, "error": error})
-        return {"apps": apps}
+            out.append({**entry, "size": measured or recipe.store.size,
+                        "measured": measured is not None, "state": state,
+                        "progress": progress, "error": error})
+        return {"apps": out, "store_error": store_error}
 
     def install(self, app_id: str) -> dict:
-        """Queue the app's build (Install, or Update with a new source label).
+        """Queue the app's install: a verified pull, or a build (ADR 0030).
 
         An InstallError travels on: it carries the status to answer with (507
-        no disk space, 400 a recipe that cannot build). A second press for an
-        app already queued or building is not an error.
+        no disk space, 400 an app that cannot install). A second press for an
+        app already queued or installing is not an error.
         """
-        recipe = self._store_recipe(app_id)
-        self.installer.request(recipe)
+        app = self._store_app(app_id)
+        self.installer.request(app)
         log(f"{app_id}: install requested")
-        return {"queued": recipe.id}
+        return {"queued": app.recipe.id}
 
     # --- The household and the first-run wizard (M7c) ---------------------
 
@@ -453,9 +539,13 @@ class Runner:
             view["web_url"] = web_url
         if self._wizard_due():
             view["wizard"] = True
+            catalogue = self.store()
+            # With no token (or an unreachable store) the wizard says so on the
+            # card instead of drawing two empty pages.
+            view["store_error"] = catalogue["store_error"]
             for kind in STORE_KINDS:
                 view[kind] = [{k: a[k] for k in ("id", "title", "icon", "about", "size")}
-                              for a in self.store()["apps"] if a["kind"] == kind]
+                              for a in catalogue["apps"] if a["kind"] == kind]
         return view
 
     def household_wizard(self, apps, password) -> dict:
@@ -475,13 +565,14 @@ class Runner:
         with self._wizard_lock:
             if not self._wizard_due():
                 raise HouseholdConflict("the wizard is already done")
-            recipes = [self._store_recipe(app_id) for app_id in ids]
+            # Checked before anything changes: a bad id is a 400.
+            apps = [self._store_app(app_id) for app_id in ids]
             if password is not None:
                 if self.household.password_set:
                     raise HouseholdConflict("a household password is already set")
                 if not MIN_PASSWORD <= len(password.strip()) <= MAX_PASSWORD:
                     raise RunnerError(f"password must be {MIN_PASSWORD} to {MAX_PASSWORD} characters")
-            self.installer.check(recipes)
+            self.installer.check(apps)
             if password is not None:
                 try:
                     self.household.set_password(password)
@@ -679,14 +770,11 @@ class Runner:
         if recipe.mem_limit > self.budget:
             raise RunnerError(f"{recipe.title} needs {_gb(recipe.mem_limit)} GB, "
                               f"budget is {_gb(self.budget)} GB (COUCHDOGS_MEM_BUDGET)")
-        # The image is per app, not per appid: get it before the budget lock,
-        # because a cold pull can take minutes.
+        # A launch never pulls: an image comes from the Store's install, which
+        # verifies it first, and a cold pull would hold the launch lock (and
+        # the TV's card) for minutes. No image means it was not installed yet.
         if self.docker.image_inspect(recipe.image) is None:
-            if not from_registry(recipe.image):
-                # Ours are built by the Store: a pull would only fail.
-                raise RunnerError(f"{recipe.title} is not installed: install it from the Store")
-            log(f"pulling {recipe.image}")
-            self.docker.pull(recipe.image)
+            raise RunnerError(f"{recipe.title} is not installed: install it from the Store")
 
         with self._budget_lock:
             # Read again under the lock: another screen may have started or

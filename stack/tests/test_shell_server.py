@@ -30,6 +30,20 @@ def runner_api():
             self.wfile.write(data)
 
         def do_GET(self):
+            if self.path.startswith("/store/icon/"):
+                # The runner's icon route: bytes, not JSON, and 404 by id.
+                if self.path != "/store/icon/plex":
+                    self.send_response(404)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                data = b"<svg/>"
+                self.send_response(200)
+                self.send_header("Content-Type", "image/svg+xml")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             self.reply(*state["replies"].get(("GET", self.path), (200, {
                 "apps": [{"id": "es-de", "title": "EmulationStation", "icon": "", "running": False,
                           "front": False}],
@@ -679,3 +693,13 @@ def test_the_household_settings_reach_the_runner(shell_url, runner_api, body):
 def test_a_household_setting_that_is_not_a_value_is_refused(shell_url, runner_api, body):
     assert post(shell_url + "/api/settings", body)[0] == 400
     assert runner_api["posts"] == []
+
+
+def test_icon_route_relays_the_runners_bytes_and_type(http):
+    assert get(http + "/api/store/icon/plex") == (200, "image/svg+xml", b"<svg/>")
+
+
+def test_icon_route_is_404_for_an_id_the_index_does_not_list(http):
+    assert get(http + "/api/store/icon/nope")[0] == 404
+    # The id is matched, never used as a path.
+    assert get(http + "/api/store/icon/..%2F..%2Fetc%2Fpasswd")[0] == 404

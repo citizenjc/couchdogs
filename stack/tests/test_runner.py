@@ -6,10 +6,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from conftest import add_recipe, write_store
 
 import catalogue
 import install
 import runner as runner_mod
+import storeindex as storeindex_mod
 from focus import SHELL_APPID, Window
 
 GB = 1024**3
@@ -26,6 +28,7 @@ store:
   kind: play
   size: 6g
   build: es-de
+  redistribute: false
 """,
     "plex": """
 id: plex
@@ -39,6 +42,7 @@ store:
   kind: watch
   size: 2g
   build: plex
+  redistribute: false
 """,
     "tube": """
 id: tube
@@ -218,22 +222,20 @@ class Clock:
 
 @pytest.fixture
 def env(tmp_path: Path):
-    rdir = tmp_path / "recipes"
-    rdir.mkdir()
-    for rid, text in RECIPES.items():
-        (rdir / f"{rid}.yaml").write_text(text)
     # The build folders the recipes name, so catalogue.check_build passes.
     images = tmp_path / "images"
     for build in ("base", "es-de", "plex"):
         (images / build).mkdir(parents=True)
         (images / build / "Dockerfile").write_text("FROM scratch\n")
-    return {
-        "RECIPES_DIR": str(rdir),
+    env = {
         "DATA_DIR": "/data",
         "COUCHDOGS_MEM_BUDGET": "8g",
         "IMAGES_DIR": str(images),
         "STATE_DIR": str(tmp_path / "state"),
     }
+    # Recipes come from the store's verified cache now (ADR 0030).
+    write_store(env, RECIPES)
+    return env
 
 
 class FakeBuild:
@@ -334,11 +336,13 @@ def test_state_has_no_side_effects(r):
     assert r.screen.base_sets == sets and r.padd.calls == padd
     assert all(c[0] == "list" for c in r.docker.calls[len(calls):])
     apps = {a["id"]: a for a in first["apps"]}
-    assert apps["es-de"] == {"id": "es-de", "title": "EmulationStation", "icon": "", "kind": "play",
+    assert apps["es-de"] == {"id": "es-de", "title": "EmulationStation",
+                             "icon": "/api/store/icon/es-de", "kind": "play",
                              "running": True, "front": True, "shown": False}
     assert apps["plex"]["running"] is False and apps["plex"]["front"] is False
     assert "broken" not in apps
-    assert any("broken.yaml" in e for e in first["errors"])
+    # A broken recipe from the index is named by its app id, not a file.
+    assert any(e.startswith("broken:") for e in first["errors"])
 
 
 def test_state_lists_installed_apps_only(r):
@@ -376,8 +380,8 @@ def test_needs_stop_when_over_budget(r):
 
 def test_needs_stop_oldest_first(r, env):
     for rid, size in (("a", "3g"), ("b", "3g")):
-        Path(env["RECIPES_DIR"], f"{rid}.yaml").write_text(
-            f"id: {rid}\ntitle: {rid}\nimage: couchdogs-{rid}:local\nmem_limit: {size}\n")
+        add_recipe(env, rid, f"id: {rid}\ntitle: {rid}\nimage: couchdogs-{rid}:local\n"
+                             f"mem_limit: {size}\n")
     r.docker.add("couchdogs-tv-b", app_labels("b", 1001, started=200))
     r.docker.add("couchdogs-tv-a", app_labels("a", 1000, started=100))
     # 6g used, Plex 4g: freeing the oldest (a, 3g) is enough.
@@ -429,10 +433,10 @@ def test_launch_creates_app_home(r, tmp_path):
 
 def test_launch_makes_the_folders_a_mount_target_needs_inside_the_home(r, env):
     steam = Path(runner_mod.APPS_DIR) / "steam"
-    Path(env["RECIPES_DIR"], "steam.yaml").write_text(
-        "id: steam\ntitle: Steam\nimage: couchdogs-steam:local\nmem_limit: 1g\n"
-        "mounts: [{folder: games, target: /home/retro/.local/share/Steam/steamapps, "
-        "read_only: false, optional: true}, {folder: bios, target: /bios, optional: true}]\n")
+    add_recipe(env, "steam",
+               "id: steam\ntitle: Steam\nimage: couchdogs-steam:local\nmem_limit: 1g\n"
+               "mounts: [{folder: games, target: /home/retro/.local/share/Steam/steamapps, "
+               "read_only: false, optional: true}, {folder: bios, target: /bios, optional: true}]\n")
     # The home exists already: the folders inside it are still made.
     r.docker.images.add("couchdogs-steam:local")
     steam.mkdir()
@@ -487,8 +491,8 @@ def test_a_busy_app_says_where_and_that_a_one_copy_app_has_no_own(r):
 
 
 def test_a_many_copies_app_needs_own_for_a_second_copy(r, env):
-    (Path(env["RECIPES_DIR"]) / "calc.yaml").write_text(
-        "id: calc\ntitle: Calc\nimage: couchdogs-es-de:local\nmem_limit: 1g\ncopies: many\n")
+    add_recipe(env, "calc",
+               "id: calc\ntitle: Calc\nimage: couchdogs-es-de:local\nmem_limit: 1g\ncopies: many\n")
     r.docker.add("couchdogs-den-calc", app_labels("calc", 1000, screen="den"))
     r.join_ok = lambda screen: screen == "den"
     with pytest.raises(runner_mod.RunnerBusy) as e:
@@ -511,8 +515,7 @@ def test_recovers_from_labels(env):
     apps = {a["id"]: a for a in r.state()["apps"]}
     assert apps["es-de"]["running"] and apps["plex"]["front"]
     # The next appid skips the ones in use (1000, 1001), and fills a gap later.
-    Path(env["RECIPES_DIR"], "tiny.yaml").write_text(
-        "id: tiny\ntitle: Tiny\nimage: couchdogs-plex:local\nmem_limit: 1g\n")
+    add_recipe(env, "tiny", "id: tiny\ntitle: Tiny\nimage: couchdogs-plex:local\nmem_limit: 1g\n")
     r.budget = 20 * GB
     r.launch("tiny")
     assert docker.containers["couchdogs-tv-tiny"]["labels"]["couchdogs.appid"] == "1002"
@@ -592,13 +595,14 @@ def test_a_missing_local_image_says_install_it_from_the_store(r):
     assert r.front() is None
 
 
-def test_a_digest_pinned_image_is_still_pulled_on_launch(r):
-    # From a registry, so a launch is how it gets here (no catalogue entry
-    # does this today).
+def test_a_launch_never_pulls_a_missing_image(r):
+    # An image comes from the Store's install, which verifies it first; a
+    # launch that pulled would hold the launch lock (and the TV's card) for
+    # minutes on a cold image.
     r.budget = 20 * GB
-    assert r.launch("big") == {"started": "big"}
-    assert r.docker.named("pull") == [("pull", "ghcr.io/x/big@sha256:" + "b" * 64)]
-    assert [c[0] for c in r.docker.calls if c[0] in ("pull", "create")] == ["pull", "create"]
+    with pytest.raises(runner_mod.RunnerError, match="install it from the Store"):
+        r.launch("big")
+    assert r.docker.named("pull") == []
 
 
 def test_stale_exited_container_is_replaced(r):
@@ -694,29 +698,6 @@ def test_reconcile_during_launch_still_goes_home(r):
         assert "couchdogs-tv-es-de" in r.docker.containers  # removal waits for the lock
     r.reconcile()
     assert "couchdogs-tv-es-de" not in r.docker.containers
-
-
-def test_launch_blocked_in_pull_front_exit_goes_home(r):
-    r.launch("es-de")
-    # A digest-pinned image is the one a launch still pulls.
-    r.budget = 20 * GB
-    in_pull, gate = threading.Event(), threading.Event()
-    real_pull = r.docker.pull
-
-    def slow_pull(image):
-        in_pull.set()
-        gate.wait(5)
-        real_pull(image)
-    r.docker.pull = slow_pull
-    t = threading.Thread(target=r.launch, args=("big",))
-    t.start()
-    assert in_pull.wait(5)
-    r.docker.containers["couchdogs-tv-es-de"]["state"] = "exited"
-    r.reconcile()
-    assert r.screen.base == SHELL_APPID and r.front() is None
-    gate.set()
-    t.join(5)
-    assert r.front() == "big"
 
 
 def test_reconcile_does_not_send_a_fresh_launch_home(r):
@@ -854,15 +835,21 @@ def test_screen_down_is_not_shown(r):
 def test_store_lists_the_catalogue_with_its_state(r):
     mark_installed(r, "es-de", "couchdogs-es-de:local")
     r.docker.images.discard("couchdogs-plex:local")  # never built here
-    assert r.store() == {"apps": [
-        # Watch before Play, as the store's rows, then by title.
-        {"id": "plex", "title": "Plex", "icon": "",
-         "about": "Your Plex server's films, shows and music", "kind": "watch",
-         "size": 2 * GB, "measured": False, "state": "install", "progress": None, "error": None},
-        {"id": "es-de", "title": "EmulationStation", "icon": "",
-         "about": "Retro games from your ROM folder", "kind": "play",
-         "size": 6 * GB, "measured": False, "state": "installed", "progress": None, "error": None},
-    ]}
+    assert r.store() == {
+        "apps": [
+            # Watch before Play, as the store's rows, then by title.
+            {"id": "plex", "title": "Plex", "icon": "/api/store/icon/plex",
+             "about": "Your Plex server's films, shows and music", "kind": "watch",
+             "uses": [], "size": 2 * GB, "measured": False, "state": "install",
+             "progress": None, "error": None},
+            {"id": "es-de", "title": "EmulationStation", "icon": "/api/store/icon/es-de",
+             "about": "Retro games from your ROM folder", "kind": "play",
+             "uses": [], "size": 6 * GB, "measured": False, "state": "installed",
+             "progress": None, "error": None},
+        ],
+        # No token in this test's state folder: said once, with the list kept.
+        "store_error": "Store needs a token: run ./couchdogs store-token on the host",
+    }
 
 
 def test_an_installed_app_shows_its_image_size(r):
@@ -1010,7 +997,8 @@ def test_a_recipe_whose_build_folder_is_gone_says_so_before_a_press(r, env):
     # line says it where the other broken recipes are said, and the store
     # keeps the card as failed with that reason (so Remove is still offered).
     mark_installed(r, "es-de", "couchdogs-es-de:local")
-    shutil.rmtree(Path(env["IMAGES_DIR"]) / "plex")
+    # A redistribute: false app builds from the index's cached folder now.
+    shutil.rmtree(Path(env["STATE_DIR"]) / "store" / "build" / "plex")
     assert any("plex: build folder 'plex' is missing" in e for e in r.state()["errors"])
     apps = {a["id"]: a for a in r.store()["apps"]}
     assert apps["plex"]["state"] == "failed"
@@ -1271,7 +1259,7 @@ mounts:
 def lib_r(r, tmp_path):
     """The runner with an app that mounts the library; gamecube is a link to
     a folder outside the library that the runner cannot see."""
-    (Path(r.env["RECIPES_DIR"]) / "lib.yaml").write_text(LIB_RECIPE)
+    add_recipe(r.env, "lib", LIB_RECIPE)
     view = tmp_path / "library-view"
     (view / "bios").mkdir(parents=True)
     (view / "roms" / "n64").mkdir(parents=True)
@@ -1398,3 +1386,66 @@ def test_device_screens_have_no_blank_watchdog(env, apps_dir):
         clock.now += 1
         run.reconcile()
     assert docker.named("restart") == []
+
+
+# --- Icons, the store's own line, and pulled app states (ADR 0030) -----------
+
+def icon_file(r, app_id: str, name: str, data: bytes = b"<svg/>") -> Path:
+    path = Path(r.env["STATE_DIR"]) / "store" / "icons" / app_id / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
+
+
+def test_an_icon_comes_from_the_cache_by_id_and_type(r):
+    icon_file(r, "plex", "plex.svg")
+    assert r.icon("plex") == (b"<svg/>", "image/svg+xml")
+    # The type is the extension the index entry names.
+    path = Path(r.env["STATE_DIR"]) / "store" / "index.json"
+    index = json.loads(path.read_text())
+    next(a for a in index["apps"] if a["id"] == "plex")["icon"] = "plex.png"
+    path.write_text(json.dumps(index))
+    icon_file(r, "plex", "plex.png", b"\x89PNG")
+    assert r.icon("plex") == (b"\x89PNG", "image/png")
+
+
+def test_an_icon_of_an_app_the_index_does_not_list_is_none(r):
+    icon_file(r, "plex", "plex.svg")
+    # The id never becomes a path: only ids in the index are looked up.
+    assert r.icon("../etc/passwd") is None
+    assert r.icon("nope") is None
+    assert r.icon("plex/../plex") is None
+
+
+def test_an_icon_missing_from_the_cache_is_none(r):
+    assert r.icon("plex") is None
+
+
+def test_the_store_carries_the_last_fetches_household_line(r, monkeypatch):
+    # A token and an index, or the fetch never reaches cosign at all.
+    (Path(r.env["STATE_DIR"]) / "store-token").write_text("a-token\n")
+    r.storeindex.host, r.storeindex.repo = "ghcr.io", "acme/couchdogs-store-index"
+
+    def refuse(token):
+        raise storeindex_mod.VerifyError(storeindex_mod.SIGNATURE)
+    monkeypatch.setattr(r.storeindex, "_fetch", refuse)
+    assert r.storeindex.refresh(force=True) == storeindex_mod.SIGNATURE
+    assert r.store()["store_error"] == storeindex_mod.SIGNATURE
+
+
+def test_a_pull_app_shows_installed_only_on_the_index_source(r, env):
+    source = "e" * 64
+    image = "ghcr.io/x/big@sha256:" + "b" * 64
+    add_recipe(env, "big", f"id: big\ntitle: Big\nimage: {image}\nmem_limit: 1g\n"
+                           "store: {about: Big, kind: watch, size: 1g}\n", source=source)
+    r.docker.images.add(image)
+    r.docker.image_labels[image] = {"couchdogs.source": source}
+    big = {a["id"]: a for a in r.store()["apps"]}["big"]
+    assert big["state"] == "installed"
+    r.docker.image_labels[image] = {"couchdogs.source": "f" * 64}
+    big = {a["id"]: a for a in r.store()["apps"]}["big"]
+    assert big["state"] == "update"
+    # A build app keeps comparing with the runner's own hash of the files.
+    mark_installed(r, "es-de", "couchdogs-es-de:local")
+    es = {a["id"]: a for a in r.store()["apps"]}["es-de"]
+    assert es["state"] == "installed"

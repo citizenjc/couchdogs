@@ -8,10 +8,12 @@ bind mounts, and the runner must never delete user data.
 # Annotations stay text: Docker.list would otherwise shadow list[...] in the class.
 from __future__ import annotations
 
+import base64
 import http.client
 import json
 import socket
 import struct
+from typing import Callable
 from urllib.parse import quote, urlencode
 
 API = "/v1.43"
@@ -69,6 +71,23 @@ def _split_image(image: str) -> tuple[str, str]:
     return image, "latest"
 
 
+def _message(raw: bytes, reason: str) -> str:
+    """The daemon's own error text, or the HTTP reason."""
+    try:
+        return json.loads(raw).get("message") or raw.decode(errors="replace")
+    except (ValueError, AttributeError):
+        return raw.decode(errors="replace").strip() or reason
+
+
+def _event(line: bytes) -> dict | None:
+    """One JSON object from the daemon's newline-delimited progress stream."""
+    try:
+        event = json.loads(line)
+    except ValueError:
+        return None
+    return event if isinstance(event, dict) else None
+
+
 class Docker:
     def __init__(self, socket: str = "/var/run/docker.sock"):
         self.socket = socket
@@ -88,11 +107,7 @@ class Docker:
         finally:
             conn.close()
         if resp.status not in ok:
-            try:
-                message = json.loads(raw).get("message") or raw.decode(errors="replace")
-            except (ValueError, AttributeError):
-                message = raw.decode(errors="replace").strip() or resp.reason
-            raise DockerError(resp.status, message)
+            raise DockerError(resp.status, _message(raw, resp.reason))
         return resp.status, raw
 
     def _json(self, method: str, path: str, body=None, **kw):
@@ -180,15 +195,49 @@ class Docker:
         code = info.get("ExitCode")
         return (code if isinstance(code, int) else -1), _demux(raw)
 
-    def pull(self, image: str):
+    def pull(self, image: str, auth: dict | None = None,
+             on_event: Callable[[dict], None] | None = None) -> None:
+        """Pull a tag or a digest, reporting the daemon's progress as it comes.
+
+        The registry login, when there is one, travels in X-Registry-Auth and
+        nowhere else: not the URL, not an event, not an error text.
+
+        The daemon answers 200 and then streams newline-delimited JSON; a
+        failed pull is an `error` object inside that stream, not the status.
+        """
         repo, tag = _split_image(image)
-        _, raw = self._request("POST", "/images/create?" + urlencode({"fromImage": repo, "tag": tag}),
-                               timeout=LONG_TIMEOUT)
-        # The daemon answers 200 and reports a failed pull inside the progress stream.
-        for line in raw.splitlines():
-            try:
-                event = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(event, dict) and event.get("error"):
-                raise DockerError(500, f"pull {image}: {event['error']}")
+        headers = {}
+        if auth is not None:
+            # urlsafe base64 of the JSON payload, which is what the Engine
+            # decodes; padding included, as the docker CLI sends it.
+            headers["X-Registry-Auth"] = base64.urlsafe_b64encode(
+                json.dumps(auth).encode()).decode()
+        conn = _UnixConnection(self.socket, LONG_TIMEOUT)
+        try:
+            conn.request("POST", API + "/images/create?"
+                         + urlencode({"fromImage": repo, "tag": tag}), headers=headers)
+            resp = conn.getresponse()
+            if resp.status != 200:
+                raw = resp.read()
+                raise DockerError(resp.status, _message(raw, resp.reason))
+            while True:
+                line = resp.readline()
+                if not line:
+                    break
+                event = _event(line)
+                if event is None:
+                    continue
+                if on_event is not None:
+                    on_event(event)
+                if event.get("error"):
+                    raise DockerError(500, f"pull {repo}: {event['error']}")
+        except OSError as e:
+            raise DockerError(0, f"pull failed ({e.__class__.__name__})") from e
+        finally:
+            conn.close()
+
+    def tag(self, image: str, repo_tag: str) -> None:
+        """Give a local image another name (POST /images/<name>/tag)."""
+        repo, tag = _split_image(repo_tag)
+        self._request("POST", f"/images/{quote(image, safe='/:@')}/tag?"
+                      + urlencode({"repo": repo, "tag": tag}), ok=(201,))

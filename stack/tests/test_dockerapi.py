@@ -1,3 +1,4 @@
+import base64
 import json
 import socketserver
 import struct
@@ -18,7 +19,7 @@ class FakeDocker(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 @pytest.fixture
 def daemon(tmp_path: Path):
     """A fake Docker API: records requests, answers from `routes`."""
-    state = {"requests": [], "routes": {}}
+    state = {"requests": [], "headers": [], "routes": {}}
     sock = tmp_path / "docker.sock"
 
     class Handler(BaseHTTPRequestHandler):
@@ -26,6 +27,7 @@ def daemon(tmp_path: Path):
             length = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(length)) if length else None
             state["requests"].append((self.command, self.path, body))
+            state["headers"].append({k.lower(): v for k, v in self.headers.items()})
             path = self.path.split("?", 1)[0]
             status, reply = state["routes"].get((self.command, path), (200, {}))
             data = reply if isinstance(reply, bytes) else json.dumps(reply).encode()
@@ -171,6 +173,65 @@ def test_pull_error_in_stream_raises(daemon):
     daemon["routes"][("POST", "/v1.43/images/create")] = (200, b'{"status":"Pulling"}\n{"error":"manifest unknown"}\n')
     with pytest.raises(dockerapi.DockerError, match="manifest unknown"):
         daemon["docker"].pull("ghcr.io/x/app@sha256:" + "a" * 64)
+
+
+def test_pull_reports_every_event_as_it_arrives(daemon):
+    events = [
+        {"status": "Pulling fs layer", "id": "aaa"},
+        {"status": "Downloading", "id": "aaa", "progressDetail": {"current": 1, "total": 2}},
+        {"status": "Pull complete", "id": "aaa"},
+        {"status": "Status: Downloaded newer image"},
+    ]
+    daemon["routes"][("POST", "/v1.43/images/create")] = (
+        200, b"".join(json.dumps(e).encode() + b"\n" for e in events))
+    seen = []
+    daemon["docker"].pull("ghcr.io/x/app@sha256:" + "a" * 64, on_event=seen.append)
+    assert seen == events
+
+
+def test_pull_sends_the_login_only_in_x_registry_auth(daemon):
+    token = "s3cret-pat"
+    auth = {"username": "couchdogs", "password": token, "serveraddress": "ghcr.io"}
+    daemon["routes"][("POST", "/v1.43/images/create")] = (200, b'{"status":"ok"}\n')
+    seen = []
+    daemon["docker"].pull("ghcr.io/x/app@sha256:" + "a" * 64, auth=auth,
+                          on_event=seen.append)
+    (_, path, body), = daemon["requests"]
+    headers = daemon["headers"][0]
+    assert json.loads(base64.urlsafe_b64decode(headers["x-registry-auth"])) == auth
+    # Nowhere else: not the URL, not a body, not another header, not the events.
+    assert token not in path and body is None
+    assert all(token not in value for value in headers.values())
+    assert token not in json.dumps(seen)
+
+
+def test_a_pull_error_never_carries_the_login(daemon):
+    token = "s3cret-pat"
+    auth = {"username": "couchdogs", "password": token, "serveraddress": "ghcr.io"}
+    daemon["routes"][("POST", "/v1.43/images/create")] = (
+        200, b'{"error":"manifest unknown","errorDetail":{"message":"manifest unknown"}}\n')
+    with pytest.raises(dockerapi.DockerError) as caught:
+        daemon["docker"].pull("ghcr.io/x/app@sha256:" + "a" * 64, auth=auth)
+    assert "manifest unknown" in str(caught.value)
+    assert token not in str(caught.value)
+
+
+def test_a_pull_status_error_is_the_daemons_message(daemon):
+    # A 500 is refused before the stream is read.
+    daemon["routes"][("POST", "/v1.43/images/create")] = (
+        500, {"message": "no space left on device"})
+    with pytest.raises(dockerapi.DockerError) as caught:
+        daemon["docker"].pull("ghcr.io/x/app@sha256:" + "a" * 64)
+    assert str(caught.value) == "Docker: no space left on device (500)"
+
+
+def test_tag_gives_the_pulled_image_our_name(daemon):
+    image = "ghcr.io/x/app@sha256:" + "a" * 64
+    daemon["routes"][("POST", f"/v1.43/images/{image}/tag")] = (201, {})
+    daemon["docker"].tag(image, "couchdogs-app:local")
+    (method, path, body), = daemon["requests"]
+    assert (method, body) == ("POST", None)
+    assert parse_qs(urlsplit(path).query) == {"repo": ["couchdogs-app"], "tag": ["local"]}
 
 
 def test_daemon_down_raises(tmp_path):

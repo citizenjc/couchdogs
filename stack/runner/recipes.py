@@ -1,6 +1,7 @@
 """App recipes: what the runner needs to start one app on a screen.
 
-A recipe is a small YAML file in `stack/recipes/`. It never holds a host
+A recipe is one app entry of the store's signed index; the runner reads it
+from the verified cache and nowhere else (ADR 0030). It never holds a host
 path: mounts name a household folder (`roms`, `bios`, `media`, ...) whose
 path comes from `.env` as `<NAME>_DIR`, or else `LIBRARY_DIR/<name>`, so one
 recipe works for every household's storage layout ("set once and use
@@ -129,17 +130,6 @@ def _image(data: dict) -> str:
     return image
 
 
-def from_registry(image: str) -> bool:
-    """Whether a launch can pull this image.
-
-    Ours are built by the Store from stack/images/ (ADR 0020), and a pull of
-    `couchdogs-<name>:local` could only fail: a missing one is installed, not
-    pulled. A digest-pinned registry image has no build folder here, so a
-    launch gets it the old way.
-    """
-    return LOCAL_IMAGE_RE.match(image) is None
-
-
 def _size(data: dict, key: str) -> int:
     value = data.get(key)
     try:
@@ -249,6 +239,31 @@ def policy_errors(recipe: Recipe) -> list[str]:
     if loosened and not recipe.security_why:
         return [f"{recipe.id}: security loosens the sandbox ({', '.join(loosened)}) without a why line"]
     return []
+
+
+def uses(recipe: Recipe) -> list[str]:
+    """What the app can reach, in plain lines for the store's details card.
+
+    Read from the recipe alone (ADR 0030): the household folders it mounts,
+    the devices it gets, and any loosened sandbox with the recipe's own why.
+    The app's own home folder is always its own and is not worth a line.
+    """
+    lines = []
+    for mount in recipe.mounts:
+        lines.append(f"Your {mount.folder} folder" +
+                     (" (read only)" if mount.read_only else " (read and write)"))
+    if "gpu" in recipe.devices:
+        lines.append("Your graphics card")
+    if "sound" in recipe.devices:
+        lines.append("Your sound output")
+    if recipe.cap_add:
+        lines.append(f"Extra privileges: {', '.join(recipe.cap_add)}")
+    loosened = [o for o in recipe.security_opt if o not in TIGHTENING_OPTS]
+    if loosened:
+        lines.append(f"Docker's sandbox relaxed: {', '.join(loosened)}")
+    if recipe.security_why and (recipe.cap_add or loosened):
+        lines.append(f"Why: {recipe.security_why}")
+    return lines
 
 
 def _parse(data) -> Recipe:

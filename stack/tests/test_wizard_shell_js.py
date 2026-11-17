@@ -111,9 +111,19 @@ const CARDS = {
   out.afterStart = { wizard: run("wizard"), decided: run("wizardDecided"), store: run("store !== null") };
   run("closeStore()");  // the next scenarios start from Home
 
+  // An empty store with no token: the wizard says why instead of nothing.
+  run("wizardDecided = false");
+  household = { status: 200, body: { password_set: true, wizard: true, web_port: 8970,
+                                     store_error: "Store needs a token: run ./couchdogs store-token on the host",
+                                     watch: [], play: [] } };
+  run("checkWizard()"); await tick(); await tick();
+  await press("ok"); out.emptyWatch = view();
+  await press("ok"); out.emptyPlay = view();
+
   // Password already set, a web_url, and zero picks.
   posts.length = 0;
   run("wizardDecided = false");
+  run("wizard = null");
   household = { status: 200, body: { password_set: true, wizard: true, web_port: 8970,
                                      web_url: "http://box:8970", watch: [], play: [] } };
   run("checkWizard()"); await tick(); await tick();
@@ -268,3 +278,12 @@ def test_a_password_set_meanwhile_is_read_again_after_a_refused_start(seen):
     first, second = seen["racePosts"]
     assert first[1]["password"] == seen["raceWordsShown"]
     assert second == ["/api/household/wizard", {"apps": [], "password": None}]
+
+
+def test_an_empty_store_says_it_needs_a_token(seen):
+    # ADR 0030: no token means no catalogue; the wizard says so instead of
+    # drawing two pages with nothing to pick.
+    line = "Store needs a token: run ./couchdogs store-token on the host"
+    assert seen["emptyWatch"]["text"] == line
+    assert seen["emptyPlay"]["text"] == line
+    assert seen["emptyPlay"]["note"] == line

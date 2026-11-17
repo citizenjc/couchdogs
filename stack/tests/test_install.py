@@ -1,3 +1,5 @@
+import json
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -8,6 +10,7 @@ import pytest
 import catalogue
 import install
 import recipes
+import storeindex
 
 GB = 1024**3
 BASE = Path("/couchdogs/images")
@@ -29,6 +32,28 @@ class FakeDocker:
         self.images = dict(images or {})  # image -> labels
         self.ids = dict(ids or {})  # image -> id
         self.removed = []
+        self.pulled = []  # (image, auth)
+        self.tagged = []  # (image, repo_tag)
+        self.events = [{"status": "Pulling fs layer", "id": "layer-1"},
+                       {"status": "Pull complete", "id": "layer-1"}]
+        self.pull_labels = {}  # what the pulled image's labels are
+        self.pull_id = "sha256:pulled"
+        self.pull_error = None
+
+    def pull(self, image, auth=None, on_event=None):
+        self.pulled.append((image, auth))
+        for event in self.events:
+            if on_event is not None:
+                on_event(event)
+        if self.pull_error is not None:
+            raise self.pull_error
+        self.images.setdefault(image, dict(self.pull_labels))
+        self.ids.setdefault(image, self.pull_id)
+
+    def tag(self, image, repo_tag):
+        self.tagged.append((image, repo_tag))
+        self.ids[repo_tag] = self.ids.get(image, "sha256:tagged")
+        self.images[repo_tag] = dict(self.images.get(image, {}))
 
     def image_inspect(self, image):
         if image not in self.images:
@@ -114,7 +139,7 @@ store: {{about: "x", kind: play, size: {size}, build: {app}}}
 
 
 def bed(tmp_path, replies=None, run=None, present=None, ids=None, start=None, free=100 * GB,
-        env=None, statvfs=None):
+        env=None, statvfs=None, store=None):
     """An installer on a small images folder, with a fake docker and run."""
     images = tmp_path / "images"
     write(images / "base" / "Dockerfile", "FROM fedora\n")
@@ -129,7 +154,8 @@ def bed(tmp_path, replies=None, run=None, present=None, ids=None, start=None, fr
     return SimpleNamespace(
         inst=install.Installer(values, docker, run=run,
                                statvfs=statvfs or (lambda path: Stat(free)),
-                               start=start or (lambda fn: fn())),
+                               start=start or (lambda fn: fn()),
+                               store=store),
         images=images,
         state=tmp_path / "state",
         base_oci=tmp_path / "state" / "base-oci",
@@ -379,19 +405,246 @@ def test_enough_disk_space_lets_the_install_run(tmp_path):
     assert len(b.run.built("es-de")) == 1
 
 
-def test_a_recipe_without_a_build_is_refused(tmp_path):
+def test_a_recipe_without_a_store_block_is_refused(tmp_path):
     b = bed(tmp_path)
-    plex = recipes.parse_recipe("""\
+    plain = recipes.parse_recipe("""\
 id: plex
 title: Plex
-image: ghcr.io/x/plex@sha256:%s
+image: couchdogs-plex:local
 mem_limit: 1g
-store: {about: "x", kind: watch, size: 1g}
-""" % ("b" * 64), "plex.yaml")
+""", "plex.yaml")
     with pytest.raises(install.InstallError) as e:
-        b.inst.request(plex)
+        b.inst.request(plain)
     assert e.value.code == 400
     assert b.run.calls == []
+
+
+# --- Pull apps (ADR 0030, Task 4) -------------------------------------------
+
+# The index's digest ref, and the launch name the recipe keeps (ADR 0030: the
+# store's CI copies the recipe as written).
+PULL_IMAGE = "ghcr.io/acme/couchdogs-app-jellyfin@sha256:" + "a" * 64
+LOCAL_IMAGE = "couchdogs-jellyfin:local"
+SOURCE = "c" * 64
+TOKEN = "s3cret-pat"
+
+
+def pull_recipe(size="1g"):
+    return recipes.parse_recipe(f"""\
+id: jellyfin
+title: Jellyfin
+image: {LOCAL_IMAGE}
+mem_limit: 1g
+store: {{about: "Your films", kind: watch, size: {size}}}
+""", "jellyfin.yaml")
+
+
+def pull_app(source=SOURCE, pull_ref=PULL_IMAGE):
+    """The StoreApp the runner builds from an index entry: the digest ref the
+    pull uses, and the launch image the recipe names."""
+    return install.StoreApp(pull_recipe(), source=source, pull_ref=pull_ref)
+
+
+class Cosign:
+    """A fake cosign: records its argv and answers with one exit code."""
+
+    def __init__(self, code=0):
+        self.calls = []
+        self.code = code
+
+    def __call__(self, argv, env=None, capture_output=True, text=True, timeout=None):
+        self.calls.append(list(argv))
+        return subprocess.CompletedProcess(argv, self.code)
+
+
+def pulled(tmp_path, cosign=None, token=TOKEN, free=100 * GB, labels=None, **kw):
+    """An installer with a store token, a fake cosign and a pulling daemon."""
+    cosign = cosign or Cosign()
+    state = tmp_path / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    if token is not None:
+        (state / "store-token").write_text(token + "\n")
+    store = storeindex.StoreIndex({"STATE_DIR": str(state)}, run=cosign)
+    b = bed(tmp_path, store=store, free=free, **kw)
+    b.cosign = cosign
+    if labels is not None:
+        b.docker.pull_labels = labels
+    return b
+
+
+def test_a_pull_verifies_then_pulls_by_digest_and_tags(tmp_path):
+    b = pulled(tmp_path, labels={install.SOURCE_LABEL: SOURCE})
+    b.inst.request(pull_app())
+    # Verified first, and against the digest-pinned ref, not a tag.
+    (call,) = b.cosign.calls
+    assert call == ["cosign", "verify", "--key", "/app/store.pub",
+                    "--insecure-ignore-tlog=true", PULL_IMAGE]
+    # Pulled with the store's login, then our tag, and the app is installed.
+    assert b.docker.pulled == [(PULL_IMAGE, {"username": "couchdogs",
+                                             "password": TOKEN,
+                                             "serveraddress": "ghcr.io"})]
+    assert b.docker.tagged == [(PULL_IMAGE, "couchdogs-jellyfin:local")]
+    assert b.inst.status(pull_app())[0] == "installed"
+
+
+def test_the_pull_progress_is_the_layers_seen_and_done(tmp_path):
+    b = pulled(tmp_path, labels={install.SOURCE_LABEL: SOURCE})
+    seen = []
+    real = b.docker.pull
+
+    def pull(image, auth=None, on_event=None):
+        on_event({"status": "Downloading", "id": "layer-1"})
+        seen.append(b.inst.status(pull_app()))
+        real(image, auth, on_event)
+
+    b.docker.pull = pull
+    b.inst.request(pull_app())
+    state, progress, error = seen[0]
+    assert (state, error) == ("installing", None)
+    assert progress == {"stage": "pull", "step": 0, "steps": 1, "line": "Downloading"}
+
+
+def test_a_failed_signature_pulls_nothing_and_keeps_the_old_tag(tmp_path):
+    b = pulled(tmp_path, cosign=Cosign(code=1))
+    b.docker.images["couchdogs-jellyfin:local"] = {}
+    b.docker.ids["couchdogs-jellyfin:local"] = "sha256:old"
+    b.inst.request(pull_app())
+    assert b.inst.status(pull_app()) == (
+        "failed", None, storeindex.SIGNATURE)
+    assert b.docker.pulled == [] and b.docker.tagged == []
+    assert "couchdogs-jellyfin:local" in b.docker.images
+
+
+def test_a_label_mismatch_removes_the_pulled_image_and_keeps_the_old_tag(tmp_path):
+    b = pulled(tmp_path, labels={install.SOURCE_LABEL: "d" * 64})
+    b.docker.images["couchdogs-jellyfin:local"] = {}
+    b.docker.ids["couchdogs-jellyfin:local"] = "sha256:old"
+    b.inst.request(pull_app())
+    assert b.inst.status(pull_app())[2] == install.STORE_MISMATCH
+    assert b.docker.removed == [PULL_IMAGE]
+    assert b.docker.tagged == []
+    assert "couchdogs-jellyfin:local" in b.docker.images
+
+
+def test_a_failed_pull_keeps_the_old_tag(tmp_path):
+    b = pulled(tmp_path)
+    b.docker.pull_error = install.DockerError(500, "pull x: manifest unknown")
+    b.docker.images["couchdogs-jellyfin:local"] = {}
+    b.docker.ids["couchdogs-jellyfin:local"] = "sha256:old"
+    b.inst.request(pull_app())
+    state, _, error = b.inst.status(pull_app())
+    assert state == "failed" and "manifest unknown" in error
+    assert b.docker.tagged == []
+    assert "couchdogs-jellyfin:local" in b.docker.images
+
+
+def test_a_pull_without_the_index_source_is_refused(tmp_path):
+    b = pulled(tmp_path, labels={install.SOURCE_LABEL: SOURCE})
+    with pytest.raises(install.InstallError) as e:
+        b.inst.request(pull_app(source=""))
+    assert e.value.code == 400
+    assert "did not say" in str(e.value)
+    assert b.docker.pulled == [] and b.cosign.calls == []
+
+
+def test_a_pull_without_a_token_is_the_household_line(tmp_path):
+    b = pulled(tmp_path, token=None, labels={install.SOURCE_LABEL: SOURCE})
+    b.inst.request(pull_app())
+    assert b.inst.status(pull_app())[2] == storeindex.TOKEN_ERROR
+    assert b.docker.pulled == [] and b.cosign.calls == []
+
+
+def test_a_pull_app_is_an_update_when_its_source_differs(tmp_path):
+    b = pulled(tmp_path)
+    b.docker.images[LOCAL_IMAGE] = {install.SOURCE_LABEL: "d" * 64}
+    assert b.inst.status(pull_app())[0] == "update"
+    b.docker.images[LOCAL_IMAGE] = {install.SOURCE_LABEL: SOURCE}
+    assert b.inst.status(pull_app())[0] == "installed"
+    # No index entry: nothing to compare, as before Task 5.
+    assert b.inst.status(pull_recipe())[0] == "installed"
+
+
+def test_the_store_token_is_only_in_the_registry_auth(tmp_path, capsys):
+    b = pulled(tmp_path, labels={install.SOURCE_LABEL: SOURCE})
+    seen = []
+    real = b.docker.pull
+
+    def pull(image, auth=None, on_event=None):
+        on_event({"status": "Extracting", "id": "layer-1"})
+        seen.append(b.inst.status(pull_app()))
+        real(image, auth, on_event)
+
+    b.docker.pull = pull
+    b.inst.request(pull_app())
+    image, auth = b.docker.pulled[0]
+    assert auth["password"] == TOKEN
+    # The login is the auth payload only: not the card, not the log, not
+    # cosign's argv.
+    assert TOKEN not in json.dumps(seen)
+    assert all(TOKEN not in arg for argv in b.cosign.calls for arg in argv)
+    assert TOKEN not in capsys.readouterr().err
+
+
+def test_a_pull_needs_one_copy_of_the_app_and_the_reserve(tmp_path):
+    # 1 GB app, 5 GB free: one copy plus the reserve is 6 GB.
+    b = pulled(tmp_path, free=5 * GB)
+    with pytest.raises(install.InstallError) as e:
+        b.inst.request(pull_app())
+    assert str(e.value) == "not enough disk space: Jellyfin needs about 6 GB, 5 GB free"
+    assert e.value.code == 507
+    assert b.docker.pulled == []
+
+
+def test_a_queued_pull_and_a_queued_build_run_one_at_a_time(tmp_path):
+    order, inside = [], threading.Lock()
+
+    def enter(name):
+        assert inside.acquire(blocking=False), f"two installs at once: {name}"
+        order.append(name)
+
+    def run(argv, on_line):
+        if run_key(argv)[0] == "build":
+            enter(run_key(argv)[1])
+            try:
+                if run_key(argv)[1] == "base":
+                    oci_dest(argv).mkdir(parents=True, exist_ok=True)
+            finally:
+                inside.release()
+        return 0
+
+    queued = []
+    b = pulled(tmp_path, run=run, start=queued.append,
+               labels={install.SOURCE_LABEL: SOURCE})
+
+    def pull(image, auth=None, on_event=None):
+        enter("pull")
+        try:
+            b.docker.images[image] = {install.SOURCE_LABEL: SOURCE}
+            b.docker.ids[image] = "sha256:pulled"
+        finally:
+            inside.release()
+
+    b.docker.pull = pull
+    b.inst.request(pull_app())
+    b.inst.request(recipe("es-de"))
+    assert len(queued) == 1
+    queued[0]()
+    assert order == ["pull", "base", "es-de"]
+
+
+def test_a_store_build_uses_the_cached_folder_and_our_hash(tmp_path):
+    # redistribute: false: the folder comes from the signed index's cache, the
+    # base still from stack/images/, and the label is computed here.
+    b = bed(tmp_path)
+    cached = tmp_path / "state" / "store" / "build" / "plex"
+    write(cached / "Dockerfile", "FROM couchdogs-base:local\n")
+    b.inst.request(install.StoreApp(recipe("plex", title="Plex"), build_folder=cached))
+    expected = catalogue.hash_folders([("base", b.images / "base"), ("plex", cached)])
+    build, = b.run.built("plex")
+    assert build[-1] == str(cached)
+    assert f"couchdogs.source={expected}" in build
+    assert f"couchdogs-base:local=oci-layout://{b.base_oci}" in build
+    assert (b.state / "base-oci.source").read_text().strip() == catalogue.base_hash(b.images)
 
 
 def test_a_missing_build_folder_is_refused_with_the_catalogue_text(tmp_path):
@@ -685,3 +938,20 @@ def test_base_oci_under_cache_dir():
     assert inst.base_oci == Path("/c/base-oci")
     assert inst.base_source == Path("/c/base-oci.source")
     assert inst.docker_config == "/c/docker"
+
+
+def test_a_cached_build_app_is_installed_when_its_label_is_the_local_hash(tmp_path):
+    # The store's state for a redistribute: false app compares the image's
+    # label with the runner's own hash of the base and the cached folder, not
+    # with anything the index claims.
+    b = bed(tmp_path)
+    cached = tmp_path / "state" / "store" / "build" / "plex"
+    write(cached / "Dockerfile", "FROM couchdogs-base:local\n")
+    plex = install.StoreApp(recipe("plex", title="Plex"), source="c" * 64,
+                            build_folder=cached)
+    label = catalogue.hash_folders([("base", b.images / "base"), ("plex", cached)])
+    b.docker.images["couchdogs-plex:local"] = {install.SOURCE_LABEL: label}
+    assert b.inst.status(plex)[0] == "installed"
+    # A different index source changes nothing: the runner hashes the files.
+    b.docker.images["couchdogs-plex:local"] = {install.SOURCE_LABEL: "0" * 64}
+    assert b.inst.status(plex)[0] == "update"
