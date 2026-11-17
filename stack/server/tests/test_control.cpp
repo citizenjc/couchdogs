@@ -825,6 +825,10 @@ TEST_CASE("a client that leaves without Quit releases its screen", "[control]") 
   CHECK(fixture.runner.released() == std::vector<std::string>{"dtest"});
   // The launch stays for a quick /resume, which opens the same screen again.
   CHECK(fixture.sessions.target_for_ip("127.0.0.1").has_value());
+  // So Moonlight still sees the app running, and its Quit sees it stop.
+  CHECK(fixture.sessions.running("dtest"));
+  fixture.sessions.cancel("dtest");
+  CHECK_FALSE(fixture.sessions.running("dtest"));
 }
 
 TEST_CASE("a connect no launch owns is disconnected", "[control]") {

@@ -915,7 +915,7 @@ struct Http::Impl {
   }
 
   XML server_info(const std::string &host_ip, bool secure, const std::string &device) {
-    const bool busy = secure && sessions.streaming(device);
+    const bool busy = secure && sessions.running(device);
     return moonlight::serverinfo(busy,
                                  busy ? kAppIdNumber : 0,
                                  https->bound_port(),

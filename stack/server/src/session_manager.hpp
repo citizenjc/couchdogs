@@ -95,7 +95,9 @@ public:
   // Sessions
   std::string launch(const LaunchRequest &request) override;
   void cancel(const std::string &device) override;
-  bool streaming(const std::string &device) override;
+  bool running(const std::string &device) override;
+  /// Whether the device's launch has a working stream right now.
+  bool streaming(const std::string &device);
 
   /// The launch from `client_ip` (normalised here): what RTSP's SETUP hands the
   /// client and its ANNOUNCE starts.

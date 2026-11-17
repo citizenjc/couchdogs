@@ -214,6 +214,11 @@ void SessionManager::disconnected(const std::string &device, std::uint32_t conne
   worker_cv_.notify_one();
 }
 
+bool SessionManager::running(const std::string &device) {
+  std::lock_guard lock(mutex_);
+  return launches_.contains(device);
+}
+
 bool SessionManager::streaming(const std::string &device) {
   std::lock_guard lock(mutex_);
   const auto it = launches_.find(device);

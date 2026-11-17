@@ -60,8 +60,12 @@ public:
   /// Ends the device's stream, if any. The screen stays open (Task 8).
   virtual void cancel(const std::string &device) = 0;
 
-  /// Whether the device currently has a stream, for /serverinfo's busy state.
-  virtual bool streaming(const std::string &device) = 0;
+  /// Whether the device has a launch: streaming, or left with its screen kept
+  /// for a quick /resume. /serverinfo calls that busy, as Sunshine does for an
+  /// app still running: Moonlight's Quit ends only when a poll sees the app go
+  /// from running to not running, so a device that read "not running" the moment
+  /// it left could be stuck on "Quitting" forever (its quit skips /cancel).
+  virtual bool running(const std::string &device) = 0;
 };
 
 } // namespace couchdogs

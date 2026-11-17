@@ -164,7 +164,7 @@ public:
     return "rtsp://127.0.0.1:" + std::to_string(rtsp_port);
   }
   void cancel(const std::string &device) override { cancelled.push_back(device); }
-  bool streaming(const std::string &device) override { return device == streaming_device; }
+  bool running(const std::string &device) override { return device == streaming_device; }
 
   /// Holds launch() for `device` until release().
   void hold_launch_of(const std::string &device) {
@@ -511,7 +511,7 @@ TEST_CASE("serverinfo over HTTPS shows PairStatus 1 for a paired client", "[HTTP
   REQUIRE_THAT(reply.body, ContainsSubstring("<PairStatus>1</PairStatus>"));
   REQUIRE_THAT(reply.body, ContainsSubstring("<currentgame>0</currentgame>"));
 
-  SECTION("a streaming device shows the server busy with the one app") {
+  SECTION("a device with a launch shows the server busy with the one app") {
     server.sessions.streaming_device = client.device;
     auto busy = https_get(server.http->https_port(), "/serverinfo", client);
     REQUIRE_THAT(busy.body, ContainsSubstring("<currentgame>1</currentgame>"));
