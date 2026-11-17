@@ -21,7 +21,7 @@ import input as screen_input  # noqa: E402
 NAMED_KEYSYMS = {
     "Return": 0xFF0D, "Escape": 0xFF1B, "BackSpace": 0xFF08, "Tab": 0xFF09,
     "space": 0x0020, "Left": 0xFF51, "Up": 0xFF52, "Right": 0xFF53, "Down": 0xFF54,
-    "Shift_L": 0xFFE1, "Control_L": 0xFFE3, "Alt_L": 0xFFE9,
+    "Shift_L": 0xFFE1, "Shift_R": 0xFFE2, "Control_L": 0xFFE3, "Alt_L": 0xFFE9,
 }
 
 class FakeX:
@@ -37,11 +37,14 @@ class FakeX:
         self.calls = []
         self.keymap = {}  # keycode -> keysyms per level
         self.codes = {}  # keysym -> keycode
-        # Free keycodes, highest first: the spare path rotates through them, so they
+        # The same calls with the fake clock's time, for the spare path's timing.
+        self.timeline = []
+        self.clock = None
+        # Free keycodes, highest first: the spare path picks from them, so they
         # must stay free unless something maps them.
-        self.spares = [200, 199, 198, 197]
+        self.spares = [200, 199, 198, 197, 196, 195, 194, 193, 192]
         for code, levels in ((38, (0x61, 0x41)), (56, (0x62, 0x42)), (36, (0xFF0D,)),
-                             (50, (0xFFE1,)), (10, (0x31, 0x21))):
+                             (50, (0xFFE1,)), (62, (0xFFE2,)), (10, (0x31, 0x21))):
             self.keymap[code] = levels
             for keysym in levels:
                 self.codes[keysym] = code
@@ -60,6 +63,7 @@ class FakeX:
 
     def key(self, keycode, down):
         self.calls.append(("key", keycode, down))
+        self.timeline.append(("key", keycode, self._now()))
 
     def keysym(self, name):
         if len(name) == 1:
@@ -77,10 +81,14 @@ class FakeX:
 
     def remap(self, keycode, keysyms):
         self.calls.append(("remap", keycode, tuple(keysyms)))
+        self.timeline.append(("remap", keycode, self._now()))
         if keysyms and keysyms[0]:
             self.keymap[keycode] = tuple(keysyms)
         else:
             self.keymap.pop(keycode, None)
+
+    def _now(self):
+        return self.clock.now if self.clock is not None else 0.0
 
 class FakeCursor:
     def __init__(self):
@@ -92,14 +100,115 @@ class FakeCursor:
     def hide(self):
         self.calls.append(("hide",))
 
+    def size(self, width, height):
+        self.calls.append(("size", width, height))
+
 class FakeClock:
-    """Time the spare keycode's two seconds can be spent in without sleeping."""
+    """Time the spare keycode's holds and waits can be spent in without sleeping."""
 
     def __init__(self):
         self.now = 0.0
+        self.slept = []
 
     def __call__(self):
         return self.now
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+        self.now += seconds
+
+
+class FakeScreen:
+    def __init__(self, width=1280, height=720):
+        self.width, self.height = width, height
+
+    def get_rgba_visual(self):
+        return None
+
+    def get_width(self):
+        return self.width
+
+    def get_height(self):
+        return self.height
+
+
+class FakeWindow:
+    """The Gtk.Window calls GtkCursor makes, recorded instead of drawn."""
+
+    def __init__(self, **kwargs):
+        self.calls = []
+        self.screen = FakeScreen()
+        self.visible = False
+        self.handlers = {}
+
+    def __getattr__(self, name):
+        # set_title, set_decorated, fullscreen and the rest: nothing to do.
+        return lambda *args, **kwargs: None
+
+    def get_screen(self):
+        return self.screen
+
+    def connect(self, name, handler):
+        self.handlers[name] = handler
+
+    def show_all(self):
+        self.visible = True
+        self.calls.append(("show_all",))
+
+    def hide(self):
+        self.visible = False
+        self.calls.append(("hide",))
+
+    def resize(self, width, height):
+        self.calls.append(("resize", width, height))
+
+    def move(self, x, y):
+        self.calls.append(("move", x, y))
+
+    def queue_draw_area(self, x, y, width, height):
+        self.calls.append(("queue_draw_area", x, y, width, height))
+
+
+class FakeGLib:
+    """GLib's idle and timeout sources, run only when a test asks."""
+
+    def __init__(self):
+        self.idle = []
+        self.removed = []
+
+    def idle_add(self, callback):
+        self.idle.append(callback)
+        return len(self.idle)
+
+    def timeout_add(self, milliseconds, callback):
+        return 1000 + milliseconds
+
+    def source_remove(self, source):
+        self.removed.append(source)
+
+    def run(self):
+        pending, self.idle = self.idle, []
+        for callback in pending:
+            callback()
+
+
+@pytest.fixture
+def gtk(monkeypatch):
+    """A stand-in for gi so GtkCursor's own logic can be tested without GTK."""
+    import types
+
+    glib = FakeGLib()
+    gtk_module = types.SimpleNamespace(WindowType=types.SimpleNamespace(TOPLEVEL=0),
+                                       Window=FakeWindow)
+    repository = types.ModuleType("gi.repository")
+    repository.GLib = glib
+    repository.Gtk = gtk_module
+    gi_module = types.ModuleType("gi")
+    gi_module.require_version = lambda *args: None
+    gi_module.repository = repository
+    monkeypatch.setitem(sys.modules, "gi", gi_module)
+    monkeypatch.setitem(sys.modules, "gi.repository", repository)
+    return glib
 
 @pytest.fixture
 def x():
@@ -266,13 +375,60 @@ def test_the_worker_tick_reverts_it_with_no_op_at_all(x, clock):
 
 
 def test_the_spare_keycodes_rotate(x, clock):
-    inp = screen_input.Input(x, clock=clock)
+    inp = screen_input.Input(x, clock=clock, sleep=clock.sleep)
     euro = 0x01000000 + 0x20AC
     feed(inp, op="text", text="\u20ac\u00e7")
     # Two different characters take two keycodes, so the first one's mapping is
     # not pulled out from under a client that has not fetched it yet.
     assert [call for call in x.calls if call[0] == "remap"] == [("remap", 200, (euro,)),
                                                                ("remap", 199, (0xE7,))]
+    # Neither of those slots had been pressed before, so no wait was needed.
+    assert clock.slept == []
+
+
+def test_a_slot_already_holding_the_character_is_reused(x, clock):
+    inp = screen_input.Input(x, clock=clock, sleep=clock.sleep)
+    euro = 0x01000000 + 0x20AC
+    feed(inp, op="text", text="\u20ac\u00e7\u20ac")
+    # The third character is the first one again, so slot 200 is used as it is:
+    # two mappings, not three, and no wait on its own keysym.
+    assert [call for call in x.calls if call[0] == "remap"] == [("remap", 200, (euro,)),
+                                                               ("remap", 199, (0xE7,))]
+    assert clock.slept == []
+
+
+def test_a_burst_of_spare_characters_never_reuses_a_slot_too_soon(x, clock):
+    # Nine characters the keyboard has no keycode for in one text op (a paste, or
+    # an IME commit): the pool is eight, so one slot comes round again. Its last
+    # press must be old enough for the clients to have fetched its keysym before it
+    # is rewritten, or the earlier character resolves as the later one (I-B).
+    x.clock = clock
+    inp = screen_input.Input(x, clock=clock, sleep=clock.sleep)
+    chars = "\u20ac\u00e7\u00e3\u00f5\u00e1\u00e9\u00ed\u00f3\u00fa"
+    assert len(set(chars)) == 9
+    feed(inp, op="text", text=chars)
+
+    pressed_at = {}
+    for kind, keycode, at in x.timeline:
+        if kind == "remap":
+            if keycode in pressed_at:
+                assert at - pressed_at[keycode] >= screen_input.SPARE_REMAP_HOLD_S
+        else:
+            pressed_at[keycode] = at
+    # Every character was mapped before its press (the draw held the keysym the
+    # remap just put there), and no keysym went to two slots.
+    mapped = {}
+    presses = []
+    for call in x.calls:
+        if call[0] == "remap":
+            mapped[call[1]] = call[2][0]
+        elif call[0] == "key" and call[2]:
+            presses.append(mapped.get(call[1]))
+    assert presses == [screen_input.keysym_for(char) for char in chars]
+    assert len([call for call in x.calls if call[0] == "remap"]) == 9
+    assert len({call[1] for call in x.calls if call[0] == "remap"}) == 8
+    # Only the ninth character had to wait for a slot.
+    assert clock.slept == [screen_input.SPARE_REMAP_HOLD_S]
 
 def test_text_is_capped_at_one_moonlight_packet(inp, x):
     feed(inp, op="text", text="a" * 40)
@@ -292,6 +448,28 @@ def test_text_releases_a_shift_the_pad_holds_and_presses_it_again(inp, x):
     feed(inp, op="text", text="a")
     assert x.calls == [("key", 50, False), ("key", 38, True), ("key", 38, False),
                        ("key", 50, True)]
+
+
+def test_text_lifts_a_held_right_shift_too(inp, x):
+    # Shift_R has its own keycode, so comparing with Shift_L alone let a hardware
+    # keyboard's right Shift upper-case typed text (the review's m3).
+    feed(inp, op="key", vk=0xA1, down=True)  # VK_RSHIFT
+    assert x.calls == [("key", 62, True)]
+    x.calls.clear()
+    feed(inp, op="text", text="a")
+    assert x.calls == [("key", 62, False), ("key", 38, True), ("key", 38, False),
+                       ("key", 62, True)]
+
+
+def test_a_spare_character_lifts_a_held_shift_too(x, clock):
+    # A spare keycode mapped to "ç" is one keysym at level 0, but Shift gives its
+    # capital: with Shift still down the app would get "Ç" (the review's m3).
+    inp = screen_input.Input(x, clock=clock, sleep=clock.sleep)
+    feed(inp, op="key", vk=0x10, down=True, dev="pad")
+    x.calls.clear()
+    feed(inp, op="text", text="\u00e7", dev="pad")
+    assert x.calls == [("remap", 200, (0xE7,)), ("key", 50, False),
+                       ("key", 200, True), ("key", 200, False), ("key", 50, True)]
 
 
 def test_a_character_on_a_second_group_goes_through_a_spare_keycode(x, clock):
@@ -493,6 +671,48 @@ def test_the_screen_size_is_read_again_on_a_point(x, clock):
     feed(inp, op="abs", x=0.5, y=0.5)
     assert x.calls[-1] == ("move_abs", 960, 540)
 
+# --- the cursor window -------------------------------------------------------
+
+def test_the_cursor_is_root_sized_and_repaints_only_the_arrows_boxes(gtk):
+    # Gamescope scales an overlay window narrower than the root up to fill the
+    # screen, so the window covers the root and a move repaints two small boxes
+    # (the review's I-A).
+    cursor = screen_input.GtkCursor()
+    cursor.size(1920, 1080)
+    cursor.show(100, 200)
+    gtk.run()
+    window = cursor.window
+    assert ("resize", 1920, 1080) in window.calls
+    assert window.visible
+    assert ("queue_draw_area", 100, 200, cursor.ARROW, cursor.ARROW) in window.calls
+    # Nothing moves the window: its position is the screen's, not the pointer's.
+    assert not [call for call in window.calls if call[0] == "move" and call[1:2] != (0,)]
+
+    window.calls.clear()
+    cursor.show(140, 260)
+    cursor.show(160, 280)  # a second move before the loop got to the first
+    gtk.run()
+    # One GTK wake-up for both, and the old and final boxes only.
+    boxes = [call for call in window.calls if call[0] == "queue_draw_area"]
+    assert boxes == [("queue_draw_area", 100, 200, cursor.ARROW, cursor.ARROW),
+                     ("queue_draw_area", 160, 280, cursor.ARROW, cursor.ARROW)]
+
+    cursor.hide()
+    gtk.run()
+    assert not window.visible
+
+
+def test_the_cursor_window_follows_a_root_size_change(gtk):
+    cursor = screen_input.GtkCursor()
+    cursor.size(1280, 720)
+    cursor.show(10, 10)
+    gtk.run()
+    cursor.size(1920, 1080)  # a TV mode change, from the worker's reading
+    cursor.show(20, 20)
+    gtk.run()
+    assert ("resize", 1920, 1080) in cursor.window.calls
+
+
 # --- the socket -------------------------------------------------------------
 
 def test_the_socket_lives_in_the_screens_run_dir(monkeypatch, tmp_path):
@@ -573,9 +793,68 @@ def test_a_bad_datagram_is_still_one_line(tmp_path):
     daemon = screen_input.Daemon(screen_input.Input(FakeX()))
     daemon.queue.put(b"not json")
     daemon.queue.put(b"not json")
-    assert daemon.handle(daemon.queue.get(True)) is False
-    assert daemon.handle(daemon.queue.get(True)) is False
+    assert daemon.handle(daemon.queue.get()) is False
+    assert daemon.handle(daemon.queue.get()) is False
     assert daemon.reported == {"a datagram that is not JSON"}
+
+
+def test_the_op_of_a_datagram_is_read_without_parsing_it():
+    assert screen_input.op_kind(b'{"op":"rel","dx":1,"dy":2,"dev":"a"}') == "rel"
+    assert screen_input.op_kind(b'{"op": "key", "vk": 65}') == "key"  # json.dumps' spacing
+    assert screen_input.op_kind(b'{"text":"op"}') == ""  # nothing readable: state
+    assert screen_input.op_kind(b"not json") == ""
+    assert screen_input.op_kind(b'{"op":"text","text":"op"}') == "text"
+
+
+def test_a_full_queue_drops_the_oldest_moves_and_never_a_held_key():
+    # A stalled worker (Xwayland or Gamescope hung) must not collect a backlog of
+    # stale input, and must never lose the button or key that is holding something
+    # (the review's m4).
+    ops = screen_input.OpQueue(limit=4)
+    for dx in range(4):
+        ops.put(f'{{"op":"rel","dx":{dx},"dy":0}}'.encode())
+    assert ops.qsize() == 4
+    ops.put(b'{"op":"button","button":1,"down":true}')
+    assert ops.qsize() == 4
+    assert ops.dropped == 1
+    queued = [ops.get() for _ in range(4)]
+    assert queued[0] == b'{"op":"rel","dx":1,"dy":0}'  # the oldest move went
+    assert queued[-1] == b'{"op":"button","button":1,"down":true}'
+    # A queue of state ops only keeps every one of them, in order.
+    kept = screen_input.OpQueue(limit=2)
+    kept.put(b'{"op":"key","vk":65,"down":true}')
+    kept.put(b'{"op":"key","vk":65,"down":false}')
+    assert kept.qsize() == 2
+    assert [kept.get(), kept.get()] == [b'{"op":"key","vk":65,"down":true}',
+                                        b'{"op":"key","vk":65,"down":false}']
+    assert kept.dropped == 0
+    # And an incoming move is the one to lose when everything waiting is state.
+    kept.put(b'{"op":"button","button":1,"down":true}')
+    kept.put(b'{"op":"key","vk":65,"down":true}')
+    assert kept.qsize() == 2
+    kept.put(b'{"op":"abs","x":0.5,"y":0.5}')
+    assert kept.qsize() == 2 and kept.dropped == 1
+
+
+def test_a_full_state_queue_makes_the_reader_wait_instead_of_dropping():
+    # Nothing may be dropped, so put() waits for room; one take lets it through.
+    import threading
+    ops = screen_input.OpQueue(limit=1)
+    ops.put(b'{"op":"button","button":1,"down":true}')
+    started, done = threading.Event(), threading.Event()
+
+    def reader():
+        started.set()
+        ops.put(b'{"op":"key","vk":65,"down":true}')
+        done.set()
+
+    threading.Thread(target=reader, daemon=True).start()
+    assert started.wait(2.0)
+    assert not done.wait(0.2)  # started, and still waiting for room
+    assert ops.qsize() == 1 and ops.dropped == 0
+    ops.get()
+    assert done.wait(2.0)
+    assert ops.qsize() == 1 and ops.dropped == 0
 
 
 def test_nothing_logs_a_key_or_a_coordinate(inp, logged):

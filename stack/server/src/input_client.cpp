@@ -36,8 +36,16 @@ sockaddr_un address_for(const std::filesystem::path &path) {
 }
 
 /// A state-changing send's retries: 20 sends a millisecond apart is 20 ms at most
-/// on the control channel's thread, and it outlasts a frame of the daemon's work.
+/// for one op. The window and its budget below cap the whole ENet thread, because
+/// that thread also feeds every device's pads and pings.
 constexpr int kSendAttempts = 20;
+
+/// The most the control channel's thread may spend sleeping for retries in one
+/// second. A frozen daemon (not dead: its socket is still bound) answers EAGAIN
+/// on every send, and 20 ms per key or tap would block the channel for most of
+/// each second. Past the budget a state op is still tried once, and then dropped.
+constexpr auto kRetryWindow = std::chrono::seconds(1);
+constexpr auto kRetryBudget = std::chrono::milliseconds(50);
 
 /// How often a full queue is worth a log line: it is one per event otherwise.
 constexpr auto kQueueFullLogInterval = std::chrono::seconds(5);
@@ -61,6 +69,9 @@ struct InputClient::Impl {
   std::string reported;
   /// When the full-queue line was last sent, so a burst is one line.
   std::chrono::steady_clock::time_point queue_full_at{};
+  /// The retry sleep spent in the current second (see kRetryBudget).
+  std::chrono::steady_clock::time_point budget_start{};
+  std::chrono::milliseconds budget_used{0};
 
   void log_once(const std::string &message) {
     if (reported == message) {
@@ -101,6 +112,21 @@ struct InputClient::Impl {
               path);
   }
 
+  /// Charge one more retry's millisecond to this second. False when the budget is
+  /// spent: the op is tried once and dropped rather than blocking the channel.
+  bool spend_retry() {
+    const auto now = std::chrono::steady_clock::now();
+    if (now - budget_start >= kRetryWindow) {
+      budget_start = now;
+      budget_used = std::chrono::milliseconds(0);
+    }
+    if (budget_used >= kRetryBudget) {
+      return false;
+    }
+    budget_used += std::chrono::milliseconds(1);
+    return true;
+  }
+
   void send_to(const sockaddr_un &address, const std::string &path, std::string_view datagram,
                InputDelivery delivery) {
     if (fd < 0) {
@@ -109,6 +135,7 @@ struct InputClient::Impl {
     if (datagram.size() > kMaxInputDatagram) {
       return; // the daemon would ignore it; it is never one of ours
     }
+    const bool retry = delivery == InputDelivery::kRetryWhenFull;
     for (int attempt = 0; attempt < kSendAttempts; ++attempt) {
       const auto sent = ::sendto(fd, datagram.data(), datagram.size(), 0,
                                  reinterpret_cast<const sockaddr *>(&address), sizeof(address));
@@ -122,8 +149,10 @@ struct InputClient::Impl {
       }
       const auto error = errno;
       if (error == EAGAIN || error == ENOBUFS) {
-        note_queue_full(path);
-        if (delivery != InputDelivery::kRetryWhenFull || attempt + 1 == kSendAttempts) {
+        // Logged when this op really gives up (its last attempt), never when a
+        // retry turns it into a delivered event.
+        if (!retry || attempt + 1 == kSendAttempts || !spend_retry()) {
+          note_queue_full(path);
           return;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));

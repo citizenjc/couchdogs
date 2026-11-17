@@ -32,7 +32,9 @@ std::filesystem::path input_socket_for(const std::filesystem::path &screen_pipew
 /// What a send does when the daemon's datagram queue is full (EAGAIN: the kernel
 /// refuses once `net.unix.max_dgram_qlen` datagrams wait). A move is worth
 /// nothing a moment later, so it goes; a button, a key, text or a finger's up is
-/// state the app would keep, so it waits a few milliseconds instead.
+/// state the app would keep, so it waits a few milliseconds instead, within a
+/// per-second budget for the whole channel (a frozen daemon must not block every
+/// device's pads).
 enum class InputDelivery {
   kDropWhenFull,
   kRetryWhenFull,
