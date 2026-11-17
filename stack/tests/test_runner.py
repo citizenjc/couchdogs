@@ -11,6 +11,7 @@ from conftest import add_recipe, write_store
 import catalogue
 import install
 import runner as runner_mod
+import storeindex as storeindex_mod
 from focus import SHELL_APPID, Window
 
 GB = 1024**3
@@ -1440,11 +1441,15 @@ def test_an_icon_missing_from_the_cache_is_none(r):
 
 
 def test_the_store_carries_the_last_fetches_household_line(r, monkeypatch):
-    monkeypatch.setattr(r.storeindex, "refresh",
-                        lambda force=False: "Store signature check failed")
-    assert r.store()["store_error"] == "Store signature check failed"
-    monkeypatch.setattr(r.storeindex, "refresh", lambda force=False: None)
-    assert r.store()["store_error"] is None
+    # A token and an index, or the fetch never reaches cosign at all.
+    (Path(r.env["STATE_DIR"]) / "store-token").write_text("a-token\n")
+    r.storeindex.host, r.storeindex.repo = "ghcr.io", "acme/couchdogs-store-index"
+
+    def refuse(token):
+        raise storeindex_mod.VerifyError(storeindex_mod.SIGNATURE)
+    monkeypatch.setattr(r.storeindex, "_fetch", refuse)
+    assert r.storeindex.refresh(force=True) == storeindex_mod.SIGNATURE
+    assert r.store()["store_error"] == storeindex_mod.SIGNATURE
 
 
 def test_a_pull_app_shows_installed_only_on_the_index_source(r, env):

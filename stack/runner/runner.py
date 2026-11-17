@@ -420,11 +420,12 @@ class Runner:
         return self.installer.ready(app)
 
     def _store_apps(self) -> tuple[list[StoreApp], list[str], str | None]:
-        # A Store page asks at most once per 10 minutes (StoreIndex.refresh);
-        # a failed fetch keeps the last list.
-        store_error = self.storeindex.refresh()
-        apps, _errors, read_error = self._catalogue()
-        return apps, _errors, store_error or read_error
+        # A Store page draws the cache and asks for a fetch; never the other
+        # way round. The TV must not wait on the internet for its home, and a
+        # fetch that cannot start (no token, no index) is said at once.
+        self.storeindex.start_refresh()
+        apps, errors, store_error = self._catalogue()
+        return apps, errors, store_error or self.storeindex.offline_error()
 
     def icon(self, app_id: str) -> tuple[bytes, str] | None:
         """A cached icon of an app the verified index lists, and its type.

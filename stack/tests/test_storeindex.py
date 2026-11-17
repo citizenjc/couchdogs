@@ -5,6 +5,8 @@ import shutil
 import stat
 import subprocess
 import tarfile
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -502,3 +504,56 @@ def test_the_token_cli_with_no_token_says_so(tmp_path, monkeypatch, capsys):
 def test_the_token_cli_usage_is_stdin_only(capsys):
     assert storeindex.main([]) == 2
     assert "stdin" in capsys.readouterr().err
+
+
+class BlockingRegistry(FakeRegistry):
+    """A registry whose manifest call waits until the test lets it go."""
+
+    def __init__(self, raw, blobs):
+        super().__init__(raw, blobs)
+        self.started = threading.Event()
+        self.release = threading.Event()
+        self.manifest_calls = 0
+
+    def manifest(self, ref):
+        self.manifest_calls += 1
+        self.started.set()
+        assert self.release.wait(10), "the test never let the fetch go"
+        return super().manifest(ref)
+
+
+def test_a_second_ask_never_starts_a_second_fetch_at_once(tmp_path):
+    registry, _ = artifact([pull_app()])
+    blocking = BlockingRegistry(registry.raw, registry.blobs)
+    store = make(tmp_path, blocking)
+    assert store.start_refresh(force=True) is True
+    assert blocking.started.wait(5)
+    # A page asking now gets the cache at once; the fetch in flight is not
+    # duplicated, and nothing here waits for the network.
+    began = time.monotonic()
+    assert store.start_refresh(force=True) is False
+    assert store.refresh(force=True) is None
+    assert time.monotonic() - began < 2
+    assert blocking.manifest_calls == 1
+    blocking.release.set()
+    deadline = time.monotonic() + 10
+    while store._lock.locked() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not store._lock.locked()
+    assert blocking.manifest_calls == 1
+    assert (store.state_dir / "store" / "index.json").is_file()
+
+
+def test_start_refresh_skips_a_fetch_that_is_not_due(tmp_path):
+    clock = [1000.0]
+    registry, _ = artifact([pull_app()])
+    store = make(tmp_path, registry, clock=lambda: clock[0])
+    assert store.refresh(force=True) is None
+    assert store.start_refresh() is False
+    assert len(registry.refs) == 1
+    clock[0] += storeindex.REFRESH_SECONDS + 1
+    assert store.start_refresh() is True
+    deadline = time.monotonic() + 5
+    while (len(registry.refs) < 2 and time.monotonic() < deadline):
+        time.sleep(0.01)
+    assert len(registry.refs) == 2

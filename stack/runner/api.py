@@ -529,13 +529,14 @@ def main():
         log(f"cannot start: {e}")
         sys.exit(2)
     control = make_control(runner, docker, env)
-    # The first fetch, once per start (bounded by its own timeouts), so the
-    # store is there without waiting for someone to open the page.
-    runner.storeindex.refresh(force=True)
     if control is not None:
         threading.Thread(target=control.serve_forever, daemon=True).start()
     threading.Thread(target=reconcile_forever, args=(runner, threading.Event()), daemon=True).start()
     threading.Thread(target=screens_forever, args=(screens, threading.Event()), daemon=True).start()
+    # The first store fetch, on its own thread and after the loops above: a
+    # slow or unreachable registry and cosign must never keep the TV's home,
+    # its reconcile or a device screen waiting. The cache serves meanwhile.
+    runner.storeindex.start_refresh(force=True)
     port = int(env.get("RUNNER_PORT", "8980"))
     log(f"api: listening on 0.0.0.0:{port}")
     make_api(runner, "0.0.0.0", port, screens).serve_forever()

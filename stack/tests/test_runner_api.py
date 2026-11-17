@@ -12,6 +12,7 @@ from conftest import write_store
 
 import api
 import install
+import oci
 import runner as runner_mod
 import screens as screens_mod
 from test_runner import FakeDocker, FakePadd, FakeScreen, fake_installer
@@ -747,3 +748,40 @@ def test_the_household_view_carries_the_store_line_when_the_wizard_is_due(tmp_pa
     view = run.household_view()
     assert view["wizard"] is True
     assert view["store_error"] == "Store needs a token: run ./couchdogs store-token on the host"
+
+
+def test_home_answers_while_a_store_fetch_is_blocked(tmp_path):
+    # The TV must never wait on the internet: a blocked fetch is one thread,
+    # and /home and /store draw the cache meanwhile.
+    run = household_runner(tmp_path)
+    (Path(run.env["STATE_DIR"]) / "store-token").write_text("a-token\n")
+    run.storeindex.host, run.storeindex.repo = "ghcr.io", "acme/couchdogs-store-index"
+    started, release = threading.Event(), threading.Event()
+
+    class Blocking:
+        def manifest(self, ref):
+            started.set()
+            release.wait(10)
+            raise oci.RegistryError("registry answered 401")
+
+    run.storeindex.registry = lambda host, repo, token: Blocking()
+    srv = api.make_api(run, "127.0.0.1", 0, FakeScreens(run))
+    url = serve(srv)
+    try:
+        assert run.storeindex.start_refresh(force=True) is True
+        assert started.wait(5)
+        began = time.monotonic()
+        # No image is installed here, so the home is empty; what matters is
+        # that it answered while the fetch was still holding the registry.
+        status, home = request(url + "/home")
+        assert status == 200 and home["apps"] == []
+        status, store = request(url + "/store")
+        assert status == 200 and {a["id"] for a in store["apps"]} == {"plex", "es-de"}
+        assert time.monotonic() - began < 2
+    finally:
+        release.set()
+        deadline = time.monotonic() + 10
+        while run.storeindex._lock.locked() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        srv.shutdown()
+        srv.server_close()

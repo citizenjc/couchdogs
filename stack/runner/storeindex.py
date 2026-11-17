@@ -28,6 +28,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Callable, Mapping
@@ -262,6 +263,9 @@ class StoreIndex:
         self.registry = registry or (lambda host, repo, token: oci.Registry(host, repo, token))
         self.now = now
         self.config_root = config_root
+        # One fetch at a time: the startup one, a Store page's and a retry can
+        # all ask at once, and two would download and swap the same index.
+        self._lock = threading.Lock()
         self._last_attempt: float | None = None
         self._error: str | None = None
 
@@ -356,24 +360,64 @@ class StoreIndex:
     def error(self) -> str | None:
         return self._error
 
+    def offline_error(self) -> str | None:
+        """The line for a fetch that cannot even start (no token, no index).
+
+        Local and cheap, so a page can say it at once instead of waiting for
+        the background fetch to reach the same conclusion.
+        """
+        if self.token() is None:
+            return TOKEN_ERROR
+        if not self.repo:
+            return UNREACHABLE
+        return None
+
     def refresh(self, force: bool = False) -> str | None:
         """Fetch and swap in a verified index; the household text or None.
 
-        At most once per REFRESH_SECONDS unless forced (the runner's start).
+        At most once per REFRESH_SECONDS unless forced, and never waits: a
+        fetch already running (the startup one included) means this call
+        answers at once with what the cache says. A request path asks
+        start_refresh() instead, so even a free slot never blocks it.
         """
         now = self.now()
         if not force and self._last_attempt is not None and now - self._last_attempt < REFRESH_SECONDS:
             return self._error
-        self._last_attempt = now
+        if not self._lock.acquire(blocking=False):
+            return self._error  # one is in flight: the cache is what we have
+        try:
+            self._last_attempt = now
+            self._refresh()
+        finally:
+            self._lock.release()
+        return self._error
+
+    def start_refresh(self, force: bool = False) -> bool:
+        """Start a due fetch on its own daemon thread; never blocks the caller.
+
+        The TV must never wait on the internet: a Store page draws the cache
+        now and asks here, and the runner's start uses this too. One fetch at
+        a time, because refresh() takes the same lock.
+        """
+        now = self.now()
+        if not force and self._last_attempt is not None and now - self._last_attempt < REFRESH_SECONDS:
+            return False
+        if self._lock.locked():
+            return False
+        threading.Thread(target=self.refresh, args=(force,), daemon=True,
+                         name="store-refresh").start()
+        return True
+
+    def _refresh(self) -> None:
         token = self.token()
         if token is None:
             self._error = TOKEN_ERROR
             log("no store token: run ./couchdogs store-token on the host")
-            return self._error
+            return
         if not self.repo:
             self._error = UNREACHABLE
             log("STORE_INDEX is not set, so there is no index to fetch")
-            return self._error
+            return
         try:
             self._fetch(token)
         except VerifyError:
@@ -393,7 +437,6 @@ class StoreIndex:
             log(f"the cache could not be written or read ({e.__class__.__name__})")
         else:
             self._error = None
-        return self._error
 
     def _blob(self, registry, layer: dict) -> bytes:
         data = registry.blob(layer["digest"])
