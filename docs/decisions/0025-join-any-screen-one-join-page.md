@@ -1,6 +1,6 @@
 # 0025: Any screen joins any other, from one Join page
 
-Status: Proposed (owner's direction, 2026-11-16)
+Status: Proposed (owner's direction, 2026-11-16); the Join card's "Home on" and "Quit on" items are superseded by ADR 0027
 
 ## Context
 
