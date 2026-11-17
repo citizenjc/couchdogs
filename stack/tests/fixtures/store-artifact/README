@@ -1,0 +1,25 @@
+store-artifact: one real index artifact, for the runner's contract test
+
+These are the four files the store repo's CI pushes as the signed index, built
+from couchdogs-store at commit 1e0ea8c (2026-11-17), whose BASE_REF is the
+Couchdogs commit 0df2de650d091cefcfc9209cf76a94b926672dfd. Couchdogs' base at
+that commit is byte-identical to the store's vendor/base, so the sources here
+are also the labels the runner computes locally for Plex and Steam.
+
+The command, run in the store repo (its three pullable apps were not actually
+built, so a fake --built folder gave them digests):
+
+    mkdir -p /tmp/built
+    printf '%s' '{"id":"es-de","digest":"sha256:1111111111111111111111111111111111111111111111111111111111111111","size":1000}' > /tmp/built/es-de.json
+    printf '%s' '{"id":"jellyfin","digest":"sha256:2222222222222222222222222222222222222222222222222222222222222222","size":2000}' > /tmp/built/jellyfin.json
+    printf '%s' '{"id":"vacuumtube","digest":"sha256:3333333333333333333333333333333333333333333333333333333333333333","size":3000}' > /tmp/built/vacuumtube.json
+    python ci/index.py index --root . --built /tmp/built --serial 5 --out /tmp/out
+
+The digests are placeholders that only have to look like digests; what the
+runner is tested against is the shape: a published app's recipe keeps
+`image: couchdogs-<id>:local` and its `store.build` name, while its index entry
+carries the digest-pinned `image`; a redistribute: false app has no entry image
+and a build-<id>.tar.gz whose members are `<id>/...`.
+
+Do not edit these files by hand. Regenerate them from the store repo at a
+commit worth pinning, then update the commit named above.
