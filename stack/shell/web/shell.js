@@ -922,7 +922,9 @@ function loadDevices(reopen = false) {
   api("/api/devices").then((answer) => {
     pairedDevices = Array.isArray(answer.devices) ? answer.devices : [];
     if (settingsPage) render();
-    if (reopen) openDevices();
+    // From the answer only where the press that asked for it still matters:
+    // B may have left Settings while the request was out.
+    if (reopen && settingsPage && !card) openDevices();
   }, (e) => {
     // Inside the card, not stacked over another one: nothing else is open when
     // this is the Devices row that failed.
