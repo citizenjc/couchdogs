@@ -1340,29 +1340,27 @@ def passes(r, seconds, step=1):
         r.reconcile()
 
 
-def test_blank_home_restarts_the_kiosk_then_the_screen_once(r):
+def test_blank_home_restarts_the_screen(r):
     blank_tv(r)
     passes(r, runner_mod.BLANK_AFTER - 2)
     assert r.docker.named("restart") == []
     passes(r, 3)
-    assert r.docker.named("restart") == [("restart", "couchdogs-tv-shell")]
-    passes(r, runner_mod.BLANK_AGAIN)
-    assert r.docker.named("restart") == [("restart", "couchdogs-tv-shell"),
-                                         ("restart", runner_mod.TV_SCREEN)]
-    passes(r, 120)  # still blank: nothing more until the screen goes down
-    assert len(r.docker.named("restart")) == 2
+    assert r.docker.named("restart") == [("restart", runner_mod.TV_SCREEN)]
 
 
-def test_blank_screen_restart_is_rate_limited(r):
+def test_blank_again_soon_after_restarts_the_kiosk_not_the_screen(r):
     blank_tv(r)
-    passes(r, runner_mod.BLANK_AFTER + runner_mod.BLANK_AGAIN + 2)
+    passes(r, runner_mod.BLANK_AFTER + 1)
     r.screen.up = False  # the screen restart
     r.reconcile()
     r.screen.up = True
-    passes(r, runner_mod.BLANK_AFTER + runner_mod.BLANK_AGAIN + 2)
+    passes(r, runner_mod.BLANK_AFTER + 1)
+    passes(r, runner_mod.BLANK_AFTER)
     restarts = [c[1] for c in r.docker.named("restart")]
-    # The kiosk again, but the screen not twice within BLANK_SCREEN_EVERY.
-    assert restarts == ["couchdogs-tv-shell", runner_mod.TV_SCREEN, "couchdogs-tv-shell"]
+    assert restarts == [runner_mod.TV_SCREEN, "couchdogs-tv-shell", "couchdogs-tv-shell"]
+    # Past BLANK_SCREEN_EVERY the screen gets another go.
+    passes(r, runner_mod.BLANK_SCREEN_EVERY, step=runner_mod.BLANK_AFTER)
+    assert runner_mod.TV_SCREEN in [c[1] for c in r.docker.named("restart")[3:]]
 
 
 def test_home_on_screen_is_left_alone(r):

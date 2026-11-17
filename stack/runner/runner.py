@@ -72,13 +72,13 @@ SCREEN_RESTART_WINDOW = 30
 # At most one reopen per app per this many seconds, so an app that resets the
 # GPU at every start cannot loop; the next one waits for the player.
 REOPEN_EVERY = 600
-# The TV home not on screen this long (screen up, baselayer the shell's, no
-# focused app) restarts the kiosk; still not on screen BLANK_AGAIN later, the
-# screen container, at most once per BLANK_SCREEN_EVERY. Gamescope only lights
-# the output once something is focused, so this is a blank TV. Seen twice on
-# 2026-11-17 and not reproduced since; the log line keeps the evidence.
+# The TV home not on screen for BLANK_AFTER (screen up, baselayer the shell's,
+# no focused app) restarts the TV screen, at most once per BLANK_SCREEN_EVERY;
+# within that, the kiosk instead. Gamescope only lights HDMI once something is
+# focused, so this is a blank TV. Seen after screen recreates on 2026-11-17:
+# Gamescope listed the kiosk window as focusable for 769 and still focused
+# nothing; a kiosk restart did not help, a screen restart did.
 BLANK_AFTER = 30
-BLANK_AGAIN = 60
 BLANK_SCREEN_EVERY = 600
 
 
@@ -236,7 +236,6 @@ class Runner:
         # Blank home watchdog (TV only): since when, what was tried, and when
         # the screen was last restarted for it.
         self._blank_since: float | None = None
-        self._blank_step = 0
         self._blank_screen_at: float | None = None
         # How a reopen runs: on its own thread, since a launch may pull for
         # minutes and the 1 s loop must not wait (tests run it inline).
@@ -978,29 +977,27 @@ class Runner:
         self._reopen_if_due()
 
     def _watch_blank(self, blank: bool):
-        """Heals a TV whose home is not shown: kiosk first, then the screen."""
+        """Heals a TV whose home is not shown: the screen, else the kiosk."""
         if self.screen_id != SCREEN or not blank:
-            self._blank_since, self._blank_step = None, 0
+            self._blank_since = None
             return
         now = self.clock()
         if self._blank_since is None:
             self._blank_since = now
             return
         gone = now - self._blank_since
-        if self._blank_step == 0 and gone >= BLANK_AFTER:
-            self._blank_step = 1
-            log(f"home not on screen for {int(gone)} s, restarting the kiosk; {self.screen.describe()}")
-            self._restart(self.shell_container)
-        elif self._blank_step == 1 and gone >= BLANK_AFTER + BLANK_AGAIN:
-            self._blank_step = 2
-            last = self._blank_screen_at
-            if last is not None and now - last < BLANK_SCREEN_EVERY:
-                log(f"home still not on screen; the screen was restarted for this {int(now - last)} s ago, "
-                    f"not again; {self.screen.describe()}")
-                return
+        if gone < BLANK_AFTER:
+            return
+        self._blank_since = now  # the next try, if any, is BLANK_AFTER from here
+        last = self._blank_screen_at
+        if last is None or now - last >= BLANK_SCREEN_EVERY:
             self._blank_screen_at = now
-            log(f"home still not on screen, restarting {TV_SCREEN}; {self.screen.describe()}")
+            log(f"home not on screen for {int(gone)} s, restarting {TV_SCREEN}; {self.screen.describe()}")
             self._restart(TV_SCREEN)
+        else:
+            log(f"home not on screen for {int(gone)} s, the screen was restarted {int(now - last)} s ago, "
+                f"restarting the kiosk; {self.screen.describe()}")
+            self._restart(self.shell_container)
 
     def _restart(self, name: str):
         def run():

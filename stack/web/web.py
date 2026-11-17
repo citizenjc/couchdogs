@@ -149,6 +149,13 @@ def session_cookie(token: str | None) -> str:
     return f"{base}; Max-Age={COOKIE_MAX_AGE}" if token else f"{base}; Max-Age=0"
 
 
+class Server(ThreadingHTTPServer):
+    # The stdlib listens with a backlog of 5: a burst of connects (a page and
+    # its assets from a few phones, or a password guesser) got connection resets
+    # instead of a queue, and the lockout test saw them under load.
+    request_queue_size = 64
+
+
 def make_server(shell: RunnerShell, static: Path, host: str, port: int,
                 clock=time.monotonic, hosts: set[str] = frozenset()) -> ThreadingHTTPServer:
     root = Path(static).resolve()
@@ -372,7 +379,7 @@ def make_server(shell: RunnerShell, static: Path, host: str, port: int,
             # Method and path only: no query, header, body or address detail.
             print(f"web: {self.command} {self.path.split('?')[0]}", file=sys.stderr, flush=True)
 
-    return ThreadingHTTPServer((host, port), Handler)
+    return Server((host, port), Handler)
 
 
 def main() -> None:
