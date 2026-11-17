@@ -1,6 +1,7 @@
 """App recipes: what the runner needs to start one app on a screen.
 
-A recipe is a small YAML file in `stack/recipes/`. It never holds a host
+A recipe is one app entry of the store's signed index; the runner reads it
+from the verified cache and nowhere else (ADR 0030). It never holds a host
 path: mounts name a household folder (`roms`, `bios`, `media`, ...) whose
 path comes from `.env` as `<NAME>_DIR`, or else `LIBRARY_DIR/<name>`, so one
 recipe works for every household's storage layout ("set once and use
