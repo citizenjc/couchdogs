@@ -1586,8 +1586,10 @@ def test_about_does_not_hold_the_screens_lock_across_the_inspect(screens, docker
     real = docker.image_inspect
     started = threading.Event()
 
+    # Only the first inspect is slow: a device's home asks for About too, and
+    # its own (fast) inspect must not wait behind the TV's slow one.
     def slow(image):
-        if "couchdogs-runner" in image:
+        if "couchdogs-runner" in image and not started.is_set():
             started.set()
             time.sleep(0.3)
         return real(image)
@@ -1609,8 +1611,8 @@ def test_about_does_not_hold_the_screens_lock_across_the_inspect(screens, docker
 
 def test_the_household_settings_ride_on_every_home(server, screens, env):
     # ADR 0029: the page groups its apps and draws its clock from these, so every
-    # home carries them; About is the TV's own.
-    screens.open(DEVICE, 1280, 720, 60)
+    # home carries them, and every Settings page shows About.
+    screens.open(DEVICE, 1280, 720, 60, name="Handheld")
     code, home = request(server + "/home")
     assert code == 200
     assert home["settings"] == {"group_by_kind": False, "clock": "24h"}
@@ -1620,23 +1622,34 @@ def test_the_household_settings_ride_on_every_home(server, screens, env):
 
     code, device_home = request(server + f"/screens/{DEVICE}/home")
     assert code == 200 and device_home["settings"] == {"group_by_kind": False, "clock": "24h"}
-    assert "about" not in device_home and "tv" not in device_home
+    assert device_home["about"] == home["about"]
+    # The device's own name for its Settings page; the TV-only rows key on "tv".
+    assert device_home["name"] == "Handheld" and "tv" not in device_home
 
 
-def test_the_tv_sets_the_household_settings_and_a_device_shell_cannot(server, screens, env, docker):
-    screens.open(DEVICE, 1280, 720, 60)
+def test_any_home_sets_the_household_settings_and_the_tv_hears_of_a_device(server, screens, env, docker):
+    screens.open(DEVICE, 1280, 720, 60, name="Handheld")
     code, home = request(server + "/settings", "POST", {"group_by_kind": True, "clock": "12h"})
     assert code == 200 and home["settings"] == {"group_by_kind": True, "clock": "12h"}
     # Written where a restart finds them, like the join setting.
     assert screens.settings.group_by_kind() is True and screens.settings.clock() == "12h"
     fresh = screens_mod.Screens(env, docker, screens.padd, clock=screens.clock, tv=screens.tv)
     assert fresh.settings.group_by_kind() is True and fresh.settings.clock() == "12h"
+    # The TV changing its own household values toasts nobody.
+    assert toasts(docker) == []
 
-    # A device's shell may not change the household's values: 403, not a quiet
-    # change every other screen would follow (ADR 0029).
+    # A paired device is the household's too (the owner wanted its Settings
+    # page full): it sets them, and the TV says who changed its home.
     code, body = request(server + f"/screens/{DEVICE}/settings", "POST", {"clock": "24h"})
-    assert code == 403 and "TV" in body["error"]
-    assert screens.settings.clock() == "12h"
+    assert code == 200 and body["settings"]["clock"] == "24h"
+    assert screens.settings.clock() == "24h"
+    assert toasts(docker) == [("couchdogs-screen-tv-1", "Handheld set the clock to 24-hour", "4")]
+    code, _ = request(server + f"/screens/{DEVICE}/settings", "POST", {"group_by_kind": False})
+    assert code == 200 and toasts(docker)[1:] == [
+        ("couchdogs-screen-tv-1", "Handheld stopped grouping apps", "4")]
+    # The same value again changes nothing, so it says nothing.
+    assert request(server + f"/screens/{DEVICE}/settings", "POST", {"group_by_kind": False})[0] == 200
+    assert len(toasts(docker)) == 2
     # Its own setting still works there.
     assert request(server + f"/screens/{DEVICE}/settings", "POST", {"joinable": False})[0] == 200
 
@@ -1644,7 +1657,7 @@ def test_the_tv_sets_the_household_settings_and_a_device_shell_cannot(server, sc
     assert request(server + "/settings", "POST", {"clock": "13h"})[0] == 400
     assert request(server + "/settings", "POST", {"group_by_kind": "yes"})[0] == 400
     assert request(server + "/settings", "POST", {"joinable": None})[0] == 400
-    assert screens.settings.clock() == "12h" and screens.settings.group_by_kind() is True
+    assert screens.settings.clock() == "24h" and screens.settings.group_by_kind() is False
 
 
 def test_the_room_card_names_where_each_app_runs(screens, tv):

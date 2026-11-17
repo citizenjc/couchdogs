@@ -169,7 +169,7 @@ const probe = `
     out.grouped = prefs.groupByKind;
     out.clock = prefs.clock;
 
-    // A device's shell: its own row only, never the household's values.
+    // A device's shell: its own row and the household's values (ADR 0029).
     closeSettings();
     update({ ...home(all), joinable: true, tv: false, settings: { group_by_kind: false, clock: "24h" } });
     openSettings();
@@ -304,10 +304,11 @@ def test_the_household_values_arrive_on_any_home(page):
     assert page["grouped"] is True and page["clock"] == "12h"
 
 
-def test_a_device_shell_gets_only_its_own_row(page):
-    # The household's values are the TV's: a device's Settings changes its own
-    # join setting and nothing the person on the couch cannot see (ADR 0029).
-    assert page["deviceSettings"]["rows"] == [["Others can join this screen", "On"]]
+def test_a_device_shell_gets_its_own_row_and_the_households(page):
+    # A paired device is the household's too (ADR 0029 as amended); the devices
+    # and the password stay on the TV.
+    assert [row[0] for row in page["deviceSettings"]["rows"]] == [
+        "Others can join this screen", "Group apps by kind", "Clock", "About"]
 
 
 def test_an_older_runner_leaves_the_page_with_no_rows(page):

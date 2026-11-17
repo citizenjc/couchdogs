@@ -13,7 +13,7 @@
 // The TV's own options live on the Settings page (ADR 0029), the last tile on
 // every home: paired devices (rename, forget), "Others can join this screen",
 // the household password, grouping the apps by kind, the clock, and About.
-// Every home has it, but only the TV changes the household's values.
+// Every home has it; the devices and the password are the TV's alone.
 // Starting shows a card until the runner says the app's window is really on
 // screen ("shown"), then the app covers the page.
 // A device that asks the server to pair gets a PIN card: the four digits are
@@ -156,7 +156,8 @@ function noteShared(home) {
   const names = { tv: "the TV" };
   for (const j of home.join) names[j.screen] = j.screen === "tv" ? "the TV" : j.title;
   shared = { joinable: typeof home.joinable === "boolean" ? home.joinable : null, tv: home.tv === true,
-             names, about: shared.about };
+             names, about: shared.about, name: typeof home.name === "string" ? home.name : "",
+             household: Boolean(home.settings) }; // a runner from before ADR 0029 has none
 }
 
 // The household values every home carries (ADR 0029): the page groups its apps
@@ -169,7 +170,7 @@ function noteHousehold(home) {
     prefs.clock = clock;
     if (changed) tick(); // at once, not up to a tick later
   }
-  if (home.about) shared.about = home.about; // the TV's own
+  if (home.about) shared.about = home.about; // this install's, on every home
 }
 
 // --- Tiles -----------------------------------------------------------------
@@ -813,21 +814,25 @@ function joinInput(action) {
 
 // The TV's own options live here, not in an app's Options menu: the last tile on
 // every home opens this page, a column of rows in the wizard's own shape. Every
-// screen shows the row it owns ("Others can join this screen"); the household's
-// values and the devices are the TV's, because changing them from a device would
-// change what the person on the couch sees with no way to tell them.
+// home shows its own row ("Others can join this screen"), the household's
+// grouping and clock (a paired device is the household's too; the runner toasts
+// a device's change on the TV) and About. A device's home also names the device.
+// The paired devices and the password stay on the TV: a device's shell has no
+// pair socket, and the password guards the LAN page from the room.
 function settingsRows() {
   const onOff = (on) => (on ? "On" : "Off");
   const rows = [];
   if (shared.tv) {
     const paired = pairedDevices === null ? "" : pairedDevices.length + " paired";
     rows.push({ key: "devices", label: "Devices", value: paired });
+  } else if (shared.name) {
+    rows.push({ key: "name", label: "This device", value: shared.name });
   }
   if (typeof shared.joinable === "boolean") {
     rows.push({ key: "join", label: "Others can join this screen", value: onOff(shared.joinable) });
   }
-  if (shared.tv) {
-    rows.push({ key: "password", label: "Household password", value: "" });
+  if (shared.tv) rows.push({ key: "password", label: "Household password", value: "" });
+  if (shared.household) {
     rows.push({ key: "group", label: "Group apps by kind", value: onOff(prefs.groupByKind) });
     rows.push({ key: "clock", label: "Clock", value: prefs.clock === "12h" ? "12-hour" : "24-hour" });
     // Read only: what this install runs, and where the household page is.
@@ -899,6 +904,7 @@ function settingsPlay() {
   if (row.key === "group") return setHousehold({ group_by_kind: !prefs.groupByKind }, "Cannot change it");
   if (row.key === "clock") return setHousehold({ clock: prefs.clock === "12h" ? "24h" : "12h" }, "Cannot change it");
   if (row.key === "about") return openAbout();
+  if (row.key === "name") return message(shared.name, "Rename it on the TV: Settings, Devices.");
 }
 
 // "Others can join this screen" (ADR 0027): off ends the joins there (the runner).
@@ -909,8 +915,8 @@ function setJoinable(next) {
   }, (e) => fail("Cannot change it", e));
 }
 
-// The household's own values: the runner answers the TV's home, which carries
-// them back, so the page and the runner never disagree.
+// The household's own values: the runner answers this screen's home, which
+// carries them back, so the page and the runner never disagree.
 function setHousehold(body, what) {
   api("/api/settings", body).then(update, (e) => fail(what, e));
 }

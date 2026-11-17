@@ -21,9 +21,10 @@ RUNNER_HOST_PORT, for our own server on the host network):
   POST /settings {joinable}           true | false: "Others can join this screen"
                                       (ADR 0027); off ends the joins there.
                                       {group_by_kind} and {clock: "24h"|"12h"}
-                                      are the household's, TV only (403 on a
-                                      device's shell, ADR 0029); any of them
-                                      answers that screen's home
+                                      are the household's, from any home (a
+                                      device's change is toasted on the TV,
+                                      ADR 0029); any of them answers that
+                                      screen's home
   POST /launch {app_id, confirm_stop?, own?}
                                       {"started"} | {"front"} | {"needs_stop": [ids],
                                       "stop_on": {id: where it runs}};
@@ -68,7 +69,9 @@ A remote device's own screen (M6a, screens.py; the server calls these):
                                       TV; test true opens a screen no join
                                       list shows and nothing may join
   POST /screens/<device>/release      stop it after SCREEN_IDLE_MINUTES unused
-  GET  /screens/<device>/home         that screen's apps
+  GET  /screens/<device>/home         that screen's apps, with "settings",
+                                      "about" and "name" (this device's, for
+                                      its Settings page, ADR 0029)
   POST /screens/<device>/home|launch|stop
                                       as above, on that screen; home also
                                       ends the device's join
@@ -76,9 +79,9 @@ A remote device's own screen (M6a, screens.py; the server calls these):
                                       the device sees and plays on that screen:
                                       "tv" or another device's (M6c step 1,
                                       ADR 0025); 409 when it does not take joins
-  POST /screens/<device>/settings {joinable}
+  POST /screens/<device>/settings {joinable|group_by_kind|clock}
                                       as the bare path, for that screen; a
-                                      household value here is 403 (TV only)
+                                      household change also toasts the TV
   GET  /screens/<device>/source       {"screen", "pipewire"} the device's
                                       stream shows; the server polls it
   GET  /screens/<device>/store        the household's store, from any screen
@@ -121,7 +124,7 @@ import storeindex
 from install import DEFAULT_STATE_DIR, InstallError, Installer
 from runner import (APPS_DIR, HouseholdConflict, PaddClient, Runner, RunnerBusy, RunnerError, StoreBusy,
                     WrongPassword, log)
-from screens import (TV_SCREEN, NoSuchScreen, ScreenError, ScreenForbidden, ScreenNotReady, Screens,
+from screens import (TV_SCREEN, NoSuchScreen, ScreenError, ScreenNotReady, Screens,
                      ScreenUnavailable)
 
 MIN_TOKEN = 16
@@ -223,9 +226,6 @@ class _Handler(BaseHTTPRequestHandler):
             self.reply(e.code, {"error": e.message})
         except NoSuchScreen as e:
             self.reply(404, {"error": str(e)})
-        except ScreenForbidden as e:
-            # A household setting asked of a device's shell: the TV sets it.
-            self.reply(403, {"error": str(e)})
         except ScreenUnavailable as e:
             self.reply(409, {"error": str(e)})
         except ScreenNotReady as e:

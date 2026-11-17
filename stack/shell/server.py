@@ -23,8 +23,9 @@ calls to the runner's internal API at RUNNER_URL:
                                             home's screen; the runner's home state
                                             (ADR 0027)
   POST /api/settings {group_by_kind}        the household's grouping and clock,
-  POST /api/settings {clock}                TV only (a device gets the runner's 403)
-                                            (ADR 0029); the runner's home state
+  POST /api/settings {clock}                from any home (a device's change is
+                                            toasted on the TV, ADR 0029); the
+                                            runner's home state
 
   GET  /api/devices                         the paired devices, {id, name}
   POST /api/devices/rename {id, name}       {"ok": true}; 409 with the server's text
@@ -169,9 +170,8 @@ class RunnerShell:
     def settings(self, body: dict) -> dict:
         """POST /api/settings: one screen's own value, or the household's.
 
-        The runner decides what is a household value and which screen may set
-        it (a device's shell gets 403, ADR 0029), so the body goes as the page
-        sent it.
+        The runner decides what is a household value and tells the TV when a
+        device changed one (ADR 0029), so the body goes as the page sent it.
         """
         return self._runner("POST", "/settings", body)
 

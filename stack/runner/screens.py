@@ -119,11 +119,6 @@ class ScreenUnavailable(Exception):
     down): 409, the device stays home."""
 
 
-class ScreenForbidden(Exception):
-    """A household setting asked of a device's shell (ADR 0029): 403. The TV's
-    Settings page is the one place the household's own values change."""
-
-
 class NoSuchScreen(Exception):
     """A join or source for a device with no open screen: 404."""
 
@@ -343,8 +338,11 @@ class Screens:
     def _with_joins(self, device: str, state: dict) -> dict:
         with self._lock:
             joined = self._joins.get(device)
+        # "name": this device as the household sees it, for its Settings page
+        # (renamed on the TV, ADR 0029).
         return {**state, "join": self._device_joins(device), "joined": joined,
-                "joinable": self.settings.joinable(device), "settings": self._household()}
+                "joinable": self.settings.joinable(device), "settings": self._household(),
+                "about": self._about(), "name": self._display(device)}
 
     def _household(self) -> dict:
         """The household values every home carries (ADR 0029): the page groups
@@ -655,9 +653,10 @@ class Screens:
         """POST /settings on one screen's home (ADR 0029).
 
         "joinable" is that screen's own (ADR 0027). "group_by_kind" and "clock"
-        are the household's, so only the TV sets them: a device's shell gets 403
-        rather than quietly changing what every other screen shows. Answers that
-        screen's home, so the page redraws from the runner.
+        are the household's and any home sets them (ADR 0029 as amended): a
+        paired device is the household's too. A change from a device is toasted
+        on the TV, so the couch sees why its home changed. Answers that screen's
+        home, so the page redraws from the runner.
         """
         if screen != "tv":
             _check(screen)
@@ -666,8 +665,6 @@ class Screens:
             raise ScreenError('expected {"joinable": true|false}, {"group_by_kind": true|false} '
                               'or {"clock": "24h"|"12h"}')
         household = [key for key in ("group_by_kind", "clock") if key in body]
-        if household and screen != "tv":
-            raise ScreenForbidden("that is a household setting: change it on the TV")
         # Every value is checked before anything is written: a body that is wrong
         # in one place must change nothing, or the page and the file disagree
         # (the shell checks too; the runner is the one that has to hold).
@@ -680,6 +677,7 @@ class Screens:
         if "joinable" in body:
             self.set_joinable(screen, body["joinable"])
         if household:
+            before = (self.settings.group_by_kind(), self.settings.clock())
             try:
                 if "group_by_kind" in body:
                     self.settings.set_group_by_kind(body["group_by_kind"])
@@ -691,6 +689,14 @@ class Screens:
                 raise ScreenNotReady(f"cannot save the setting: {e}") from None
             log(f"settings: group by kind {'on' if self.settings.group_by_kind() else 'off'}, "
                 f"clock {self.settings.clock()}")
+            if screen != "tv":
+                said = []
+                if self.settings.group_by_kind() != before[0]:
+                    said.append("grouped apps by kind" if before[0] is False else "stopped grouping apps")
+                if self.settings.clock() != before[1]:
+                    said.append("set the clock to " + ("12-hour" if self.settings.clock() == "12h" else "24-hour"))
+                if said:
+                    self.toast("tv", f"{self._display(screen)} {' and '.join(said)}")
         return self.tv_home() if screen == "tv" else self.home(screen)
 
     def _display(self, screen: str) -> str:
