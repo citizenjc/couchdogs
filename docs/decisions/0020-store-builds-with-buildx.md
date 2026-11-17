@@ -1,6 +1,6 @@
 # 0020: The store builds app images with the buildx CLI and a capped builder
 
-Status: Proposed (my call, 2026-11-16)
+Status: Proposed (my call, 2026-11-16); partly superseded by ADR 0030 (apps come from a signed store repo; this builder stays for apps that may not be published)
 
 ## Context
 
