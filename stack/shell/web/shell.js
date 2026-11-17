@@ -572,8 +572,9 @@ function renderStore() {
     if (store.apps && !store.apps.length && !store.storeError) {
       kids.push(el("p", "empty", "Nothing in the Store yet."));
     }
-    // "Store needs a token", "Store signature check failed" or "Store not
-    // reachable, showing the last list": the runner's own words.
+    // "Store needs a token", "Store signature check failed", "Store not
+    // reachable, showing the last list" or "Store not set up": the runner's
+    // own words.
     if (store.storeError) kids.push(el("p", "empty", store.storeError));
     $("apps").replaceChildren(...kids);
   }

@@ -42,7 +42,6 @@ from pathlib import Path
 from typing import Callable, Mapping
 
 import catalogue
-import recipes
 import storeindex
 from dockerapi import DockerError
 from recipes import Recipe
@@ -109,24 +108,32 @@ STORE_MISMATCH = "Store image does not match the index"
 class StoreApp:
     """A recipe plus what only the signed index knows about it (Task 5).
 
-    `source` is the index's `couchdogs.source`: the label a pulled image must
-    carry. `build_folder` is where the index's build layer was extracted, for
-    a `redistribute: false` app; None for a pull. A plain Recipe still works
-    for today's callers and means the recipe's own folder under IMAGES_DIR.
+    `source` is the index's `couchdogs.source`: the label an installed image
+    must carry. `pull_ref` is the index's digest-pinned image for an app the
+    store publishes; the recipe's own `image` stays the launch name
+    (`couchdogs-<id>:local`) and the pull is tagged with it. `build_folder`
+    is where the index's build layer was extracted for a `redistribute: false`
+    app. A plain Recipe still works for today's callers and means the
+    recipe's own folder under IMAGES_DIR.
     """
     recipe: Recipe
     source: str = ""
     build_folder: Path | None = None
+    pull_ref: str = ""
 
 
 def _as_app(app: StoreApp | Recipe) -> StoreApp:
     return app if isinstance(app, StoreApp) else StoreApp(app)
 
 
-def _is_pull(recipe: Recipe) -> bool:
-    """Whether the store installs this app by pulling its image."""
-    store = recipe.store
-    return store is not None and store.build is None and recipes.from_registry(recipe.image)
+def _is_pull(app: StoreApp) -> bool:
+    """Whether the store installs this app by pulling its image.
+
+    The index decides, not the recipe: a published app's recipe still names
+    its launch image (`couchdogs-<id>:local`) and its `store.build` folder is
+    only the name CI used. `redistribute: true` with an image means a pull.
+    """
+    return bool(app.pull_ref)
 
 
 @dataclass
@@ -205,7 +212,7 @@ class Installer:
     def _copies(self, app: StoreApp) -> int:
         # A build holds its own copy and the loaded image at once, on the one
         # filesystem this check measures; a pull keeps only the image.
-        return PULL_COPIES if _is_pull(app.recipe) else BUILD_COPIES
+        return PULL_COPIES if _is_pull(app) else BUILD_COPIES
 
     def _check_build(self, app: StoreApp) -> str | None:
         store = app.recipe.store
@@ -223,7 +230,7 @@ class Installer:
         store = recipe.store
         if store is None:
             return f"{recipe.id}: the recipe has no store block to install"
-        if _is_pull(recipe):
+        if _is_pull(app):
             if not app.source:
                 return f"{recipe.id}: the store did not say which image to expect"
             return None
@@ -300,14 +307,17 @@ class Installer:
         labels = (image.get("Config") or {}).get("Labels") or {}
         if store is None:
             return "installed", None, None
-        if store.build is None:
-            # A pulled app: the index's source is what CI stamped on the image,
-            # so a new index entry offers an update.
+        if app.pull_ref:
+            # A pulled app: the index's source is what CI stamped on the image
+            # under couchdogs-<id>:local, so a new index entry offers an update.
             if not app.source:
                 return "installed", None, None
             expected = app.source
-        else:
+        elif store.build is not None:
             expected = self._build_source(app.build_folder, store.build)
+        else:
+            # A digest-pinned recipe with no index entry: nothing to compare.
+            return "installed", None, None
         return ("installed" if labels.get(SOURCE_LABEL) == expected else "update"), None, None
 
     def _build_source(self, build_folder: Path | None, build: str) -> str:
@@ -384,7 +394,7 @@ class Installer:
     def _install(self, app: StoreApp):
         # The two shapes of a store app: an image pulled by digest, or a build
         # from a folder the signed index carried (redistribute: false).
-        if _is_pull(app.recipe):
+        if _is_pull(app):
             self._pull(app)
         else:
             self._build(app)
@@ -453,32 +463,32 @@ class Installer:
         verified, pulled and matched to the index's source.
         """
         recipe = app.recipe
-        local = f"couchdogs-{recipe.id}:local"
+        pull = app.pull_ref  # the digest the index names, never the recipe's name
+        local = recipe.image  # couchdogs-<id>:local, what a launch starts
         token = self.store.token()
         if token is None:
             raise _Failed("the store has no token", storeindex.TOKEN_ERROR)
         self._progress(recipe.id, {"stage": "pull", "step": 0, "steps": 0, "line": ""})
         try:
-            storeindex.verify(recipe.image, token, run=self.store.run,
-                              pubkey=self.store.pubkey)
-        except storeindex.VerifyError:
+            storeindex.verify(pull, token, run=self.store.run, pubkey=self.store.pubkey)
+        except storeindex.VerifyError as e:
             # Nothing is pulled and the old tag stays: no unverified fallback.
-            raise _Failed("checking the image's signature", storeindex.SIGNATURE) from None
+            raise _Failed("checking the image's signature", e.text) from None
         try:
-            self.docker.pull(recipe.image, auth=self._auth(recipe.image, token),
+            self.docker.pull(pull, auth=self._auth(pull, token),
                              on_event=self._pull_progress(recipe.id))
         except DockerError as e:
             raise _Failed("pulling the image", str(e)) from None
-        image = self.docker.image_inspect(recipe.image)
+        image = self.docker.image_inspect(pull)
         labels = ((image or {}).get("Config") or {}).get("Labels") or {}
         if labels.get(SOURCE_LABEL) != app.source:
-            self._discard(recipe.id, recipe.image)
+            self._discard(recipe.id, pull)
             raise _Failed("checking the image against the index", STORE_MISMATCH)
         before = self._image_id(local)
         try:
-            self.docker.tag(recipe.image, local)
+            self.docker.tag(pull, local)
         except DockerError as e:
-            self._discard(recipe.id, recipe.image)
+            self._discard(recipe.id, pull)
             raise _Failed("tagging the pulled image", str(e)) from None
         # The tag moved, so the image it named before has no name left and
         # nothing else would reclaim it (ADR 0020's rule for a build).

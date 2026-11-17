@@ -144,7 +144,7 @@ h1 .dogs { color: var(--dogs); }
 /* "This app can use": the household folders, devices and any relaxed sandbox. */
 #card .uses { display: flex; flex-direction: column; gap: .3vh; max-width: 60vh; }
 #card .use { margin: 0; color: var(--dim); font-size: 2.3vh; text-align: center; }
-/* The store's own line: no token, not reachable, signature refused. */
+/* The store's own line: no token, not set up, not reachable, refused. */
 #card .note { margin: 0; max-width: 60vh; color: var(--focus); font-size: 2.3vh; text-align: center; }
 #card .items { display: flex; flex-direction: column; gap: 1.2vh; align-self: stretch; margin-top: 1vh; }
 #card .item { padding: 1.6vh 3vh; border-radius: 1.5vh; font: 700 3.4vh Quicksand, system-ui, sans-serif;

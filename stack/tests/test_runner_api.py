@@ -509,9 +509,9 @@ def household_runner(tmp_path, installed=(), env_extra=None):
            "STATE_DIR": str(tmp_path / "state"), **(env_extra or {})}
     write_store(env, {
         "plex": "id: plex\ntitle: Plex\nimage: couchdogs-plex:local\nmem_limit: 2g\n"
-                "store: {about: Watch things, kind: watch, size: 2g, build: plex}\n",
+                "store: {about: Watch things, kind: watch, size: 2g, build: plex, redistribute: false}\n",
         "es-de": "id: es-de\ntitle: EmulationStation\nimage: couchdogs-es-de:local\nmem_limit: 6g\n"
-                 "store: {about: Play games, kind: play, size: 4g, build: es-de}\n",
+                 "store: {about: Play games, kind: play, size: 4g, build: es-de, redistribute: false}\n",
     })
     docker = FakeDocker()
     docker.images.clear()
@@ -717,7 +717,7 @@ def test_the_store_says_which_household_line_applies(tmp_path):
     # rate limited, so this one is forced.
     (Path(run.env["STATE_DIR"]) / "store-token").write_text("a-token\n")
     run.storeindex.refresh(force=True)
-    assert run.store()["store_error"] == "Store not reachable, showing the last list"
+    assert run.store()["store_error"] == "Store not set up"
 
 
 def test_the_store_token_never_reaches_a_response_a_log_or_the_tv(tmp_path, capsys):

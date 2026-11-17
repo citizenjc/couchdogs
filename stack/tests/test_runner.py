@@ -28,6 +28,7 @@ store:
   kind: play
   size: 6g
   build: es-de
+  redistribute: false
 """,
     "plex": """
 id: plex
@@ -41,6 +42,7 @@ store:
   kind: watch
   size: 2g
   build: plex
+  redistribute: false
 """,
     "tube": """
 id: tube
@@ -593,13 +595,14 @@ def test_a_missing_local_image_says_install_it_from_the_store(r):
     assert r.front() is None
 
 
-def test_a_digest_pinned_image_is_still_pulled_on_launch(r):
-    # From a registry, so a launch is how it gets here (no catalogue entry
-    # does this today).
+def test_a_launch_never_pulls_a_missing_image(r):
+    # An image comes from the Store's install, which verifies it first; a
+    # launch that pulled would hold the launch lock (and the TV's card) for
+    # minutes on a cold image.
     r.budget = 20 * GB
-    assert r.launch("big") == {"started": "big"}
-    assert r.docker.named("pull") == [("pull", "ghcr.io/x/big@sha256:" + "b" * 64)]
-    assert [c[0] for c in r.docker.calls if c[0] in ("pull", "create")] == ["pull", "create"]
+    with pytest.raises(runner_mod.RunnerError, match="install it from the Store"):
+        r.launch("big")
+    assert r.docker.named("pull") == []
 
 
 def test_stale_exited_container_is_replaced(r):
@@ -695,29 +698,6 @@ def test_reconcile_during_launch_still_goes_home(r):
         assert "couchdogs-tv-es-de" in r.docker.containers  # removal waits for the lock
     r.reconcile()
     assert "couchdogs-tv-es-de" not in r.docker.containers
-
-
-def test_launch_blocked_in_pull_front_exit_goes_home(r):
-    r.launch("es-de")
-    # A digest-pinned image is the one a launch still pulls.
-    r.budget = 20 * GB
-    in_pull, gate = threading.Event(), threading.Event()
-    real_pull = r.docker.pull
-
-    def slow_pull(image):
-        in_pull.set()
-        gate.wait(5)
-        real_pull(image)
-    r.docker.pull = slow_pull
-    t = threading.Thread(target=r.launch, args=("big",))
-    t.start()
-    assert in_pull.wait(5)
-    r.docker.containers["couchdogs-tv-es-de"]["state"] = "exited"
-    r.reconcile()
-    assert r.screen.base == SHELL_APPID and r.front() is None
-    gate.set()
-    t.join(5)
-    assert r.front() == "big"
 
 
 def test_reconcile_does_not_send_a_fresh_launch_home(r):
@@ -1017,7 +997,8 @@ def test_a_recipe_whose_build_folder_is_gone_says_so_before_a_press(r, env):
     # line says it where the other broken recipes are said, and the store
     # keeps the card as failed with that reason (so Remove is still offered).
     mark_installed(r, "es-de", "couchdogs-es-de:local")
-    shutil.rmtree(Path(env["IMAGES_DIR"]) / "plex")
+    # A redistribute: false app builds from the index's cached folder now.
+    shutil.rmtree(Path(env["STATE_DIR"]) / "store" / "build" / "plex")
     assert any("plex: build folder 'plex' is missing" in e for e in r.state()["errors"])
     apps = {a["id"]: a for a in r.store()["apps"]}
     assert apps["plex"]["state"] == "failed"

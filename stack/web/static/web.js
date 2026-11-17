@@ -131,8 +131,9 @@ const STATE_WORDS = { install: "Install", installed: "Installed", update: "Updat
                       installing: "Installing", failed: "Failed" };
 
 function drawStore(apps, storeError) {
-  // "Store needs a token", "Store signature check failed" or "Store not
-  // reachable, showing the last list": the runner's own words, one line.
+  // "Store needs a token", "Store signature check failed", "Store not
+  // reachable, showing the last list" or "Store not set up": the runner's own
+  // words, one line.
   const note = $("store-note");
   note.textContent = storeError || "";
   note.hidden = !storeError;

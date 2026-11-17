@@ -46,7 +46,7 @@ from dockerapi import Docker, DockerError
 from focus import SHELL_APPID, Screen, assign
 from household import MAX_LEN as MAX_PASSWORD, MIN_LEN as MIN_PASSWORD, Household
 from install import DEFAULT_STATE_DIR, Installer, StoreApp
-from recipes import STORE_KINDS, Recipe, RecipeError, from_registry, uses
+from recipes import STORE_KINDS, Recipe, RecipeError, uses
 from sizes import ConfigError, parse_size
 from spec import GID, UID, USER, container_spec, drop_missing_bind, missing_bind_source
 from images import core_image
@@ -176,7 +176,8 @@ class Runner:
     def __init__(self, env: Mapping[str, str], docker: Docker, screen: Screen,
                  padd: PaddClient, clock=time.time, screen_id: str = SCREEN,
                  budget_lock: threading.Lock | None = None,
-                 installer: Installer | None = None):
+                 installer: Installer | None = None,
+                 store: storeindex.StoreIndex | None = None):
         self.env = env
         self.docker = docker
         self.screen = screen
@@ -186,9 +187,11 @@ class Runner:
         # own (screens.py); the rest of this class works the same for both.
         self.screen_id = screen_id
         # The store's signed index and its cache: the only source of recipes
-        # (ADR 0030). No RECIPES_DIR any more, so a recipe comes from files a
-        # signature covered or not at all.
-        self.storeindex = storeindex.StoreIndex(env)
+        # (ADR 0030). One instance for the household, shared with the
+        # Installer (main builds it once and screens.py hands both to device
+        # runners), so every screen sees one cache and one fetch.
+        self.storeindex = store or (installer.store if installer is not None
+                                    else storeindex.StoreIndex(env))
         budget = env.get("COUCHDOGS_MEM_BUDGET") or DEFAULT_BUDGET
         try:
             self.budget = parse_size(budget)
@@ -264,8 +267,10 @@ class Runner:
         for recipe in recipes_by_id.values():
             entry = entries.get(recipe.id) or {}
             source = entry.get("source")
+            pull = entry.get("image")
             apps.append(StoreApp(recipe, source=source if isinstance(source, str) else "",
-                                 build_folder=builds.get(recipe.id)))
+                                 build_folder=builds.get(recipe.id),
+                                 pull_ref=pull if isinstance(pull, str) else ""))
         return apps, errors, store_error
 
     def _recipes(self) -> tuple[dict[str, Recipe], list[str]]:
@@ -765,14 +770,11 @@ class Runner:
         if recipe.mem_limit > self.budget:
             raise RunnerError(f"{recipe.title} needs {_gb(recipe.mem_limit)} GB, "
                               f"budget is {_gb(self.budget)} GB (COUCHDOGS_MEM_BUDGET)")
-        # The image is per app, not per appid: get it before the budget lock,
-        # because a cold pull can take minutes.
+        # A launch never pulls: an image comes from the Store's install, which
+        # verifies it first, and a cold pull would hold the launch lock (and
+        # the TV's card) for minutes. No image means it was not installed yet.
         if self.docker.image_inspect(recipe.image) is None:
-            if not from_registry(recipe.image):
-                # Ours are built by the Store: a pull would only fail.
-                raise RunnerError(f"{recipe.title} is not installed: install it from the Store")
-            log(f"pulling {recipe.image}")
-            self.docker.pull(recipe.image)
+            raise RunnerError(f"{recipe.title} is not installed: install it from the Store")
 
         with self._budget_lock:
             # Read again under the lock: another screen may have started or

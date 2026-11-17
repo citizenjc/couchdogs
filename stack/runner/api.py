@@ -116,6 +116,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from dockerapi import Docker, DockerError
 from focus import Screen
+import storeindex
 from install import DEFAULT_STATE_DIR, InstallError, Installer
 from runner import (APPS_DIR, HouseholdConflict, PaddClient, Runner, RunnerBusy, RunnerError, StoreBusy,
                     WrongPassword, log)
@@ -517,12 +518,14 @@ def main():
     docker = Docker()
     padd = PaddClient(env.get("PADD_URL") or "http://padd:8990")
     budget_lock = threading.Lock()
-    # One installer for the household: the TV's runner and every device
-    # runner share its queue, so an app building once shows once.
-    installer = Installer(env, docker)
+    # One installer and one store index for the household: the TV's runner and
+    # every device runner share the queue and the cache, so an app installs
+    # once and one fetch serves every screen.
+    store = storeindex.StoreIndex(env)
+    installer = Installer(env, docker, store=store)
     try:
         runner = Runner(env, docker, Screen(env.get("DISPLAY") or ":0"), padd,
-                        budget_lock=budget_lock, installer=installer)
+                        budget_lock=budget_lock, installer=installer, store=store)
         screens = Screens(env, docker, padd, budget_lock=budget_lock, tv=runner,
                           installer=installer)
     except RunnerError as e:
@@ -535,7 +538,11 @@ def main():
     threading.Thread(target=screens_forever, args=(screens, threading.Event()), daemon=True).start()
     # The first store fetch, on its own thread and after the loops above: a
     # slow or unreachable registry and cosign must never keep the TV's home,
-    # its reconcile or a device screen waiting. The cache serves meanwhile.
+    # its reconcile or a device screen waiting. The cache serves meanwhile,
+    # and the retry loop keeps trying without anyone opening the Store.
+    threading.Thread(target=runner.storeindex.retry_forever,
+                     args=(threading.Event(),), daemon=True,
+                     name="store-retry").start()
     runner.storeindex.start_refresh(force=True)
     port = int(env.get("RUNNER_PORT", "8980"))
     log(f"api: listening on 0.0.0.0:{port}")

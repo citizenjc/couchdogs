@@ -421,7 +421,10 @@ mem_limit: 1g
 
 # --- Pull apps (ADR 0030, Task 4) -------------------------------------------
 
+# The index's digest ref, and the launch name the recipe keeps (ADR 0030: the
+# store's CI copies the recipe as written).
 PULL_IMAGE = "ghcr.io/acme/couchdogs-app-jellyfin@sha256:" + "a" * 64
+LOCAL_IMAGE = "couchdogs-jellyfin:local"
 SOURCE = "c" * 64
 TOKEN = "s3cret-pat"
 
@@ -430,10 +433,16 @@ def pull_recipe(size="1g"):
     return recipes.parse_recipe(f"""\
 id: jellyfin
 title: Jellyfin
-image: {PULL_IMAGE}
+image: {LOCAL_IMAGE}
 mem_limit: 1g
 store: {{about: "Your films", kind: watch, size: {size}}}
 """, "jellyfin.yaml")
+
+
+def pull_app(source=SOURCE, pull_ref=PULL_IMAGE):
+    """The StoreApp the runner builds from an index entry: the digest ref the
+    pull uses, and the launch image the recipe names."""
+    return install.StoreApp(pull_recipe(), source=source, pull_ref=pull_ref)
 
 
 class Cosign:
@@ -465,7 +474,7 @@ def pulled(tmp_path, cosign=None, token=TOKEN, free=100 * GB, labels=None, **kw)
 
 def test_a_pull_verifies_then_pulls_by_digest_and_tags(tmp_path):
     b = pulled(tmp_path, labels={install.SOURCE_LABEL: SOURCE})
-    b.inst.request(install.StoreApp(pull_recipe(), source=SOURCE))
+    b.inst.request(pull_app())
     # Verified first, and against the digest-pinned ref, not a tag.
     (call,) = b.cosign.calls
     assert call == ["cosign", "verify", "--key", "/app/store.pub",
@@ -475,7 +484,7 @@ def test_a_pull_verifies_then_pulls_by_digest_and_tags(tmp_path):
                                              "password": TOKEN,
                                              "serveraddress": "ghcr.io"})]
     assert b.docker.tagged == [(PULL_IMAGE, "couchdogs-jellyfin:local")]
-    assert b.inst.status(install.StoreApp(pull_recipe(), source=SOURCE))[0] == "installed"
+    assert b.inst.status(pull_app())[0] == "installed"
 
 
 def test_the_pull_progress_is_the_layers_seen_and_done(tmp_path):
@@ -485,11 +494,11 @@ def test_the_pull_progress_is_the_layers_seen_and_done(tmp_path):
 
     def pull(image, auth=None, on_event=None):
         on_event({"status": "Downloading", "id": "layer-1"})
-        seen.append(b.inst.status(install.StoreApp(pull_recipe(), source=SOURCE)))
+        seen.append(b.inst.status(pull_app()))
         real(image, auth, on_event)
 
     b.docker.pull = pull
-    b.inst.request(install.StoreApp(pull_recipe(), source=SOURCE))
+    b.inst.request(pull_app())
     state, progress, error = seen[0]
     assert (state, error) == ("installing", None)
     assert progress == {"stage": "pull", "step": 0, "steps": 1, "line": "Downloading"}
@@ -499,8 +508,8 @@ def test_a_failed_signature_pulls_nothing_and_keeps_the_old_tag(tmp_path):
     b = pulled(tmp_path, cosign=Cosign(code=1))
     b.docker.images["couchdogs-jellyfin:local"] = {}
     b.docker.ids["couchdogs-jellyfin:local"] = "sha256:old"
-    b.inst.request(install.StoreApp(pull_recipe(), source=SOURCE))
-    assert b.inst.status(install.StoreApp(pull_recipe(), source=SOURCE)) == (
+    b.inst.request(pull_app())
+    assert b.inst.status(pull_app()) == (
         "failed", None, storeindex.SIGNATURE)
     assert b.docker.pulled == [] and b.docker.tagged == []
     assert "couchdogs-jellyfin:local" in b.docker.images
@@ -510,8 +519,8 @@ def test_a_label_mismatch_removes_the_pulled_image_and_keeps_the_old_tag(tmp_pat
     b = pulled(tmp_path, labels={install.SOURCE_LABEL: "d" * 64})
     b.docker.images["couchdogs-jellyfin:local"] = {}
     b.docker.ids["couchdogs-jellyfin:local"] = "sha256:old"
-    b.inst.request(install.StoreApp(pull_recipe(), source=SOURCE))
-    assert b.inst.status(install.StoreApp(pull_recipe(), source=SOURCE))[2] == install.STORE_MISMATCH
+    b.inst.request(pull_app())
+    assert b.inst.status(pull_app())[2] == install.STORE_MISMATCH
     assert b.docker.removed == [PULL_IMAGE]
     assert b.docker.tagged == []
     assert "couchdogs-jellyfin:local" in b.docker.images
@@ -522,8 +531,8 @@ def test_a_failed_pull_keeps_the_old_tag(tmp_path):
     b.docker.pull_error = install.DockerError(500, "pull x: manifest unknown")
     b.docker.images["couchdogs-jellyfin:local"] = {}
     b.docker.ids["couchdogs-jellyfin:local"] = "sha256:old"
-    b.inst.request(install.StoreApp(pull_recipe(), source=SOURCE))
-    state, _, error = b.inst.status(install.StoreApp(pull_recipe(), source=SOURCE))
+    b.inst.request(pull_app())
+    state, _, error = b.inst.status(pull_app())
     assert state == "failed" and "manifest unknown" in error
     assert b.docker.tagged == []
     assert "couchdogs-jellyfin:local" in b.docker.images
@@ -532,7 +541,7 @@ def test_a_failed_pull_keeps_the_old_tag(tmp_path):
 def test_a_pull_without_the_index_source_is_refused(tmp_path):
     b = pulled(tmp_path, labels={install.SOURCE_LABEL: SOURCE})
     with pytest.raises(install.InstallError) as e:
-        b.inst.request(pull_recipe())
+        b.inst.request(pull_app(source=""))
     assert e.value.code == 400
     assert "did not say" in str(e.value)
     assert b.docker.pulled == [] and b.cosign.calls == []
@@ -540,17 +549,17 @@ def test_a_pull_without_the_index_source_is_refused(tmp_path):
 
 def test_a_pull_without_a_token_is_the_household_line(tmp_path):
     b = pulled(tmp_path, token=None, labels={install.SOURCE_LABEL: SOURCE})
-    b.inst.request(install.StoreApp(pull_recipe(), source=SOURCE))
-    assert b.inst.status(install.StoreApp(pull_recipe(), source=SOURCE))[2] == storeindex.TOKEN_ERROR
+    b.inst.request(pull_app())
+    assert b.inst.status(pull_app())[2] == storeindex.TOKEN_ERROR
     assert b.docker.pulled == [] and b.cosign.calls == []
 
 
 def test_a_pull_app_is_an_update_when_its_source_differs(tmp_path):
     b = pulled(tmp_path)
-    b.docker.images[PULL_IMAGE] = {install.SOURCE_LABEL: "d" * 64}
-    assert b.inst.status(install.StoreApp(pull_recipe(), source=SOURCE))[0] == "update"
-    b.docker.images[PULL_IMAGE] = {install.SOURCE_LABEL: SOURCE}
-    assert b.inst.status(install.StoreApp(pull_recipe(), source=SOURCE))[0] == "installed"
+    b.docker.images[LOCAL_IMAGE] = {install.SOURCE_LABEL: "d" * 64}
+    assert b.inst.status(pull_app())[0] == "update"
+    b.docker.images[LOCAL_IMAGE] = {install.SOURCE_LABEL: SOURCE}
+    assert b.inst.status(pull_app())[0] == "installed"
     # No index entry: nothing to compare, as before Task 5.
     assert b.inst.status(pull_recipe())[0] == "installed"
 
@@ -562,11 +571,11 @@ def test_the_store_token_is_only_in_the_registry_auth(tmp_path, capsys):
 
     def pull(image, auth=None, on_event=None):
         on_event({"status": "Extracting", "id": "layer-1"})
-        seen.append(b.inst.status(install.StoreApp(pull_recipe(), source=SOURCE)))
+        seen.append(b.inst.status(pull_app()))
         real(image, auth, on_event)
 
     b.docker.pull = pull
-    b.inst.request(install.StoreApp(pull_recipe(), source=SOURCE))
+    b.inst.request(pull_app())
     image, auth = b.docker.pulled[0]
     assert auth["password"] == TOKEN
     # The login is the auth payload only: not the card, not the log, not
@@ -580,7 +589,7 @@ def test_a_pull_needs_one_copy_of_the_app_and_the_reserve(tmp_path):
     # 1 GB app, 5 GB free: one copy plus the reserve is 6 GB.
     b = pulled(tmp_path, free=5 * GB)
     with pytest.raises(install.InstallError) as e:
-        b.inst.request(install.StoreApp(pull_recipe(), source=SOURCE))
+        b.inst.request(pull_app())
     assert str(e.value) == "not enough disk space: Jellyfin needs about 6 GB, 5 GB free"
     assert e.value.code == 507
     assert b.docker.pulled == []
@@ -616,7 +625,7 @@ def test_a_queued_pull_and_a_queued_build_run_one_at_a_time(tmp_path):
             inside.release()
 
     b.docker.pull = pull
-    b.inst.request(install.StoreApp(pull_recipe(), source=SOURCE))
+    b.inst.request(pull_app())
     b.inst.request(recipe("es-de"))
     assert len(queued) == 1
     queued[0]()
