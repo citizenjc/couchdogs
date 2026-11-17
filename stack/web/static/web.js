@@ -78,7 +78,7 @@ async function refresh() {
 }
 
 // What a device may be (ADR 0029), the same five kinds the TV's PIN card
-// offers: a device named "Phone" beats "Device at 192.168.1.20" on the TV.
+// offers: a device named "Phone" beats "Device at 192.0.2.20" on the TV.
 const DEVICE_KINDS = ["Handheld", "Phone", "Tablet", "Laptop", "PC"];
 
 function drawPair(pending) {

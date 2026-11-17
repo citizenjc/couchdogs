@@ -20,7 +20,7 @@
 // typed with the pad (Up/Down wheel a digit, Left/Right move, A sends), because
 // the TV has no keyboard. The card also asks what the device is (Handheld,
 // Phone, Tablet, Laptop, PC), so the household sees a name it understands
-// instead of "Device at 192.168.1.20" (ADR 0029). The card never covers another
+// instead of "Device at 192.0.2.20" (ADR 0029). The card never covers another
 // card: the PIN is asked on the home screen, and an app in front is not
 // interrupted.
 // First run (M7c): on a box with no apps the page opens a wizard before the
