@@ -3,6 +3,10 @@ import pytest
 import recipes as recipes_mod
 from conftest import STACK
 
+# The store repo's recipes, copied at the move (Task 2): parser and policy
+# tests still need real recipes, and Couchdogs no longer ships any (ADR 0030).
+FIXTURES = STACK / "tests" / "fixtures" / "recipes"
+
 BASE = """\
 id: demo
 title: Demo
@@ -19,7 +23,7 @@ def with_key(line: str) -> str:
 
 
 def test_es_de_recipe_loads():
-    recipes, errors = recipes_mod.load_recipes(STACK / "recipes")
+    recipes, errors = recipes_mod.load_recipes(FIXTURES)
     assert errors == []
     es = recipes["es-de"]
     assert es.image == "couchdogs-es-de:local" and es.copies == "one"
@@ -28,7 +32,7 @@ def test_es_de_recipe_loads():
 
 
 def test_plex_recipe_loads():
-    recipes, _ = recipes_mod.load_recipes(STACK / "recipes")
+    recipes, _ = recipes_mod.load_recipes(FIXTURES)
     plex = recipes["plex"]
     assert plex.image == "couchdogs-plex:local" and plex.copies == "one"
     assert plex.mem_limit == 2 * 1024**3
@@ -174,19 +178,17 @@ def test_security_rejects(bad, msg):
 def test_plex_sandbox_needs_namespaces():
     # Flatpak's unprivileged bwrap (Fedora's refuses setuid): user namespaces
     # and its own /proc mount; tried on the host, SYS_ADMIN is not needed.
-    plex = recipes_mod.load_recipes(STACK / "recipes")[0]["plex"]
+    plex = recipes_mod.load_recipes(FIXTURES)[0]["plex"]
     assert plex.cap_add == []
     assert plex.security_opt == ["seccomp=unconfined", "apparmor=unconfined", "systempaths=unconfined"]
 
 
-def test_every_shipped_recipe_has_an_icon_the_shell_serves():
-    # Tiles without an icon show the title only; the icons ship with the
-    # shell (stack/shell/web), so the home screen needs no internet.
-    web = STACK / "shell" / "web"
-    for path in sorted((STACK / "recipes").glob("*.yaml")):
+def test_every_fixture_recipe_names_an_icon_file():
+    # The store repo keeps an app's icon beside its recipe and the index names
+    # it by file name; the runner serves it from the verified cache (ADR 0030).
+    for path in sorted(FIXTURES.glob("*.yaml")):
         r = recipes_mod.parse_recipe(path.read_text(), path.name)
-        assert r.icon.startswith("/icons/"), path.name
-        assert (web / r.icon.lstrip("/")).is_file(), path.name
+        assert r.icon and "/" not in r.icon, path.name
 
 
 def test_store_block():
@@ -241,7 +243,7 @@ def test_store_rejects(store, msg):
 
 
 def test_shipped_stores():
-    recipes, errors = recipes_mod.load_recipes(STACK / "recipes")
+    recipes, errors = recipes_mod.load_recipes(FIXTURES)
     assert errors == []
     assert recipes["es-de"].store == recipes_mod.Store(
         "Retro games from your ROM folder, with the emulators", "play", 6 * 1024**3, "es-de")
@@ -257,13 +259,11 @@ def test_shipped_stores():
 
 
 def test_new_app_recipes():
-    recipes, errors = recipes_mod.load_recipes(STACK / "recipes")
+    recipes, errors = recipes_mod.load_recipes(FIXTURES)
     assert errors == []
     for rid in ("vacuumtube", "jellyfin", "steam"):
         r = recipes[rid]
         assert r.image == f"couchdogs-{rid}:local" and r.copies == "one"
-        # Every icon a recipe names ships with the shell.
-        assert (STACK / "shell/web" / r.icon.lstrip("/")).is_file(), r.icon
     # Steam uses Guide for its own menu: only a hold goes Home.
     assert recipes["steam"].home_gesture == "long"
     # Chromium reads only the last uinput pad plugged (ADR 0026).
@@ -309,13 +309,13 @@ def test_policy_errors_ask_why_a_sandbox_is_loosened(security, errors):
 
 
 def test_shipped_recipes_pass_the_store_policy():
-    for path in sorted((STACK / "recipes").glob("*.yaml")):
+    for path in sorted((FIXTURES).glob("*.yaml")):
         r = recipes_mod.parse_recipe(path.read_text(), path.name)
         assert recipes_mod.policy_errors(r) == [], path.name
 
 
 def test_plex_and_steam_are_not_redistributed():
-    loaded = recipes_mod.load_recipes(STACK / "recipes")[0]
+    loaded = recipes_mod.load_recipes(FIXTURES)[0]
     assert {i for i, r in loaded.items() if not r.store.redistribute} == {"plex", "steam"}
 
 

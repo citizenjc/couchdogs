@@ -27,8 +27,9 @@ def is_comment(line: str) -> bool:
 
 
 def test_images_exist():
-    assert {p.parent.name for p in DOCKERFILES} >= {
-        "base", "screen", "es-de", "plex", "viewer", "vacuumtube", "jellyfin", "steam"}
+    # App images live in the store repo now (ADR 0030): Couchdogs builds the
+    # base and the two images the runner starts for its screens and the TV.
+    assert {p.parent.name for p in DOCKERFILES} >= {"base", "screen", "viewer"}
 
 
 def test_every_image_is_built_on_our_base():
@@ -44,7 +45,7 @@ def test_every_image_is_built_on_our_base():
 def test_no_upstream_runtime_images_and_no_kodi():
     # Wildlife (Games on Whales) is credited reference, never a runtime image.
     # Credits live in comments (and in Markdown credit lines naming the licence).
-    files = [p for d in (IMAGES, STACK / "recipes") for p in d.rglob("*") if p.is_file()]
+    files = [p for p in IMAGES.rglob("*") if p.is_file()]
     assert files
     for path in files:
         for n, line in enumerate(path.read_text().splitlines(), 1):
@@ -54,14 +55,6 @@ def test_no_upstream_runtime_images_and_no_kodi():
                 assert "kodi" not in line.lower() and "MIT" in line, f"{path}:{n}: {line}"
             else:
                 assert is_comment(line) and "kodi" not in line.lower(), f"{path}:{n}: {line}"
-
-
-def test_every_local_recipe_image_has_a_dockerfile():
-    for recipe in sorted((STACK / "recipes").glob("*.yaml")):
-        image = yaml.safe_load(recipe.read_text())["image"]
-        m = re.fullmatch(r"couchdogs-([a-z0-9-]+):local", image)
-        if m:
-            assert (IMAGES / m.group(1) / "Dockerfile").is_file(), image
 
 
 def test_every_download_is_checked():
@@ -79,11 +72,13 @@ def test_every_download_is_checked():
                         if re.search(r"\b(curl|wget)\b|sha256sum -c", later)), "")
             assert "sha256sum -c" in nxt, f"{path}: {line.strip()}"
             assert re.search(r"\b[0-9a-f]{64}\b", nxt), f"{path}: no hash in {nxt.strip()}"
-    assert downloads >= 6  # ES-DE, Dolphin, PCSX2, Cemu, VacuumTube, Steam
+    # Couchdogs' own images install from dnf repositories only, so there is
+    # no download to check today; the rule still guards the next one (the app
+    # images that had them live in the store repo, ADR 0030).
 
 
 def test_build_services_in_compose():
-    for name in ("base", "screen", "es-de", "plex", "viewer"):
+    for name in ("base", "screen", "viewer"):
         svc = COMPOSE["services"][f"{name}-image"]
         assert svc["build"]["context"] == f"./images/{name}", name
         assert svc["image"] == f"couchdogs-{name}:local", name
@@ -248,20 +243,6 @@ def test_screen_image_installs_the_overlay():
     assert (IMAGES / "screen" / "overlay.py").is_file()
 
 
-def test_steam_runs_in_a_nested_gamescope_pinned_like_the_screen():
-    # Big Picture tags its windows 769 (the shell's appid) and sets Gamescope's
-    # focus atoms itself; in its own Gamescope that stays inside (ADR 0021).
-    pin = re.compile(r"gamescope-\d[\w.]*")
-    steam = (IMAGES / "steam" / "Dockerfile").read_text()
-    screen = (IMAGES / "screen" / "Dockerfile").read_text()
-    assert pin.findall(steam) and set(pin.findall(steam)) == set(pin.findall(screen))
-    assert "setcap -r /usr/bin/gamescope" in steam
-    start = (IMAGES / "steam" / "start.sh").read_text()
-    assert "XDG_RUNTIME_DIR=$runtime" in start
-    # A stop asks Steam to shut down first (an update is not cut off).
-    assert "trap shut_down TERM" in start and "./steam.sh -shutdown" in start
-
-
 def test_files_baked_in():
     # Nothing is bound from the repo at run time (COUCHDOGS_DIR is gone): each
     # file is copied into the image that runs it.
@@ -269,11 +250,8 @@ def test_files_baked_in():
     assert re.search(r"COPY .*40-couchdogs-udev\.sh /etc/cont-init\.d/40-couchdogs-udev\.sh", base)
     screen = (IMAGES / "screen" / "Dockerfile").read_text()
     assert re.search(r"COPY .*entry\.sh /usr/local/bin/couchdogs-screen", screen)
-    es = (IMAGES / "es-de" / "Dockerfile").read_text()
-    assert "COPY --chmod=644 overlay/50-couchdogs.sh /etc/cont-init.d/50-couchdogs.sh" in es
-    assert "overlay/dolphin-emu/ /couchdogs/overlay/dolphin-emu/" in es
     runner = (STACK / "runner" / "Dockerfile").read_text()
-    for folder in ("recipes", "images", "web", "shell"):
+    for folder in ("images", "web", "shell"):
         assert re.search(rf"^COPY {folder} /couchdogs/{folder}$", runner, re.M), folder
     kiosk = (STACK / "shell/kiosk/Dockerfile").read_text()
     for src in ("server.py", "screen-entry.sh", "web/"):

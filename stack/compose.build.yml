@@ -25,9 +25,11 @@ services:
     mem_limit: 64m
     memswap_limit: 64m
 
-  # Our own base image and the app images built on it (stack/images/README.md
-  # has the build order). The app images take the base through a named
-  # context, because a docker-container builder cannot see local images.
+  # Our own base image and the images the runner starts for its screens and
+  # the TV (stack/images/README.md has the build order). They take the base
+  # through a named context, because a docker-container builder cannot see
+  # local images. App images are built and signed by the store repo's CI
+  # (ADR 0030), never here.
   base-image:
     build:
       context: ./images/base
@@ -44,30 +46,6 @@ services:
       additional_contexts:
         "couchdogs-base:local": "service:base-image"
     image: couchdogs-screen:local
-    profiles: [build]
-    restart: "no"
-    entrypoint: ["true"]
-    mem_limit: 64m
-    memswap_limit: 64m
-
-  es-de-image:
-    build:
-      context: ./images/es-de
-      additional_contexts:
-        "couchdogs-base:local": "service:base-image"
-    image: couchdogs-es-de:local
-    profiles: [build]
-    restart: "no"
-    entrypoint: ["true"]
-    mem_limit: 64m
-    memswap_limit: 64m
-
-  plex-image:
-    build:
-      context: ./images/plex
-      additional_contexts:
-        "couchdogs-base:local": "service:base-image"
-    image: couchdogs-plex:local
     profiles: [build]
     restart: "no"
     entrypoint: ["true"]

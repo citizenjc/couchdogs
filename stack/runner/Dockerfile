@@ -30,7 +30,8 @@ ENV STORE_PUBKEY=/app/store.pub
 RUN pip install --no-cache-dir PyYAML==6.0.3
 COPY runner/*.py runner/words.txt /app/
 COPY rom-aliases /couchdogs/rom-aliases
-COPY recipes /couchdogs/recipes
+# The store builds a redistribute: false app from the index's cached folder
+# (ADR 0030); the base it builds on is still this images folder.
 COPY images /couchdogs/images
 # The household page (compose `web` runs this image) and the shell's code it
 # imports for RunnerShell.

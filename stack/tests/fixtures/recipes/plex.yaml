@@ -1,8 +1,10 @@
-# Plex HTPC, the media app, on our own base image (stack/images/plex/).
+# A copy of the store repo's apps/plex/recipe.yaml from when the apps moved
+# there (ADR 0030), kept for the parser and container-spec tests.
+# Plex HTPC, the media app.
 id: plex
 title: Plex
-# From the Plex HTPC Flatpak, shipped with the shell: stack/shell/web/icons/.
-icon: /icons/plex.png
+# From the Plex HTPC Flatpak.
+icon: plex.png
 image: couchdogs-plex:local
 mem_limit: 2g
 devices: [gpu, sound]

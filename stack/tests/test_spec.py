@@ -7,10 +7,14 @@ import recipes as recipes_mod
 import spec
 from conftest import STACK
 
+# The store repo's recipes, copied at the move (Task 2): the container spec is
+# still worth testing against real recipes (ADR 0030).
+FIXTURES = STACK / "tests" / "fixtures" / "recipes"
+
 
 @pytest.fixture
 def recipes():
-    loaded, errors = recipes_mod.load_recipes(STACK / "recipes")
+    loaded, errors = recipes_mod.load_recipes(FIXTURES)
     assert errors == []
     return loaded
 
