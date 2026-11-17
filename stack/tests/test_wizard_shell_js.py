@@ -161,6 +161,22 @@ const CARDS = {
   out.doneDecided = run("wizardDecided");
   out.doneWizard = run("wizard");
 
+  // Opened before the store list was verified (no token yet): a later poll
+  // brings the cards and drops the line, and one that says "no wizard" (apps
+  // are here after all) closes it.
+  run("wizardDecided = false; wizard = null");
+  household = { status: 200, body: { password_set: true, wizard: true, web_port: 8970,
+                                     store_error: "Store needs a token: run ./couchdogs store-token on the host",
+                                     watch: [], play: [] } };
+  run("checkWizard()"); await tick(); await tick();
+  await press("ok"); out.lateBefore = view();
+  household = { status: 200, body: { password_set: true, wizard: true, web_port: 8970, ...CARDS } };
+  run("checkWizard()"); await tick(); await tick();
+  out.lateAfter = view();
+  household = { status: 200, body: { password_set: true, wizard: false, web_port: 8970, watch: [], play: [] } };
+  run("checkWizard()"); await tick(); await tick();
+  out.lateClosed = { wizard: run("wizard"), decided: run("wizardDecided") };
+
   // The Settings page's Household password row (ADR 0029: the TV's own options
   // moved there from the app's Options menu).
   posts.length = 0;
@@ -287,3 +303,13 @@ def test_an_empty_store_says_it_needs_a_token(seen):
     assert seen["emptyWatch"]["text"] == line
     assert seen["emptyPlay"]["text"] == line
     assert seen["emptyPlay"]["note"] == line
+
+
+def test_an_open_wizard_takes_the_store_list_when_it_comes(seen):
+    assert "token" in seen["lateBefore"]["text"]
+    assert "token" not in json.dumps(seen["lateAfter"])
+    assert "Plex" in json.dumps(seen["lateAfter"])
+
+
+def test_an_open_wizard_closes_when_the_runner_says_apps_are_here(seen):
+    assert seen["lateClosed"] == {"wizard": None, "decided": True}

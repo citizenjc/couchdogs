@@ -1084,13 +1084,23 @@ function renderWizard() {
 
 // A poll of /api/household decides. It runs until the runner has said "no
 // wizard" once; a refusal or a network error is not a decision.
+//
+// An open wizard keeps asking too: it may have opened before the runner had a
+// verified store list (no token yet, the first fetch still running), which
+// looks like a box with no apps. When the list comes, the wizard takes its
+// cards and line; when it shows apps are here after all, the wizard closes.
 async function checkWizard() {
-  if (wizard || wizardDecided || wizardChecking || store) return;
+  if (wizardDecided || wizardChecking || store || (wizard && wizard.busy)) return;
   wizardChecking = true;
   try {
     const data = await api("/api/household");
-    if (data.wizard !== true) { wizardDecided = true; return; }
-    if (wizard || store) return;
+    if (data.wizard !== true) {
+      if (wizard && !wizard.busy) return wizardDone(false);
+      wizardDecided = true;
+      return;
+    }
+    if (store) return;
+    if (wizard) return wizardTakeLists(data);
     wizard = {
       page: 0, row: 0, picks: new Set(), words: null, busy: false, wordsToken: 0,
       watch: data.watch || [], play: data.play || [], passwordSet: data.password_set === true,
@@ -1106,6 +1116,25 @@ async function checkWizard() {
   } finally {
     wizardChecking = false;
   }
+}
+
+// A later household poll's cards and store line, when they changed: picks of
+// apps no longer offered are dropped, and the page redraws.
+function wizardTakeLists(data) {
+  const watch = data.watch || [];
+  const play = data.play || [];
+  const storeError = data.store_error || "";
+  if (JSON.stringify([watch, play, storeError]) ===
+      JSON.stringify([wizard.watch, wizard.play, wizard.storeError])) return;
+  wizard.watch = watch;
+  wizard.play = play;
+  wizard.storeError = storeError;
+  const offered = new Set([...watch, ...play].map((a) => a.id));
+  for (const id of [...wizard.picks]) if (!offered.has(id)) wizard.picks.delete(id);
+  wizard.row = 0;
+  drawn = "";
+  hinted = "";
+  render();
 }
 
 function wizardFetchWords() {
