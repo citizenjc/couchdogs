@@ -1,6 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke="#13203D" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
-  <!-- Couchdogs' own: the join handheld in navy, for the page name on the logo's white block. -->
-  <rect x="4" y="16" width="56" height="32" rx="10"/>
-  <rect x="18" y="22" width="28" height="20" rx="2"/>
-  <path d="M24 32h14M33 27l5 5-5 5"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Couchdogs' own: join.svg in navy, for the page name on the logo's white block. -->
+  <rect x="4" y="10" width="44" height="30" rx="4" fill="#13203D"/>
+  <rect x="9" y="15" width="34" height="20" rx="1.5" fill="#FC7749"/>
+  <rect x="30" y="30" width="30" height="22" rx="6" fill="#FAF7F2" stroke="#13203D" stroke-width="3"/>
+  <rect x="36" y="34.5" width="18" height="13" rx="1" fill="#FC7749"/>
 </svg>

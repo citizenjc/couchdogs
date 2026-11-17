@@ -215,7 +215,7 @@ def test_a_home_has_one_join_tile_and_no_tile_per_screen(page):
     # (the last tile on every home, ADR 0029): not one tile per screen.
     assert page["home"]["ids"] == ["es-de", "join", "store", "settings"]
     assert page["home"]["joinTile"]["title"] == "Join"
-    assert page["home"]["joinTile"]["icon"] == "icons/join-device.svg"
+    assert page["home"]["joinTile"]["icon"] == "icons/join.svg"
 
 
 def test_the_join_tile_says_how_many_screens_there_are(page):

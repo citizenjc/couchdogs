@@ -81,7 +81,7 @@ const SETTINGS_TILE = { id: "settings", settingsPage: true, icon: "icons/setting
 const DEVICE_KINDS = ["Handheld", "Phone", "Tablet", "Laptop", "PC"];
 // The one Join tile on every home (ADR 0025), just before the Store and only
 // while there is a screen to join; it is not an app, it opens the Join page.
-const JOIN_TILE = { id: "join", joinPage: true, icon: "icons/join-device.svg", title: "Join",
+const JOIN_TILE = { id: "join", joinPage: true, icon: "icons/join.svg", title: "Join",
                     running: false, front: false, shown: false };
 // The screens this home can join, from the last GET /api/home. One tile for
 // all of them: a tile per screen filled the home once two screens were up.
