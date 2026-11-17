@@ -56,6 +56,8 @@ const sandbox = {
     querySelectorAll: () => [],
   },
   navigator: { getGamepads: () => [] },
+  // The PIN card guards its first A press with this clock.
+  performance: { now: () => 0 },
   requestAnimationFrame() {},
   setInterval() { return 0; },
   setTimeout() { return 0; },
@@ -140,22 +142,43 @@ const probe = `
     out.posts = calls.filter(([path]) => path === "/api/join").map(([, body]) => body);
     out.away = [awayText(0), awayText(1), awayText(59)];
 
-    // ADR 0027: one per-screen setting, Household password on the TV only.
+    // ADR 0029: the household's own options moved to the Settings page, so an
+    // app's Options menu holds the app's own items only (and with no app there
+    // is no menu at all).
     const menu = () => card ? card.items.map((i) => [i.label, i.note || null]) : null;
-    update({ ...home(all), joinable: true, tv: true });
+    update({ ...home(all), joinable: true, tv: true,
+             settings: { group_by_kind: false, clock: "24h" },
+             about: { version: "v0.3.0", web: { port: 8970, address: null } } });
     options(null);
-    out.tvOptions = menu();
+    out.appOptions = menu();
     calls.length = 0;
-    card.items[0].run();
+
+    // The Settings page: the last tile, one column of rows.
+    openSettings();
+    const rowsNow = () => document.getElementById("apps").kids.slice(1)
+      .map((k) => [k.kids[0].textContent, k.kids[1] ? k.kids[1].textContent : ""]);
+    out.settings = { name: pageView().title, rows: rowsNow(), hints: hintList(),
+                     lastTile: apps[apps.length - 1].id };
+    settingsPage.row = 1;                 // Others can join this screen
+    settingsPlay();
     out.toggled = calls.filter(([path]) => path === "/api/settings").map(([, body]) => body);
     close();
-    update({ ...home(all), joinable: false });
-    options(null);
-    out.deviceOptions = menu();
-    close();
-    update(home(all));                   // an old runner: no joinable, no menu
-    options(null);
-    out.oldRunner = menu();
+
+    // Every home carries the household's values: the page follows them.
+    update({ ...home(all), joinable: false, tv: true, settings: { group_by_kind: true, clock: "12h" } });
+    out.grouped = prefs.groupByKind;
+    out.clock = prefs.clock;
+
+    // A device's shell: its own row only, never the household's values.
+    closeSettings();
+    update({ ...home(all), joinable: true, tv: false, settings: { group_by_kind: false, clock: "24h" } });
+    openSettings();
+    out.deviceSettings = { rows: rowsNow() };
+    closeSettings();
+    update(home(all));                   // an old runner: no joinable, no rows
+    openSettings();
+    out.oldRunner = { rows: rowsNow() };
+    closeSettings();
 
     // Already running on another screen: Join or Close, never Open here.
     const es = apps.find((a) => a.id === "es-de");
@@ -188,8 +211,9 @@ def page(tmp_path_factory):
 
 
 def test_a_home_has_one_join_tile_and_no_tile_per_screen(page):
-    # One tile for every screen, just before the Store: not one per screen.
-    assert page["home"]["ids"] == ["es-de", "join", "store"]
+    # One tile for every screen, just before the Store, which is before Settings
+    # (the last tile on every home, ADR 0029): not one tile per screen.
+    assert page["home"]["ids"] == ["es-de", "join", "store", "settings"]
     assert page["home"]["joinTile"]["title"] == "Join"
     assert page["home"]["joinTile"]["icon"] == "icons/join-device.svg"
 
@@ -241,7 +265,7 @@ def test_a_page_whose_list_empties_closes(page):
     assert page["shorter"] == {"col": 1, "names": ["The TV", "Phone"]}
     assert page["emptied"] is None
     # And the home is a home with no Join tile any more.
-    assert page["emptiedIds"] == ["es-de", "store"]
+    assert page["emptiedIds"] == ["es-de", "store", "settings"]
 
 
 def test_the_focus_stays_on_the_same_screen_when_the_row_changes(page):
@@ -252,16 +276,44 @@ def test_join_posts_the_screen_to_the_runner(page):
     assert page["posts"] == [{"screen": "tv"}]
 
 
-def test_options_hold_the_join_setting_and_the_password_on_the_tv_only(page):
-    assert page["tvOptions"] == [
-        ["Others can join this screen: On", "Other devices can show and play this screen"],
-        ["Household password", None],
+def test_options_hold_only_the_apps_own_items(page):
+    # ADR 0029: the join setting and the household password moved to Settings, so
+    # with no app focused there is nothing to offer, and no empty menu.
+    assert page["appOptions"] is None
+
+
+def test_the_settings_page_holds_the_households_options(page):
+    assert page["settings"]["name"] == "Settings"  # the header says where we are
+    assert page["settings"]["lastTile"] == "settings"  # after Store and Join
+    assert page["settings"]["rows"] == [
+        ["Devices", ""],  # no answer yet: the count is the server's
+        ["Others can join this screen", "On"],
+        ["Household password", ""],
+        ["Group apps by kind", "Off"],
+        ["Clock", "24-hour"],
+        ["About", "v0.3.0"],
     ]
+    assert page["settings"]["hints"] == ["ok:Change", "back:Home"]
+
+
+def test_the_join_setting_is_toggled_from_the_settings_page(page):
     assert page["toggled"] == [{"joinable": False}]
-    assert page["deviceOptions"] == [
-        ["Others can join this screen: Off", "Hidden from other devices' Join page"],
-    ]
-    assert page["oldRunner"] is None
+
+
+def test_the_household_values_arrive_on_any_home(page):
+    assert page["grouped"] is True and page["clock"] == "12h"
+
+
+def test_a_device_shell_gets_only_its_own_row(page):
+    # The household's values are the TV's: a device's Settings changes its own
+    # join setting and nothing the person on the couch cannot see (ADR 0029).
+    assert page["deviceSettings"]["rows"] == [["Others can join this screen", "On"]]
+
+
+def test_an_older_runner_leaves_the_page_with_no_rows(page):
+    # A runner from before ADR 0029 sends no joinable and no settings: the page
+    # shows what it has (a tile, an empty page), never an error.
+    assert page["oldRunner"]["rows"] == []
 
 
 def test_an_app_running_elsewhere_offers_join_and_close_only(page):

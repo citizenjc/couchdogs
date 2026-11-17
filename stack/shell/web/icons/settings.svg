@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke="#FAF7F2" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Couchdogs' own: a gear, for the Settings tile (ADR 0029). -->
+  <path d="M27 6h10l1.5 8.5a20 20 0 0 1 5.5 3.2L52 15l5 8.5-6.5 5.5a20 20 0 0 1 0 6L57 40.5 52 49l-8-2.7a20 20 0 0 1-5.5 3.2L37 58H27l-1.5-8.5A20 20 0 0 1 20 46.3L12 49l-5-8.5 6.5-5.5a20 20 0 0 1 0-6L7 23.5 12 15l8 2.7a20 20 0 0 1 5.5-3.2z"/>
+  <circle cx="32" cy="32" r="8"/>
+</svg>

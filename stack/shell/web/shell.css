@@ -56,9 +56,9 @@ main { display: grid; grid-template-columns: repeat(var(--cols, 5), 1fr); gap: 3
               animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* Group headings (Watch, Play) on the home and in the Store, only with
-   GROUP_BY_KIND in shell.js; the break starts the untitled last group (Store,
-   Join) on its own line. */
+/* Group headings (Watch, Play) on the home and in the Store, only when the
+   household turned "Group apps by kind" on (ADR 0029); the break starts the
+   untitled last group (Store, Join, Settings) on its own line. */
 #apps .srow { grid-column: 1 / -1; margin: 1vh 0 0; color: var(--dim);
               font: 700 3vh Quicksand, system-ui, sans-serif; }
 #apps .gbreak { grid-column: 1 / -1; height: 0; }
@@ -78,20 +78,27 @@ main { display: grid; grid-template-columns: repeat(var(--cols, 5), 1fr); gap: 3
 #apps.store .tile .away { position: absolute; left: 0; right: 0; bottom: 1.2vh; color: var(--dim);
                           font-size: 1.8vh; font-weight: 700; text-align: center; }
 
-/* The first-run wizard (M7c): one column of big rows, a check box per pick. */
-#apps.wizard { display: flex; flex-direction: column; align-items: center; gap: 1.6vh; padding-top: 3vh; }
-#apps.wizard .wtitle { margin: 0; font: 700 5vh Quicksand, system-ui, sans-serif; }
+/* The first-run wizard (M7c) and the Settings page (ADR 0029): one column of
+   big rows, a check box per pick in the wizard, a value on the right in
+   Settings. */
+#apps.wizard, #apps.settings { display: flex; flex-direction: column; align-items: center; gap: 1.6vh;
+                                padding-top: 3vh; }
+#apps.wizard .wtitle, #apps.settings .wtitle { margin: 0; font: 700 5vh Quicksand, system-ui, sans-serif; }
 #apps.wizard .wtext, #apps.wizard .waddress, #apps.wizard .wnote { margin: 0; color: var(--dim); font-size: 2.8vh;
                                                                     text-align: center; max-width: 80vw; }
 #apps.wizard .wwords { margin: 1vh 0; font: 700 7vh Quicksand, system-ui, sans-serif; color: var(--text); }
-#apps.wizard .wrow { display: flex; align-items: center; gap: 2vh; width: 70vw; padding: 1.4vh 3vh;
-                     border-radius: 1.5vh; background: var(--tile); outline: .6vh solid transparent; }
-#apps.wizard .wrow.focus { outline-color: var(--focus); }
+#apps.wizard .wrow, #apps.settings .wrow { display: flex; align-items: center; gap: 2vh; width: 70vw;
+                                           padding: 1.4vh 3vh; border-radius: 1.5vh; background: var(--tile);
+                                           outline: .6vh solid transparent; }
+#apps.wizard .wrow.focus, #apps.settings .wrow.focus { outline-color: var(--focus); }
 #apps.wizard .wbox { width: 4vh; height: 4vh; border-radius: .8vh; border: .4vh solid var(--dim);
                      display: flex; align-items: center; justify-content: center; font-weight: 700; }
 #apps.wizard .wrow.on .wbox { background: var(--focus); border-color: var(--focus); color: var(--text); }
-#apps.wizard .wname { font: 700 3vh Quicksand, system-ui, sans-serif; }
-#apps.wizard .wabout { margin-left: auto; color: var(--dim); font-size: 2vh; }
+#apps.wizard .wname, #apps.settings .wname { font: 700 3vh Quicksand, system-ui, sans-serif; }
+#apps.wizard .wabout, #apps.settings .wabout { margin-left: auto; color: var(--dim); font-size: 2vh; }
+/* The Settings page's own room: six rows and a heading fit above the bar. */
+#apps.settings { padding-top: 1vh; gap: 1.2vh; }
+#apps.settings .wtitle { font-size: 4vh; }
 /* The password card's words, read from the couch. */
 #card .words { margin: 0; font: 700 6vh Quicksand, system-ui, sans-serif; text-align: center; }
 
@@ -155,3 +162,12 @@ h1 .dogs { color: var(--dogs); }
                border-radius: 1.2vh; background: rgba(250, 247, 242, .06); border-bottom: .6vh solid var(--dim);
                font: 700 6.4vh/1 Quicksand, system-ui, sans-serif; }
 #card .digit.sel { background: var(--focus); border-bottom-color: var(--text); color: var(--text); }
+/* The PIN card's "What is it?" row (ADR 0029): the five kinds as chips, the
+   picked one filled like a selected digit; the row has the focus ring while
+   Left/Right sits on it, and Up/Down walks the chips. */
+#card .kinds { display: flex; flex-wrap: wrap; justify-content: center; gap: 1.2vh; padding: .8vh 1vh;
+               border-radius: 1.4vh; outline: .5vh solid transparent; }
+#card .kinds.focus { outline-color: var(--focus); }
+#card .kind { padding: 1vh 1.8vh; border-radius: 1vh; background: rgba(250, 247, 242, .06);
+              font: 700 2.6vh Quicksand, system-ui, sans-serif; }
+#card .kind.on { background: var(--focus); color: var(--text); }
