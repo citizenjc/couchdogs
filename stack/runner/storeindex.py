@@ -419,6 +419,10 @@ class StoreIndex:
     def _due(self, now: float, force: bool) -> bool:
         if force:
             return True
+        # A token saved after a failed fetch (./couchdogs store-token) is used
+        # at once: the retry loop sees it within seconds instead of ten minutes.
+        if self._error == TOKEN_ERROR and self.token() is not None:
+            return True
         if self._next_attempt is not None:
             return now >= self._next_attempt
         return self._last_attempt is None or now - self._last_attempt >= REFRESH_SECONDS

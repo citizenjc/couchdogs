@@ -351,6 +351,22 @@ def test_an_empty_token_file_means_no_token(tmp_path):
     assert store.refresh(force=True) == storeindex.TOKEN_ERROR
 
 
+def test_a_token_saved_after_a_failed_fetch_is_used_at_once(tmp_path):
+    # The owner runs ./couchdogs store-token after the first fetch already
+    # failed: the next look must fetch, not wait out the ten-minute retry.
+    clock = [1000.0]
+    registry, _ = artifact([pull_app()])
+    store = make(tmp_path, registry, token=None, clock=lambda: clock[0])
+    assert store.refresh(force=True) == storeindex.TOKEN_ERROR
+    clock[0] += storeindex.RETRY_SECONDS + 1
+    assert store.refresh() == storeindex.TOKEN_ERROR  # second miss: ten minutes now
+    clock[0] += 1
+    assert store.refresh() == storeindex.TOKEN_ERROR  # not due, no token
+    store.token_path.write_text("t0ken\n")
+    assert store.refresh() is None
+    assert len(registry.refs) == 1
+
+
 def test_a_network_error_is_the_last_list(tmp_path, capsys):
     registry, _ = artifact([pull_app()])
     registry.fail_manifest = oci.RegistryError("registry not reachable (URLError)")
