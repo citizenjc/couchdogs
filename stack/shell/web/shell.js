@@ -144,8 +144,11 @@ function noteShared(home) {
 // and draws its clock from them, on whichever screen it runs.
 function noteHousehold(home) {
   if (home.settings) {
+    const clock = home.settings.clock === "12h" ? "12h" : "24h";
+    const changed = clock !== prefs.clock;
     prefs.groupByKind = home.settings.group_by_kind === true;
-    prefs.clock = home.settings.clock === "12h" ? "12h" : "24h";
+    prefs.clock = clock;
+    if (changed) tick(); // at once, not up to a tick later
   }
   if (home.about) shared.about = home.about; // the TV's own
 }
@@ -406,8 +409,8 @@ function open(next) {
     parts.push(el("p", "what", "What is it?"));
     const kinds = el("div", "kinds" + (card.sel === card.digits.length ? " focus" : ""));
     card.kinds.forEach((kind, i) => {
-      const chip = el("span", "kind" + (i === card.kind ? " on" : ""), kind);
-      chip.onclick = () => { card.kind = i; card.sel = card.digits.length; drawPair(); };
+      const chip = el("span", "kind" + (i === card.pick ? " on" : ""), kind);
+      chip.onclick = () => { card.pick = i; card.sel = card.digits.length; drawPair(); };
       kinds.append(chip);
     });
     parts.push(kinds);
@@ -869,7 +872,9 @@ function settingsInput(action) {
 function settingsPlay() {
   const row = settingsRows()[settingsPage.row];
   if (!row) return;
-  if (row.key === "devices") { loadDevices(); return openDevices(); }
+  // The card opens from the answer, never from a list this page may not have
+  // yet (a press right after opening Settings showed "Loading..." for ever).
+  if (row.key === "devices") return loadDevices(true);
   if (row.key === "join") return setJoinable(!shared.joinable);
   if (row.key === "password") return openPassword();
   if (row.key === "group") return setHousehold({ group_by_kind: !prefs.groupByKind }, "Cannot change it");
@@ -891,29 +896,38 @@ function setHousehold(body, what) {
   api("/api/settings", body).then(update, (e) => fail(what, e));
 }
 
+// WEB_URL is a full URL and .env.example gives it with its port
+// (http://couch.lan:8970), so it is shown as it is and the port is appended
+// only when it has none: never "…:8970:8970".
+function webAddress(web) {
+  if (!web.address) return web.port ? "this machine's address, port " + web.port : "";
+  if (!web.port || /:\d+(\/|$)/.test(web.address)) return web.address;
+  return web.address + ":" + web.port;
+}
+
 function openAbout() {
   const about = shared.about || {};
-  const web = about.web || {};
   const version = about.version ? "Version " + about.version : "Version unknown";
-  let address = "";
-  if (web.port) {
-    address = web.address ? "LAN page: " + web.address + ":" + web.port
-      : "LAN page: this machine's address, port " + web.port;
-  }
-  message("About", [version, address].filter(Boolean).join("\n"));
+  const address = webAddress(about.web || {});
+  message("About", [version, address && "LAN page: " + address].filter(Boolean).join("\n"));
 }
 
 // --- The paired devices (ADR 0029) -------------------------------------------
 
-// Fetched when the page opens and before the devices card, so a device that
-// paired (or was renamed elsewhere) shows as it is now.
+// Fetched when the page opens and every time the Devices row is pressed, so a
+// device that paired (or was renamed elsewhere) always shows as it is now.
+// `reopen` opens the card from this answer; a reload replaces a stale list.
 function loadDevices(reopen = false) {
   if (!shared.tv) return;
   api("/api/devices").then((answer) => {
     pairedDevices = Array.isArray(answer.devices) ? answer.devices : [];
     if (settingsPage) render();
     if (reopen) openDevices();
-  }, (e) => fail("Cannot load the devices", e));
+  }, (e) => {
+    // Inside the card, not stacked over another one: nothing else is open when
+    // this is the Devices row that failed.
+    if (settingsPage && !card) message("Cannot load the devices", e.message);
+  });
 }
 
 function openDevices() {
@@ -1209,7 +1223,7 @@ function drawPair() {
     box.className = "digit" + (card.sel === i ? " sel" : "");
   });
   document.querySelectorAll("#card .kind").forEach((chip, i) => {
-    chip.className = "kind" + (i === card.kind ? " on" : "");
+    chip.className = "kind" + (i === card.pick ? " on" : "");
   });
   document.querySelectorAll("#card .kinds").forEach((row) => {
     row.className = "kinds" + (onKinds ? " focus" : "");
@@ -1225,7 +1239,10 @@ function openPair(device) {
     kind: "pair", id: device.id, name: device.name,
     title: "Pair " + device.name + "?", text: "Type the PIN shown on the device",
     digits: [0, 0, 0, 0], sel: 0,
-    kinds: known ? [known, ...DEVICE_KINDS] : [...DEVICE_KINDS], kind: 0,
+    // `kinds` are the picks and `pick` the one chosen: never `kind`, which is
+    // the card's own type everywhere else (a duplicate key in this object
+    // literal would make the whole card unreadable as a PIN card).
+    kinds: known ? [known, ...DEVICE_KINDS] : [...DEVICE_KINDS], pick: 0,
     // When the card appeared. The same A press that opened an app behind it can
     // arrive just after, and it would send the four zeros the card opens with
     // (a PIN that is certainly wrong); pairInput ignores A for a moment.
@@ -1240,7 +1257,7 @@ function pairInput(action) {
     // it walks the five kinds the same way.
     const step = action === "up" ? 1 : -1;
     if (card.sel === last) {
-      card.kind = (card.kind + step + card.kinds.length) % card.kinds.length;
+      card.pick = (card.pick + step + card.kinds.length) % card.kinds.length;
     } else {
       card.digits[card.sel] = (card.digits[card.sel] + step + 10) % 10;
     }
@@ -1268,7 +1285,7 @@ function ignorePair(id) { ignoredPairs.add(id); }
 function sendPin() {
   const { id, name } = card;
   const pin = card.digits.join("");
-  const pick = card.kinds[card.kind];
+  const pick = card.kinds[card.pick];
   ignorePair(id);
   close();
   api("/api/pair", { id, pin, name: pick }).then(() => {
@@ -1589,8 +1606,10 @@ requestAnimationFrame(poll);
 
 function tick() {
   // The household's clock (ADR 0029): 24h by default, 12h when it was picked.
+  // hourCycle, not the hour12 flag: some engines draw midnight as "24:00"
+  // when it is false, and h23 cannot.
   $("clock").textContent = new Date().toLocaleTimeString([], {
-    hour: "2-digit", minute: "2-digit", hour12: prefs.clock === "12h",
+    hour: "2-digit", minute: "2-digit", hourCycle: prefs.clock === "12h" ? "h12" : "h23",
   });
 }
 tick();

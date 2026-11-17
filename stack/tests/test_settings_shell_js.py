@@ -33,6 +33,20 @@ const probe = `
              tv: true, joinable: true, settings: { group_by_kind: false, clock: "24h" },
              about: { version: "v0.3.0", web: { port: 8970, address: null } } });
 
+    // The clock is redrawn when the household changes it, not up to a tick
+    // later (a tick is 10 s).
+    let ticks = 0;
+    const drawTick = tick;
+    tick = () => { ticks += 1; drawTick(); };
+    update({ apps: [{ id: "es-de", title: "EmulationStation", running: false }], errors: [], join: [],
+             tv: true, joinable: true, settings: { group_by_kind: false, clock: "12h" },
+             about: { version: "v0.3.0", web: { port: 8970, address: null } } });
+    out.clockTicks = ticks;
+    tick = drawTick;
+    update({ apps: [{ id: "es-de", title: "EmulationStation", running: false }], errors: [], join: [],
+             tv: true, joinable: true, settings: { group_by_kind: false, clock: "24h" },
+             about: { version: "v0.3.0", web: { port: 8970, address: null } } });
+
     const tile = apps[apps.length - 1];
     out.tile = { id: tile.id, title: tile.title, icon: tile.icon, name: at(tile, "name") };
     play(tile);
@@ -57,14 +71,26 @@ const probe = `
     openAbout();
     out.aboutUrl = card.text;
     close();
+    // WEB_URL is a full URL with its port (.env.example), so the port is not
+    // appended a second time.
+    shared.about = { version: "v0.3.0", web: { port: 8970, address: "http://media.lan:8970" } };
+    openAbout();
+    out.aboutFullUrl = card.text;
+    close();
 
-    // Devices: the list, then one device's card, then the rename kinds and the
-    // forget confirm.
+    // Devices: the row asks for the list first, and the card opens from that
+    // answer (never a card stuck on "Loading..." for ever).
+    pairedDevices = null;
+    card = null;
+    calls.length = 0;
+    settingsPage.row = rowOf("devices");
+    settingsPlay();
+    out.devicesAsk = { card: card, calls: calls.map(([path]) => path) };
+
     pairedDevices = [{ id: "d0123456789ab", name: "Handheld" }, { id: "d000000000001", name: "Phone" }];
     render();
     out.pairedRows = rowsNow();
-    settingsPage.row = rowOf("devices");
-    settingsPlay();
+    openDevices();
     out.devices = { title: card.title, items: labels() };
     card.items[0].run();
     out.device = { title: card.title, items: labels() };
@@ -93,24 +119,37 @@ const probe = `
     close();
     closeSettings();
 
-    // The PIN card asks what the device is (ADR 0029): five kinds when the
-    // router gave it no name, and its own name first when it did.
+    // The PIN card, driven with the pad (the card's type must survive the
+    // picks: a duplicate object key once made it undrawable and undrivable).
+    card = null;
     openPair({ id: "a1b2c3d4", name: "Device at 10.0.0.2" });
-    out.pair = { title: card.title, kinds: card.kinds, kind: card.kind, sel: card.sel };
-    pairInput("right"); pairInput("right"); pairInput("right"); pairInput("right");
-    out.pairSel = card.sel;
-    pairInput("up");
-    out.pairUp = card.kinds[card.kind];
-    pairInput("down");
-    out.pairDown = card.kinds[card.kind];
-    card.digits = [1, 2, 3, 4];
-    sendPin();
+    const cardKids = document.getElementById("card").kids;
+    const withClass = (cls) => cardKids.find((k) => (k.className || "").startsWith(cls));
+    hinted = "";
+    hints();
+    out.pairCard = {
+      kind: card.kind,
+      title: card.title,
+      digits: withClass("digits") ? withClass("digits").kids.length : 0,
+      kinds: withClass("kinds") ? withClass("kinds").kids.length : 0,
+      hints: JSON.parse(hinted).map(([k, l]) => k + ":" + l),
+    };
+    card.openedAt = -10000;                // the guard covers the opening moment only
+    input("up");                           // first digit 0 -> 1
+    input("right"); input("right"); input("right"); input("right");  // onto the kinds row
+    input("up");                           // Handheld -> Phone
+    out.pairPad = { digits: card.digits.join(""), sel: card.sel, pick: card.kinds[card.pick] };
+    calls.length = 0;
+    input("ok");                           // A sends the PIN and the pick
     out.pinPost = calls.filter(([path]) => path === "/api/pair").map(([, body]) => body);
 
+    // A device the router named keeps that name in the first chip.
     openPair({ id: "deadbeef", name: "handheld" });
     out.named = card.kinds;
     card.digits = [4, 3, 2, 1];
-    sendPin();
+    card.openedAt = -10000;
+    lastPress = { action: "", at: 0 };      // the harness clock never moves: no bounce
+    input("ok");
     out.namedPost = calls.filter(([path]) => path === "/api/pair").map(([, body]) => body)[1];
     return out;
   })()
@@ -158,6 +197,18 @@ def test_the_household_values_are_posted_from_the_page(page):
     assert page["posts"] == [{"group_by_kind": True}, {"clock": "12h"}]
 
 
+def test_the_clock_redraws_as_soon_as_the_household_changes_it(page):
+    assert page["clockTicks"] == 1
+
+
+def test_the_clock_uses_hour_cycle_and_redraws_at_once():
+    # h23 cannot draw midnight as "24:00", and the household's pick shows
+    # without waiting for the next tick.
+    source = (SHELL_JS.parent / "shell.js").read_text()
+    assert 'hourCycle: prefs.clock === "12h" ? "h12" : "h23"' in source
+    assert "hour12:" not in source
+
+
 def test_about_is_read_only_and_names_the_household_page(page):
     assert page["about"]["title"] == "About"
     assert page["about"]["text"] == "Version v0.3.0\nLAN page: this machine's address, port 8970"
@@ -189,17 +240,22 @@ def test_the_devices_card_says_when_there_is_nothing_to_show(page):
     assert page["loading"] == ["Loading...", "Close"]
 
 
-def test_the_pin_card_asks_what_the_device_is(page):
-    # No router name: Handheld first, then the rest; the digits come first.
-    assert page["pair"]["title"] == "Pair Device at 10.0.0.2?"
-    assert page["pair"]["kinds"] == ["Handheld", "Phone", "Tablet", "Laptop", "PC"]
-    assert page["pair"]["sel"] == 0
-    # Left/Right walks past the fourth digit onto the kinds row, and Up/Down
-    # walks the kinds there.
-    assert page["pairSel"] == 4
-    assert page["pairUp"] == "Phone"
-    assert page["pairDown"] == "Handheld"
-    assert page["pinPost"] == [{"id": "a1b2c3d4", "pin": "1234", "name": "Handheld"}]
+def test_the_pin_card_draws_its_digits_and_kinds(page):
+    # The card is a PIN card: its `kind` is still "pair" after the picks were
+    # added (a duplicate object key once replaced it with a number, so the card
+    # drew nothing and the pad could not drive it).
+    assert page["pairCard"]["kind"] == "pair"
+    assert page["pairCard"]["title"] == "Pair Device at 10.0.0.2?"
+    assert page["pairCard"]["digits"] == 4
+    assert page["pairCard"]["kinds"] == 5          # Handheld, Phone, Tablet, Laptop, PC
+    assert page["pairCard"]["hints"] == ["ok:Send", "back:Close"]
+
+
+def test_the_pad_drives_the_pin_and_the_pick(page):
+    # Up wheels the first digit, Right walks past the fourth digit onto the
+    # kinds row, Up walks the kinds, A sends both.
+    assert page["pairPad"] == {"digits": "1000", "sel": 4, "pick": "Phone"}
+    assert page["pinPost"] == [{"id": "a1b2c3d4", "pin": "1000", "name": "Phone"}]
 
 
 def test_a_device_the_router_named_keeps_that_name_first(page):
@@ -207,3 +263,13 @@ def test_a_device_the_router_named_keeps_that_name_first(page):
     # it back stores the same name the server would have used.
     assert page["named"][0] == "handheld"
     assert page["namedPost"] == {"id": "deadbeef", "pin": "4321", "name": "handheld"}
+
+
+def test_the_devices_row_asks_for_the_list_before_it_opens_a_card(page):
+    # A press right after opening Settings must not show "Loading..." for ever:
+    # the card opens from the answer, and a reload replaces a stale list.
+    assert page["devicesAsk"] == {"card": None, "calls": ["/api/devices"]}
+
+
+def test_about_never_appends_the_port_twice(page):
+    assert page["aboutFullUrl"] == "Version v0.3.0\nLAN page: http://media.lan:8970"
