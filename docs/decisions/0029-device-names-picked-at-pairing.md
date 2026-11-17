@@ -14,4 +14,4 @@ Not chosen: guessing the kind from the launch size (wrong for a handheld at 1080
 
 ## Consequences
 
-Pairing gains one pick. Devices paired before this keep their stored name until renamed, and a pairing imported from Wolf keeps its name. Names are user content shown on the TV, never logged with certificates. A rename reaches a device whose screen container still exists at its next connect: the runner makes that screen again when it is not running, and a screen with apps on it keeps its old name until it stops. Renaming or forgetting from the LAN page is a later change; the pair socket is the one path today.
+Pairing gains one pick. Devices paired before this keep their stored name until renamed, and a pairing imported from Wolf keeps its name. Names are user content shown on the TV, never logged with certificates. A rename reaches the device at its next connect: the runner makes that screen again then, unless an app runs on it (that screen would lose its display), so such a screen keeps the old name until its apps close and it stops. Renaming or forgetting from the LAN page is a later change; the pair socket is the one path today.

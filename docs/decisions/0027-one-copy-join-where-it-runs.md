@@ -13,7 +13,7 @@ An average home server has 4 to 8 cores, 16 to 32 GB of RAM shared with other se
 1. Every app runs once per household. Opening an app that is closed opens it on this device's screen. Opening an app that runs on another screen offers one thing: "Join <screen>". To have it on your own screen, join, quit it there, and open it again.
 2. When the box has no room, the runner's memory budget asks the person opening the app before it stops anything, and the card names the screen the app runs on ("Close Steam on the TV?"). Nothing stops silently.
 3. The Join page, Home back to your own screen, and the header on another screen stay as in ADR 0025.
-4. One per-device setting, "Others can join this screen" (default on), replaces the Shared screens setting. A screen with it off is missing from other devices' Join pages.
+4. One per-device setting, "Others can join this screen" (default on, moved to Settings, ADR 0029), replaces the Shared screens setting. A screen with it off is missing from other devices' Join pages.
 5. Removed: the Shared screens setting and its prompt, and the "Home on" and "Quit on" card items.
 
 ## Consequences

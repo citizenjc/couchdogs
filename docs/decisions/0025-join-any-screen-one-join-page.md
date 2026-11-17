@@ -14,4 +14,4 @@ Every home gets one "Join" tile beside the Store tile, shown when there is somet
 
 ## Consequences
 
-No new screens: joining reuses running ones, so it costs no GPU or memory. A device-to-device join ends when either side's screen stops. A TV showing a device goes Home when that device disconnects with no app open (the owner found the TV left on a handheld's idle home, looking frozen); with an app open the TV plays on. A device that joined another device plays on that screen's own apps even while its owner watches the TV there: padd follows one hop, and only through the TV. Renaming devices is a separate change.
+No new screens: joining reuses running ones, so it costs no GPU or memory. A device-to-device join ends when either side's screen stops. A TV showing a device goes Home when that device disconnects with no app open (the owner found the TV left on a handheld's idle home, looking frozen); with an app open the TV plays on. A device that joined another device plays on that screen's own apps even while its owner watches the TV there: padd follows one hop, and only through the TV. Renaming devices is a separate change (ADR 0029).
