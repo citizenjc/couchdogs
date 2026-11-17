@@ -51,7 +51,7 @@ from install import Installer
 from sizes import ConfigError, parse_size
 from runner import NAME_LABEL, Runner, RunnerError, _web_port, log
 from images import core_image
-from settings import Settings
+from settings import CLOCKS, Settings
 from spec import RUN_DIR, SCREENS_VOLUME, gpu_requests, volume_mount
 
 # d + the first 12 hex chars of sha256 of the client certificate's DER
@@ -184,6 +184,9 @@ class Screens:
         # Screens whose idle deadline has been decided: one opened here (its
         # stream owns it) or one found running at start (armed once).
         self._seen: set[str] = set()
+        # device -> the name a rename is waiting to put on its screen (ADR 0029):
+        # applied when the screen is free (no app, nobody streaming from it).
+        self._renames: dict[str, str] = {}
         self._network_name: str | None = None
         # Settings > About, built once: it costs a Docker inspect (ADR 0029).
         self._about_view: dict | None = None
@@ -212,7 +215,7 @@ class Screens:
         `name` (the paired client's) and `test` (a screen no join list may
         offer, ADR 0025) are kept as the screen's labels at create: a reused
         screen keeps its first ones, except that a renamed device gets its screen
-        made again (_rename_screen, ADR 0029)."""
+        made again when the screen is free (_rename_screen, ADR 0029)."""
         _check(device)
         title = clean_name(name)
         with self._open_lock(device):
@@ -353,26 +356,37 @@ class Screens:
         """Settings > About (ADR 0029), read only: the version this install runs
         and the LAN page's address, when the runner can tell it.
 
-        Built once: the version costs a Docker inspect of the runner's own image,
-        and neither value changes under a running container.
+        Built outside the lock: the version is a Docker call, and every join and
+        home on other threads waits for this lock. Cached only when Docker
+        answered, so one failed inspect does not show "unknown" for the life of
+        the runner.
         """
         with self._lock:
-            if self._about_view is None:
-                self._about_view = {"version": self._version(),
-                                    "web": {"port": _web_port(self.env),
-                                            "address": (self.env.get("WEB_URL") or "").strip() or None}}
-            return self._about_view
+            cached = self._about_view
+        if cached is not None:
+            return cached
+        version = self._version()
+        view = {"version": version or "unknown",
+                "web": {"port": _web_port(self.env),
+                        "address": (self.env.get("WEB_URL") or "").strip() or None}}
+        if version is not None:
+            with self._lock:
+                self._about_view = view
+        return view
 
-    def _version(self) -> str:
-        """The image's recorded commit, else the tag this install runs, else
-        "unknown". Images published today carry no revision label, so a clone
-        reads its tag ("local") and a published install its version tag."""
-        labels = {}
+    def _version(self) -> str | None:
+        """The image's recorded commit, else the tag this install runs; None when
+        Docker cannot be asked (the caller then caches nothing).
+
+        Images published today carry no revision label, so a clone reads its tag
+        ("local") and a published install its version tag.
+        """
         try:
             info = self.docker.image_inspect(core_image("runner", self.env)) or {}
-            labels = (info.get("Config") or {}).get("Labels") or {}
         except DockerError as e:
             log(f"about: {e}")
+            return None
+        labels = (info.get("Config") or {}).get("Labels") or {}
         revision = str(labels.get("org.opencontainers.image.revision") or "").strip()
         if revision:
             return revision[:12]
@@ -655,6 +669,15 @@ class Screens:
         household = [key for key in ("group_by_kind", "clock") if key in body]
         if household and screen != "tv":
             raise ScreenForbidden("that is a household setting: change it on the TV")
+        # Every value is checked before anything is written: a body that is wrong
+        # in one place must change nothing, or the page and the file disagree
+        # (the shell checks too; the runner is the one that has to hold).
+        if "joinable" in body and not isinstance(body["joinable"], bool):
+            raise ScreenError("joinable must be true or false")
+        if "group_by_kind" in body and not isinstance(body["group_by_kind"], bool):
+            raise ScreenError("group_by_kind must be true or false")
+        if "clock" in body and body["clock"] not in CLOCKS:
+            raise ScreenError(f"clock must be {CLOCKS[0]!r} or {CLOCKS[1]!r}")
         if "joinable" in body:
             self.set_joinable(screen, body["joinable"])
         if household:
@@ -663,7 +686,7 @@ class Screens:
                     self.settings.set_group_by_kind(body["group_by_kind"])
                 if "clock" in body:
                     self.settings.set_clock(body["clock"])
-            except ValueError as e:
+            except ValueError as e:  # the setters' own check, kept as a backstop
                 raise ScreenError(str(e)) from None
             except OSError as e:
                 raise ScreenNotReady(f"cannot save the setting: {e}") from None
@@ -941,26 +964,56 @@ class Screens:
 
         The name is a container label, and Docker cannot change a label after
         create, so a renamed device would keep the old name until its screen was
-        made for another image. It is made again here, at the device's next
-        connect, unless an app runs on it: that screen would lose its display, so
-        it keeps the old name and shows the new one on the next start after its
-        apps close. Its volume (x11, run) lives outside the containers, so
-        nothing is lost.
+        made for another image. It is made again at the device's next connect,
+        and only then: never while an app runs on it (that screen would lose its
+        display) and never while its owner still has a stream on it (the
+        server's five-minute keepalive also posts /screens, and recreating the
+        screen under a live stream is a black picture, a restarted shell and a
+        TV joined to it sent home).
+
+        "Its owner is away" is `device in self._idle_at`: /screens clears that
+        deadline while a stream runs, and release() sets it when the device
+        leaves. A rename put off this way is remembered (`_renames`) and applied
+        by a later connect or keepalive once the screen is free, so it never
+        needs a second trip to the TV. Its volume (x11, run) lives outside the
+        containers, so nothing is lost.
         """
         if not title:
             return  # the server sent no name: the screen keeps what it has
         name = f"couchdogs-screen-{device}"
         info = self.docker.inspect(name)
         if info is None:
+            with self._lock:
+                self._renames.pop(device, None)
             return
         labels = (info.get("Config") or {}).get("Labels") or {}
         if labels.get(NAME_LABEL) == title:
+            with self._lock:
+                self._renames.pop(device, None)  # the new name is on the screen
             return
-        for entry in self.docker.list({"couchdogs.screen": device}):
-            if entry.get("State") == "running" and "couchdogs.app" in (entry.get("Labels") or {}):
-                log(f"{device}: renamed while an app runs on it: its screen keeps the old "
-                    "name until the app closes and the screen stops")
+        running_app = any(entry.get("State") == "running" and "couchdogs.app" in (entry.get("Labels") or {})
+                          for entry in self.docker.list({"couchdogs.screen": device}))
+        with self._lock:
+            logged_before = self._renames.get(device) == title
+            self._renames[device] = title
+            in_use = device not in self._idle_at
+        if running_app or in_use:
+            if logged_before:
                 return
+            # Once per (screen, wanted name): a keepalive every five minutes must
+            # not write this line for ever.
+            if running_app:
+                log(f"{device}: renamed while an app runs on it: its screen keeps the old "
+                    f"name ({labels.get(NAME_LABEL, 'none')}) until the app closes and the screen stops")
+            else:
+                log(f"{device}: renamed while it streams: its screen keeps the old name "
+                    f"({labels.get(NAME_LABEL, 'none')}) until the device leaves")
+            return
+        self._recreate_screen(device, name, title)
+
+    def _recreate_screen(self, device: str, name: str, title: str) -> None:
+        """The screen and its shell made again from scratch, with `title` as the
+        label. Called only when nothing runs on it and nobody streams from it."""
         log(f"{device}: now named {title}, making its screen again")
         for old in (f"couchdogs-{device}-shell", name):
             if self.docker.inspect(old) is not None:
@@ -969,6 +1022,7 @@ class Screens:
                 self.padd.forget(old)
         with self._lock:
             self._runners.pop(device, None)
+            self._renames.pop(device, None)
 
     def _ensure(self, name: str, body: dict, replace_old: bool = False):
         """Create the container, or start the stopped one, so a restarted

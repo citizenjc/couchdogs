@@ -153,3 +153,31 @@ def test_a_clock_that_is_not_24h_or_12h_is_refused(tmp_path, value):
     with pytest.raises(ValueError):
         s.set_clock(value)
     assert s.clock() == "12h"
+
+
+def test_two_writers_do_not_lose_each_others_change(tmp_path):
+    """The runner's API is threaded: the TV's clock and a device's join setting
+    are two requests into one file (ADR 0029 review M3)."""
+    import threading
+
+    path = tmp_path / "settings.json"
+    s = Settings(path)
+    screens = [f"d{i:012x}" for i in range(24)]
+    barrier = threading.Barrier(len(screens) + 1)
+
+    def off(screen):
+        barrier.wait()
+        s.set_joinable(screen, False)
+
+    threads = [threading.Thread(target=off, args=(screen,)) for screen in screens]
+    for thread in threads:
+        thread.start()
+    barrier.wait()
+    s.set_clock("12h")
+    s.set_group_by_kind(True)
+    for thread in threads:
+        thread.join()
+
+    data = json.loads(path.read_text())
+    assert data["no_join"] == sorted(screens)
+    assert data["clock"] == "12h" and data["group_by_kind"] is True

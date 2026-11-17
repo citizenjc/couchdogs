@@ -17,6 +17,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 # The household values and their defaults, in one place so a bad file and a bad
@@ -34,6 +35,11 @@ def _log(message: str):
 class Settings:
     def __init__(self, path):
         self.path = Path(path)
+        # One writer at a time: the runner's API is threaded, and the TV setting
+        # the clock while a device turns its joins off would otherwise lose one
+        # of the two (read, change, write interleaved). Readers need no lock:
+        # every write replaces the file atomically.
+        self._writes = threading.Lock()
         # The last bad content logged: the file is read on every home poll, so
         # one bad file must cost one log line, not one per second.
         self._logged = None
@@ -100,9 +106,10 @@ class Settings:
                            DEFAULT_CLOCK, " or ".join(CLOCKS))
 
     def _set(self, name: str, value) -> None:
-        data = self._read()
-        data[name] = value
-        self._write(data)
+        with self._writes:
+            data = self._read()
+            data[name] = value
+            self._write(data)
 
     def _write(self, data: dict) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -137,11 +144,12 @@ class Settings:
     def set_joinable(self, screen: str, on) -> None:
         if not isinstance(on, bool):
             raise ValueError("joinable must be true or false")
-        data = self._read()
-        no_join = self._no_join(data)
-        if on:
-            no_join.discard(screen)
-        else:
-            no_join.add(screen)
-        data["no_join"] = sorted(no_join)
-        self._write(data)
+        with self._writes:
+            data = self._read()
+            no_join = self._no_join(data)
+            if on:
+                no_join.discard(screen)
+            else:
+                no_join.add(screen)
+            data["no_join"] = sorted(no_join)
+            self._write(data)

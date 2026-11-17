@@ -1100,10 +1100,11 @@ def test_screen_name_label(screens, docker, raw, label):
     assert labels.get("couchdogs.name") == label
 
 
-def test_a_reused_screen_keeps_its_first_name(screens, docker):
+def test_a_reused_screen_keeps_its_name_while_the_device_streams(screens, docker):
     # ADR 0029: the name is a container label, so it is applied by making the
     # screen again; the same name (every launch of an unchanged device) reuses
-    # the running one.
+    # the running one, and the five-minute keepalive of a renamed device that is
+    # still streaming must not recreate anything under its live stream.
     screen = f"couchdogs-screen-{DEVICE}"
     created = lambda: [c[1] for c in docker.calls if c[0] == "create" and c[1] == screen]
 
@@ -1113,30 +1114,53 @@ def test_a_reused_screen_keeps_its_first_name(screens, docker):
     assert len(created()) == 1
     assert docker.containers[screen]["labels"]["couchdogs.name"] == "First"
 
-    # Renamed: the device's next connect makes its screen again, with the new
-    # name (the volumes live outside the containers, so nothing is lost).
+    # Renamed while it streams: deferred, not made again (that would end its
+    # owned stream: black picture, a restarted shell).
     screens.open(DEVICE, 1280, 720, 60, name="Second")
-    assert len(created()) == 2
-    assert docker.containers[screen]["labels"]["couchdogs.name"] == "Second"
+    assert len(created()) == 1
+    assert docker.containers[screen]["labels"]["couchdogs.name"] == "First"
+    assert screens._renames[DEVICE] == "Second"
 
     # A launch that sends no name (an older server, or none stored) keeps it.
     screens.open(DEVICE, 1280, 720, 60)
+    assert docker.containers[screen]["labels"]["couchdogs.name"] == "First"
+
+
+def test_a_rename_is_applied_when_the_device_comes_back(screens, docker):
+    # The device left (release), so its screen is free: its next connect makes
+    # the screen and the shell again with the new name. The volumes live outside
+    # the containers, so nothing is lost.
+    screen = f"couchdogs-screen-{DEVICE}"
+    created = lambda: [c[1] for c in docker.calls if c[0] == "create" and c[1] == screen]
+
+    screens.open(DEVICE, 1280, 720, 60, name="First")
+    screens.open(DEVICE, 1280, 720, 60, name="Second")
+    assert len(created()) == 1  # deferred while it streams
+    screens.release(DEVICE)
+    screens.open(DEVICE, 1280, 720, 60, name="Second")
+    assert len(created()) == 2
     assert docker.containers[screen]["labels"]["couchdogs.name"] == "Second"
+    assert screens._renames.get(DEVICE) is None
 
 
-def test_a_rename_waits_for_a_screen_with_an_app_on_it(screens, docker):
+def test_a_rename_waits_for_a_screen_with_an_app_on_it(screens, docker, capsys):
     # Making the screen again would take the app's display away, so a screen
-    # somebody is playing on keeps the old name and shows the new one at its
-    # next start (ADR 0029).
+    # somebody is playing on keeps the old name, the deferral is logged once (not
+    # every keepalive), and the next free connect applies it.
+    screen = f"couchdogs-screen-{DEVICE}"
     screens.open(DEVICE, 1280, 720, 60, name="First")
     docker.add(f"couchdogs-plex-{DEVICE}", {"couchdogs.screen": DEVICE, "couchdogs.app": "plex"})
 
+    screens.release(DEVICE)
     screens.open(DEVICE, 1280, 720, 60, name="Second")
-    assert docker.containers[f"couchdogs-screen-{DEVICE}"]["labels"]["couchdogs.name"] == "First"
+    screens.open(DEVICE, 1280, 720, 60, name="Second")  # a keepalive: same line, not a new one
+    assert docker.containers[screen]["labels"]["couchdogs.name"] == "First"
+    assert capsys.readouterr().err.count("renamed while an app runs on it") == 1
 
     docker.containers[f"couchdogs-plex-{DEVICE}"]["state"] = "exited"
+    screens.release(DEVICE)
     screens.open(DEVICE, 1280, 720, 60, name="Second")
-    assert docker.containers[f"couchdogs-screen-{DEVICE}"]["labels"]["couchdogs.name"] == "Second"
+    assert docker.containers[screen]["labels"]["couchdogs.name"] == "Second"
 
 
 def test_tv_join_over_http(server, docker):
@@ -1450,6 +1474,68 @@ def test_joinable_over_http_and_kept_over_a_restart(server, screens, env, docker
     fresh = screens_mod.Screens(env, docker, padd, clock=clock, tv=tv)
     assert fresh.settings.joinable("tv") is False and fresh.settings.joinable(DEVICE) is False
     assert fresh.settings.joinable(OTHER) is True
+
+
+def test_a_settings_body_that_is_wrong_in_one_place_changes_nothing(server, screens):
+    # ADR 0029 review M4: the values are all checked before any is written, so a
+    # mixed body cannot leave the file half changed.
+    screens.open(DEVICE, 1280, 720, 60)
+    code, home = request(server + "/settings", "POST", {"joinable": False, "clock": "13h"})
+    assert code == 400
+    assert screens.settings.joinable("tv") is True
+    assert screens.settings.clock() == "24h"
+    code, home = request(server + "/settings", "POST", {"group_by_kind": "yes", "clock": "12h"})
+    assert code == 400
+    assert screens.settings.clock() == "24h"
+    assert screens.settings.group_by_kind() is False
+
+
+def test_about_does_not_cache_a_failed_inspect(server, screens, docker):
+    # One Docker error must not pin "unknown" for the life of the runner
+    # (ADR 0029 review M7).
+    real = docker.image_inspect
+
+    def broken(image):
+        raise screens_mod.DockerError(0, "docker is not answering")
+
+    docker.image_inspect = broken
+    code, home = request(server + "/home")
+    assert code == 200 and home["about"]["version"] == "unknown"
+    docker.image_inspect = real
+    code, home = request(server + "/home")
+    assert code == 200 and home["about"]["version"] == "local"
+
+
+def test_about_does_not_hold_the_screens_lock_across_the_inspect(screens, docker):
+    # It is a Docker call: holding the screens lock across it would stall every
+    # join and home on other threads (ADR 0029 review M7). A slow inspect must
+    # not delay another screen's home.
+    import threading
+    import time
+
+    screens.open(DEVICE, 1280, 720, 60)
+    real = docker.image_inspect
+    started = threading.Event()
+
+    def slow(image):
+        if "couchdogs-runner" in image:
+            started.set()
+            time.sleep(0.3)
+        return real(image)
+
+    docker.image_inspect = slow
+    worker = threading.Thread(target=screens.tv_home, daemon=True)
+    worker.start()
+    try:
+        assert started.wait(2)
+        begin = time.time()
+        screens.home(DEVICE)
+        elapsed = time.time() - begin
+        worker.join(5)
+        assert not worker.is_alive()
+        assert elapsed < 0.2
+    finally:
+        docker.image_inspect = real
 
 
 def test_the_household_settings_ride_on_every_home(server, screens, env):
