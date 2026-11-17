@@ -7,6 +7,7 @@
 // functions took the key as Moonlight's hex string and ours take the launch's 16
 // bytes, which is the only change.
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -365,10 +366,9 @@ std::string utf8_text(std::string_view text) {
   return as_bytes(packet);
 }
 
-utils::netfloat netfloat_of(float value) {
-  utils::netfloat out{};
+// netfloat is a byte array (no return by value): the float goes in little-endian.
+void store_netfloat(utils::netfloat &out, float value) {
   boost::endian::endian_store<float, sizeof(float), boost::endian::order::little>(out, value);
-  return out;
 }
 
 std::string touch(int event, std::uint32_t pointer, float x, float y) {
@@ -376,10 +376,8 @@ std::string touch(int event, std::uint32_t pointer, float x, float y) {
   input_header(packet, pkts::TOUCH);
   packet.event_type = static_cast<pkts::TOUCH_EVENT_TYPE>(event);
   packet.pointer_id = boost::endian::native_to_little(pointer);
-  const auto net_x = netfloat_of(x);
-  const auto net_y = netfloat_of(y);
-  std::memcpy(packet.x, net_x, sizeof(packet.x));
-  std::memcpy(packet.y, net_y, sizeof(packet.y));
+  store_netfloat(packet.x, x);
+  store_netfloat(packet.y, y);
   return as_bytes(packet);
 }
 
