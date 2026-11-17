@@ -796,11 +796,11 @@ def test_unknown_pads_mode_is_refused(rig):
         rig.router.set_front("tv", "c", "short", pads="two")
 
 
-# -- Back+Start held = Home on a remote device (no Guide reaches us) --
+# -- Back+LB+RB held = Home on a remote device (no Guide reaches us) --
 
 DEV = "d9c68b515d77b"
 DPAD = "remote:d9c68b515d77b:0"
-BACK_START = 0x0020 | 0x0010
+BACK_START = 0x0020 | 0x0100 | 0x0200  # Back+LB+RB
 
 
 def test_device_back_start_held_goes_home(rig):
@@ -823,7 +823,7 @@ def test_device_back_start_held_goes_home(rig):
 
 
 def test_device_back_start_tap_is_only_buttons(rig):
-    # A quick Back+Start (Dolphin's stop hotkey) stays the app's.
+    # A quick Back+LB+RB stays the app's.
     r = rig.router
     r.set_front(DEV, f"couchdogs-{DEV}-dolphin", "short")
     r.real_added(DPAD, screen=DEV, player=1)
@@ -848,7 +848,7 @@ def test_device_back_start_while_joined_leaves_to_its_own_screen(rig):
 
 
 def test_tv_pad_back_start_held_is_not_home(rig):
-    # The TV's pads have a Guide button; Back+Start stays a game's.
+    # The TV's pads have a Guide button; Back+LB+RB stays a game's.
     r = rig.router
     r.real_added(PAD1)
     r.update(PAD1, PadState(buttons=BACK_START))
@@ -858,8 +858,8 @@ def test_tv_pad_back_start_held_is_not_home(rig):
 
 
 def test_device_back_start_release_after_home_is_not_a_press(rig):
-    # Letting go of Back first leaves Start down: the shell must not read that
-    # as a Start press (it opens the Options menu).
+    # Letting go of Back first leaves LB+RB down: the shell must not read that
+    # as a shoulder press (it pages the grid).
     r = rig.router
     r.set_front(DEV, f"couchdogs-{DEV}-shell", "short")
     r.real_added(DPAD, screen=DEV, player=1)
@@ -867,7 +867,7 @@ def test_device_back_start_release_after_home_is_not_a_press(rig):
     rig.clock.now += 1.0
     r.tick()
     assert rig.home == [DEV]
-    r.update(DPAD, PadState(buttons=0x0010))
+    r.update(DPAD, PadState(buttons=0x0300))
     r.update(DPAD, PadState())
     assert rig.pad(f"couchdogs-{DEV}-shell").states[-2:] == [PadState(), PadState()]
     # Then a fresh hold goes Home again.
