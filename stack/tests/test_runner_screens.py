@@ -1143,6 +1143,52 @@ def test_a_rename_is_applied_when_the_device_comes_back(screens, docker):
     assert screens._renames.get(DEVICE) is None
 
 
+def test_a_rename_lands_after_an_idle_stop(screens, docker, clock):
+    # N1: the idle stop leaves the screen stopped, not streaming, and the
+    # owner's next connect is the normal case on the host (renamed in the
+    # evening, used again the next day). A stopped screen is free: it is made
+    # again with the new name, once.
+    screen = f"couchdogs-screen-{DEVICE}"
+    created = lambda: [c[1] for c in docker.calls if c[0] == "create" and c[1] == screen]
+
+    screens.open(DEVICE, 1280, 720, 60, name="First")
+    screens.open(DEVICE, 1280, 720, 60, name="Second")
+    assert len(created()) == 1  # deferred while it streams
+    screens.release(DEVICE)
+    deadline = screens._idle_at[DEVICE]
+    clock.now += screens.idle_seconds + 1
+    screens._stop_if_still_idle(DEVICE, deadline)
+    assert docker.containers[screen]["state"] == "exited"
+
+    screens.open(DEVICE, 1280, 720, 60, name="Second")
+    assert len(created()) == 2
+    assert docker.containers[screen]["labels"]["couchdogs.name"] == "Second"
+    assert screens._renames.get(DEVICE) is None
+
+
+def test_a_restart_keeps_a_rename_off_a_live_stream(env, screens, docker, padd, clock, tv):
+    # N2: a runner restart arms the idle timer of every running screen it finds,
+    # a live stream's included, so `_idle_at` cannot say the owner is away (I1
+    # again). The keepalive that follows must not make the screen again under
+    # the stream; the rename lands once the device has left.
+    screen = f"couchdogs-screen-{DEVICE}"
+    created = lambda: [c[1] for c in docker.calls if c[0] == "create" and c[1] == screen]
+
+    screens.open(DEVICE, 1280, 720, 60, name="First")
+    fresh = screens_mod.Screens(env, docker, padd, clock=clock, sleep=clock.sleep,
+                                spawn=lambda fn: fn(), budget_lock=tv._budget_lock, tv=tv)
+    fresh.reconcile()  # the restart finds the running screen and arms its timer
+    fresh.open(DEVICE, 1280, 720, 60, name="Second")  # the five-minute keepalive
+    assert len(created()) == 1
+    assert docker.containers[screen]["labels"]["couchdogs.name"] == "First"
+    assert fresh._renames[DEVICE] == "Second"
+
+    fresh.release(DEVICE)
+    fresh.open(DEVICE, 1280, 720, 60, name="Second")
+    assert len(created()) == 2
+    assert docker.containers[screen]["labels"]["couchdogs.name"] == "Second"
+
+
 def test_a_rename_waits_for_a_screen_with_an_app_on_it(screens, docker, capsys):
     # Making the screen again would take the app's display away, so a screen
     # somebody is playing on keeps the old name, the deferral is logged once (not

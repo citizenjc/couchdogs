@@ -964,18 +964,21 @@ class Screens:
 
         The name is a container label, and Docker cannot change a label after
         create, so a renamed device would keep the old name until its screen was
-        made for another image. It is made again at the device's next connect,
-        and only then: never while an app runs on it (that screen would lose its
-        display) and never while its owner still has a stream on it (the
-        server's five-minute keepalive also posts /screens, and recreating the
-        screen under a live stream is a black picture, a restarted shell and a
-        TV joined to it sent home).
+        made for another image. The rename lands at the device's next connect
+        where the screen is free, and only there: free means the screen is not
+        running (a stopped screen has no stream to end, and an idle stop leaves
+        it stopped) or its owner had left (`release` sets `_left_at`, read here
+        before open() pops it), and no app runs on it. Never while an app runs
+        there (that screen would lose its display) and never while its owner
+        still has a stream on it (the server's five-minute keepalive also posts
+        /screens, and recreating the screen under a live stream is a black
+        picture, a restarted shell and a TV joined to it sent home).
 
-        "Its owner is away" is `device in self._idle_at`: /screens clears that
-        deadline while a stream runs, and release() sets it when the device
-        leaves. A rename put off this way is remembered (`_renames`) and applied
-        by a later connect or keepalive once the screen is free, so it never
-        needs a second trip to the TV. Its volume (x11, run) lives outside the
+        `_idle_at` cannot say "the owner is away": reconcile arms it for every
+        running screen a restarted runner finds, a live stream's included. A
+        rename put off this way is remembered (`_renames`) and applied by a
+        later connect or keepalive once the screen is free, so it never needs a
+        second trip to the TV. Its volume (x11, run) lives outside the
         containers, so nothing is lost.
         """
         if not title:
@@ -991,12 +994,17 @@ class Screens:
             with self._lock:
                 self._renames.pop(device, None)  # the new name is on the screen
             return
+        running = bool((info.get("State") or {}).get("Running"))
         running_app = any(entry.get("State") == "running" and "couchdogs.app" in (entry.get("Labels") or {})
                           for entry in self.docker.list({"couchdogs.screen": device}))
         with self._lock:
             logged_before = self._renames.get(device) == title
             self._renames[device] = title
-            in_use = device not in self._idle_at
+            # Not `_idle_at`: reconcile arms that for every running screen a
+            # restarted runner finds, so it cannot tell "the owner is away"
+            # from "found at start" and a keepalive would recreate the screen
+            # under a live stream (N2). Read before open() pops it.
+            in_use = running and device not in self._left_at
         if running_app or in_use:
             if logged_before:
                 return
