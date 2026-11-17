@@ -16,16 +16,14 @@
 // typed with the pad (Up/Down wheel a digit, Left/Right move, A sends), because
 // the TV has no keyboard. The card never covers another card: the PIN is asked
 // on the home screen, and an app in front is not interrupted.
-// Shared screens (M6c step 3): the TV's Options also hold "Shared screens: ..."
-// (A cycles who may go Home or quit on a screen several devices share); the
 // First run (M7c): on a box with no apps the page opens a wizard before the
 // home, five pages by pad (A next or toggle, B back, X other words): welcome,
 // Watch, Play, the household password, then Install. Options also holds
 // "Household password" to change it later. Any refusal from /api/household
 // (a device's shell, the runner down, an older runner) means no wizard.
-// header names the devices that joined the TV; the Join page's card has
-// "Home on ..." and "Quit ... on ..."; a launch refused because the app
-// runs on another screen opens a card offering to join it or start a copy.
+// Every home's Options hold "Others can join this screen: On/Off" (ADR 0027,
+// A toggles). An app runs once per household: a launch refused because it
+// runs on another screen opens a card offering only to join it.
 // Joining (ADR 0025): every home has one "Join" tile beside the Store, only
 // while there is a screen to join, and A opens a page in the Store's tiles:
 // the TV first, then the other devices, each with what runs there and, for a
@@ -80,14 +78,10 @@ let joinList = [];
 // The open Join page (ADR 0025): {col}. A page of its own, like the Store's,
 // and it is drawn from the home poll: no endpoint of its own.
 let joinPage = null;
-// What the last GET /api/home said about shared screens (the runner's other
-// answers do not carry it): who joined, the setting, the member's own request.
-let shared = { members: [], setting: null, ask: null, joined: null, names: {} };
-const CONTROL = [
-  ["everyone", "Everyone", "Anyone can go Home or quit on a shared screen"],
-  ["starter", "The starter", "Only the device that opened the screen"],
-  ["ask", "Ask the starter", "Others ask, the starter answers with A or B"],
-];
+// What the last GET /api/home said about joining (the runner's other answers
+// do not carry it): this screen's setting, whether this is the TV, the names
+// of the screens offered.
+let shared = { joinable: null, tv: false, names: {} };
 
 const $ = (id) => document.getElementById(id);
 document.documentElement.style.setProperty("--cols", COLS);
@@ -123,39 +117,11 @@ function byId(id) { return apps.find((a) => a.id === id); }
 
 // A remote device's home also lists the screens it can join (ADR 0025: the TV
 // and the other devices). They are one tile and one page, not a tile each.
-// Remember what the runner said about shared screens, and draw the header's
-// "With: ..." and the member's ask line. Names are text only (textContent).
+// Remember what the runner said about joining. Names are text only (textContent).
 function noteShared(home) {
   const names = { tv: "the TV" };
   for (const j of home.join) names[j.screen] = j.screen === "tv" ? "the TV" : j.title;
-  shared = {
-    members: home.members || [], setting: home.shared_control || null,
-    ask: home.ask || null, joined: home.joined || null, names,
-  };
-  const who = shared.members.map((m) => m.title).join(", ");
-  $("with").textContent = who ? "With: " + who : "";
-  showAsk(shared.ask);
-}
-
-// "Quit" or "Home" on a screen someone else started: while the starter is
-// asked, a waiting card (B closes it, the question stays with the starter);
-// a no is an OK card; a yes needs no card, the screen changes.
-let askSeen = "";
-function showAsk(ask) {
-  const key = ask ? JSON.stringify([ask.screen, ask.action, ask.state]) : "";
-  if (key === askSeen) return;
-  if (card && card.kind === "wait") close();
-  // Another card open: keep the news for a later poll, once it is closed.
-  if (ask && card) return;
-  askSeen = key;
-  if (!ask) return;
-  const starter = screenName(ask.screen);
-  const what = ask.action === "quit" ? "quit" : "go Home";
-  if (ask.state === "waiting") {
-    open({ kind: "wait", what: "Waiting for " + starter, title: "Asked " + starter + " to " + what });
-  } else if (ask.state === "refused") {
-    message(starter[0].toUpperCase() + starter.slice(1) + " said no", "");
-  }
+  shared = { joinable: typeof home.joinable === "boolean" ? home.joinable : null, tv: home.tv === true, names };
 }
 
 // --- Tiles -----------------------------------------------------------------
@@ -330,7 +296,6 @@ function hints() {
   let list = [];
   if (card && card.kind === "menu") list = [["ok", "Select"], ["back", "Close"]];
   else if (card && card.kind === "start") list = [["cancel", "Cancel"]];
-  else if (card && card.kind === "wait") list = [["back", "Close"]];
   else if (card && card.kind === "message") list = [["ok", "OK"]];
   else if (card && card.kind === "pair") list = [["ok", "Send"], ["back", "Close"]];
   else if (card && card.kind === "password") {
@@ -392,7 +357,7 @@ function open(next) {
     words.id = "words";
     parts.push(words);
   }
-  if (card.kind === "start" || card.kind === "wait") {
+  if (card.kind === "start") {
     const bar = el("div", "bar");
     bar.append(el("span"));
     parts.push(bar);
@@ -444,10 +409,6 @@ function pick() {
 function cardInput(action) {
   if (card.kind === "start") {
     if (action === "back") cancelStart();
-    return;
-  }
-  if (card.kind === "wait") {
-    if (action === "back" || action === "menu") close();
     return;
   }
   if (card.kind === "pair") return pairInput(action);
@@ -767,7 +728,6 @@ function joinPlay() {
   let meta = j.front_title ? "Playing " + j.front_title : "On its home";
   if (j.away_minutes !== null && j.away_minutes !== undefined) meta += " · " + awayText(j.away_minutes);
   const items = [{ label: "Join " + j.title, run: () => join(j.screen) }];
-  items.push(...joinedItems(j.screen, j.front_title));
   items.push({ label: "Close", run: () => {} });
   open({ kind: "menu", title: j.title, meta, items, sel: 0 });
 }
@@ -1102,26 +1062,26 @@ function options(app) {
     if (app.running) items.push({ label: "Stop", note: "Unsaved progress is lost", run: () => stop(app) });
     else items.push({ label: "Uninstall", run: () => askUninstall(app) });
   }
-  // The household's setting lives on the TV's menus only (its home has the value).
-  if (shared.setting) items.push(controlItem());
-  if (shared.setting) items.push({ label: "Household password", run: openPassword });
+  if (typeof shared.joinable === "boolean") items.push(joinableItem());
+  // The household password lives on the TV's menus only.
+  if (shared.tv) items.push({ label: "Household password", run: openPassword });
   if (!items.length) return;
   open({ kind: "menu", app, title: app ? app.title : "Options", items, sel: 0 });
 }
 
-// "Shared screens: Everyone": A cycles and the menu stays open, so the value
-// can be read and changed again.
-function controlItem() {
-  const at = () => Math.max(CONTROL.findIndex(([v]) => v === shared.setting), 0);
+// "Others can join this screen: On": A toggles and the menu stays open, so the
+// value can be read and changed again. Off ends the joins there (the runner).
+function joinableItem() {
+  const label = (on) => "Others can join this screen: " + (on ? "On" : "Off");
+  const note = (on) => on ? "Other devices can show and play this screen" : "Hidden from other devices' Join page";
   const item = {
-    keep: true,
-    label: "Shared screens: " + CONTROL[at()][1], note: CONTROL[at()][2],
+    keep: true, label: label(shared.joinable), note: note(shared.joinable),
     run: () => {
-      const next = CONTROL[(at() + 1) % CONTROL.length];
-      api("/api/settings", { shared_control: next[0] }).then(() => {
-        shared.setting = next[0];
-        item.label = "Shared screens: " + next[1];
-        item.note = next[2];
+      const next = !shared.joinable;
+      api("/api/settings", { joinable: next }).then(() => {
+        shared.joinable = next;
+        item.label = label(next);
+        item.note = note(next);
         if (card && card.items && card.items.includes(item)) drawItems();
       }, (e) => fail("Cannot change it", e));
     },
@@ -1129,36 +1089,14 @@ function controlItem() {
   return item;
 }
 
-// Home and Quit on a screen this home offers to join, joined or not. The
-// runner decides who may: 403 names who can, 202 means the starter was asked.
-function joinedItems(screen, frontTitle) {
-  const name = screenName(screen);
-  const items = [{ label: "Home on " + name, run: () => sharedAction(screen, "home") }];
-  if (frontTitle) {
-    items.push({
-      label: "Quit " + frontTitle + " on " + name,
-      note: "Unsaved progress is lost", // the same note as the own Stop
-      run: () => sharedAction(screen, "quit"),
-    });
-  }
-  return items;
-}
-
-function sharedAction(screen, action) {
-  api("/api/shared", { screen, action }).then((r) => {
-    // r.asked: the next poll carries the ask, which opens the waiting card.
-    refreshSoon();
-  }, (e) => fail("Cannot do that on " + screenName(screen), e));
-}
-
 function screenName(screen) {
-  return shared.names[screen] || (screen === "tv" ? "the TV" : "the starter");
+  return shared.names[screen] || (screen === "tv" ? "the TV" : "another screen");
 }
 
 // The start card waits for the runner's "shown": the window really in
 // front, which can take many seconds after the launch answer.
 let cancelled = null; // app id whose start card was cancelled while the launch was out
-function play(app, confirm = false, own = false) {
+function play(app, confirm = false) {
   if (app && app.store) return openStore();
   if (app && app.joinPage) return openJoin();
   if (!app || launching || stopping.has(app.id)) return;
@@ -1167,11 +1105,10 @@ function play(app, confirm = false, own = false) {
   open({ kind: "start", app, what: app.running ? "Opening" : "Starting", title: app.title, since: null });
   const body = { app_id: app.id };
   if (confirm) body.confirm_stop = true;
-  if (own) body.own = true;
   api("/api/launch", body).then((r) => {
     launching = false;
     if (r.needs_stop && r.needs_stop.length) {
-      if (cancelled !== app.id) askRoom(app, r.needs_stop);
+      if (cancelled !== app.id) askRoom(app, r.needs_stop, r.stop_on || {});
       return;
     }
     // Back was pressed while the launch was out: the launch has just put
@@ -1204,17 +1141,16 @@ function join(screen) {
   });
 }
 
-// The app runs on another screen: say where, and offer what exists (the runner
-// sets `join` and `own`; Close is always there).
+// The app runs on another screen: say where, and offer to join it when that
+// screen takes joins (ADR 0027: one copy per app, no "open here").
 function askBusy(app, busy) {
   const name = screenName(busy.screen);
   const items = [];
   if (busy.join) items.push({ label: "Join " + name, run: () => join(busy.screen) });
-  if (busy.own) items.push({ label: "Start my own", note: "A second copy, separate from " + name, run: () => play(app, false, true) });
   items.push({ label: "Close", run: () => {} });
   open({
     kind: "menu", app, what: "Already running", title: (busy.title || app.title) + " is open on " + name,
-    text: items.length > 1 ? "Join it or start your own." : "Close it there first.", items, sel: 0,
+    text: items.length > 1 ? "Join it to play there, or close it there first." : "Close it there first.", items, sel: 0,
   });
 }
 
@@ -1242,15 +1178,21 @@ function stop(app) {
   });
 }
 
-// "Close X and Y to make room?" from the runner.
-function titles(ids) {
-  const names = ids.map((id) => (byId(id) || { title: id }).title);
+// "Close X on the TV and Y to make room?" from the runner. The runner may
+// close apps on any screen (one budget for the box), so each title names
+// where it runs unless that is this screen.
+function titles(ids, where = {}) {
+  const names = ids.map((id) => {
+    const title = (byId(id) || { title: id }).title;
+    const on = where[id];
+    return on && on !== "this screen" ? title + " on " + on : title;
+  });
   return names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names[names.length - 1] : names[0];
 }
-function askRoom(app, ids) {
+function askRoom(app, ids, where) {
   open({
     kind: "menu", app, title: "Make room for " + app.title + "?",
-    text: titles(ids) + (ids.length > 1 ? " have" : " has") + " to close first. Unsaved progress there is lost.",
+    text: titles(ids, where) + (ids.length > 1 ? " have" : " has") + " to close first. Unsaved progress there is lost.",
     items: [{ label: "Close and play", run: () => play(app, true) }, { label: "Cancel", run: () => {} }],
     sel: 0, timer: setTimeout(() => { if (card && card.kind === "menu") close(); }, ASK_MS),
   });

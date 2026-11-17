@@ -362,7 +362,7 @@ def test_front_app_exit_returns_home(r):
 def test_needs_stop_when_over_budget(r):
     r.launch("es-de")
     before = list(r.docker.calls)
-    assert r.launch("plex") == {"needs_stop": ["es-de"]}
+    assert r.launch("plex") == {"needs_stop": ["es-de"], "stop_on": {"es-de": "this screen"}}
     assert [c for c in r.docker.calls[len(before):] if c[0] != "list"] == []
     assert r.docker.containers["couchdogs-tv-es-de"]["state"] == "running"
     assert r.screen.base == 1000
@@ -375,10 +375,10 @@ def test_needs_stop_oldest_first(r, env):
     r.docker.add("couchdogs-tv-b", app_labels("b", 1001, started=200))
     r.docker.add("couchdogs-tv-a", app_labels("a", 1000, started=100))
     # 6g used, Plex 4g: freeing the oldest (a, 3g) is enough.
-    assert r.launch("plex") == {"needs_stop": ["a"]}
+    assert r.launch("plex") == {"needs_stop": ["a"], "stop_on": {"a": "this screen"}}
     r.docker.add("couchdogs-tv-es-de", app_labels("es-de", 1002, started=50))
     # 12g used: es-de (6g) and a (3g) leave 3g, plus 4g fits.
-    assert r.launch("plex") == {"needs_stop": ["es-de", "a"]}
+    assert r.launch("plex") == {"needs_stop": ["es-de", "a"], "stop_on": {"es-de": "this screen", "a": "this screen"}}
 
 
 def test_confirmed_stop_then_start(r):

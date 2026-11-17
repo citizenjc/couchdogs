@@ -139,6 +139,36 @@ const probe = `
     join(TV.screen);
     out.posts = calls.filter(([path]) => path === "/api/join").map(([, body]) => body);
     out.away = [awayText(0), awayText(1), awayText(59)];
+
+    // ADR 0027: one per-screen setting, Household password on the TV only.
+    const menu = () => card ? card.items.map((i) => [i.label, i.note || null]) : null;
+    update({ ...home(all), joinable: true, tv: true });
+    options(null);
+    out.tvOptions = menu();
+    calls.length = 0;
+    card.items[0].run();
+    out.toggled = calls.filter(([path]) => path === "/api/settings").map(([, body]) => body);
+    close();
+    update({ ...home(all), joinable: false });
+    options(null);
+    out.deviceOptions = menu();
+    close();
+    update(home(all));                   // an old runner: no joinable, no menu
+    options(null);
+    out.oldRunner = menu();
+
+    // Already running on another screen: Join or Close, never Open here.
+    const es = apps.find((a) => a.id === "es-de");
+    askBusy(es, { screen: "tv", title: "Plex", join: true, own: false });
+    out.busy = { title: card.title, text: card.text, items: card.items.map((i) => i.label) };
+    close();
+    askBusy(es, { screen: "tv", title: "Plex", join: false, own: false });
+    out.busyClosed = { text: card.text, items: card.items.map((i) => i.label) };
+    close();
+    // The room card names where each app runs.
+    askRoom(es, ["es-de", "plex"], { "es-de": "this screen", plex: "the TV" });
+    out.room = card.text;
+    close();
     return out;
   })()
 `;
@@ -189,13 +219,14 @@ def test_each_row_says_what_runs_there_and_how_long_its_owner_has_been_away(page
     assert page["away"] == ["Left just now", "Left 1 min ago", "Left 59 min ago"]
 
 
-def test_a_on_a_screen_offers_joining_it_first_and_then_the_shared_items(page):
+def test_a_on_a_screen_offers_joining_it_and_close_only(page):
+    # ADR 0027: no Home on / Quit on items; the screen's own user decides.
     assert page["card"]["title"] == "The TV"
     assert page["card"]["meta"] == "Playing Plex"
-    assert page["card"]["items"] == ["Join The TV", "Home on the TV", "Quit Plex on the TV", "Close"]
+    assert page["card"]["items"] == ["Join The TV", "Close"]
     # Nothing in front: no Quit, and the home says so, with the time away.
     assert page["phone"]["meta"] == "On its home · Left just now"
-    assert page["phone"]["items"] == ["Join Phone", "Home on Phone", "Close"]
+    assert page["phone"]["items"] == ["Join Phone", "Close"]
 
 
 def test_the_pad_moves_along_the_row_and_b_goes_home(page):
@@ -219,3 +250,27 @@ def test_the_focus_stays_on_the_same_screen_when_the_row_changes(page):
 
 def test_join_posts_the_screen_to_the_runner(page):
     assert page["posts"] == [{"screen": "tv"}]
+
+
+def test_options_hold_the_join_setting_and_the_password_on_the_tv_only(page):
+    assert page["tvOptions"] == [
+        ["Others can join this screen: On", "Other devices can show and play this screen"],
+        ["Household password", None],
+    ]
+    assert page["toggled"] == [{"joinable": False}]
+    assert page["deviceOptions"] == [
+        ["Others can join this screen: Off", "Hidden from other devices' Join page"],
+    ]
+    assert page["oldRunner"] is None
+
+
+def test_an_app_running_elsewhere_offers_join_and_close_only(page):
+    assert page["busy"] == {"title": "Plex is open on the TV",
+                            "text": "Join it to play there, or close it there first.",
+                            "items": ["Join the TV", "Close"]}
+    assert page["busyClosed"] == {"text": "Close it there first.", "items": ["Close"]}
+
+
+def test_the_room_card_says_where_each_app_runs(page):
+    assert page["room"] == ("EmulationStation and plex on the TV have to close first. "
+                            "Unsaved progress there is lost.")

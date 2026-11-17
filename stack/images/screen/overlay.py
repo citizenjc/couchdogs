@@ -8,8 +8,8 @@
 The runner calls this through `docker exec` in the screen container, so the
 call must return at once: toast and prompt start a detached child that draws
 and exits after the seconds. One overlay per screen: a new one replaces the
-old, found through a pid file. The window takes no input; padd answers a
-prompt from the starter's pads.
+old, found through a pid file. The window takes no input. `prompt` has no
+caller since ADR 0027 (kept for later; nothing answers it today).
 
 Window recipe (found in the ADR's spike): a normal full-screen window, depth 32
 RGBA visual, tagged STEAM_OVERLAY = 1 after realize. Gamescope then draws it

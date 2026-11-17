@@ -17,14 +17,14 @@ calls to the runner's internal API at RUNNER_URL:
                                             start card's Back); the runner's state
   POST /api/pair   {id, pin}                {"ok": true} | 409 {"error": text}
   POST /api/join   {screen}                 the runner's home state, now joined
-  POST /api/settings {shared_control}       TV only: "everyone" | "starter" | "ask"
-  POST /api/shared {screen, action}         "home" | "quit" on a screen offered to this home:
-                                            200 done, 202 {"asked": true}, 403, 409
-  POST /api/launch {.., own: true}          a second copy of an app that runs on
-                                            another screen; a launch refused for
-                                            that reason answers 409 {"error",
-                                            "busy": {screen, title, join, own}}
-                                            as the runner sent it
+  POST /api/settings {joinable}             "Others can join this screen" on this
+                                            home's screen; the runner's home state
+                                            (ADR 0027)
+  POST /api/launch                          an app that runs on another screen
+                                            answers 409 {"error", "busy": {screen,
+                                            title, join, own}} as the runner sent it
+  POST /api/launch {.., own: true}          a second copy (recipes with copies: many
+                                            only; none today, ADR 0027)
 
   GET  /api/store                           the catalogue, with each app's state,
                                             install progress and last error
@@ -143,17 +143,11 @@ class RunnerShell:
     def launch(self, app_id: str, confirm_stop: bool = False, own: bool = False) -> dict:
         body = {"app_id": app_id, "confirm_stop": confirm_stop}
         if own:
-            body["own"] = True  # a second copy ("Start my own")
+            body["own"] = True  # a second copy, `copies: many` only (ADR 0027)
         return self._runner("POST", "/launch", body, timeout=RUNNER_ACTION_TIMEOUT)
 
-    def settings(self, shared_control: str) -> dict:
-        return self._runner("POST", "/settings", {"shared_control": shared_control})
-
-    def shared(self, screen: str, action: str) -> dict:
-        # 403 (not allowed, names the controller) and 409 (not a member, already
-        # asking) mean different things to the person; the runner's 202 (asked)
-        # arrives as a normal answer with "asked": true.
-        return self._runner("POST", "/shared", {"screen": screen, "action": action}, relay=(403, 409))
+    def settings(self, joinable: bool) -> dict:
+        return self._runner("POST", "/settings", {"joinable": joinable})
 
     def stop(self, app_id: str) -> dict:
         return self._runner("POST", "/stop", {"app_id": app_id}, timeout=RUNNER_ACTION_TIMEOUT)
@@ -308,7 +302,7 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
             if self.path == "/api/home":  # no body needed
                 return self.api(shell.go_home)
             if self.path not in ("/api/launch", "/api/stop", "/api/pair", "/api/join",
-                             "/api/settings", "/api/shared",
+                             "/api/settings",
                              "/api/store/install", "/api/store/remove",
                              "/api/household/words", "/api/household/password",
                              "/api/household/wizard"):
@@ -346,16 +340,10 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
                     return self.reply(400, {"error": 'expected {"screen": "tv"}'})
                 return self.api(lambda: shell.join(screen))
             if self.path == "/api/settings":
-                value = body.get("shared_control") if isinstance(body, dict) else None
-                if not isinstance(value, str) or not value:
-                    return self.reply(400, {"error": 'expected {"shared_control": "everyone"|"starter"|"ask"}'})
+                value = body.get("joinable") if isinstance(body, dict) else None
+                if not isinstance(value, bool):
+                    return self.reply(400, {"error": 'expected {"joinable": true|false}'})
                 return self.api(lambda: shell.settings(value))
-            if self.path == "/api/shared":
-                screen = body.get("screen") if isinstance(body, dict) else None
-                action = body.get("action") if isinstance(body, dict) else None
-                if not isinstance(screen, str) or not screen or action not in ("home", "quit"):
-                    return self.reply(400, {"error": 'expected {"screen": "tv", "action": "home"|"quit"}'})
-                return self.api(lambda: shell.shared(screen, action))
             if self.path in ("/api/store/install", "/api/store/remove"):
                 app_id = _app_id(body)
                 if app_id is None:

@@ -52,6 +52,8 @@ from images import core_image
 from viewer import VIEWER_APP, WATCH_LABEL, viewer_spec
 
 SCREEN = "tv"
+# A device screen's name (the paired client's), a label on its screen container.
+NAME_LABEL = "couchdogs.name"
 FIRST_APPID = 1000
 STARTING_WINDOW = 60  # s: untagged windows go to the app launched this recently
 GONE_STATES = ("exited", "dead")  # "created" is a launch in progress
@@ -134,11 +136,6 @@ class PaddClient:
 
     def forget(self, container: str):
         self._post("/forget", {"container": container})
-
-    def prompt(self, screen: str, prompt_id: int | None):
-        """A question is up on `screen` (its starter's pads answer it), or none
-        (None)."""
-        self._post("/prompt", {"screen": screen, "id": prompt_id})
 
     def joins(self, joins: dict[str, str]):
         """The whole device -> joined screen map (M6c step 1)."""
@@ -689,7 +686,11 @@ class Runner:
             all_running = self._running(self._apps(), all_screens=True)
             stop = self._to_stop(recipe.mem_limit, all_running, recipes)
             if stop and not confirm_stop:
-                return {"needs_stop": stop}
+                # The card names where each one runs (ADR 0027): "this screen",
+                # "the TV" or the device's name.
+                return {"needs_stop": stop,
+                        "stop_on": {a: self._where(all_running[a]["Labels"]["couchdogs.screen"])
+                                    for a in stop}}
 
             # Next free appid among the apps that stay running.
             appid = _free_appid({_int(c["Labels"]["couchdogs.appid"])
@@ -714,6 +715,20 @@ class Runner:
                 self._launched = (appid, self.clock())
         self._show(app_id, name, appid, recipe.home_gesture, recipe.pads)
         return {"started": app_id}
+
+    def _where(self, screen: str) -> str:
+        """How the shell names the screen an app runs on, from this screen."""
+        if screen == self.screen_id:
+            return "this screen"
+        if screen == "tv":
+            return "the TV"
+        try:
+            info = self.docker.inspect(f"couchdogs-screen-{screen}")
+        except DockerError:
+            info = None
+        name = (((info or {}).get("Config") or {}).get("Labels") or {}).get(NAME_LABEL)
+        # The same fallback as the Join page's titles (screens._title).
+        return name or f"Device {screen[-4:]}"
 
     def _create_and_start(self, recipe: Recipe, name: str, body: dict):
         """Create and start the app; a library folder Docker refuses is dropped.

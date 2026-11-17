@@ -153,7 +153,7 @@ const CARDS = {
 
   // The Options card.
   posts.length = 0;
-  run("shared.setting = 'everyone'; apps = [{ id: 'a', title: 'A' }]; focus = 0; options(apps[0]);");
+  run("shared.tv = true; apps = [{ id: 'a', title: 'A' }]; focus = 0; options(apps[0]);");
   out.optionLabels = run("card.items.map((i) => i.label)");
   run("card.items.find((i) => i.label === 'Household password').run()"); // pick() closes first
   await tick(); await tick();

@@ -9,17 +9,17 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       plus "join": the screens the TV can show
                                       [{screen, title, front_title,
                                       away_minutes}], and "joined": the device
-                                      the TV shows, or null
+                                      the TV shows, or null; "joinable":
+                                      whether others may join the TV; "tv": true
   POST /home                          shell in front (Guide, from padd); ends
                                       showing a device
   POST /join {screen}                 the TV shows that device's screen and
                                       its pads play there (M6c step 2)
-  POST /settings {shared_control}     "everyone" | "starter" | "ask"; 400 otherwise
-  POST /shared {screen, action}       Home or Quit on a screen offered to the actor
-                                      (joined or not): 200 done, 202 asked, 403, 409
-  POST /answer {screen, id, yes}      padd: the starter's pad answered a prompt
+  POST /settings {joinable}           true | false: "Others can join this screen"
+                                      (ADR 0027); off ends the joins there
   POST /launch {app_id, confirm_stop?, own?}
-                                      {"started"} | {"front"} | {"needs_stop": [ids]};
+                                      {"started"} | {"front"} | {"needs_stop": [ids],
+                                      "stop_on": {id: where it runs}};
                                       409 {"error", "busy": {screen, title, join, own}}
                                       when the app runs on another screen
   POST /stop   {app_id}               the apps after the stop
@@ -62,7 +62,9 @@ A remote device's own screen (M6a, screens.py; the server calls these):
   POST /screens/<device>/join {screen}
                                       the device sees and plays on that screen:
                                       "tv" or another device's (M6c step 1,
-                                      ADR 0025)
+                                      ADR 0025); 409 when it does not take joins
+  POST /screens/<device>/settings {joinable}
+                                      as the bare path, for that screen
   GET  /screens/<device>/source       {"screen", "pipewire"} the device's
                                       stream shows; the server polls it
   GET  /screens/<device>/store        the household's store, from any screen
@@ -102,7 +104,7 @@ from focus import Screen
 from install import DEFAULT_STATE_DIR, InstallError, Installer
 from runner import (APPS_DIR, HouseholdConflict, PaddClient, Runner, RunnerBusy, RunnerError, StoreBusy,
                     WrongPassword, log)
-from screens import TV_SCREEN, NoSuchScreen, ScreenError, ScreenNotReady, Screens, ScreenUnavailable, SharedDenied
+from screens import TV_SCREEN, NoSuchScreen, ScreenError, ScreenNotReady, Screens, ScreenUnavailable
 
 MIN_TOKEN = 16
 SCREEN_CONTAINER = TV_SCREEN
@@ -117,7 +119,7 @@ MAX_FPS = 240
 # /screens/<device>/<action>; the bare paths are the TV's. The store's two
 # steps carry a second segment (store/install, store/remove).
 SCREEN_PATH = re.compile(
-    r"^/screens/([^/]+)(?:/(release|home|launch|stop|join|source|shared|store)"
+    r"^/screens/([^/]+)(?:/(release|home|launch|stop|join|source|settings|store)"
     r"(?:/(install|remove))?)?$")
 
 
@@ -176,9 +178,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def call(self, fn, code: int = 200):
         try:
-            body = fn()
-            # A question put to the starter is accepted, not done: 202.
-            self.reply(202 if body.get("asked") is True else code, body)
+            self.reply(code, fn())
         except RunnerBusy as e:
             self.reply(409, {"error": str(e), "busy": e.busy})
         except (StoreBusy, HouseholdConflict) as e:
@@ -189,8 +189,6 @@ class _Handler(BaseHTTPRequestHandler):
             # The installer picked the status (507 disk, 400 bad build) so the
             # household hears what to do, not "internal error".
             self.reply(e.code, {"error": e.message})
-        except SharedDenied as e:
-            self.reply(403, {"error": str(e)})
         except NoSuchScreen as e:
             self.reply(404, {"error": str(e)})
         except ScreenUnavailable as e:
@@ -247,7 +245,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.call(set_password)
 
     def screen_action(self, registry: Screens, device: str, action: str):
-        """POST /screens/<device>/release|home|launch|stop|join|shared."""
+        """POST /screens/<device>/release|home|launch|stop|join|settings."""
         if action == "release":
             return self.call(lambda: registry.release(device))
         if action == "home":
@@ -255,11 +253,8 @@ class _Handler(BaseHTTPRequestHandler):
         body = self.body()
         if body is None:
             return
-        if action == "shared":
-            screen, what = body.get("screen"), body.get("action")
-            if not isinstance(screen, str) or not isinstance(what, str):
-                return self.reply(400, {"error": 'expected {"screen": ..., "action": "home"|"quit"}'})
-            return self.call(lambda: registry.shared(device, screen, what))
+        if action == "settings":
+            return self.call(lambda: registry.set_joinable(device, body.get("joinable")))
         if action == "join":
             screen = body.get("screen")
             if not isinstance(screen, str):
@@ -337,29 +332,14 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 return self.screen_action(registry(), match.group(1), match.group(2))
             if self.path in HOUSEHOLD_POSTS:
                 return self.household(runner, self.path)
-            if self.path not in ("/launch", "/stop", "/join", "/settings", "/shared", "/answer",
+            if self.path not in ("/launch", "/stop", "/join", "/settings",
                                  "/store/install", "/store/remove"):
                 return self.reply(404, {"error": "not found"})
             body = self.body()
             if body is None:
                 return
-            if self.path == "/settings":
-                # The household's setting: the TV's API only (a device's
-                # paths never reach it).
-                return self.call(lambda: registry().set_shared_control(body.get("shared_control")))
-            if self.path == "/shared":
-                screen, what = body.get("screen"), body.get("action")
-                if not isinstance(screen, str) or not isinstance(what, str):
-                    return self.reply(400, {"error": 'expected {"screen": ..., "action": "home"|"quit"}'})
-                return self.call(lambda: registry().shared("tv", screen, what))
-            if self.path == "/answer":  # padd: the starter's pad answered a prompt
-                screen, yes = body.get("screen"), body.get("yes")
-                if not isinstance(screen, str) or not isinstance(yes, bool):
-                    return self.reply(400, {"error": 'expected {"screen", "id", "yes"}'})
-                def answer() -> dict:
-                    registry().answer(screen, body.get("id"), yes)
-                    return {}
-                return self.call(answer)
+            if self.path == "/settings":  # the TV's own screen
+                return self.call(lambda: registry().set_joinable("tv", body.get("joinable")))
             if self.path == "/join":
                 screen = body.get("screen")
                 if not isinstance(screen, str):

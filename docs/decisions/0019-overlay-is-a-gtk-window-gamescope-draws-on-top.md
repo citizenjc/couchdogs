@@ -1,6 +1,6 @@
 # 0019: Messages over a running app are a GTK window Gamescope draws on top
 
-Status: Proposed (my call, 2026-11-16)
+Status: Proposed (my call, 2026-11-16); the ask prompt it was also for is gone with ADR 0027, toasts remain
 
 ## Context
 

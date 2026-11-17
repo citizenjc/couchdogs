@@ -412,38 +412,22 @@ def shell_url(runner_api, tmp_path):
 
 
 def test_settings_reach_the_runner(shell_url, runner_api):
-    runner_api["replies"][("POST", "/settings")] = (200, {"shared_control": "ask"})
-    assert post(shell_url + "/api/settings", {"shared_control": "ask"}) == (200, {"shared_control": "ask"})
-    assert runner_api["posts"] == [("/settings", {"shared_control": "ask"})]
+    runner_api["replies"][("POST", "/settings")] = (200, {"joinable": False})
+    assert post(shell_url + "/api/settings", {"joinable": False}) == (200, {"joinable": False})
+    assert runner_api["posts"] == [("/settings", {"joinable": False})]
 
 
 def test_settings_refusals_map_to_400(shell_url, runner_api):
-    # A device's shell has no such route (404) and a bad value is 400: the page
-    # shows the message either way.
-    runner_api["replies"][("POST", "/settings")] = (404, {"error": "not found"})
-    assert post(shell_url + "/api/settings", {"shared_control": "ask"}) == (400, {"error": "not found"})
     runner_api["replies"][("POST", "/settings")] = (503, {"error": "cannot save the setting"})
-    assert post(shell_url + "/api/settings", {"shared_control": "ask"}) == (400, {"error": "cannot save the setting"})
-    assert post(shell_url + "/api/settings", {"nope": 1})[0] == 400
-    assert post(shell_url + "/api/settings", "x")[0] == 400
+    assert post(shell_url + "/api/settings", {"joinable": True}) == (400, {"error": "cannot save the setting"})
+    for body in ({"joinable": "no"}, {"joinable": 1}, {"nope": 1}, "x"):
+        assert post(shell_url + "/api/settings", body)[0] == 400
+    assert runner_api["posts"] == [("/settings", {"joinable": True})]
 
 
-def test_shared_done_asked_and_refused(shell_url, runner_api):
-    runner_api["replies"][("POST", "/shared")] = (200, {"done": "home"})
-    assert post(shell_url + "/api/shared", {"screen": "tv", "action": "home"}) == (200, {"done": "home"})
-    assert runner_api["posts"] == [("/shared", {"screen": "tv", "action": "home"})]
-    runner_api["replies"][("POST", "/shared")] = (202, {"asked": True})
-    assert post(shell_url + "/api/shared", {"screen": "tv", "action": "quit"}) == (202, {"asked": True})
-    runner_api["replies"][("POST", "/shared")] = (403, {"error": "only The TV can quit on this screen"})
-    assert post(shell_url + "/api/shared", {"screen": "tv", "action": "quit"}) == (
-        403, {"error": "only The TV can quit on this screen"})
-    runner_api["replies"][("POST", "/shared")] = (409, {"error": "already asking"})
-    assert post(shell_url + "/api/shared", {"screen": "tv", "action": "quit"}) == (409, {"error": "already asking"})
-
-
-def test_shared_checks_its_body(shell_url, runner_api):
-    for body in ({"screen": "tv"}, {"screen": "", "action": "home"}, {"screen": "tv", "action": "x"}, "x"):
-        assert post(shell_url + "/api/shared", body)[0] == 400
+def test_the_shared_route_is_gone(shell_url, runner_api):
+    # ADR 0027: no Home on / Quit on items, so no /api/shared.
+    assert post(shell_url + "/api/shared", {"screen": "tv", "action": "home"})[0] == 404
     assert runner_api["posts"] == []
 
 
