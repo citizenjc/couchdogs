@@ -21,10 +21,15 @@ A hold is noticed on the next event of that pad or on tick(), whichever
 comes first, and the tap is let go by tick(); padd calls tick() every
 ~20 ms so a still pad works.
 
-A remote device's pad also goes Home with Back+LB+RB held LONG_HOLD
-(DEVICE_HOME): a handheld on SteamOS keeps its Steam button, so its Guide
-never arrives. The buttons still reach the app, so a quick press stays the
-app's; once Home went, the rest of that hold is masked off.
+A remote device's pad also goes Home with Back held alone for LONG_HOLD: a
+handheld on SteamOS keeps its Steam button, so its Guide never arrives. A
+combo is no good there: Moonlight takes a held Start for its mouse mode, and
+every button that reaches the app does something in it (YouTube: Back and
+Start are volume, LB and RB skip videos). So Back alone is held back like a
+"long" Guide: let go before LONG_HOLD, it reaches the app as a tap of
+TAP_HOLD; another button while it is down sends it on at once (Back as a
+modifier, as RetroArch's hotkeys use it), and a Back that goes down with
+other buttons already held is never held back.
 
 Guide is the escape hatch, so it must work exactly when the app in front is
 broken: the Home decision is taken on every event, whether or not the app's
@@ -69,7 +74,7 @@ joined as extra players: each takes the lowest player number free there, so
 that screen's own pad 1 keeps its number, and back on its own screen it is
 Moonlight's number again. A move lets go of the pad in the app left behind
 and plugs one at rest in the new screen's front. Guide (or a device's
-Back+LB+RB hold) on a joined pad goes Home on the pad's own screen, the device's: only that device leaves (the
+lone Back held) on a joined pad goes Home on the pad's own screen, the device's: only that device leaves (the
 runner then clears its join), the game on the joined screen goes on. Rumble
 follows the real pad (owner()), not the screen of the container that rumbles.
 
@@ -114,12 +119,6 @@ X = 0x4000
 Y = 0x8000
 
 LONG_HOLD = 1.0    # s: a Guide hold this long goes Home with either gesture
-# A remote device's Home: Back+LB+RB held LONG_HOLD. A handheld on SteamOS keeps
-# its Steam button for Steam, so no Guide ever arrives from it. Not Start:
-# Moonlight turns a Start held 750 ms into its own mouse mode, and quits the
-# stream on Start+Back+LB+RB. A quick press stays the app's; the app gets the
-# buttons either way.
-DEVICE_HOME = BACK | LEFT_BUTTON | RIGHT_BUTTON
 TAP_HOLD = 0.05    # s: gesture "long", how long a passed-through tap stays down
 
 
@@ -146,9 +145,11 @@ class _Real:
     own_player: int = 0               # its player number on `home`
     guide_since: float | None = None  # Guide went down at; None when up
     guide_used: bool = False          # this press already went Home
-    tap_until: float | None = None    # a passed-through Guide tap is down until
-    combo_since: float | None = None  # a device's Back+LB+RB went down at
-    combo_used: bool = False          # this Back+LB+RB hold already went Home
+    tap_until: float | None = None    # a passed-through tap is down until
+    tap_bits: int = 0                 # the buttons of that tap (HOME or BACK)
+    back_since: float | None = None   # a device's lone Back, held back, went down at
+    back_used: bool = False           # this Back press already went Home
+    back_open: bool = False           # this Back press goes to the app as it is
     sent: PadState = PadState()       # last state sent to the front app
 
 
@@ -402,13 +403,13 @@ class Router:
         homes = []
         with self._lock:
             for real in self._reals.values():
-                for check in (self._held_long, self._combo_held):
+                for check in (self._held_long, self._back_held):
                     held, screen = check(real)
                     if held:
                         homes.append(screen)
                 if real.tap_until is not None and self.clock() >= real.tap_until:
                     real.tap_until = None
-                    real.sent = _without_home(real.sent)
+                    real.sent = replace(real.sent, buttons=real.sent.buttons & ~real.tap_bits)
                     front = self._fronts.get(real.screen)
                     if front is not None:
                         key = (self._slot(real.screen, real.player), front)
@@ -523,19 +524,45 @@ class Router:
         self.on_guide(real.player, f"guide held {self._held_ms(real)} ms: home")
         return True, home
 
-    def _combo_held(self, real: _Real) -> tuple[bool, str | None]:
-        """Whether a device pad's Back+LB+RB hold just reached LONG_HOLD, and
-        the screen to send Home to (the device's own, as for Guide)."""
-        if (real.combo_since is None or real.combo_used
-                or self.clock() - real.combo_since < LONG_HOLD):
+    def _back_held(self, real: _Real) -> tuple[bool, str | None]:
+        """Whether a device pad's lone Back just reached LONG_HOLD, and the
+        screen to send Home to (the device's own, as for Guide)."""
+        if (real.back_since is None or real.back_used
+                or self.clock() - real.back_since < LONG_HOLD):
             return False, None
         home = self._home_for(real)
         if home is None:
             return False, None
-        real.combo_used = True
-        held = round((self.clock() - real.combo_since) * 1000)
-        self.on_guide(real.player, f"back+lb+rb held {held} ms: home")
+        real.back_used = True
+        held = round((self.clock() - real.back_since) * 1000)
+        self.on_guide(real.player, f"back held {held} ms: home")
         return True, home
+
+    def _route_back(self, real: _Real, state: PadState) -> tuple[int, str | None]:
+        """A device pad's Back: the buttons to hide from the app now, and the
+        screen to send Home to if this event completed the hold."""
+        others = state.buttons & ~(BACK | HOME)
+        if not state.buttons & BACK:
+            if real.back_since is not None and not real.back_used:
+                # Let go before LONG_HOLD: the app gets the press as a tap.
+                real.tap_until, real.tap_bits = self.clock() + TAP_HOLD, BACK
+            real.back_since, real.back_used, real.back_open = None, False, False
+            return 0, None
+        if real.back_open:
+            return 0, None
+        if real.back_since is None and not real.back_used:
+            if others:
+                real.back_open = True  # down with other buttons: theirs
+                return 0, None
+            real.back_since = self.clock()
+        if real.back_used:
+            return BACK, None  # Home went: the rest of this press is not Back
+        if others:
+            # Another button joined: Back is a modifier, it goes on now.
+            real.back_since, real.back_open = None, True
+            return 0, None
+        held, screen = self._back_held(real)
+        return BACK, screen if held else None
 
     def _held_ms(self, real: _Real) -> int:
         return round((self.clock() - real.guide_since) * 1000)
@@ -562,26 +589,17 @@ class Router:
                     home = self._home_for(real)
                     outcome = "home" if home is not None else "no screen yet, nothing to go home to"
                 elif gesture == "long":
-                    real.tap_until = self.clock() + TAP_HOLD
+                    real.tap_until, real.tap_bits = self.clock() + TAP_HOLD, HOME
                     outcome = f"tap passed to {self._fronts.get(real.screen)}"
             self.on_guide(real.player, f"guide up after {self._held_ms(real)} ms: {outcome}")
             real.guide_since, real.guide_used = None, False
-        if _is_device(real.home) and state.buttons & DEVICE_HOME == DEVICE_HOME:
-            if real.combo_since is None and not real.combo_used:
-                real.combo_since = self.clock()
-            held, screen = self._combo_held(real)
-            if held:
+        if _is_device(real.home):
+            hide, screen = self._route_back(real, state)
+            if screen is not None:
                 home = screen
-        elif state.buttons & DEVICE_HOME == 0:
-            real.combo_since, real.combo_used = None, False
-        else:
-            real.combo_since = None  # one let go: no new hold until both are
-        if real.combo_used:
-            # Home went; the rest of this hold (letting go one at a time) must
-            # not read as Back, LB or RB in the shell it went to.
-            app_state = replace(app_state, buttons=app_state.buttons & ~DEVICE_HOME)
+            app_state = replace(app_state, buttons=app_state.buttons & ~hide)
         if real.tap_until is not None:
-            app_state = replace(app_state, buttons=app_state.buttons | HOME)
+            app_state = replace(app_state, buttons=app_state.buttons | real.tap_bits)
         front = self._fronts.get(real.screen)
         if front is None:
             return home, None

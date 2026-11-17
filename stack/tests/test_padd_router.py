@@ -796,20 +796,29 @@ def test_unknown_pads_mode_is_refused(rig):
         rig.router.set_front("tv", "c", "short", pads="two")
 
 
-# -- Back+LB+RB held = Home on a remote device (no Guide reaches us) --
+# -- Back held alone = Home on a remote device (no Guide reaches us) --
 
 DEV = "d9c68b515d77b"
 DPAD = "remote:d9c68b515d77b:0"
-BACK_START = 0x0020 | 0x0100 | 0x0200  # Back+LB+RB
+BACK = 0x0020
+LB = 0x0100
+X = 0x4000
 
 
-def test_device_back_start_held_goes_home(rig):
-    # A handheld on SteamOS keeps its Steam button for itself, and Moonlight
-    # sends Select+Start as two plain buttons: holding both is a device's Home.
+def device(rig, app="shell"):
     r = rig.router
-    r.set_front(DEV, f"couchdogs-{DEV}-shell", "short")
+    r.set_front(DEV, f"couchdogs-{DEV}-{app}", "short")
     r.real_added(DPAD, screen=DEV, player=1)
-    r.update(DPAD, PadState(buttons=BACK_START))
+    return r
+
+
+def test_device_back_held_goes_home_and_app_never_sees_it(rig):
+    # A handheld on SteamOS keeps its Steam button for itself; YouTube takes
+    # every button for something, so a lone Back is held back from the app.
+    r = device(rig, "vacuumtube")
+    r.update(DPAD, PadState(buttons=X))
+    r.update(DPAD, PadState())
+    r.update(DPAD, PadState(buttons=BACK))
     rig.clock.now += 0.5
     r.tick()
     assert rig.home == []
@@ -820,58 +829,89 @@ def test_device_back_start_held_goes_home(rig):
     r.tick()
     r.update(DPAD, PadState())
     assert rig.home == [DEV]
+    pad = rig.pad(f"couchdogs-{DEV}-vacuumtube")
+    assert all(not st.buttons & BACK for st in pad.states)
 
 
-def test_device_back_start_tap_is_only_buttons(rig):
-    # A quick Back+LB+RB stays the app's.
-    r = rig.router
-    r.set_front(DEV, f"couchdogs-{DEV}-dolphin", "short")
-    r.real_added(DPAD, screen=DEV, player=1)
-    r.update(DPAD, PadState(buttons=BACK_START))
+def test_device_back_tap_reaches_app_as_a_tap(rig):
+    r = device(rig, "vacuumtube")
+    r.update(DPAD, PadState(buttons=X))
+    r.update(DPAD, PadState())
+    pad = rig.pad(f"couchdogs-{DEV}-vacuumtube")
+    r.update(DPAD, PadState(buttons=BACK))
+    assert pad.last.buttons & BACK == 0
     rig.clock.now += 0.3
     r.update(DPAD, PadState())
+    assert pad.last == PadState(buttons=BACK)
+    rig.clock.now += 0.1
     r.tick()
+    assert pad.last == PadState()
     assert rig.home == []
-    assert rig.pad(f"couchdogs-{DEV}-dolphin").states[-2:] == [PadState(buttons=BACK_START), PadState()]
 
 
-def test_device_back_start_while_joined_leaves_to_its_own_screen(rig):
-    r = rig.router
-    r.set_front(DEV, f"couchdogs-{DEV}-shell", "short")
-    r.set_front("tv", "couchdogs-tv-vacuumtube", "short", pads="one")
-    r.real_added(DPAD, screen=DEV, player=1)
-    r.set_joins({DEV: "tv"})
-    r.update(DPAD, PadState(buttons=BACK_START))
-    rig.clock.now += 1.0
-    r.update(DPAD, PadState(buttons=BACK_START))
-    assert rig.home == [DEV]
+def test_device_back_with_another_button_goes_on_at_once(rig):
+    # Back as a modifier (RetroArch hotkeys, Dolphin's Back+LB): no wait.
+    r = device(rig, "es-de")
+    r.update(DPAD, PadState(buttons=X))
+    r.update(DPAD, PadState())
+    pad = rig.pad(f"couchdogs-{DEV}-es-de")
+    r.update(DPAD, PadState(buttons=BACK))
+    r.update(DPAD, PadState(buttons=BACK | LB))
+    assert pad.last == PadState(buttons=BACK | LB)
+    rig.clock.now += 2.0
+    r.tick()
+    r.update(DPAD, PadState(buttons=BACK))
+    assert pad.last == PadState(buttons=BACK)
+    assert rig.home == []
+    r.update(DPAD, PadState())
+    rig.clock.now += 0.1
+    r.tick()
+    assert pad.last == PadState()
 
 
-def test_tv_pad_back_start_held_is_not_home(rig):
-    # The TV's pads have a Guide button; Back+LB+RB stays a game's.
-    r = rig.router
-    r.real_added(PAD1)
-    r.update(PAD1, PadState(buttons=BACK_START))
+def test_device_back_down_while_others_held_is_not_held_back(rig):
+    r = device(rig, "es-de")
+    r.update(DPAD, PadState(buttons=LB))
+    pad = rig.pad(f"couchdogs-{DEV}-es-de")
+    r.update(DPAD, PadState(buttons=LB | BACK))
+    assert pad.last == PadState(buttons=LB | BACK)
+    r.update(DPAD, PadState(buttons=BACK))
     rig.clock.now += 2.0
     r.tick()
     assert rig.home == []
 
 
-def test_device_back_start_release_after_home_is_not_a_press(rig):
-    # Letting go of Back first leaves LB+RB down: the shell must not read that
-    # as a shoulder press (it pages the grid).
+def test_device_back_while_joined_leaves_to_its_own_screen(rig):
     r = rig.router
     r.set_front(DEV, f"couchdogs-{DEV}-shell", "short")
+    r.set_front("tv", "couchdogs-tv-vacuumtube", "short", pads="one")
     r.real_added(DPAD, screen=DEV, player=1)
-    r.update(DPAD, PadState(buttons=BACK_START))
+    r.set_joins({DEV: "tv"})
+    r.update(DPAD, PadState(buttons=BACK))
+    rig.clock.now += 1.0
+    r.update(DPAD, PadState(buttons=BACK))
+    assert rig.home == [DEV]
+
+
+def test_tv_pad_back_held_is_only_back(rig):
+    # The TV's pads have a Guide button; Back stays the app's, unheld.
+    r = rig.router
+    r.real_added(PAD1)
+    r.update(PAD1, PadState(buttons=BACK))
+    rig.clock.now += 2.0
+    r.tick()
+    assert rig.home == []
+
+
+def test_device_back_home_then_fresh_hold_goes_home_again(rig):
+    r = device(rig)
+    r.update(DPAD, PadState(buttons=BACK))
     rig.clock.now += 1.0
     r.tick()
-    assert rig.home == [DEV]
-    r.update(DPAD, PadState(buttons=0x0300))
+    r.update(DPAD, PadState(buttons=BACK | X))  # still masked: Home went
     r.update(DPAD, PadState())
-    assert rig.pad(f"couchdogs-{DEV}-shell").states[-2:] == [PadState(), PadState()]
-    # Then a fresh hold goes Home again.
-    r.update(DPAD, PadState(buttons=BACK_START))
+    assert rig.home == [DEV]
+    r.update(DPAD, PadState(buttons=BACK))
     rig.clock.now += 1.0
     r.tick()
     assert rig.home == [DEV, DEV]
