@@ -33,6 +33,7 @@
 
 #include <capture.hpp>
 #include <encoder.hpp>
+#include <marker.hpp>
 #include <pacer.hpp>
 #include <packetizer.hpp>
 #include <rtsp.hpp>
@@ -120,6 +121,11 @@ struct StreamSettings {
     /// How long the screen may stay unreachable before the stream gives up.
     std::chrono::milliseconds screen_give_up{60000};
   } recovery;
+  /// How long the "On the TV" pill keeps its words after the stream switched to
+  /// the TV (marker.hpp). A stream that never shows the TV never draws it, so
+  /// this costs nothing on a device's own screen; a test shortens it rather than
+  /// waiting five seconds.
+  std::chrono::milliseconds marker_words{kMarkerWords};
 };
 
 /// Creates the machine-backed parts of a stream. Four functions rather than a
@@ -186,7 +192,16 @@ public:
   /// is not reachable; the current capture stays and the caller asks again
   /// later. May block while the captures open; not for the ping or control
   /// threads.
-  bool switch_source(const std::filesystem::path &pipewire_socket);
+  ///
+  /// `on_tv` says whether that screen is the TV, which is what decides the "On
+  /// the TV" marker (marker.hpp). It is set even when the socket did not change
+  /// (the answer above is only about captures), and only once the captures are
+  /// in place, so a failed switch cannot mark a device's own picture.
+  bool switch_source(const std::filesystem::path &pipewire_socket, bool on_tv = false);
+
+  /// Whether this stream shows the TV, and so marks its frames. For a test, and
+  /// for the log line a join writes.
+  bool on_tv() const;
 
   /// The ping for `channel` arrived from `sender`. The first one decides where
   /// that channel sends; the worker then starts. Called from the ping thread.
@@ -229,6 +244,13 @@ private:
   /// Sends one frame's packets the way Wolf's video sink did: in batches of at
   /// most 16, spread over the frame's send window.
   void send_video_frame(const std::vector<Packet> &packets, const boost::asio::ip::udp::endpoint &to);
+
+  /// The frame to encode: the captured one, or a marked copy when the stream
+  /// shows the TV.
+  Frame marked(const Frame &frame, std::chrono::steady_clock::time_point now);
+
+  /// Records whether the stream shows the TV, dating the switch for the marker.
+  void set_on_tv(bool on_tv);
 
   StreamSettings settings_;
   RtpPorts &ports_;
@@ -278,6 +300,28 @@ private:
   /// Serialises switch_source calls, so two switches never open captures at once.
   std::mutex switch_mutex_;
   std::thread recovery_thread_;
+
+  /// The marker's art, decoded once for the process (marker.hpp).
+  Marker marker_{marker_art()};
+  /// Whether the stream shows the TV, and when it started to: written by
+  /// switch_source's caller (the session layer's poll) and read by the video
+  /// worker, so under a mutex rather than the atomic a lone flag would need.
+  mutable std::mutex marker_mutex_;
+  bool on_tv_ = false;
+  std::chrono::steady_clock::time_point on_tv_at_{};
+  /// The last marked frame the video worker built, and what it was built from.
+  /// A capture that did not change hands out the same buffer, so a still
+  /// picture is marked once rather than copied 60 times a second; the encoder
+  /// reads a frame and answers before it returns (encode_process.cpp), so this
+  /// buffer is safe to refill. The video worker alone touches these, and
+  /// `marked_from_` keeps the captured frame alive so its address cannot be
+  /// reused under the comparison.
+  std::shared_ptr<std::vector<std::uint8_t>> marked_frame_;
+  std::shared_ptr<std::vector<std::uint8_t>> marked_from_;
+  MarkerState marked_state_ = MarkerState::none;
+  int marked_height_ = 0;
+  int marked_width_ = 0;
+  int marked_stride_ = 0;
 };
 
 } // namespace couchdogs

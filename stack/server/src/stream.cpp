@@ -246,31 +246,100 @@ void Stream::stop() {
 
 void Stream::request_idr() { idr_requested_.store(true, std::memory_order_release); }
 
-bool Stream::switch_source(const std::filesystem::path &pipewire_socket) {
+bool Stream::switch_source(const std::filesystem::path &pipewire_socket, bool on_tv) {
   std::lock_guard serial(switch_mutex_);
+  bool moved = false;
   {
     std::lock_guard lock(recovery_mutex_);
-    if (stopped() || pipewire_socket == source_socket_) {
+    if (stopped()) {
       return false;
     }
+    moved = pipewire_socket != source_socket_;
   }
-  // Outside the lock: opening a capture waits for the PipeWire daemon. A throw
-  // leaves the current capture alone; the caller logs it (once per streak, as it
-  // asks every second).
-  auto video = factory_.video(pipewire_socket, settings_.screen_node);
-  auto audio = factory_.audio(pipewire_socket, settings_.config.audio_channels);
-  std::lock_guard lock(recovery_mutex_);
-  if (stopped()) {
-    return false;
+  if (moved) {
+    // Outside the lock: opening a capture waits for the PipeWire daemon. A throw
+    // leaves the current capture alone; the caller logs it (once per streak, as it
+    // asks every second).
+    auto video = factory_.video(pipewire_socket, settings_.screen_node);
+    auto audio = factory_.audio(pipewire_socket, settings_.config.audio_channels);
+    std::lock_guard lock(recovery_mutex_);
+    if (stopped()) {
+      return false;
+    }
+    // Delivered the way a recovery delivers: the workers take them on their next
+    // frame, video with an IDR, and a capture lost from now on is recovered on the
+    // new screen.
+    pending_video_ = std::move(video);
+    pending_audio_ = std::move(audio);
+    source_socket_ = pipewire_socket;
+    ++source_generation_;
   }
-  // Delivered the way a recovery delivers: the workers take them on their next
-  // frame, video with an IDR, and a capture lost from now on is recovered on the
-  // new screen.
-  pending_video_ = std::move(video);
-  pending_audio_ = std::move(audio);
-  source_socket_ = pipewire_socket;
-  ++source_generation_;
-  return true;
+  // After the captures, so a switch that threw above leaves the device marked the
+  // way it was (still its own screen). Also when the socket did not change: the
+  // runner can answer the same socket with another screen id, and the five
+  // seconds of words must still start.
+  set_on_tv(on_tv);
+  return moved;
+}
+
+bool Stream::on_tv() const {
+  std::lock_guard lock(marker_mutex_);
+  return on_tv_;
+}
+
+void Stream::set_on_tv(bool on_tv) {
+  std::lock_guard lock(marker_mutex_);
+  if (on_tv && !on_tv_) {
+    on_tv_at_ = std::chrono::steady_clock::now();
+  }
+  on_tv_ = on_tv;
+}
+
+Frame Stream::marked(const Frame &frame, std::chrono::steady_clock::time_point now) {
+  if (!frame.data) {
+    return frame; // a capture that has only a size so far: nothing to blend into
+  }
+  MarkerState state = MarkerState::none;
+  {
+    std::lock_guard lock(marker_mutex_);
+    const auto since = std::chrono::duration_cast<std::chrono::milliseconds>(now - on_tv_at_);
+    state = marker_state(on_tv_, since, settings_.marker_words);
+  }
+  if (state == MarkerState::none) {
+    // Back on its own screen: the copy is not needed again until the next join,
+    // which must not reuse it, since the capture may now hand out a buffer at the
+    // address the last one had.
+    marked_frame_.reset();
+    marked_from_.reset();
+    marked_state_ = MarkerState::none;
+    return frame;
+  }
+  if (marked_frame_ && marked_state_ == state && marked_from_.get() == frame.data.get() &&
+      marked_height_ == frame.height && marked_width_ == frame.width && marked_stride_ == frame.stride) {
+    // The same captured picture and the same art as last tick: the copy from then
+    // is still what this frame should show (the pacer repeats a still screen's
+    // buffer). No second copy, and no marker drawn twice.
+    Frame copy = frame;
+    copy.data = marked_frame_;
+    return copy;
+  }
+  if (!marked_frame_) {
+    marked_frame_ = std::make_shared<std::vector<std::uint8_t>>();
+  }
+  // The capture's buffer is shared with the pacer and possibly another stream of
+  // the same screen (capture.hpp): never blend into it.
+  *marked_frame_ = *frame.data;
+  marker_.draw(*marked_frame_, frame.width, frame.height, frame.stride, state);
+  // Held until the next mark: `marked_from_` compares against a live buffer, so a
+  // capture that reuses a freed address cannot pass for the picture it replaced.
+  marked_from_ = frame.data;
+  marked_state_ = state;
+  marked_height_ = frame.height;
+  marked_width_ = frame.width;
+  marked_stride_ = frame.stride;
+  Frame copy = frame;
+  copy.data = marked_frame_;
+  return copy;
 }
 
 std::optional<udp::endpoint> Stream::wait_for_ping(RtpChannel channel) {
@@ -376,9 +445,12 @@ void Stream::run_video() {
       // Moonlight's decoder needs an IDR to start, and another whenever it asks
       // for one (Task 9's control channel calls request_idr).
       const bool idr = idr_requested_.exchange(false, std::memory_order_acq_rel) || need_idr;
+      // A device that shows the TV gets the "On the TV" marker in its own picture
+      // (marker.hpp); on its own screen this hands the frame straight through.
+      const auto picture = marked(*frame, clock_.now());
       std::vector<std::uint8_t> unit;
       try {
-        unit = encoder->encode(*frame, idr);
+        unit = encoder->encode(picture, idr);
       } catch (const std::exception &error) {
         encoder_failed(error); // the next encoder starts with an IDR anyway
         continue;
