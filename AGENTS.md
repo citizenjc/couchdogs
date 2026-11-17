@@ -32,6 +32,7 @@ The prototype runs on the owner's home server, which also runs other services th
 - **Bound every command.** Use `timeout` on anything remote; never run unbounded loops or `yes | ...` on a host.
 - **Dry run first.** Scripts that change state default to `DRY=1`, print what they would do, and need `DRY=0` to act. Use `set -euo pipefail`, fixed literal paths, and verify with counts.
 - **Never delete user data** (ROMs, media, saves). Back up config files before editing (`file.before-<change>`).
+- **Nothing loose in a home or root folder on a host.** A backup goes beside the file it backs up (`file.before-<change>`) or in `~/backups/<topic>/`. Scratch (build contexts, logs, test folders) goes in one folder per task, `~/.cache/couchdogs/work/<task>/`, and the script that made it removes it when the task ends, keeping only what a rollback needs. Record anything left on purpose in `AGENTS.local.md` with the date it can go.
 - **Container data lives in the host's container data directory** (see `AGENTS.local.md`), not in host `/etc`.
 - **Apps rewrite their own config on exit** (Dolphin, ES-DE). Edit their config only while they are not running (`pgrep -x <name>`, not `pgrep -f`).
 - **Memory is shared** with everything else on the host: every container Couchdogs starts needs a memory limit.
