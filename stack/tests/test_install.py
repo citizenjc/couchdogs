@@ -929,3 +929,20 @@ def test_base_oci_under_cache_dir():
     assert inst.base_oci == Path("/c/base-oci")
     assert inst.base_source == Path("/c/base-oci.source")
     assert inst.docker_config == "/c/docker"
+
+
+def test_a_cached_build_app_is_installed_when_its_label_is_the_local_hash(tmp_path):
+    # The store's state for a redistribute: false app compares the image's
+    # label with the runner's own hash of the base and the cached folder, not
+    # with anything the index claims.
+    b = bed(tmp_path)
+    cached = tmp_path / "state" / "store" / "build" / "plex"
+    write(cached / "Dockerfile", "FROM couchdogs-base:local\n")
+    plex = install.StoreApp(recipe("plex", title="Plex"), source="c" * 64,
+                            build_folder=cached)
+    label = catalogue.hash_folders([("base", b.images / "base"), ("plex", cached)])
+    b.docker.images["couchdogs-plex:local"] = {install.SOURCE_LABEL: label}
+    assert b.inst.status(plex)[0] == "installed"
+    # A different index source changes nothing: the runner hashes the files.
+    b.docker.images["couchdogs-plex:local"] = {install.SOURCE_LABEL: "0" * 64}
+    assert b.inst.status(plex)[0] == "update"

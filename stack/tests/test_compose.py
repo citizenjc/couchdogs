@@ -440,3 +440,10 @@ def test_runner_sees_the_library_read_only():
     assert not any("LIBRARY_DIR:-}/roms" in str(v) for v in svc["volumes"])
     assert svc["environment"]["LIBRARY_LIST_DIR"] == "/library"
     assert svc["environment"]["ROMS_LIST_DIR"] == "/roms"
+
+
+def test_runner_reads_the_store_index_from_env():
+    # ADR 0030: the signed index's image; empty until the owner's repo exists,
+    # so the store says it cannot reach anything instead of inventing a repo.
+    assert SERVICES["runner"]["environment"]["STORE_INDEX"] == "${STORE_INDEX:-}"
+    assert "RECIPES_DIR" not in SERVICES["runner"]["environment"]

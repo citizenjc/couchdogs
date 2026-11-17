@@ -32,9 +32,15 @@ RUNNER_HOST_PORT, for our own server on the host network):
   POST /stop   {app_id}               the apps after the stop
 
   GET  /store                         the catalogue: every recipe with a store
-                                      block, its state, progress and error
-  POST /store/install {app_id}        202 {"queued"}; 507 no disk space, 400 a
-                                      recipe that cannot build
+                                      block, its state, progress and error, the
+                                      plain `uses` lines from the recipe and
+                                      `store_error` (the household's line when
+                                      the last fetch failed, else null)
+  GET  /store/icon/<id>               that app's icon from the verified cache,
+                                      content type from its extension; 404 for
+                                      an id the index does not list
+  POST /store/install {app_id}        202 {"queued"}; 507 no disk space, 400 an
+                                      app that cannot install
   POST /store/remove  {app_id}        {"removed"}; 409 while it runs on any
                                       screen or is installing. The image
                                       only: never volumes or household folders
@@ -105,6 +111,7 @@ import re
 import sys
 import threading
 import traceback
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from dockerapi import Docker, DockerError
@@ -168,6 +175,17 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def send_bytes(self, code: int, data: bytes, ctype: str):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        # An SVG an <img> shows cannot script, but a browser that guessed
+        # another type might: say the type and mean it.
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(data)
 
@@ -318,6 +336,8 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 return self.call(lambda: registry().tv_home())
             if self.path == "/store":
                 return self.call(runner.store)
+            if self.path.startswith("/store/icon/"):
+                return self.store_icon(self.path[len("/store/icon/"):])
             if self.path == "/household":
                 return self.call(runner.household_view)
             match = SCREEN_PATH.match(self.path)
@@ -331,6 +351,14 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 device = match.group(1)
                 return self.call(lambda: registry().store(device))
             self.reply(404, {"error": "not found"})
+
+        def store_icon(self, raw: str):
+            """An icon the verified index lists: the id, never a path."""
+            found = runner.icon(urllib.parse.unquote(raw))
+            if found is None:
+                return self.reply(404, {"error": "no such icon"})
+            data, ctype = found
+            self.send_bytes(200, data, ctype)
 
         def do_POST(self):
             if self.path == "/home":  # no body needed
@@ -501,6 +529,9 @@ def main():
         log(f"cannot start: {e}")
         sys.exit(2)
     control = make_control(runner, docker, env)
+    # The first fetch, once per start (bounded by its own timeouts), so the
+    # store is there without waiting for someone to open the page.
+    runner.storeindex.refresh(force=True)
     if control is not None:
         threading.Thread(target=control.serve_forever, daemon=True).start()
     threading.Thread(target=reconcile_forever, args=(runner, threading.Event()), daemon=True).start()

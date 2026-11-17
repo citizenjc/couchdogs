@@ -213,28 +213,30 @@ class Installer:
                   else self.images_dir / store.build)
         return catalogue.check_folder(folder, app.recipe)
 
-    def _install_ok(self, app: StoreApp) -> bool:
-        """Raise when the app cannot be installed; False when it is queued."""
+    def ready(self, app: StoreApp) -> str | None:
+        """Why this app cannot be installed now, or None when it can.
+
+        The store shows this as the failed card's line before anyone presses
+        Install; request() raises the same text.
+        """
         recipe = app.recipe
         store = recipe.store
         if store is None:
-            raise InstallError(f"{recipe.id}: the recipe has no store block to install",
-                               RECIPE_CODE)
+            return f"{recipe.id}: the recipe has no store block to install"
         if _is_pull(recipe):
             if not app.source:
-                # Without the index's source there is nothing to check the
-                # pulled image against, and a pull nobody checked is exactly
-                # the fallback this store must never do.
-                raise InstallError(
-                    f"{recipe.id}: the store did not say which image to expect", RECIPE_CODE)
-        elif store.build is None:
-            raise InstallError(f"{recipe.id}: the recipe has no build folder to install",
-                               RECIPE_CODE)
-        else:
-            error = self._check_build(app)
-            if error is not None:
-                raise InstallError(error, RECIPE_CODE)
-        return not self._queued(recipe.id)
+                return f"{recipe.id}: the store did not say which image to expect"
+            return None
+        if store.build is None:
+            return f"{recipe.id}: the recipe has no build folder to install"
+        return self._check_build(app)
+
+    def _install_ok(self, app: StoreApp) -> bool:
+        """Raise when the app cannot be installed; False when it is queued."""
+        problem = self.ready(app)
+        if problem is not None:
+            raise InstallError(problem, RECIPE_CODE)
+        return not self._queued(app.recipe.id)
 
     def _disk_ok(self, need: int, title: str) -> None:
         stat = self.statvfs(self.docker_root)

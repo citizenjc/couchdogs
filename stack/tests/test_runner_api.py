@@ -4,9 +4,11 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from conftest import write_store
 
 import api
 import install
@@ -229,12 +231,10 @@ def test_unknown_path_is_404(internal):
 
 
 def test_internal_api_with_the_real_runner(tmp_path):
-    rdir = tmp_path / "recipes"
-    rdir.mkdir()
-    (rdir / "es-de.yaml").write_text("id: es-de\ntitle: EmulationStation\nimage: couchdogs-es-de:local\n"
-                                     "mem_limit: 6g\ncopies: one\n")
-    env = {"RECIPES_DIR": str(rdir), "DATA_DIR": "/srv/d",
-           "COUCHDOGS_MEM_BUDGET": "8g"}
+    env = {"DATA_DIR": "/srv/d", "COUCHDOGS_MEM_BUDGET": "8g",
+           "STATE_DIR": str(tmp_path / "state")}
+    write_store(env, {"es-de": "id: es-de\ntitle: EmulationStation\n"
+                              "image: couchdogs-es-de:local\nmem_limit: 6g\ncopies: one\n"})
     run = runner_mod.Runner(env, FakeDocker(), FakeScreen(), FakePadd())
     srv = api.make_api(run, "127.0.0.1", 0)
     url = serve(srv)
@@ -307,16 +307,13 @@ def test_a_device_store_needs_no_open_screen(tmp_path):
     # The store is the household's: a device whose screen is not running can
     # still browse and install, and every screen's runner shares one Installer
     # (an app installing on the TV cannot be removed from a device).
-    rdir = tmp_path / "recipes"
-    rdir.mkdir()
-    (rdir / "plex.yaml").write_text(
-        "id: plex\ntitle: Plex\nimage: couchdogs-plex:local\nmem_limit: 2g\n"
-        "store: {about: Plex, kind: watch, size: 2g, build: plex}\n")
     images = tmp_path / "images" / "plex"
     images.mkdir(parents=True)
     (images / "Dockerfile").write_text("FROM scratch\n")
-    env = {"RECIPES_DIR": str(rdir), "COUCHDOGS_MEM_BUDGET": "8g",
+    env = {"COUCHDOGS_MEM_BUDGET": "8g",
            "IMAGES_DIR": str(tmp_path / "images"), "STATE_DIR": str(tmp_path / "state")}
+    write_store(env, {"plex": "id: plex\ntitle: Plex\nimage: couchdogs-plex:local\nmem_limit: 2g\n"
+                              "store: {about: Plex, kind: watch, size: 2g, build: plex}\n"})
     docker = FakeDocker()
     docker.images.discard("couchdogs-plex:local")
     run = runner_mod.Runner(env, docker, FakeScreen(), FakePadd())
@@ -327,9 +324,12 @@ def test_a_device_store_needs_no_open_screen(tmp_path):
     try:
         assert registry.runner("d0123456789ab").installer is run.installer
         assert request(url + "/screens/d0123456789ab/store") == (
-            200, {"apps": [{"id": "plex", "title": "Plex", "icon": "", "about": "Plex",
-                            "kind": "watch", "size": 2 * 1024**3, "measured": False, "state": "install",
-                            "progress": None, "error": None}]})
+            200, {"apps": [{"id": "plex", "title": "Plex",
+                            "icon": "/api/store/icon/plex", "about": "Plex",
+                            "kind": "watch", "uses": [], "size": 2 * 1024**3,
+                            "measured": False, "state": "install",
+                            "progress": None, "error": None}],
+                  "store_error": "Store needs a token: run ./couchdogs store-token on the host"})
         assert request(url + "/screens/d0123456789ab/store/install", "POST",
                        {"app_id": "plex"}) == (202, {"queued": "plex"})
         assert run.store()["apps"][0]["state"] == "waiting"
@@ -501,19 +501,17 @@ def test_launch_own_is_passed_only_when_true(internal, fake):
 def household_runner(tmp_path, installed=(), env_extra=None):
     """A real Runner with two catalogue apps (one watch, one play) and a real
     Household in tmp_path; `installed` are recipe ids whose image is here."""
-    rdir = tmp_path / "recipes"
-    rdir.mkdir(parents=True)
-    (rdir / "plex.yaml").write_text(
-        "id: plex\ntitle: Plex\nimage: couchdogs-plex:local\nmem_limit: 2g\n"
-        "store: {about: Watch things, kind: watch, size: 2g, build: plex}\n")
-    (rdir / "es-de.yaml").write_text(
-        "id: es-de\ntitle: EmulationStation\nimage: couchdogs-es-de:local\nmem_limit: 6g\n"
-        "store: {about: Play games, kind: play, size: 4g, build: es-de}\n")
     for name in ("plex", "es-de"):
         (tmp_path / "images" / name).mkdir(parents=True)
         (tmp_path / "images" / name / "Dockerfile").write_text("FROM scratch\n")
-    env = {"RECIPES_DIR": str(rdir), "COUCHDOGS_MEM_BUDGET": "8g", "IMAGES_DIR": str(tmp_path / "images"),
+    env = {"COUCHDOGS_MEM_BUDGET": "8g", "IMAGES_DIR": str(tmp_path / "images"),
            "STATE_DIR": str(tmp_path / "state"), **(env_extra or {})}
+    write_store(env, {
+        "plex": "id: plex\ntitle: Plex\nimage: couchdogs-plex:local\nmem_limit: 2g\n"
+                "store: {about: Watch things, kind: watch, size: 2g, build: plex}\n",
+        "es-de": "id: es-de\ntitle: EmulationStation\nimage: couchdogs-es-de:local\nmem_limit: 6g\n"
+                 "store: {about: Play games, kind: play, size: 4g, build: es-de}\n",
+    })
     docker = FakeDocker()
     docker.images.clear()
     docker.images.update(f"couchdogs-{a}:local" for a in installed)
@@ -680,3 +678,72 @@ def test_mounts_check_names_the_missing_folder(tmp_path):
     assert "DATA_DIR/apps" in api.missing_mounts(state, apps)
     apps.mkdir()
     assert api.missing_mounts(state, apps) is None
+
+
+# --- The store's icons and its household line (Task 5) -----------------------
+
+def get_raw(url):
+    """(status, content type, bytes): the icon route is not JSON."""
+    try:
+        with urllib.request.urlopen(url, timeout=5) as r:
+            return r.status, r.headers.get("Content-Type"), r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers.get("Content-Type"), e.read()
+
+
+def test_the_store_icon_is_the_cached_file_with_its_type(tmp_path):
+    run = household_runner(tmp_path)
+    icon = Path(run.env["STATE_DIR"]) / "store" / "icons" / "plex" / "plex.svg"
+    icon.parent.mkdir(parents=True, exist_ok=True)
+    icon.write_bytes(b"<svg>p</svg>")
+    srv = api.make_api(run, "127.0.0.1", 0, FakeScreens(run))
+    url = serve(srv)
+    try:
+        status, ctype, body = get_raw(url + "/store/icon/plex")
+        assert (status, ctype, body) == (200, "image/svg+xml", b"<svg>p</svg>")
+        # Only ids the verified index lists: nothing from the request is a path.
+        assert get_raw(url + "/store/icon/nope")[0] == 404
+        assert get_raw(url + "/store/icon/..%2F..%2Fetc%2Fpasswd")[0] == 404
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_the_store_says_which_household_line_applies(tmp_path):
+    run = household_runner(tmp_path)
+    assert run.store()["store_error"] == "Store needs a token: run ./couchdogs store-token on the host"
+    # With a token but no STORE_INDEX there is nothing to fetch. The fetch is
+    # rate limited, so this one is forced.
+    (Path(run.env["STATE_DIR"]) / "store-token").write_text("a-token\n")
+    run.storeindex.refresh(force=True)
+    assert run.store()["store_error"] == "Store not reachable, showing the last list"
+
+
+def test_the_store_token_never_reaches_a_response_a_log_or_the_tv(tmp_path, capsys):
+    sentinel = "sentinel-store-token-do-not-leak"
+    run = household_runner(tmp_path)
+    (Path(run.env["STATE_DIR"]) / "store-token").write_text(sentinel + "\n")
+    srv = api.make_api(run, "127.0.0.1", 0, FakeScreens(run))
+    url = serve(srv)
+    seen = []
+    try:
+        for path in ("/store", "/home", "/household", "/screens/tv/store"):
+            status, body = request(url + path)
+            seen.append(json.dumps(body))
+        status, _ctype, body = get_raw(url + "/store/icon/plex")
+        seen.append(body.decode(errors="replace"))
+        # A refused install too: its error text is written for the couch.
+        status, body = request(url + "/store/install", "POST", {"app_id": "plex"})
+        seen.append(json.dumps(body))
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert sentinel not in "\n".join(seen)
+    assert sentinel not in capsys.readouterr().err
+
+
+def test_the_household_view_carries_the_store_line_when_the_wizard_is_due(tmp_path):
+    run = household_runner(tmp_path)
+    view = run.household_view()
+    assert view["wizard"] is True
+    assert view["store_error"] == "Store needs a token: run ./couchdogs store-token on the host"

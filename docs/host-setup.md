@@ -2,6 +2,15 @@
 
 Couchdogs never changes the host (ADR 0004). These are settings we recommend you apply yourself, with the reason for each. The stack runs without them; they make a bad night less bad.
 
+## The app store
+
+The store is a private companion repo whose CI builds and signs each app image and one signed index (ADR 0030). Couchdogs never installs anything it has not checked.
+
+- `STORE_INDEX` in `.env` names the index image, e.g. `ghcr.io/<your-github-name>/couchdogs-store-index`. Leave it empty until that repo exists: the Store then says it is not reachable instead of listing nothing.
+- `./couchdogs store-token` asks for a GitHub token with only `read:packages` and saves it in `DATA_DIR/runner/store-token` (600). It is read from standard input, so type or paste it at the prompt: never put it on the command line, in `.env` or in a shell history.
+- The runner checks the store's signature against its public key (`stack/runner/store.pub` in the image). Until that key is in the image, the Store says `Store signature check failed` and stays empty; `stack/runner/store.pub.README` says how the key gets there.
+- A new index is fetched at startup and at most every ten minutes after that. A failed fetch keeps the last good list; a lower serial than the last one accepted is refused, even if the cache folder was deleted.
+
 ## Kill runaway apps before the host freezes
 
 Emulators and browsers can eat all memory faster than the kernel's OOM killer reacts, and on a shared host that freezes everything else too. Every Couchdogs container has a memory cap, but a userspace OOM killer is a second line. With `earlyoom` (Debian: `apt install earlyoom`), in `/etc/default/earlyoom`:
