@@ -529,6 +529,7 @@ struct Control::Impl {
   /// daemon (ADR 0028). Wolf's field use is kept (moonlight-common-c's byte
   /// orders), so what reached the app in the spike reaches it here.
   void on_mouse_or_key(Peer &state, const pkts::INPUT_PKT &input, std::string_view plaintext) {
+    note_first(state, input, plaintext);
     switch (input.type) {
     case pkts::MOUSE_MOVE_REL: {
       if (plaintext.size() < sizeof(pkts::MOUSE_MOVE_REL_PACKET)) {
@@ -694,6 +695,44 @@ struct Control::Impl {
       return "cancel";
     default:
       return nullptr;
+    }
+  }
+
+  /// One line the first time a session sends each kind of mouse, key or touch
+  /// input, and each touch event kind: what a client really sends for a tap
+  /// differs by client and setting (a touchscreen can arrive as a relative
+  /// mouse), and only the kinds say which. Never the payload.
+  void note_first(Peer &state, const pkts::INPUT_PKT &input, std::string_view plaintext) {
+    const char *what = nullptr;
+    int key = input.type;
+    switch (input.type) {
+    case pkts::MOUSE_MOVE_REL: what = "relative mouse move"; break;
+    case pkts::MOUSE_MOVE_ABS: what = "absolute mouse move"; break;
+    case pkts::MOUSE_BUTTON_PRESS: what = "mouse button press"; break;
+    case pkts::MOUSE_BUTTON_RELEASE: what = "mouse button release"; break;
+    case pkts::MOUSE_SCROLL: what = "scroll"; break;
+    case pkts::MOUSE_HSCROLL: what = "horizontal scroll"; break;
+    case pkts::KEY_PRESS: what = "key press"; break;
+    case pkts::KEY_RELEASE: what = "key release"; break;
+    case pkts::UTF8_TEXT: what = "text"; break;
+    case pkts::TOUCH: {
+      if (plaintext.size() < sizeof(pkts::TOUCH_PACKET)) {
+        return;
+      }
+      pkts::TOUCH_PACKET packet{};
+      std::memcpy(&packet, plaintext.data(), sizeof(packet));
+      // Its own key per event kind, outside the input type numbers.
+      key = 0x7F000000 | packet.event_type;
+      if (state.reported_types.insert(key).second) {
+        logs::log(logs::info, "[control {}] first touch event of kind {}", state.device,
+                  static_cast<unsigned>(packet.event_type));
+      }
+      return;
+    }
+    default: return; // drop_inert reports these
+    }
+    if (state.reported_types.insert(key).second) {
+      logs::log(logs::info, "[control {}] first {} from this client", state.device, what);
     }
   }
 
