@@ -1,6 +1,9 @@
+import base64
 import hashlib
 import io
 import json
+import urllib.error
+import urllib.request
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -16,6 +19,11 @@ MANIFEST = json.dumps({"schemaVersion": 2, "mediaType": oci.MANIFEST_TYPES[0],
 MANIFEST_DIGEST = "sha256:" + hashlib.sha256(MANIFEST).hexdigest()
 BLOB = b"index bytes"
 BLOB_DIGEST = "sha256:" + hashlib.sha256(BLOB).hexdigest()
+CHALLENGE = (f'Bearer realm="https://{HOST}/token",service="{HOST}",'
+             f'scope="repository:{REPO}:pull"')
+TOKEN_BODY = json.dumps({"token": "bearer-1"}).encode()
+MANIFEST_PATH = f"/v2/{REPO}/manifests/latest"
+BLOB_PATH = f"/v2/{REPO}/blobs/{BLOB_DIGEST}"
 
 
 class Response:
@@ -32,7 +40,8 @@ class Response:
 
 
 class Fake:
-    """A urllib opener over a dict of routes: path -> (status, body, headers)."""
+    """A urllib opener over routes: path -> (status, body, headers) or a list
+    of those, taken in order (the last one repeats)."""
 
     def __init__(self, routes):
         self.routes = routes
@@ -45,62 +54,136 @@ class Fake:
         route = self.routes.get(url.path)
         if route is None:
             raise AssertionError(f"no route for {url.path}")
+        if isinstance(route, list):
+            route = route.pop(0) if len(route) > 1 else route[0]
         if isinstance(route, Exception):
             raise route
         return Response(*route)
 
 
-def routes(over=None):
-    base = {
-        "/token": (200, json.dumps({"token": "bearer-1"}).encode(), {}),
-        f"/v2/{REPO}/manifests/latest": (200, MANIFEST, {"Content-Type": oci.MANIFEST_TYPES[0]}),
-        f"/v2/{REPO}/blobs/{BLOB_DIGEST}": (200, BLOB, {"Content-Length": str(len(BLOB))}),
+def challenged(**over):
+    """GHCR's flow: a 401 with a challenge, then the answer."""
+    routes = {
+        "/token": (200, TOKEN_BODY, {}),
+        MANIFEST_PATH: [(401, b"{}", {"WWW-Authenticate": CHALLENGE}),
+                        (200, MANIFEST, {"Content-Type": oci.MANIFEST_TYPES[0]})],
+        BLOB_PATH: [(401, b"{}", {"WWW-Authenticate": CHALLENGE}),
+                    (200, BLOB, {"Content-Length": str(len(BLOB))})],
     }
-    base.update(over or {})
-    return base
+    routes.update(over)
+    return routes
 
 
-def test_token_exchange_then_manifest_with_bearer():
-    opener = Fake(routes())
-    registry = oci.Registry(HOST, REPO, TOKEN, opener=opener)
-    digest, raw, media = registry.manifest("latest")
+def test_a_401_challenge_gets_a_token_then_the_manifest():
+    opener = Fake(challenged())
+    digest, raw, media = oci.Registry(HOST, REPO, TOKEN, opener=opener).manifest("latest")
 
-    token_call, manifest_call = opener.calls
-    query = parse_qs(token_call["query"])
-    assert token_call["path"] == "/token"
-    assert query == {"service": [HOST], "scope": [f"repository:{REPO}:pull"]}
+    assert [call["path"] for call in opener.calls] == [MANIFEST_PATH, "/token", MANIFEST_PATH]
+    token_call = opener.calls[1]
+    assert parse_qs(token_call["query"]) == {"service": [HOST],
+                                             "scope": [f"repository:{REPO}:pull"]}
     assert token_call["headers"]["Authorization"].startswith("Basic ")
-    assert token_call["headers"]["Authorization"] != TOKEN
     # GHCR accepts any username; the PAT is the password.
-    import base64
     assert base64.b64decode(token_call["headers"]["Authorization"].split()[1]) == f"couchdogs:{TOKEN}".encode()
-    assert manifest_call["headers"]["Authorization"] == "Bearer bearer-1"
+    assert opener.calls[2]["headers"]["Authorization"] == "Bearer bearer-1"
     assert digest == MANIFEST_DIGEST and raw == MANIFEST and media == oci.MANIFEST_TYPES[0]
 
 
-def test_anonymous_when_there_is_no_token():
-    opener = Fake(routes())
-    oci.Registry(HOST, REPO, opener=opener).manifest("latest")
+def test_a_registry_that_answers_without_a_challenge_gets_no_token():
+    # plain registry:2, and the public store later: no 401, no login.
+    opener = Fake({MANIFEST_PATH: (200, MANIFEST, {"Content-Type": oci.MANIFEST_TYPES[0]})})
+    oci.Registry(HOST, REPO, TOKEN, opener=opener).manifest("latest")
+    assert [call["path"] for call in opener.calls] == [MANIFEST_PATH]
     assert "Authorization" not in opener.calls[0]["headers"]
-    assert opener.calls[1]["headers"]["Authorization"] == "Bearer bearer-1"
 
 
-def test_every_request_carries_a_timeout():
-    opener = Fake(routes())
+def test_the_token_is_reused_for_the_next_request():
+    opener = Fake(challenged(**{BLOB_PATH: (200, BLOB, {"Content-Length": str(len(BLOB))})}))
     registry = oci.Registry(HOST, REPO, TOKEN, opener=opener)
     registry.manifest("latest")
     registry.blob(BLOB_DIGEST)
-    assert [call["timeout"] for call in opener.calls] == [oci.TIMEOUT] * 3
+    assert [call["path"] for call in opener.calls] == [
+        MANIFEST_PATH, "/token", MANIFEST_PATH, BLOB_PATH]
+    assert opener.calls[-1]["headers"]["Authorization"] == "Bearer bearer-1"
+
+
+def test_the_token_travels_only_to_the_registry_and_never_in_a_url():
+    opener = Fake(challenged())
+    oci.Registry(HOST, REPO, TOKEN, opener=opener).manifest("latest")
+    for call in opener.calls:
+        assert TOKEN not in call["url"] and TOKEN not in call["query"]
+        auth = call["headers"].get("Authorization", "")
+        if TOKEN in auth:
+            # Only the Basic login to the registry's own realm carries it.
+            assert call["path"] == "/token"
+
+
+@pytest.mark.parametrize("realm", [
+    "https://evil.example/token",  # another host
+    "http://ghcr.io/token",  # another scheme, same host
+])
+def test_a_login_realm_on_another_host_is_refused(realm):
+    challenge = f'Bearer realm="{realm}",service="{HOST}",scope="repository:{REPO}:pull"'
+    opener = Fake({MANIFEST_PATH: (401, b"{}", {"WWW-Authenticate": challenge})})
+    with pytest.raises(oci.RegistryError, match="realm"):
+        oci.Registry(HOST, REPO, TOKEN, opener=opener).manifest("latest")
+    # The PAT went nowhere: no login request at all.
+    assert [call["path"] for call in opener.calls] == [MANIFEST_PATH]
+
+
+def test_a_challenge_that_is_not_bearer_is_refused():
+    opener = Fake({MANIFEST_PATH: (401, b"{}", {"WWW-Authenticate": 'Basic realm="x"'})})
+    with pytest.raises(oci.RegistryError, match="not a bearer token"):
+        oci.Registry(HOST, REPO, TOKEN, opener=opener).manifest("latest")
+
+
+def test_one_retry_only_then_the_error():
+    opener = Fake({
+        "/token": (200, TOKEN_BODY, {}),
+        MANIFEST_PATH: (401, b"{}", {"WWW-Authenticate": CHALLENGE}),
+    })
+    with pytest.raises(oci.RegistryError, match="401"):
+        oci.Registry(HOST, REPO, TOKEN, opener=opener).manifest("latest")
+    assert [call["path"] for call in opener.calls] == [MANIFEST_PATH, "/token", MANIFEST_PATH]
+
+
+def test_anonymous_login_when_there_is_no_pat():
+    opener = Fake(challenged())
+    oci.Registry(HOST, REPO, opener=opener).manifest("latest")
+    assert "Authorization" not in opener.calls[1]["headers"]
+    assert opener.calls[2]["headers"]["Authorization"] == "Bearer bearer-1"
+
+
+def test_every_request_carries_a_timeout():
+    opener = Fake(challenged())
+    registry = oci.Registry(HOST, REPO, TOKEN, opener=opener)
+    registry.manifest("latest")
+    registry.blob(BLOB_DIGEST)
+    assert all(call["timeout"] == oci.TIMEOUT for call in opener.calls)
+
+
+def test_a_loopback_registry_is_plain_http_and_everything_else_https():
+    opener = Fake({MANIFEST_PATH: (200, MANIFEST, {"Content-Type": oci.MANIFEST_TYPES[0]})})
+    oci.Registry("127.0.0.1:5000", REPO, opener=opener).manifest("latest")
+    assert opener.calls[0]["url"].startswith("http://127.0.0.1:5000/")
+    assert oci.plain_http("localhost:5000") and oci.plain_http("127.0.0.1:5000")
+    assert not oci.plain_http(HOST) and not oci.plain_http("127.0.0.1.example.com")
+
+
+def test_a_real_host_is_never_plain_http():
+    opener = Fake({MANIFEST_PATH: (200, MANIFEST, {"Content-Type": oci.MANIFEST_TYPES[0]})})
+    oci.Registry(HOST, REPO, opener=opener).manifest("latest")
+    assert opener.calls[0]["url"].startswith(f"https://{HOST}/")
 
 
 def test_manifest_by_digest_must_match_its_bytes():
     # A moved tag or a switched blob would show up exactly here.
-    opener = Fake(routes({
-        f"/v2/{REPO}/manifests/{MANIFEST_DIGEST}": (
-            200, MANIFEST, {"Content-Type": oci.MANIFEST_TYPES[0]}),
-        f"/v2/{REPO}/manifests/sha256:{'0' * 64}": (
-            200, MANIFEST, {"Content-Type": oci.MANIFEST_TYPES[0]}),
-    }))
+    digest_path = f"/v2/{REPO}/manifests/{MANIFEST_DIGEST}"
+    other_path = f"/v2/{REPO}/manifests/sha256:{'0' * 64}"
+    opener = Fake({
+        digest_path: (200, MANIFEST, {"Content-Type": oci.MANIFEST_TYPES[0]}),
+        other_path: (200, MANIFEST, {"Content-Type": oci.MANIFEST_TYPES[0]}),
+    })
     registry = oci.Registry(HOST, REPO, TOKEN, opener=opener)
     assert registry.manifest(MANIFEST_DIGEST)[0] == MANIFEST_DIGEST
     with pytest.raises(oci.DigestError) as caught:
@@ -109,31 +192,25 @@ def test_manifest_by_digest_must_match_its_bytes():
 
 
 def test_a_manifest_that_is_not_an_oci_manifest_is_refused():
-    opener = Fake(routes({f"/v2/{REPO}/manifests/latest": (
-        200, MANIFEST, {"Content-Type": "application/vnd.docker.distribution.manifest.v2+json"})}))
+    opener = Fake({MANIFEST_PATH: (
+        200, MANIFEST, {"Content-Type": "application/vnd.docker.distribution.manifest.v2+json"})})
     with pytest.raises(oci.RegistryError, match="not an OCI manifest"):
         oci.Registry(HOST, REPO, TOKEN, opener=opener).manifest("latest")
 
 
 def test_a_manifest_without_a_content_type_uses_its_own_media_type():
-    opener = Fake(routes({f"/v2/{REPO}/manifests/latest": (200, MANIFEST, {})}))
+    opener = Fake({MANIFEST_PATH: (200, MANIFEST, {})})
     assert oci.Registry(HOST, REPO, TOKEN, opener=opener).manifest("latest")[2] == oci.MANIFEST_TYPES[0]
 
 
 def test_blob_is_hashed_before_it_is_returned():
-    opener = Fake({
-        "/token": (200, json.dumps({"token": "bearer-1"}).encode(), {}),
-        f"/v2/{REPO}/blobs/{BLOB_DIGEST}": (200, BLOB + b" tampered", {}),
-    })
+    opener = Fake({BLOB_PATH: (200, BLOB + b" tampered", {})})
     with pytest.raises(oci.DigestError):
         oci.Registry(HOST, REPO, TOKEN, opener=opener).blob(BLOB_DIGEST)
 
 
 def test_a_blob_over_the_cap_is_refused():
-    opener = Fake({
-        "/token": (200, json.dumps({"token": "bearer-1"}).encode(), {}),
-        f"/v2/{REPO}/blobs/{BLOB_DIGEST}": (200, BLOB, {}),
-    })
+    opener = Fake({BLOB_PATH: (200, BLOB, {})})
     # The cap counts the bytes read, not only a declared size.
     with pytest.raises(oci.RegistryError, match="cap"):
         oci.Registry(HOST, REPO, TOKEN, opener=opener).blob(BLOB_DIGEST, max_bytes=4)
@@ -142,38 +219,25 @@ def test_a_blob_over_the_cap_is_refused():
 
 
 def test_a_declared_size_over_the_cap_is_refused_before_reading():
-    opener = Fake({
-        "/token": (200, json.dumps({"token": "bearer-1"}).encode(), {}),
-        f"/v2/{REPO}/blobs/{BLOB_DIGEST}": (200, b"", {"Content-Length": "999999999"}),
-    })
+    opener = Fake({BLOB_PATH: (200, b"", {"Content-Length": "999999999"})})
     with pytest.raises(oci.RegistryError, match="cap"):
         oci.Registry(HOST, REPO, TOKEN, opener=opener).blob(BLOB_DIGEST)
 
 
-def test_a_401_is_a_short_registry_error():
-    opener = Fake(routes({f"/v2/{REPO}/manifests/latest": (401, b"{}", {})}))
-    with pytest.raises(oci.RegistryError, match="401") as caught:
-        oci.Registry(HOST, REPO, TOKEN, opener=opener).manifest("latest")
-    # A reason a human can read, and never the PAT.
-    assert TOKEN not in str(caught.value)
-
-
 def test_an_unreachable_registry_is_a_short_error():
-    import urllib.error
-
-    opener = Fake(routes({f"/v2/{REPO}/manifests/latest": urllib.error.URLError("down")}))
+    opener = Fake({MANIFEST_PATH: urllib.error.URLError("down")})
     with pytest.raises(oci.RegistryError, match="not reachable"):
         oci.Registry(HOST, REPO, TOKEN, opener=opener).manifest("latest")
 
 
 def test_a_token_endpoint_without_a_token_is_refused():
-    opener = Fake(routes({"/token": (200, b"{}", {})}))
+    opener = Fake(challenged(**{"/token": (200, b"{}", {})}))
     with pytest.raises(oci.RegistryError, match="gave no token"):
         oci.Registry(HOST, REPO, TOKEN, opener=opener).manifest("latest")
 
 
 def test_a_blob_digest_that_is_not_sha256_is_refused():
-    opener = Fake(routes())
+    opener = Fake(challenged())
     with pytest.raises(oci.RegistryError, match="not a sha256 digest"):
         oci.Registry(HOST, REPO, TOKEN, opener=opener).blob("latest")
     assert opener.calls == []
@@ -181,8 +245,6 @@ def test_a_blob_digest_that_is_not_sha256_is_refused():
 
 def test_a_redirect_to_another_host_drops_the_token():
     # GHCR sends a blob to a signed CDN URL; the PAT must not travel there.
-    import urllib.request
-
     handler = oci._Redirects()
     request = urllib.request.Request(f"https://{HOST}/v2/x/blobs/sha256:" + "0" * 64,
                                      headers={"Authorization": "Bearer bearer-1"})

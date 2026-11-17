@@ -4,10 +4,21 @@ Only what the store needs: a bearer token for one repository's pulls, a
 manifest by tag or digest, and a blob by digest. Standard library only, like
 dockerapi.py, because the runner image carries no registry client.
 
+The login follows the registry's own challenge: a request goes out bare, and
+a 401 with `WWW-Authenticate: Bearer realm=...` is answered by a token from
+that realm (Basic with the PAT when there is one, anonymous otherwise), then
+one retry. A registry that takes anonymous reads (plain `registry:2`, or a
+public store later) never asks, so it never gets a token. A realm on another
+host is refused: the PAT may only ever go to the registry's own host.
+
 The digest of a manifest is always computed from the bytes this client read,
 and a blob's bytes are always hashed before they are returned: a store is
 only trusted when what was verified and what is used are the same bytes. The
 token is never written into a URL, an exception or a log line here.
+
+Plain http is only for a loopback host, where the host's end-to-end check
+runs a throwaway `registry:2`. A real host always uses https, and there is no
+setting that changes that, so a PAT cannot be read off the wire.
 
 A registry may redirect a blob to a signed URL on another host (GHCR does).
 That redirect must go without the token: some storage refuses a request with
@@ -34,6 +45,16 @@ DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 MANIFEST_TYPES = ("application/vnd.oci.image.manifest.v1+json",
                   "application/vnd.oci.artifact.manifest.v1+json")
 ACCEPT = ", ".join(MANIFEST_TYPES)
+# The only hosts that may be reached over plain http: the host e2e check's
+# throwaway registry on loopback. A real registry host is never in here, so a
+# PAT cannot travel unencrypted to one.
+LOOPBACK_RE = re.compile(r"^(?:127\.0\.0\.1|localhost)(?::\d+)?$")
+CHALLENGE_RE = re.compile(r'(\w+)="([^"]*)"')
+
+
+def plain_http(host: str) -> bool:
+    """Whether this host is the loopback case that may speak plain http."""
+    return bool(LOOPBACK_RE.match(host))
 
 
 class RegistryError(Exception):
@@ -92,6 +113,7 @@ class Registry:
         self.repo = repo
         self.token = token or None
         self.opener = opener or _default_opener()
+        self.base = f"{'http' if plain_http(host) else 'https'}://{host}"
         self._bearer: str | None = None
 
     def _open(self, url: str, headers: dict[str, str]):
@@ -120,23 +142,67 @@ class Registry:
             raise RegistryError(f"the {what} is not an object")
         return data
 
-    def _bearer_token(self) -> str:
-        """The pull token for this repository, asking once and caching it.
+    def _challenge_token(self, challenge: str) -> str:
+        """The token a 401's WWW-Authenticate challenge asks for.
 
-        Anonymous (no PAT) is allowed: the store may become public later.
+        The realm must be on the registry's own scheme and host: the PAT is
+        our GitHub credential, and a registry that pointed the login
+        elsewhere would be asking us to hand it over.
         """
-        if self._bearer is None:
-            query = urllib.parse.urlencode(
-                {"service": self.host, "scope": f"repository:{self.repo}:pull"})
-            headers = {"Accept": "application/json"}
-            if self.token:
-                headers["Authorization"] = _basic(self.token)
-            data = self._json(f"https://{self.host}/token?{query}", headers, "token")
-            bearer = data.get("token") or data.get("access_token")
-            if not isinstance(bearer, str) or not bearer:
-                raise RegistryError("the token endpoint gave no token")
-            self._bearer = bearer
-        return self._bearer
+        scheme, _, params = challenge.strip().partition(" ")
+        if scheme.lower() != "bearer":
+            raise RegistryError("the registry asked for a login that is not a bearer token")
+        fields = dict(CHALLENGE_RE.findall(params))
+        realm = fields.get("realm")
+        if not realm:
+            raise RegistryError("the registry's login challenge has no realm")
+        target = urllib.parse.urlsplit(realm)
+        ours = urllib.parse.urlsplit(self.base)
+        if (target.scheme, target.netloc) != (ours.scheme, ours.netloc):
+            raise RegistryError(
+                f"the registry's token realm is {target.netloc or realm}, not its own host")
+        query = urllib.parse.parse_qsl(target.query)
+        query.append(("service", fields.get("service") or self.host))
+        query.append(("scope", fields.get("scope") or f"repository:{self.repo}:pull"))
+        url = urllib.parse.urlunsplit((target.scheme, target.netloc, target.path,
+                                       urllib.parse.urlencode(query), ""))
+        headers = {"Accept": "application/json"}
+        if self.token:
+            headers["Authorization"] = _basic(self.token)
+        data = self._json(url, headers, "token")
+        bearer = data.get("token") or data.get("access_token")
+        if not isinstance(bearer, str) or not bearer:
+            raise RegistryError("the token endpoint gave no token")
+        self._bearer = bearer
+        return bearer
+
+    def _get(self, path: str, headers: dict[str, str]):
+        """One GET, answering the registry's login challenge once if asked.
+
+        A cached token is sent with the next request, so the challenge costs
+        one extra round trip per process, not per call.
+        """
+        url = self.base + path
+        headers = dict(headers)
+        if self._bearer and "Authorization" not in headers:
+            headers["Authorization"] = f"Bearer {self._bearer}"
+        response = self._open(url, headers)
+        status = getattr(response, "status", 200)
+        if status == 200:
+            return response
+        if status != 401:
+            _close(response)
+            raise RegistryError(f"registry answered {status}")
+        challenge = _header(getattr(response, "headers", None), "WWW-Authenticate")
+        _close(response)
+        bearer = self._challenge_token(challenge)
+        headers["Authorization"] = f"Bearer {bearer}"
+        response = self._open(url, headers)
+        status = getattr(response, "status", 200)
+        if status != 200:
+            _close(response)
+            raise RegistryError(f"registry answered {status}")
+        return response
 
     def manifest(self, ref: str) -> tuple[str, bytes, str]:
         """(digest, bytes, media type) for a tag or a digest.
@@ -145,13 +211,10 @@ class Registry:
         and the content would disagree, which is exactly what a moved tag or
         a switch would look like.
         """
-        bearer = self._bearer_token()
-        url = (f"https://{self.host}/v2/{self.repo}/manifests/"
+        url = (f"/v2/{self.repo}/manifests/"
                f"{urllib.parse.quote(ref, safe=':@')}")
-        response = self._open(url, {"Authorization": f"Bearer {bearer}", "Accept": ACCEPT})
+        response = self._get(url, {"Accept": ACCEPT})
         try:
-            if getattr(response, "status", 200) != 200:
-                raise RegistryError(f"registry answered {response.status} for the manifest")
             raw = response.read()
             header_media = _header(getattr(response, "headers", None), "Content-Type")
         finally:
@@ -170,12 +233,9 @@ class Registry:
         """A blob's bytes, capped and hashed against its digest."""
         if not DIGEST_RE.match(digest):
             raise RegistryError(f"{digest!r} is not a sha256 digest")
-        bearer = self._bearer_token()
-        url = f"https://{self.host}/v2/{self.repo}/blobs/{digest}"
-        response = self._open(url, {"Authorization": f"Bearer {bearer}"})
+        url = f"/v2/{self.repo}/blobs/{digest}"
+        response = self._get(url, {})
         try:
-            if getattr(response, "status", 200) != 200:
-                raise RegistryError(f"registry answered {response.status} for the blob")
             # A declared size over the cap is refused before reading it: the
             # store's own layers are small, and the runner's volume is not big.
             declared = _header(getattr(response, "headers", None), "Content-Length")
