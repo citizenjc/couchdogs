@@ -109,6 +109,24 @@ function el(tag, cls, text) {
   return e;
 }
 
+// An app icon that failed to load (the runner restarting, the store index not
+// fetched yet) is asked for again on a later draw: Servo keeps a failed image
+// for the life of the kiosk and never asks for the same URL twice. At most
+// once per ICON_RETRY_MS per icon, and only while one has failed.
+const ICON_RETRY_MS = 30000;
+const iconFailed = new Set();
+function iconRetryKey() {
+  return iconFailed.size ? Math.floor(Date.now() / ICON_RETRY_MS) : 0;
+}
+function appIcon(url, cls) {
+  const img = el("img", cls);
+  img.src = iconFailed.has(url) ? url + "?retry=" + iconRetryKey() : url;
+  img.alt = "";
+  img.onload = () => iconFailed.delete(url);
+  img.onerror = () => { iconFailed.add(url); img.remove(); }; // the name still shows
+  return img;
+}
+
 // Short notes (a failed poll, "no apps"), gone after a while.
 // Every message is a centred card (message() below): nothing is drawn between
 // the cards and the bottom bar. A card already open is not replaced by a later
@@ -280,7 +298,7 @@ function groupHead(group, r) {
 }
 
 function renderHome() {
-  const key = JSON.stringify([apps, focus, [...stopping]]);
+  const key = JSON.stringify([apps, focus, [...stopping], iconRetryKey()]);
   if (key !== drawn) {
     drawn = key;
     $("apps").className = "";
@@ -299,13 +317,7 @@ function renderHome() {
 
 function homeTile(app, i) {
   const tile = el("div", "tile" + (i === focus ? " focus" : "") + (stopping.has(app.id) ? " stopping" : ""));
-  if (app.icon) {
-    const img = el("img");
-    img.src = app.icon;
-    img.alt = "";
-    img.onerror = () => img.remove(); // the name still shows
-    tile.append(img);
-  }
+  if (app.icon) tile.append(appIcon(app.icon));
   if (stopping.has(app.id)) {
     tile.append(el("span", "badge", "Stopping"), el("span", "ring"));
   } else if (app.running) {
@@ -376,11 +388,7 @@ function open(next) {
   }
   const parts = [];
   if (card.app && card.app.icon) {
-    const img = el("img", "icon" + (card.kind === "start" ? "" : " small"));
-    img.src = card.app.icon;
-    img.alt = "";
-    img.onerror = () => img.remove();
-    parts.push(img);
+    parts.push(appIcon(card.app.icon, "icon" + (card.kind === "start" ? "" : " small")));
   }
   if (card.what) parts.push(el("p", "what", card.what));
   parts.push(el("h2", "", card.title));
@@ -538,7 +546,7 @@ function noteText(app) {
 
 function renderStore() {
   const rows = storeRows();
-  const key = JSON.stringify([store.apps, store.row, store.col, store.storeError]);
+  const key = JSON.stringify([store.apps, store.row, store.col, store.storeError, iconRetryKey()]);
   if (key !== drawn) {
     drawn = key;
     $("apps").className = "store";
@@ -549,13 +557,7 @@ function renderStore() {
         // The home's tile (icon, name) with one chip in the home's badge place;
         // the about line, size and actions are on the card A opens.
         const tile = el("div", "tile " + app.state + (r === store.row && i === store.col ? " focus" : ""));
-        if (app.icon) {
-          const img = el("img");
-          img.src = app.icon;
-          img.alt = "";
-          img.onerror = () => img.remove(); // the name still shows
-          tile.append(img);
-        }
+        if (app.icon) tile.append(appIcon(app.icon));
         const chip = chipText(app);
         if (chip) tile.append(el("span", "badge", chip));
         tile.append(el("span", "name", app.title));
