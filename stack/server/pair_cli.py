@@ -10,9 +10,16 @@ the server container, where the pair socket is (M6b, pair_socket.hpp).
                              the same, and store NAME as the device's name
                              (ADR 0029: the PIN card on a TV asks what the device
                              is; a host with no TV names it here instead)
+    pair_cli.py devices      list the devices that have paired (id, name)
+    pair_cli.py rename ID NAME
+                             rename one: any text, cleaned and cut to 32 bytes,
+                             and numbered ("Phone 2") when another device has it
+    pair_cli.py forget ID [--yes]
+                             forget one, so it must pair again; asks first unless
+                             --yes is given
 
-The PIN is never printed or logged. Exit 0 when the device is paired (or the
-list was shown), 1 when the server refused, 2 on bad usage.
+The PIN is never printed or logged. Exit 0 when the request was answered (or
+the list was shown), 1 when the server refused, 2 on bad usage.
 """
 
 from __future__ import annotations
@@ -66,6 +73,29 @@ def describe(device: dict) -> str:
     return f"{device.get('id', '?')}  {device.get('name', '?')} ({device.get('address', '?')}), waiting {device.get('waiting_s', 0)} s"
 
 
+def paired_devices(socket_path: Path) -> list[dict]:
+    answer = ask({"op": "devices"}, socket_path)
+    if "error" in answer:
+        raise PairError(str(answer["error"]))
+    return list(answer.get("devices", []))
+
+
+def rename(socket_path: Path, device_id: str, name: str) -> None:
+    answer = ask({"op": "rename", "id": device_id, "name": name}, socket_path)
+    if answer.get("ok") is not True:
+        raise PairError(str(answer.get("error", "the server refused the name")))
+
+
+def forget(socket_path: Path, device_id: str) -> None:
+    answer = ask({"op": "forget", "id": device_id}, socket_path)
+    if answer.get("ok") is not True:
+        raise PairError(str(answer.get("error", "the server refused")))
+
+
+def describe_paired(device: dict) -> str:
+    return f"{device.get('id', '?')}  {device.get('name', '?')}"
+
+
 def send_pin(socket_path: Path, device_id: str, pin: str, name: str | None = None) -> None:
     request = {"op": "pin", "id": device_id, "pin": pin}
     if name:
@@ -76,11 +106,50 @@ def send_pin(socket_path: Path, device_id: str, pin: str, name: str | None = Non
         raise PairError(str(answer.get("error", "the server refused the PIN")))
 
 
+def run_command(socket_path: Path, args: list[str], yes: bool, stdin, out) -> int:
+    """`devices`, `rename` and `forget`: what a host with no TV has instead of the
+    TV's Settings > Devices page (ADR 0029)."""
+    command = args[0]
+    if command == "devices":
+        if len(args) != 1:
+            print("usage: pair devices", file=sys.stderr)
+            return 2
+        devices = paired_devices(socket_path)
+        if not devices:
+            print("no device has paired yet", file=out)
+            return 0
+        print("paired devices:", file=out)
+        for device in devices:
+            print("  " + describe_paired(device), file=out)
+        return 0
+    if command == "rename":
+        if len(args) != 3:
+            print("usage: pair rename ID NAME", file=sys.stderr)
+            return 2
+        rename(socket_path, args[1], args[2])
+        print("renamed", file=out)
+        return 0
+    if len(args) != 2:
+        print("usage: pair forget ID [--yes]", file=sys.stderr)
+        return 2
+    if not yes:
+        out.write(f"Forget {args[1]}? It must pair again. [y/N] ")
+        out.flush()
+        if stdin.readline().strip().lower() not in ("y", "yes"):
+            print("nothing forgotten", file=out)
+            return 0
+    forget(socket_path, args[1])
+    print("forgotten", file=out)
+    return 0
+
+
 def main(argv: list[str], stdin=sys.stdin, out=sys.stdout) -> int:
     socket_path = Path(SOCKET_DIR) / "pair.sock"
     args = argv[1:]
     name = None
-    # --name may sit anywhere: a shell on the host types it first or last.
+    yes = False
+    # --name and --yes may sit anywhere: a shell on the host types them first or
+    # last. The flags are read before the subcommand so `forget ID --yes` works.
     while "--name" in args:
         at = args.index("--name")
         if at + 1 >= len(args):
@@ -88,7 +157,12 @@ def main(argv: list[str], stdin=sys.stdin, out=sys.stdout) -> int:
             return 2
         name = args[at + 1]
         del args[at : at + 2]
+    while "--yes" in args:
+        args.remove("--yes")
+        yes = True
     try:
+        if args and args[0] in ("devices", "rename", "forget"):
+            return run_command(socket_path, args, yes=yes, stdin=stdin, out=out)
         if len(args) > 2:
             print("usage: pair [--name NAME] [ID] [PIN]", file=sys.stderr)
             return 2

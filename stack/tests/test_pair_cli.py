@@ -21,8 +21,11 @@ import pair_cli
 class FakePairSocket:
     """Answers like the server: list the waiting devices, take a PIN by id."""
 
-    def __init__(self, path: Path, pending: list[dict]):
+    def __init__(self, path: Path, pending: list[dict], paired: list[dict] | None = None):
         self.pending = pending
+        # The devices that already paired (ADR 0029's `devices`, `rename`,
+        # `forget`), which the TV's Settings > Devices page reads too.
+        self.paired = paired if paired is not None else []
         self.requests: list[dict] = []
         self.sock = socket.socket(socket.AF_UNIX)
         self.sock.bind(str(path))
@@ -47,6 +50,18 @@ class FakePairSocket:
                 self.requests.append(request)
                 if request["op"] == "list":
                     answer = {"pending": self.pending}
+                elif request["op"] == "devices":
+                    answer = {"devices": list(self.paired)}
+                elif request["op"] in ("rename", "forget"):
+                    known = [d for d in self.paired if d["id"] == request["id"]]
+                    if not known:
+                        answer = {"error": "no such device"}
+                    elif request["op"] == "rename":
+                        known[0]["name"] = request["name"]
+                        answer = {"ok": True}
+                    else:
+                        self.paired.remove(known[0])
+                        answer = {"ok": True}
                 elif not any(d["id"] == request["id"] for d in self.pending):
                     answer = {"error": "no longer waiting"}
                 elif len(request["pin"]) != 4 or not request["pin"].isdigit():
@@ -70,8 +85,8 @@ def server(monkeypatch):
     monkeypatch.setattr(pair_cli, "SOCKET_DIR", str(directory))
     fakes = []
 
-    def start(pending):
-        fake = FakePairSocket(directory / "pair.sock", pending)
+    def start(pending, paired=None):
+        fake = FakePairSocket(directory / "pair.sock", pending, paired)
         fakes.append(fake)
         return fake
 
@@ -178,3 +193,77 @@ def test_a_name_with_the_prompt_on_a_terminal(server):
 def test_a_name_without_a_value_is_bad_usage():
     code, _ = run(["a1b2c3d4", "1234", "--name"])
     assert code == 2
+
+
+# --- devices, rename and forget (ADR 0029) -----------------------------------
+
+HANDHELD_PAIRED = {"id": "d0123456789ab", "name": "Handheld"}
+PHONE_PAIRED = {"id": "d000000000001", "name": "Phone"}
+
+
+def test_devices_lists_what_has_paired(server):
+    fake = server([], [HANDHELD_PAIRED, PHONE_PAIRED])
+    code, out = run(["devices"])
+    assert code == 0
+    assert "d0123456789ab  Handheld" in out and "d000000000001  Phone" in out
+    assert fake.requests == [{"op": "devices"}]
+
+
+def test_devices_says_when_nothing_has_paired(server):
+    fake = server([], [])
+    code, out = run(["devices"])
+    assert code == 0
+    assert "no device has paired yet" in out
+    assert fake.requests == [{"op": "devices"}]
+
+
+def test_rename_sends_the_name(server):
+    fake = server([], [HANDHELD_PAIRED])
+    code, out = run(["rename", "d0123456789ab", "Phone"])
+    assert code == 0
+    assert fake.requests[-1] == {"op": "rename", "id": "d0123456789ab", "name": "Phone"}
+    assert "renamed" in out
+    assert fake.paired[0]["name"] == "Phone"
+
+
+def test_a_rename_the_server_refuses_says_so(server, capsys):
+    server([], [])
+    code, _ = run(["rename", "d0123456789ab", "Phone"])
+    assert code == 1
+    assert "no such device" in capsys.readouterr().err
+
+
+def test_forget_asks_first_and_a_no_forgets_nothing(server):
+    fake = server([], [PHONE_PAIRED])
+    code, out = run(["forget", "d000000000001"], stdin=Tty("n\n"))
+    assert code == 0
+    assert "nothing forgotten" in out
+    # Only the question reached the socket, if anything: no forget at all.
+    assert all(request["op"] != "forget" for request in fake.requests)
+    assert fake.paired == [PHONE_PAIRED]
+
+
+def test_forget_yes_does_it(server):
+    fake = server([], [PHONE_PAIRED])
+    code, out = run(["forget", "d000000000001"], stdin=Tty("y\n"))
+    assert code == 0
+    assert fake.requests[-1] == {"op": "forget", "id": "d000000000001"}
+    assert "forgotten" in out
+    assert fake.paired == []
+
+
+def test_forget_with_yes_does_not_ask(server):
+    fake = server([], [PHONE_PAIRED])
+    code, out = run(["forget", "d000000000001", "--yes"])
+    assert code == 0
+    assert "Forget" not in out
+    assert fake.paired == []
+
+
+@pytest.mark.parametrize("args", [["rename"], ["rename", "d1"], ["forget"],
+                                  ["devices", "extra"], ["forget", "d1", "d2"]])
+def test_the_new_commands_refuse_bad_usage(server, args):
+    fake = server([], [HANDHELD_PAIRED])
+    code, _ = run(args)
+    assert code == 2
+    assert fake.requests == []

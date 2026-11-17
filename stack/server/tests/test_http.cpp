@@ -1051,6 +1051,46 @@ TEST_CASE("the PIN card's pick names the paired device (ADR 0029)", "[HTTP]") {
   }
 }
 
+TEST_CASE("two pairings that picked the same name do not both keep it (ADR 0029)", "[HTTP]") {
+  TempDir dir;
+  auto state = wolf_fixture_state();
+  std::mutex clients_mutex;
+  couchdogs::Pairing pairing(state, dir.path, clients_mutex, std::chrono::minutes(2), no_dns());
+
+  auto key_b = x509::generate_key();
+  auto cert_b = x509::get_cert_pem(x509::generate_x509(key_b));
+  auto key_b_pem = x509::get_pkey_content(key_b);
+  const std::string key_a = "1234@10.0.0.2";
+  const std::string key_b_cache = "5678@10.0.0.3";
+
+  // Both PINs are entered before either device reaches phase 4, so both picks
+  // saw a clients.json without the other one in it: "Phone" looked free twice.
+  REQUIRE(begin_and_enter_pin(pairing, key_a, kClientCertHex, kSalt, kPin, "Phone").status == Status::ok);
+  std::optional<couchdogs::Pairing::Result> answer_b;
+  pairing.begin({.cache_key = key_b_cache,
+                 .name = "5678",
+                 .client_ip = "10.0.0.3",
+                 .client_cert = crypto::str_to_hex(cert_b),
+                 .salt = kSalt},
+                [&answer_b](couchdogs::Pairing::Result result) { answer_b = std::move(result); });
+  const auto id_b = waiting_id(pairing, "10.0.0.3");
+  REQUIRE_FALSE(id_b.empty());
+  REQUIRE(pairing.enter_pin(id_b, kPin, "Phone") == couchdogs::PinResult::ok);
+  REQUIRE(answer_b.has_value());
+
+  complete_pairing(pairing, key_a, kClientCertHex, {}, kSalt, kClientPairingSecret);
+  complete_pairing(pairing, key_b_cache, crypto::str_to_hex(cert_b), key_b_pem, kSalt, {});
+
+  // The second device is stored after the first, so it is the one that gets the
+  // number: the file and the live list agree.
+  auto reloaded = couchdogs::load_state(dir.path);
+  REQUIRE(reloaded.clients.size() == 2);
+  REQUIRE(reloaded.clients[0].name == "Phone");
+  REQUIRE(reloaded.clients[1].name == "Phone 2");
+  REQUIRE(state.clients.size() == 2);
+  REQUIRE(state.clients[1].name == "Phone 2");
+}
+
 TEST_CASE("two waiting devices each get their own PIN", "[HTTP]") {
   TempDir dir;
   auto state = wolf_fixture_state();

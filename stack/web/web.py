@@ -14,7 +14,10 @@ come from the shell's code (mounted read-only), not a copy.
   Signed in only (401 otherwise, asked of the runner on every request, so a new
   password ends every session at once):
   GET  /api/pair                  {"pending": [{id, name, address}]}
-  POST /api/pair {id, pin}        {"ok": true} | 409 {"error"}
+  POST /api/pair {id, pin, name?}
+                                  {"ok": true} | 409 {"error"}; name is what the
+                                  device is (ADR 0029), the TV's PIN card asks
+                                  the same and the server cleans it
   GET  /api/store, POST /api/store/install|remove {app_id}   as the runner answers
   GET  /api/household, POST /api/household/words|wizard      as the runner answers
   POST /api/password {password}  sets it, then signs this browser in again
@@ -316,10 +319,15 @@ def make_server(shell: RunnerShell, static: Path, host: str, port: int,
                 return self.do_password(password)
             if path == "/api/pair":
                 id, pin = body.get("id"), body.get("pin")
+                # The pick from the form (ADR 0029); the server cleans it and a
+                # page that sends none keeps the device's DNS name.
+                name = body.get("name")
+                if name is not None and not isinstance(name, str):
+                    name = None
                 # Checked before the socket is opened, as the TV's shell does.
                 if not isinstance(id, str) or not id or not isinstance(pin, str) or not PIN.fullmatch(pin):
                     return self.reply(400, {"error": 'expected {"id": "<id>", "pin": "1234"}'})
-                return self.api(lambda: shell.pair.pin(id, pin), error_code=409)
+                return self.api(lambda: shell.pair.pin(id, pin, name), error_code=409)
             app_id = body.get("app_id")
             if not isinstance(app_id, (str, int)) or isinstance(app_id, bool) or app_id == "":
                 return self.reply(400, {"error": 'expected {"app_id": ...}'})

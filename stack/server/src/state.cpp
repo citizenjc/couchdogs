@@ -13,6 +13,7 @@
 #include <boost/uuid/random_generator.hpp>
 #include <boost/uuid/uuid_io.hpp>
 #include <cctype>
+#include <cstdint>
 #include <crypto/crypto.hpp>
 #include <fcntl.h>
 #include <fstream>
@@ -129,6 +130,22 @@ std::string lower_name(std::string text) {
   return text;
 }
 
+/// Whether a codepoint is one of Unicode's format characters (category Cf) that
+/// a device name must not carry: a bidi override (U+202E) draws "Phone" as
+/// "enohP" on the TV, and the invisible joiners make a name nobody can read.
+/// The list is the Cf ranges names actually meet; a name is short and ASCII or
+/// a DNS label, so this is the whole of what matters.
+bool is_format_character(std::uint32_t code) {
+  return code == 0x00AD || code == 0x061C || code == 0x180E ||
+         (code >= 0x200B && code <= 0x200F) || // zero width space .. right-to-left mark
+         (code >= 0x202A && code <= 0x202E) || // bidi embeddings and overrides
+         (code >= 0x2060 && code <= 0x2064) || // word joiner, invisible operators
+         (code >= 0x2066 && code <= 0x206F) || // bidi isolates, deprecated format characters
+         code == 0xFEFF ||                     // zero width no-break space
+         (code >= 0xFFF9 && code <= 0xFFFB) || // interlinear annotation
+         (code >= 0x1D173 && code <= 0x1D17A); // musical format characters
+}
+
 /// The end of the last complete UTF-8 sequence at or under `limit`: a name cut
 /// to kMaxDeviceName bytes is never stored half a character (clients.json could
 /// not hold one, and a card would draw a box). A byte that is not UTF-8 ends it.
@@ -167,16 +184,54 @@ std::string cut_name(const std::string &name, std::size_t limit) {
 } // namespace
 
 std::string clean_device_name(const std::string &raw) {
+  // Decoded sequence by sequence: a control or a format character is dropped as
+  // a whole, half a character is never stored (clients.json holds UTF-8 only),
+  // and a byte that is not UTF-8 at all is dropped rather than saved.
   std::string name;
   name.reserve(raw.size());
-  for (const char c : raw) {
-    const auto byte = static_cast<unsigned char>(c);
-    // C0 controls and DEL only: everything above is a UTF-8 byte of a name a
-    // router handed out, and what a card can draw is the page's business.
+  for (std::size_t i = 0; i < raw.size();) {
+    const auto byte = static_cast<unsigned char>(raw[i]);
     if (byte < 0x20 || byte == 0x7f) {
+      ++i; // C0 controls and DEL
       continue;
     }
-    name.push_back(c);
+    if (byte < 0x80) {
+      name.push_back(raw[i]);
+      ++i;
+      continue;
+    }
+    std::size_t length = 0;
+    std::uint32_t code = 0;
+    if ((byte & 0xE0) == 0xC0) {
+      length = 2;
+      code = byte & 0x1F;
+    } else if ((byte & 0xF0) == 0xE0) {
+      length = 3;
+      code = byte & 0x0F;
+    } else if ((byte & 0xF8) == 0xF0) {
+      length = 4;
+      code = byte & 0x07;
+    }
+    bool valid = length != 0 && i + length <= raw.size();
+    for (std::size_t k = 1; valid && k < length; ++k) {
+      const auto next = static_cast<unsigned char>(raw[i + k]);
+      if ((next & 0xC0) != 0x80) {
+        valid = false;
+        break;
+      }
+      code = (code << 6) | (next & 0x3F);
+    }
+    if (!valid) {
+      ++i; // not UTF-8: the byte goes, the name still works
+      continue;
+    }
+    // C1 controls (U+0080..U+009F) are control characters as much as C0 is,
+    // and a format character is invisible or reorders what follows it.
+    const bool control = code >= 0x80 && code <= 0x9F;
+    if (!control && !is_format_character(code)) {
+      name.append(raw, i, length);
+    }
+    i += length;
   }
   const auto first = name.find_first_not_of(' ');
   if (first == std::string::npos) {

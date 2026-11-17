@@ -226,6 +226,20 @@ TEST_CASE("a picked device name is cleaned, trimmed and cut (ADR 0029)", "[State
   REQUIRE(cut == std::string(31, 'x'));
   // A cut that would leave a trailing space drops it.
   REQUIRE(clean_device_name(std::string(31, 'x') + " y") == std::string(31, 'x'));
+
+  // Unicode format characters (category Cf) go too: a bidi override draws
+  // "Phone" as "enohP" on the TV, and the invisible joiners make a name nobody
+  // can read. U+202E here, U+200B and U+00AD with it.
+  REQUIRE(clean_device_name("Ph\xE2\x80\xAEone") == "Phone");
+  REQUIRE(clean_device_name("Ph\xE2\x80\x8Bone") == "Phone");
+  REQUIRE(clean_device_name("Ph\xC2\xADone") == "Phone");
+  // Everything else stays, including a two byte letter and a four byte emoji.
+  REQUIRE(clean_device_name("Caf\xC3\xA9") == "Caf\xC3\xA9");
+  REQUIRE(clean_device_name("TV \xF0\x9F\x98\x80") == "TV \xF0\x9F\x98\x80");
+  // A byte that is not UTF-8 is dropped (clients.json holds UTF-8 only), not
+  // left for boost::json to refuse.
+  REQUIRE(clean_device_name("a\xFF" "b") == "ab");
+  REQUIRE(clean_device_name("\xE2\x80") == ""); // half a sequence: nothing left
 }
 
 TEST_CASE("a picked name already in use gets a number", "[State]") {

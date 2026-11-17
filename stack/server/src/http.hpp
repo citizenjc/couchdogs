@@ -208,6 +208,9 @@ private:
     std::string client_ip;
     std::string client_cert; // PEM
     std::string aes_key;     // derived from the PIN and the client's salt
+    /// The name came from the PIN card's pick, not from the device's DNS name:
+    /// only a pick is made unique again when the device is stored (ADR 0029).
+    bool picked = false;
     std::optional<std::string> server_secret;
     std::optional<std::string> server_challenge;
     std::optional<std::string> client_hash;

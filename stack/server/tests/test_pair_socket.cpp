@@ -326,10 +326,11 @@ TEST_CASE("rename over the socket changes the stored name and numbers a clash", 
   // The pending pairing list is untouched: renaming a device is not pairing.
   REQUIRE(fixture.pairing.waiting() == 2);
 
-  // A name that is only spaces leaves nothing to store.
+  // A name that is only spaces leaves nothing to store. Any text is taken, cut
+  // to 32 bytes; only nothing left is refused.
   auto blank = answer_of(fixture.socket_path(),
                          R"({"op":"rename","id":")" + handheld + R"(","name":"   "})" "\n");
-  REQUIRE(blank.at("error").as_string() == "the name must be 1 to 32 characters");
+  REQUIRE(blank.at("error").as_string() == "give the device a name");
   REQUIRE(fixture.stored_clients()[0].name == "Handheld");
 
   // An id nobody is paired under: the TV's list went stale.

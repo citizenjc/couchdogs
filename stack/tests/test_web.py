@@ -289,6 +289,27 @@ def test_pair_lists_and_sends_pin(lan, pair_socket):
     assert {"op": "pin", "id": "d1", "pin": "1234"} in state["requests"]
 
 
+def test_the_page_can_name_the_device_it_pairs(lan, pair_socket):
+    # ADR 0029: the LAN page has a pairing form, so it asks what the device is
+    # too; the server cleans and numbers the name.
+    state, _ = pair_socket
+    assert lan.json("POST", "/api/pair", {"id": "d1", "pin": "1234", "name": "Phone"},
+                    {**JSON, **COOKIE})[:2] == (200, {"ok": True})
+    assert {"op": "pin", "id": "d1", "pin": "1234", "name": "Phone"} in state["requests"]
+    # A name that is not text is dropped, never sent.
+    assert lan.json("POST", "/api/pair", {"id": "d1", "pin": "1234", "name": 7},
+                    {**JSON, **COOKIE})[:2] == (200, {"ok": True})
+    assert state["requests"][-1] == {"op": "pin", "id": "d1", "pin": "1234"}
+
+
+def test_the_page_offers_the_five_kinds_for_a_pairing():
+    # The page's own script (the test fixture serves a stub one) has the same
+    # five kinds as the TV's card, and sends the pick with the PIN.
+    script = (STACK / "web" / "static" / "web.js").read_text()
+    assert 'DEVICE_KINDS = ["Handheld", "Phone", "Tablet", "Laptop", "PC"]' in script
+    assert "name: pick.value" in script
+
+
 def test_pair_refuses_a_bad_pin_before_the_socket(lan, pair_socket):
     state, _ = pair_socket
     for pin in ("12", "abcd", 1234, None):

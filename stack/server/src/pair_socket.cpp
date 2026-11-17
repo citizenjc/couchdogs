@@ -42,7 +42,9 @@ constexpr std::string_view kLineTooLong = "line too long";
 constexpr std::string_view kNoLongerWaiting = "no longer waiting";
 constexpr std::string_view kBadPin = "the PIN must be 4 digits";
 constexpr std::string_view kNoSuchDevice = "no such device";
-constexpr std::string_view kBadName = "the name must be 1 to 32 characters";
+// A name is any text, cleaned and cut to 32 bytes by the server; only nothing
+// left of it is refused.
+constexpr std::string_view kBadName = "give the device a name";
 constexpr std::string_view kCouldNotSave = "could not save it";
 
 std::string error_answer(std::string_view text) {

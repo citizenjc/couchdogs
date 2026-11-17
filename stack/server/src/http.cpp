@@ -601,7 +601,12 @@ RenameResult Pairing::rename(const std::string &id, const std::string &name) {
   }
 
   std::lock_guard clients_lock(clients_mutex_);
-  for (auto &client : state_.clients) {
+  // A copy, saved before it becomes the live list: save_clients can throw
+  // (a full disk), and a rename that failed to save must not be live until the
+  // next restart (the socket would say "could not save it" about a change that
+  // happened).
+  auto clients = state_.clients;
+  for (auto &client : clients) {
     std::string found;
     try {
       found = device_id(client.pem);
@@ -613,8 +618,9 @@ RenameResult Pairing::rename(const std::string &id, const std::string &name) {
     }
     // Its own name is not a clash: a device renamed to what it is called now
     // keeps it, and two "Phone"s become "Phone" and "Phone 2".
-    client.name = unique_device_name(state_.clients, cleaned, client.pem);
-    save_clients(state_dir_, state_.clients);
+    client.name = unique_device_name(clients, cleaned, client.pem);
+    save_clients(state_dir_, clients);
+    state_.clients = std::move(clients);
     logs::log(logs::info, "pairing: renamed the device {}", found);
     return RenameResult::ok;
   }
@@ -623,7 +629,11 @@ RenameResult Pairing::rename(const std::string &id, const std::string &name) {
 
 bool Pairing::forget(const std::string &id) {
   std::lock_guard clients_lock(clients_mutex_);
-  for (auto it = state_.clients.begin(); it != state_.clients.end(); ++it) {
+  // Saved first, then live: a forget that could not be saved must not take
+  // effect until the next restart, or the device is gone until the file says
+  // otherwise (the socket answers "could not save it").
+  auto clients = state_.clients;
+  for (auto it = clients.begin(); it != clients.end(); ++it) {
     std::string found;
     try {
       found = device_id(it->pem);
@@ -633,8 +643,9 @@ bool Pairing::forget(const std::string &id) {
     if (found != id) {
       continue;
     }
-    state_.clients.erase(it);
-    save_clients(state_dir_, state_.clients);
+    clients.erase(it);
+    save_clients(state_dir_, clients);
+    state_.clients = std::move(clients);
     // The id, never the name beside a certificate: a name is user content.
     logs::log(logs::info, "pairing: forgot the device {}", found);
     return true;
@@ -685,6 +696,7 @@ Pairing::Result Pairing::finish_phase1(const Request &request, const std::string
     entry.client_cert = crypto::hex_to_str(request.client_cert, true);
     entry.aes_key = aes_key;
     entry.last_phase = 1;
+    entry.picked = false;
     if (!name.empty()) {
       // ADR 0029: the PIN card's pick replaces the DNS name (or "Device at
       // <address>"). A pick with nothing left in it keeps the DNS name: a junk
@@ -694,6 +706,7 @@ Pairing::Result Pairing::finish_phase1(const Request &request, const std::string
       if (!picked.empty()) {
         std::lock_guard clients_lock(clients_mutex_);
         entry.name = unique_device_name(state_.clients, picked, entry.client_cert);
+        entry.picked = true;
       }
     }
     cache_[request.cache_key] = std::move(entry);
@@ -815,7 +828,14 @@ Pairing::Result Pairing::phase4(const std::string &cache_key, const std::string 
   // reads the list).
   {
     std::lock_guard clients_lock(clients_mutex_);
-    ClientCert client{.name = cache.name, .pem = cache.client_cert};
+    // ADR 0029: the pick was made unique against the clients of that moment, and
+    // the device is only stored here. Two pairings that picked the same kind
+    // close together (PIN card, LAN page, ./couchdogs pair) or a rename in
+    // between would otherwise both land on it, so it is made unique again now.
+    // A DNS name is stored as it is: two routers may give two devices one name.
+    const auto name = cache.picked ? unique_device_name(state_.clients, cache.name, cache.client_cert)
+                                   : cache.name;
+    ClientCert client{.name = name, .pem = cache.client_cert};
     auto existing = std::find_if(state_.clients.begin(), state_.clients.end(), [&client](const ClientCert &other) {
       return other.pem == client.pem;
     });

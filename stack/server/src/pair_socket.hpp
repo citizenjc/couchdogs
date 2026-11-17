@@ -36,13 +36,15 @@ std::filesystem::path pair_socket_dir();
 /// `{"error":"no longer waiting"}` (the device gave up, or the shell's card is
 /// stale); a PIN that is not four digits answers `{"error":"the PIN must be 4
 /// digits"}`. `name` on `pin` is the card's pick (Handheld, Phone, Tablet,
-/// Laptop, PC), left out to keep the device's DNS name; on `rename` it is the
-/// same five kinds, cleaned and made unique ("Phone 2") by the server, and a
-/// name with nothing in it answers `{"error":"the name must be 1 to 32
-/// characters"}`. Rename and forget name a paired device by its id from
+/// Laptop, PC), left out to keep the device's DNS name; on `rename` the TV
+/// offers the same five kinds but any text is taken: the server drops control
+/// and bidi format characters, cuts it to 32 bytes and makes it unique
+/// ("Phone 2"), and a name with nothing left in it answers `{"error":"give the
+/// device a name"}`. Rename and forget name a paired device by its id from
 /// `devices`; an id nobody is paired under answers `{"error":"no such device"}`,
 /// and a clients.json that cannot be written answers `{"error":"could not save
-/// it"}`. The error texts are shown on the TV, so they are sentences.
+/// it"}` (and changes nothing). The error texts are shown on the TV, so they
+/// are sentences.
 ///
 /// Runs on its own thread. Constructing it binds the socket (creating the
 /// directory and unlinking a stale socket file first) and throws when it cannot,

@@ -77,10 +77,14 @@ async function refresh() {
   try { drawStore((await api("GET", "/api/store")).apps); } catch (e) { say(e.message); }
 }
 
+// What a device may be (ADR 0029), the same five kinds the TV's PIN card
+// offers: a device named "Phone" beats "Device at 192.168.1.20" on the TV.
+const DEVICE_KINDS = ["Handheld", "Phone", "Tablet", "Laptop", "PC"];
+
 function drawPair(pending) {
   const list = $("pair-list");
   // Keep a half-typed PIN: rebuild only when the set of devices changed.
-  const key = pending.map((p) => p.id).join("|");
+  const key = pending.map((p) => p.id + ":" + (p.name || "")).join("|");
   $("pair-empty").hidden = pending.length > 0;
   if (list.dataset.key === key) return;
   list.dataset.key = key;
@@ -95,16 +99,24 @@ function drawPair(pending) {
     pin.maxLength = 4;
     pin.placeholder = "PIN";
     pin.autocomplete = "off";
+    // The router's name for it when the server sent one ("Device at <ip>" means
+    // it has none): the first option is then that name, and picking a kind
+    // replaces it.
+    const pick = el("select", undefined, "kind");
+    const named = p.name && !p.name.startsWith("Device at ");
+    for (const kind of named ? [p.name, ...DEVICE_KINDS] : DEVICE_KINDS) {
+      pick.appendChild(el("option", kind));
+    }
     const send = el("button", "Send");
     send.onclick = async () => {
       send.disabled = true;
       try {
-        await api("POST", "/api/pair", { id: p.id, pin: pin.value });
+        await api("POST", "/api/pair", { id: p.id, pin: pin.value, name: pick.value });
         say("PIN sent.", true);
       } catch (e) { say(e.message); }
       send.disabled = false;
     };
-    li.append(who, pin, send);
+    li.append(who, pick, pin, send);
     list.appendChild(li);
   }
 }
