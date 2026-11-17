@@ -12,6 +12,7 @@
 //! Exits non-zero when the page crashes so the caller can restart it.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::net::{SocketAddr, TcpStream};
 use std::rc::Rc;
@@ -86,6 +87,58 @@ struct AppState {
     /// a wheel event carry no position of their own, and the hit test needs one.
     mouse: Cell<Option<DevicePoint>>,
     modifiers: Cell<ModifiersState>,
+    pads: RefCell<PadSlots>,
+}
+
+/// Which page slot (`navigator.getGamepads()` index) each gilrs pad has. Servo 0.8 puts a
+/// connected pad in the page's first free slot and ignores the index we give, but it takes
+/// our index as the slot for every update and disconnect. gilrs ids are not slots: gilrs
+/// gives a returning pad of the same kind its old id, and padd's pads all look alike. So
+/// once pads had come and gone, a press or its release went to another slot, and one press
+/// ran across a whole row as a held button. We keep Servo's choice here and send slots.
+struct PadSlots {
+    /// Servo's list: it never gets shorter (its shrink step checks the wrong thing), and a
+    /// shorter one would pick the same slots anyway.
+    slots: Vec<Option<usize>>,
+    /// Connected pads by gilrs id, with the name a new page is told.
+    names: BTreeMap<usize, String>,
+    /// A page is loading: a pad announced now could reach the old page, so the loaded one
+    /// is told about it instead.
+    loading: bool,
+}
+
+impl PadSlots {
+    fn new() -> Self {
+        PadSlots { slots: Vec::new(), names: BTreeMap::new(), loading: true }
+    }
+
+    /// The slot Servo will give this pad, or None if the page already has it.
+    fn connect(&mut self, id: usize, name: String) -> Option<usize> {
+        self.names.insert(id, name);
+        if self.loading || self.slot(id).is_some() {
+            return None;
+        }
+        let slot = match self.slots.iter().position(Option::is_none) {
+            Some(free) => free,
+            None => {
+                self.slots.push(None);
+                self.slots.len() - 1
+            },
+        };
+        self.slots[slot] = Some(id);
+        Some(slot)
+    }
+
+    fn disconnect(&mut self, id: usize) -> Option<usize> {
+        self.names.remove(&id);
+        let slot = self.slot(id)?;
+        self.slots[slot] = None;
+        Some(slot)
+    }
+
+    fn slot(&self, id: usize) -> Option<usize> {
+        self.slots.iter().position(|s| *s == Some(id))
+    }
 }
 
 impl AppState {
@@ -117,7 +170,27 @@ impl servo::WebViewDelegate for AppState {
         eprintln!("couchdogs-kiosk: page crashed: {reason}");
         std::process::exit(2);
     }
-    fn notify_load_status_changed(&self, _: WebView, status: LoadStatus) {
+    fn notify_load_status_changed(&self, webview: WebView, status: LoadStatus) {
+        // A new page starts with no pads (Servo does not carry them across documents), so
+        // forget the slots when a load starts and tell the loaded page about every pad.
+        match status {
+            LoadStatus::Started => {
+                let mut pads = self.pads.borrow_mut();
+                pads.slots.clear();
+                pads.loading = true;
+            },
+            LoadStatus::Complete | LoadStatus::Stopped => {
+                let mut pads = self.pads.borrow_mut();
+                pads.loading = false;
+                let names: Vec<_> = pads.names.iter().map(|(id, n)| (*id, n.clone())).collect();
+                for (id, name) in names {
+                    if let Some(slot) = pads.connect(id, name.clone()) {
+                        webview.notify_input_event(InputEvent::Gamepad(connected(slot, name)));
+                    }
+                }
+            },
+            _ => {},
+        }
         // The backend can go away later (its container restarting): a load that finished
         // while it was down is Servo's error page (same URL, so the URL cannot tell).
         // Retry until the backend answers again.
@@ -177,6 +250,7 @@ impl ApplicationHandler<AppEvent> for App {
             proxy: self.proxy.clone(),
             mouse: Cell::new(None),
             modifiers: Cell::new(ModifiersState::empty()),
+            pads: RefCell::new(PadSlots::new()),
         });
         let webview = WebViewBuilder::new(&state.servo, state.rendering_context.clone())
             .url(self.url.clone())
@@ -195,7 +269,7 @@ impl ApplicationHandler<AppEvent> for App {
             AppEvent::Wake => {},
             AppEvent::Gamepad(event, name) => {
                 if let Some(webview) = state.webview.borrow().as_ref() {
-                    forward_gamepad(event, name, webview);
+                    forward_gamepad(event, name, webview, &mut state.pads.borrow_mut());
                 }
             },
             AppEvent::Reload => {
@@ -476,10 +550,38 @@ fn spawn_gamepad_thread(proxy: EventLoopProxy<AppEvent>) {
         .expect("spawn gamepad thread");
 }
 
-fn forward_gamepad(event: gilrs::Event, name: String, webview: &WebView) {
-    let index = GamepadIndex(usize::from(event.id));
-    let update = |u| Some(GamepadEvent::Updated(index, u));
+fn forward_gamepad(event: gilrs::Event, name: String, webview: &WebView, pads: &mut PadSlots) {
+    let id = usize::from(event.id);
     let gamepad_event = match event.event {
+        EventType::Connected => pads.connect(id, name).map(|slot| connected(slot, gilrs_name(&*pads, id))),
+        EventType::Disconnected => pads.disconnect(id).map(|slot| GamepadEvent::Disconnected(GamepadIndex(slot))),
+        // A pad the page does not have (yet): nothing to update.
+        _ => match pads.slot(id) {
+            Some(slot) => pad_update(event.event, GamepadIndex(slot)),
+            None => None,
+        },
+    };
+    if let Some(e) = gamepad_event {
+        webview.notify_input_event(InputEvent::Gamepad(e));
+    }
+}
+
+fn gilrs_name(pads: &PadSlots, id: usize) -> String {
+    pads.names.get(&id).cloned().unwrap_or_default()
+}
+
+fn connected(slot: usize, name: String) -> GamepadEvent {
+    GamepadEvent::Connected(
+        GamepadIndex(slot),
+        name,
+        GamepadInputBounds { axis_bounds: (-1.0, 1.0), button_bounds: (0.0, 1.0) },
+        GamepadSupportedHapticEffects { supports_dual_rumble: false, supports_trigger_rumble: false },
+    )
+}
+
+fn pad_update(event: EventType, index: GamepadIndex) -> Option<GamepadEvent> {
+    let update = |u| Some(GamepadEvent::Updated(index, u));
+    match event {
         EventType::ButtonPressed(b, _) => match map_button(b) {
             Some(i) if !matches!(i, 6 | 7) => update(GamepadUpdateType::Button(i, 1.0)),
             _ => None,
@@ -500,21 +602,11 @@ fn forward_gamepad(event: gilrs::Event, name: String, webview: &WebView) {
                 gilrs::Axis::LeftStickY => (1, -v),
                 gilrs::Axis::RightStickX => (2, v),
                 gilrs::Axis::RightStickY => (3, -v),
-                _ => return,
+                _ => return None,
             };
             update(GamepadUpdateType::Axis(i, v as f64))
         },
-        EventType::Connected => Some(GamepadEvent::Connected(
-            index,
-            name,
-            GamepadInputBounds { axis_bounds: (-1.0, 1.0), button_bounds: (0.0, 1.0) },
-            GamepadSupportedHapticEffects { supports_dual_rumble: false, supports_trigger_rumble: false },
-        )),
-        EventType::Disconnected => Some(GamepadEvent::Disconnected(index)),
         _ => None,
-    };
-    if let Some(e) = gamepad_event {
-        webview.notify_input_event(InputEvent::Gamepad(e));
     }
 }
 
