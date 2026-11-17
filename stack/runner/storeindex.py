@@ -302,6 +302,25 @@ class StoreIndex:
             Path(temp).unlink(missing_ok=True)
             raise
 
+    def _cached_apps(self) -> list:
+        """The cached index's app entries, or an empty list when there is none."""
+        try:
+            index = json.loads((self.store / "index.json").read_text())
+        except (OSError, ValueError):
+            return []
+        apps = index.get("apps") if isinstance(index, dict) else None
+        return apps if isinstance(apps, list) else []
+
+    def entries(self) -> dict[str, dict]:
+        """The index's own entry per app id (source, size, image), from the cache.
+
+        The runner needs the source to check a pulled image and to tell an
+        installed app from one whose index moved on; load() gives the parts a
+        recipe makes of the entry.
+        """
+        return {app["id"]: app for app in self._cached_apps()
+                if isinstance(app, dict) and isinstance(app.get("id"), str)}
+
     def load(self) -> tuple[dict[str, recipes.Recipe], list[str], dict[str, Path],
                             dict[str, Path], str | None]:
         """Recipes, error lines, icon paths and build folders from the cache."""
@@ -309,12 +328,8 @@ class StoreIndex:
         errors: list[str] = []
         icons: dict[str, Path] = {}
         builds: dict[str, Path] = {}
-        try:
-            index = json.loads((self.store / "index.json").read_text())
-            apps = index.get("apps") if isinstance(index, dict) else None
-        except (OSError, ValueError):
-            apps = None
-        if not isinstance(apps, list):
+        apps = self._cached_apps()
+        if not apps:
             return found, errors, icons, builds, self._error
         for app in apps:
             # The cache was written by refresh(), so a broken entry means the
@@ -458,3 +473,47 @@ class StoreIndex:
                 self.store_old.rename(self.store)
             raise
         shutil.rmtree(self.store_old, ignore_errors=True)
+
+
+def save_token(state_dir: Path, token: str) -> Path:
+    """Write the store token, 0600, one line, atomically; never echo it.
+
+    It is read from stdin by `./couchdogs store-token`, never from an
+    argument, so it stays out of a shell history and a process list.
+    """
+    token = token.strip()
+    if not token or any(c.isspace() for c in token):
+        raise ValueError("the token must be one line without spaces")
+    state_dir = Path(state_dir)
+    state_dir.mkdir(parents=True, exist_ok=True)
+    fd, temp = tempfile.mkstemp(prefix=".store-token.", dir=state_dir)
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(token + "\n")
+        os.chmod(temp, 0o600)  # mkstemp's mode, said out loud
+        os.replace(temp, state_dir / "store-token")
+    except BaseException:
+        Path(temp).unlink(missing_ok=True)
+        raise
+    return state_dir / "store-token"
+
+
+def main(argv: list[str] | None = None) -> int:
+    """`python /app/storeindex.py token`, run inside the runner container."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args != ["token"]:
+        print("usage: storeindex.py token   (the token is read from stdin)", file=sys.stderr)
+        return 2
+    # One line only: a stray paste after the newline is not part of the token.
+    token = sys.stdin.readline()
+    try:
+        path = save_token(Path(os.environ.get("STATE_DIR") or DEFAULT_STATE_DIR), token)
+    except (OSError, ValueError) as e:
+        print(f"store-token: {e}", file=sys.stderr)
+        return 1
+    print(f"store-token: saved to {path}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

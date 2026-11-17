@@ -453,3 +453,52 @@ def test_a_missing_index_setting_fetches_nothing(tmp_path):
     store = make(tmp_path, None, extra={"STORE_INDEX": ""})
     store.registry = lambda *a: (_ for _ in ()).throw(AssertionError("fetched without an index"))
     assert store.refresh(force=True) == storeindex.UNREACHABLE
+
+
+def test_entries_gives_the_source_and_the_image_per_app(tmp_path):
+    store, _, _ = good(tmp_path)
+    entries = store.entries()
+    assert set(entries) == {"jellyfin", "plex"}
+    assert entries["jellyfin"]["source"] == "b" * 64
+    assert entries["jellyfin"]["image"] == PULL_IMAGE
+    assert entries["plex"]["image"] is None
+
+
+def test_save_token_is_one_private_line_and_leaves_nothing_behind(tmp_path):
+    path = storeindex.save_token(tmp_path / "state", "abc123\n")
+    assert path == tmp_path / "state" / "store-token"
+    assert path.read_text() == "abc123\n"
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert list((tmp_path / "state").glob(".store-token.*")) == []
+
+
+@pytest.mark.parametrize("token", ["", "   ", "two words", "tab\there"])
+def test_save_token_refuses_a_token_that_is_not_one_word(tmp_path, token):
+    with pytest.raises(ValueError, match="one line"):
+        storeindex.save_token(tmp_path / "state", token)
+    assert not (tmp_path / "state" / "store-token").exists()
+
+
+def test_the_token_cli_reads_stdin_writes_600_and_never_echoes(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setattr("sys.stdin", io.StringIO("pat-from-stdin\nignored after\n"))
+    assert storeindex.main(["token"]) == 0
+    path = tmp_path / "state" / "store-token"
+    assert path.read_text() == "pat-from-stdin\n"
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    out, err = capsys.readouterr()
+    assert "pat-from-stdin" not in out + err
+    assert str(path) in out
+
+
+def test_the_token_cli_with_no_token_says_so(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setattr("sys.stdin", io.StringIO("\n"))
+    assert storeindex.main(["token"]) == 1
+    assert not (tmp_path / "state" / "store-token").exists()
+    assert "store-token:" in capsys.readouterr().err
+
+
+def test_the_token_cli_usage_is_stdin_only(capsys):
+    assert storeindex.main([]) == 2
+    assert "stdin" in capsys.readouterr().err

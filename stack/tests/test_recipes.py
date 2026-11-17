@@ -317,3 +317,41 @@ def test_shipped_recipes_pass_the_store_policy():
 def test_plex_and_steam_are_not_redistributed():
     loaded = recipes_mod.load_recipes(STACK / "recipes")[0]
     assert {i for i, r in loaded.items() if not r.store.redistribute} == {"plex", "steam"}
+
+
+# --- What the store card says an app can use (ADR 0030) -----------------------
+
+def test_uses_lists_folders_devices_and_the_why():
+    text = BASE + """\
+mounts:
+  - {folder: media, target: /media, optional: true}
+  - {folder: games, target: /games, read_only: false}
+devices: [gpu, sound]
+security: {security_opt: [seccomp=unconfined], why: "its sandbox needs user namespaces"}
+"""
+    r = recipes_mod.parse_recipe(text, "demo.yaml")
+    assert recipes_mod.uses(r) == [
+        "Your media folder (read only)",
+        "Your games folder (read and write)",
+        "Your graphics card",
+        "Your sound output",
+        "Docker's sandbox relaxed: seccomp=unconfined",
+        "Why: its sandbox needs user namespaces",
+    ]
+
+
+def test_uses_caps_are_their_own_line_with_the_why():
+    r = recipes_mod.parse_recipe(
+        BASE + 'security: {cap_add: [SYS_NICE], why: "realtime audio"}\n', "demo.yaml")
+    assert recipes_mod.uses(r) == ["Extra privileges: SYS_NICE", "Why: realtime audio"]
+
+
+def test_uses_is_empty_for_an_app_that_only_gets_its_own_home():
+    assert recipes_mod.uses(recipes_mod.parse_recipe(BASE, "demo.yaml")) == []
+
+
+def test_a_tightening_option_is_not_a_relaxed_sandbox():
+    # no-new-privileges makes the sandbox stricter: no line, no why needed.
+    r = recipes_mod.parse_recipe(
+        BASE + "security: {security_opt: [no-new-privileges]}\n", "demo.yaml")
+    assert recipes_mod.uses(r) == []

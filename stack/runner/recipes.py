@@ -251,6 +251,31 @@ def policy_errors(recipe: Recipe) -> list[str]:
     return []
 
 
+def uses(recipe: Recipe) -> list[str]:
+    """What the app can reach, in plain lines for the store's details card.
+
+    Read from the recipe alone (ADR 0030): the household folders it mounts,
+    the devices it gets, and any loosened sandbox with the recipe's own why.
+    The app's own home folder is always its own and is not worth a line.
+    """
+    lines = []
+    for mount in recipe.mounts:
+        lines.append(f"Your {mount.folder} folder" +
+                     (" (read only)" if mount.read_only else " (read and write)"))
+    if "gpu" in recipe.devices:
+        lines.append("Your graphics card")
+    if "sound" in recipe.devices:
+        lines.append("Your sound output")
+    if recipe.cap_add:
+        lines.append(f"Extra privileges: {', '.join(recipe.cap_add)}")
+    loosened = [o for o in recipe.security_opt if o not in TIGHTENING_OPTS]
+    if loosened:
+        lines.append(f"Docker's sandbox relaxed: {', '.join(loosened)}")
+    if recipe.security_why and (recipe.cap_add or loosened):
+        lines.append(f"Why: {recipe.security_why}")
+    return lines
+
+
 def _parse(data) -> Recipe:
     if not isinstance(data, dict):
         raise RecipeError("expected a mapping of recipe keys")
