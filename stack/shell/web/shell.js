@@ -1638,20 +1638,33 @@ function pressed(name, down, now, onPress, repeat) {
   if (!h) { held[name] = { next: now + REPEAT_MS[0] }; onPress(); return; }
   if (repeat && now >= h.next) { h.next = now + REPEAT_MS[1]; onPress(); }
 }
+// All pads are read as one: Servo 0.8 gives every pad the index 0, so held
+// buttons kept per pad.index let one pad's release clear another's press in
+// the same poll, and the press fired again every frame (one tap ran across a
+// whole row once the shell held a second pad).
 function poll(now) {
+  const any = { l: false, r: false, u: false, d: false, a: false, b: false, x: false, m: false };
   for (const pad of navigator.getGamepads ? navigator.getGamepads() : []) {
     if (!pad) continue;
     const b = (i) => pad.buttons[i] && pad.buttons[i].pressed;
     const ax = pad.axes[0] || 0, ay = pad.axes[1] || 0;
-    pressed(pad.index + "l", b(14) || ax < -AXIS, now, () => input("left"), true);
-    pressed(pad.index + "r", b(15) || ax > AXIS, now, () => input("right"), true);
-    pressed(pad.index + "u", b(12) || ay < -AXIS, now, () => input("up"), true);
-    pressed(pad.index + "d", b(13) || ay > AXIS, now, () => input("down"), true);
-    pressed(pad.index + "a", b(0), now, () => input("ok"), false);
-    pressed(pad.index + "b", b(1), now, () => input("back"), false);
-    pressed(pad.index + "x", b(2), now, () => input("alt"), false);
-    pressed(pad.index + "m", b(9), now, () => input("menu"), false);
+    any.l ||= b(14) || ax < -AXIS;
+    any.r ||= b(15) || ax > AXIS;
+    any.u ||= b(12) || ay < -AXIS;
+    any.d ||= b(13) || ay > AXIS;
+    any.a ||= b(0);
+    any.b ||= b(1);
+    any.x ||= b(2);
+    any.m ||= b(9);
   }
+  pressed("l", any.l, now, () => input("left"), true);
+  pressed("r", any.r, now, () => input("right"), true);
+  pressed("u", any.u, now, () => input("up"), true);
+  pressed("d", any.d, now, () => input("down"), true);
+  pressed("a", any.a, now, () => input("ok"), false);
+  pressed("b", any.b, now, () => input("back"), false);
+  pressed("x", any.x, now, () => input("alt"), false);
+  pressed("m", any.m, now, () => input("menu"), false);
   requestAnimationFrame(poll);
 }
 requestAnimationFrame(poll);
