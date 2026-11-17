@@ -40,6 +40,13 @@ store:
   size: 2g
   build: plex
 """,
+    "tube": """
+id: tube
+title: Tube
+image: couchdogs-tube:local
+mem_limit: 1g
+pads: one
+""",
     "big": """
 id: big
 title: Big
@@ -182,8 +189,8 @@ class FakePadd:
     def __init__(self):
         self.calls = []
 
-    def front(self, screen, container, gesture):
-        self.calls.append(("front", screen, container, gesture))
+    def front(self, screen, container, gesture, pads="all"):
+        self.calls.append(("front", screen, container, gesture) + ((pads,) if pads != "all" else ()))
 
     def forget(self, container):
         self.calls.append(("forget", container))
@@ -282,6 +289,15 @@ def test_launch_starts_and_fronts(r):
     assert r.padd.calls[-1] == ("front", "tv", "couchdogs-tv-es-de", "short")
     assert r.front() == "es-de"
     assert r.docker.named("pull") == []  # our own image is there
+
+
+def test_launch_passes_the_recipes_pads_mode(r):
+    # A Chromium app gets one shared pad (ADR 0026); the shell gets them all.
+    r.docker.images.add("couchdogs-tube:local")
+    r.launch("tube")
+    assert r.padd.calls[-1] == ("front", "tv", "couchdogs-tv-tube", "short", "one")
+    r.go_home()
+    assert r.padd.calls[-1] == ("front", "tv", "couchdogs-tv-shell", "short")
 
 
 def test_launch_running_only_fronts(r):
@@ -649,7 +665,8 @@ def test_padd_client_posts(padd_server):
     padd = runner_mod.PaddClient(url)
     padd.front("tv", "couchdogs-tv-es-de", "short")
     padd.forget("couchdogs-tv-es-de")
-    assert got == [("/front", {"screen": "tv", "container": "couchdogs-tv-es-de", "gesture": "short"}),
+    assert got == [("/front", {"screen": "tv", "container": "couchdogs-tv-es-de", "gesture": "short",
+                               "pads": "all"}),
                    ("/forget", {"container": "couchdogs-tv-es-de"})]
 
 

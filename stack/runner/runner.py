@@ -128,8 +128,9 @@ class PaddClient:
         except Exception as e:  # noqa: BLE001
             log(f"padd {path} failed: {e!r}")
 
-    def front(self, screen: str, container: str, gesture: str):
-        self._post("/front", {"screen": screen, "container": container, "gesture": gesture})
+    def front(self, screen: str, container: str, gesture: str, pads: str = "all"):
+        self._post("/front", {"screen": screen, "container": container, "gesture": gesture,
+                              "pads": pads})
 
     def forget(self, container: str):
         self._post("/forget", {"container": container})
@@ -207,7 +208,7 @@ class Runner:
         self._lock = threading.Lock()
         self._front: str | None = None  # app id in front, None = the shell
         self._front_appid = SHELL_APPID  # the baselayer the screen should have
-        self._front_pads = (self.shell_container, "short")  # (container, gesture) padd should route to
+        self._front_pads = (self.shell_container, "short", "all")  # (container, gesture, pads) padd should route to
         # Serializes telling padd the front: a reconcile pass that read the
         # front just before a switch cannot send the old one after the new.
         self._padd_lock = threading.Lock()
@@ -275,9 +276,10 @@ class Runner:
         recipes, _ = self._recipes()
         for app_id, c in running.items():
             if _int(c["Labels"]["couchdogs.appid"], -1) == base:
-                gesture = recipes[app_id].home_gesture if app_id in recipes else "short"
+                recipe = recipes.get(app_id)
                 self._front, self._front_appid = app_id, base
-                self._front_pads = (_name(c), gesture)
+                self._front_pads = (_name(c), recipe.home_gesture if recipe else "short",
+                                    recipe.pads if recipe else "all")
                 log(f"recovered: {app_id} in front")
                 return
         if running:
@@ -288,8 +290,8 @@ class Runner:
         under the padd lock so sends never overtake each other."""
         with self._padd_lock:
             with self._lock:
-                container, gesture = self._front_pads
-            self.padd.front(self.screen_id, container, gesture)
+                container, gesture, pads = self._front_pads
+            self.padd.front(self.screen_id, container, gesture, pads)
 
     def front(self) -> str | None:
         with self._lock:
@@ -541,14 +543,14 @@ class Runner:
         if not self.screen.set_baselayer(appid):
             log(f"could not set the baselayer to {appid} (screen down?); reconcile retries")
 
-    def _show(self, app_id: str | None, container: str, appid: int, gesture: str):
+    def _show(self, app_id: str | None, container: str, appid: int, gesture: str, pads: str = "all"):
         with self._lock:
             if appid != self._front_appid:
                 # The cached focus is about the old front: do not let it say
                 # the new one is shown before the next pass looks.
                 self._focused = None
             self._front, self._front_appid = app_id, appid
-            self._front_pads = (container, gesture)
+            self._front_pads = (container, gesture, pads)
             self._set_baselayer(appid)
         self._send_front()
 
@@ -650,7 +652,8 @@ class Runner:
         running = self._running(apps)
 
         if app_id in running:
-            self._show(app_id, name, _int(running[app_id]["Labels"]["couchdogs.appid"]), recipe.home_gesture)
+            self._show(app_id, name, _int(running[app_id]["Labels"]["couchdogs.appid"]),
+                       recipe.home_gesture, recipe.pads)
             return {"front": app_id}
 
         # Running on another screen: say where (the shell offers to join it).
@@ -709,7 +712,7 @@ class Runner:
             log(f"started {app_id} as {name}, appid {appid}")
             with self._lock:
                 self._launched = (appid, self.clock())
-        self._show(app_id, name, appid, recipe.home_gesture)
+        self._show(app_id, name, appid, recipe.home_gesture, recipe.pads)
         return {"started": app_id}
 
     def _create_and_start(self, recipe: Recipe, name: str, body: dict):

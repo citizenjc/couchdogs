@@ -470,8 +470,8 @@ class RecRouter:
         self.calls = []
         self.error = error
 
-    def set_front(self, screen, container, gesture):
-        self.calls.append(("front", screen, container, gesture))
+    def set_front(self, screen, container, gesture, pads="all"):
+        self.calls.append(("front", screen, container, gesture) + ((pads,) if pads != "all" else ()))
 
     def forget(self, container):
         self.calls.append(("forget", container))
@@ -739,3 +739,13 @@ def test_only_shells_get_the_second_add():
     # Apps are plugged once they are in front: their pad library is listening.
     assert not padd.needs_second_add("couchdogs-tv-es-de")
     assert not padd.needs_second_add("couchdogs-d9c68b515d77b-vacuumtube")
+
+
+def test_api_front_passes_the_pads_mode(server):
+    router = RecRouter()
+    url = server(router)
+    body = {"screen": "tv", "container": "c1", "gesture": "short", "pads": "one"}
+    assert post(url + "/front", json.dumps(body).encode())[0] == 200
+    body["pads"] = "two"
+    assert post(url + "/front", json.dumps(body).encode())[0] == 400
+    assert router.calls == [("front", "tv", "c1", "short", "one")]

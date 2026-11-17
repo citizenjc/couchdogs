@@ -80,6 +80,7 @@ def test_folder_falls_back_to_library():
     ("mounts: [{folder: roms, target: /x, 1: a, b: c}]", "unknown key"),
     ("copies: two", "copies"),
     ("home_gesture: double", "home_gesture"),
+    ("pads: two", "pads"),
     ("mem_limit: lots", "mem_limit"),
     ("devices: [/dev/dri/renderD128]", "devices"),
     # The app home is DATA_DIR/apps/<id> now; the key is gone.
@@ -264,6 +265,9 @@ def test_new_app_recipes():
         assert (STACK / "shell/web" / r.icon.lstrip("/")).is_file(), r.icon
     # Steam uses Guide for its own menu: only a hold goes Home.
     assert recipes["steam"].home_gesture == "long"
+    # Chromium reads only the last uinput pad plugged (ADR 0026).
+    assert recipes["vacuumtube"].pads == "one"
+    assert recipes["steam"].pads == recipes["jellyfin"].pads == "all"
     assert recipes["vacuumtube"].security_opt == []
     sandbox = ["seccomp=unconfined", "apparmor=unconfined", "systempaths=unconfined"]
     assert recipes["jellyfin"].security_opt == recipes["steam"].security_opt == sandbox

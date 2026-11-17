@@ -12,6 +12,7 @@ the router (Guide holds and taps), the reader for remote pads (below), and the
 HTTP API the runner calls:
 
   POST /front  {"screen", "container", "gesture"}   that container gets the pads
+               optional "pads": "one" gives it one shared pad (Chromium apps)
   POST /forget {"container"}                         the container stopped
   POST /prompt {"screen", "id"}                      a question is up on that screen
                                                      (id null: gone); its starter's
@@ -55,7 +56,7 @@ import sdlmap
 from dockerapi import Docker, DockerError
 from hotplug import announce_cmd, clear_cmd, hwdb_remove_cmd, hwdb_write_cmd, plug_cmd, udev_events, unplug_cmd
 from router import (A, B, BACK, DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT, DPAD_UP, HOME, LEFT_BUTTON,
-                    LEFT_STICK, RIGHT_BUTTON, RIGHT_STICK, SCREEN_TV, START, X, Y, PadState, Router)
+                    LEFT_STICK, PADS_MODES, RIGHT_BUTTON, RIGHT_STICK, SCREEN_TV, START, X, Y, PadState, Router)
 
 # Linux input event codes (linux/input-event-codes.h). Kept here so the tests
 # need neither the evdev module nor a kernel.
@@ -811,7 +812,7 @@ class Fronts:
             return None
         return info.get("Id"), (info.get("State") or {}).get("StartedAt")
 
-    def front(self, screen: str, container: str, gesture: str):
+    def front(self, screen: str, container: str, gesture: str, pads: str = "all"):
         if self.inspect is not None:
             identity = self._identity(container)
             if identity is not ...:
@@ -824,7 +825,7 @@ class Fronts:
                 if old is not None and old != identity:
                     log(f"{container} was recreated or restarted: its pads are plugged in again")
                     self._forget(container)
-        self.router.set_front(screen, container, gesture)
+        self.router.set_front(screen, container, gesture, pads)
 
     def forget(self, container: str):
         with self._lock:
@@ -869,14 +870,16 @@ def make_api(router, host: str, port: int,
 
         def do_POST(self):
             if self.path == "/front":
-                usage = '{"screen", "container", "gesture": "short" | "long"}'
+                usage = '{"screen", "container", "gesture": "short" | "long", "pads"?: "all" | "one"}'
                 body = self.body(usage)
                 if body is None:
                     return
                 screen, container, gesture = (body.get(k) for k in ("screen", "container", "gesture"))
-                if not all(isinstance(v, str) and v for v in (screen, container)) or gesture not in GESTURES:
+                pads = body.get("pads", "all")
+                if (not all(isinstance(v, str) and v for v in (screen, container))
+                        or gesture not in GESTURES or pads not in PADS_MODES):
                     return self.reply(400, {"error": f"expected {usage}"})
-                fronts.front(screen, container, gesture)
+                fronts.front(screen, container, gesture, pads)
                 return self.reply(200, {"front": container})
             if self.path == "/forget":
                 body = self.body('{"container"}')

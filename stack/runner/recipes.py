@@ -29,10 +29,14 @@ LOCAL_IMAGE_RE = re.compile(r"^couchdogs-[a-z0-9][a-z0-9-]*:local$")
 DEVICES = ("gpu", "sound")  # render node, /dev/snd
 COPIES = ("one", "many")
 HOME_GESTURES = ("short", "long")
+# "one": padd gives the app one pad that every pad on its screen drives.
+# Chromium-based apps need it (ADR 0026): they read only the uinput pad
+# plugged last, so a second player's pad would be dead there.
+PADS = ("all", "one")
 # Store rows: what the app is for, and a rough disk size for the free-space check.
 STORE_KINDS = ("watch", "play")
 KEYS = {"id", "title", "icon", "image", "command", "env", "mem_limit", "devices",
-        "mounts", "copies", "home_gesture", "security", "store"}
+        "mounts", "copies", "home_gesture", "pads", "security", "store"}
 MOUNT_KEYS = {"folder", "target", "read_only", "systems", "optional"}
 STORE_KEYS = {"about", "kind", "size", "build"}
 SECURITY_KEYS = {"cap_add", "security_opt"}
@@ -85,6 +89,7 @@ class Recipe:
     cap_add: list[str] = field(default_factory=list)
     security_opt: list[str] = field(default_factory=list)
     store: Store | None = None
+    pads: str = "all"
 
 
 def _str(data: dict, key: str, default: str | None = None) -> str:
@@ -271,6 +276,7 @@ def _parse(data) -> Recipe:
         cap_add=cap_add,
         security_opt=security_opt,
         store=_store(data, image),
+        pads=_choice(data, "pads", PADS),
     )
 
 

@@ -917,3 +917,74 @@ def test_the_same_prompt_id_again_does_not_extend_its_deadline():
     r.tick()
     r.update(PAD1, PadState(buttons=A))
     assert rig.answers == []
+
+
+# -- one shared pad (Chromium apps, ADR 0026) --
+
+def test_one_pad_app_gets_a_single_pad_fed_by_every_player(rig):
+    # Chromium keys pads by sysfs path up to "input", which is the same for
+    # every uinput pad: it reads only the last one plugged. So such an app
+    # gets one pad, and every pad on the screen drives it.
+    r = rig.router
+    r.real_added(PAD1)
+    r.real_added(PAD2)
+    r.set_front("tv", "couchdogs-tv-vacuumtube", "short", pads="one")
+    assert [p.player for p in rig.made if p.container == "couchdogs-tv-vacuumtube"] == [1]
+    r.update(PAD2, PadState(buttons=A))
+    r.update(PAD2, PadState())
+    r.update(PAD1, PadState(buttons=B))
+    shared = rig.pad("couchdogs-tv-vacuumtube", 1)
+    assert shared.states == [PadState(), PadState(buttons=A), PadState(), PadState(buttons=B)]
+    assert [p.player for p in rig.made if p.container == "couchdogs-tv-vacuumtube"] == [1]
+
+
+def test_one_pad_keeps_player_numbers_for_other_apps(rig):
+    r = rig.router
+    r.real_added(PAD1)
+    assert r.real_added(PAD2) == 2
+    r.set_front("tv", "couchdogs-tv-vacuumtube", "short", pads="one")
+    r.set_front("tv", "couchdogs-tv-es-de", "short")
+    r.update(PAD2, PadState(buttons=A))
+    assert rig.pad("couchdogs-tv-es-de", 2).last == PadState(buttons=A)
+
+
+def test_one_pad_guest_moving_in_drives_the_shared_pad(rig):
+    # The real case: the TV joins a device showing YouTube; the TV pad and the
+    # device's pad both land on the device's screen.
+    r = rig.router
+    dev = "d9c68b515d77b"
+    r.set_front(dev, f"couchdogs-{dev}-vacuumtube", "short", pads="one")
+    r.real_added("remote:d9c68b515d77b:0", screen=dev, player=1)
+    r.real_added(PAD1)
+    r.set_joins({"tv": dev})
+    r.update(PAD1, PadState(buttons=A))
+    r.update("remote:d9c68b515d77b:0", PadState(buttons=B))
+    made = [p for p in rig.made if p.container == f"couchdogs-{dev}-vacuumtube"]
+    assert [p.player for p in made] == [1]
+    assert made[0].states[-2:] == [PadState(buttons=A), PadState(buttons=B)]
+
+
+def test_one_pad_rumble_goes_to_the_pad_used_last(rig):
+    r = rig.router
+    r.real_added(PAD1)
+    r.real_added(PAD2)
+    r.set_front("tv", "couchdogs-tv-vacuumtube", "short", pads="one")
+    r.update(PAD2, PadState(buttons=A))
+    assert r.owner("couchdogs-tv-vacuumtube", 1) == PAD2
+    r.update(PAD1, PadState(buttons=A))
+    assert r.owner("couchdogs-tv-vacuumtube", 1) == PAD1
+
+
+def test_one_pad_release_on_switch(rig):
+    r = rig.router
+    r.real_added(PAD1)
+    r.real_added(PAD2)
+    r.set_front("tv", "couchdogs-tv-vacuumtube", "short", pads="one")
+    r.update(PAD2, PadState(buttons=A))
+    r.set_front("tv", "couchdogs-tv-shell", "short")
+    assert rig.pad("couchdogs-tv-vacuumtube", 1).last == PadState()
+
+
+def test_unknown_pads_mode_is_refused(rig):
+    with pytest.raises(ValueError):
+        rig.router.set_front("tv", "c", "short", pads="two")

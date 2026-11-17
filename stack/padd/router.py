@@ -85,6 +85,7 @@ from dataclasses import dataclass, replace
 from typing import Protocol
 
 SCREEN_TV = "tv"  # the screen the TV's physical pads belong to
+PADS_MODES = ("all", "one")  # /front "pads": a pad per player, or one shared (ADR 0026)
 DEVICE_RE = re.compile(r"^d[0-9a-f]{12}$")  # a remote device's screen (runner's screens.py)
 VIEWER = "couchdogs-tv-watch"  # the runner's viewer of a device screen (viewer.py)
 
@@ -194,6 +195,10 @@ class Router:
         # still goes Home there, as the TV's did before the fronts split.
         self._fronts: dict[str, str] = {}
         self._gestures: dict[str, str] = {}
+        # Screens whose front takes one shared pad (pads="one", ADR 0026), and
+        # the real pad that drove it last there (rumble goes back to it).
+        self._one_pad: set[str] = set()
+        self._last_used: dict[str, str] = {}
         self._screens: set[str] = set()
         # container -> its screen, kept after the front moves so a plug that
         # finishes late still knows where its pad belongs (see screen_for).
@@ -205,7 +210,14 @@ class Router:
 
     # -- runner side --
 
-    def set_front(self, screen: str, container: str, gesture: str):
+    def set_front(self, screen: str, container: str, gesture: str, pads: str = "all"):
+        """pads "one": the container gets a single pad that every pad on the
+        screen drives, last event wins (ADR 0026). Chromium-based apps need
+        it: Chromium tells pads apart by their sysfs path up to "input",
+        which is /sys/devices/virtual/ for every uinput pad, so it reads only
+        the pad plugged last and the others are dead there."""
+        if pads not in PADS_MODES:
+            raise ValueError(f"pads: expected one of {', '.join(PADS_MODES)}, got {pads!r}")
         with self._lock:
             if self._fronts.get(screen) != container:
                 self._release(self._fronts.get(screen))
@@ -214,10 +226,14 @@ class Router:
                         real.tap_until = None  # a Guide tap belongs to the app left behind
             self._fronts[screen] = container
             self._gestures[screen] = gesture
+            if pads == "one":
+                self._one_pad.add(screen)
+            else:
+                self._one_pad.discard(screen)
             self._screens.add(screen)
             self._container_screens[container] = screen
-            jobs = [self._plug_job(player, container, at_rest=True)
-                    for player in self._players_on(screen)]
+            jobs = [self._plug_job(slot, container, at_rest=True)
+                    for slot in sorted({self._slot(screen, p) for p in self._players_on(screen)})]
         self._spawn_all(jobs)
 
     def set_prompt(self, screen: str, prompt_id: int | None):
@@ -247,8 +263,9 @@ class Router:
                     real.sent = replace(real.sent, buttons=real.sent.buttons & ~(A | B))
                     front = self._fronts.get(real.screen)
                     if front is not None:
-                        self._latest[(real.player, front)] = real.sent
-                        pad = self._pads.get((real.player, front))
+                        key = (self._slot(real.screen, real.player), front)
+                        self._latest[key] = real.sent
+                        pad = self._pads.get(key)
                         if pad is not None:
                             pad.set(real.sent)
 
@@ -304,6 +321,10 @@ class Router:
         that happens to share the player number."""
         with self._lock:
             screen = self._container_screens.get(container)
+            if screen in self._one_pad:
+                last = self._reals.get(self._last_used.get(screen, ""))
+                if last is not None and last.screen == screen:
+                    return self._last_used[screen]
             for path, real in self._reals.items():
                 if real.screen == screen and real.player == player:
                     return path
@@ -381,7 +402,8 @@ class Router:
             if target != screen:
                 real.screen, real.player = target, self._free_player(target)
             front = self._fronts.get(real.screen)
-            jobs.append(self._plug_job(real.player, front, at_rest=True) if front is not None else None)
+            jobs.append(self._plug_job(self._slot(real.screen, real.player), front, at_rest=True)
+                        if front is not None else None)
         self._spawn_all(jobs)
         return own
 
@@ -393,12 +415,13 @@ class Router:
             # A pad still being plugged starts released. Only this screen's pads:
             # player numbers repeat per screen (a remote pad 1 and the TV's pad 1),
             # so a device leaving must not reset a press pending for the TV.
+            slot = self._slot(real.screen, real.player)
             for key in [k for k in self._latest
-                        if k[0] == real.player
+                        if k[0] == slot
                         and self._container_screens.get(k[1]) == real.screen]:
                 self._latest[key] = PadState()
             front = self._fronts.get(real.screen)
-            pad = self._pads.get((real.player, front)) if front is not None else None
+            pad = self._pads.get((slot, front)) if front is not None else None
             if pad is not None:
                 pad.set(PadState())
 
@@ -441,16 +464,22 @@ class Router:
                     real.sent = _without_home(real.sent)
                     front = self._fronts.get(real.screen)
                     if front is not None:
-                        self._latest[(real.player, front)] = real.sent
+                        key = (self._slot(real.screen, real.player), front)
+                        self._latest[key] = real.sent
                         # Only an existing pad: after a switch the old app was
                         # already released, and the new one never saw the tap.
-                        pad = self._pads.get((real.player, front))
+                        pad = self._pads.get(key)
                         if pad is not None:
                             pad.set(real.sent)
         for screen in homes:
             self.go_home(screen)
 
     # -- under the lock --
+
+    def _slot(self, screen: str, player: int) -> int:
+        """The virtual pad `player` drives on `screen`: its own, or the one
+        shared pad of a pads="one" front."""
+        return 1 if screen in self._one_pad else player
 
     def _players_on(self, screen: str) -> list[int]:
         return sorted({r.player for r in self._reals.values() if r.screen == screen})
@@ -473,7 +502,7 @@ class Router:
         number gets one at rest. Returns the plug job."""
         front = self._fronts.get(guest.screen)
         if front is not None:
-            key = (guest.player, front)
+            key = (self._slot(guest.screen, guest.player), front)
             self._latest[key] = PadState()
             pad = self._pads.get(key)
             if pad is not None:
@@ -483,7 +512,8 @@ class Router:
         guest.player = next(n for n in range(1, len(self._reals) + 2)
                             if n not in {r.player for r in self._reals.values()
                                          if r is not guest and r.screen == guest.screen})
-        return self._plug_job(guest.player, front, at_rest=True) if front is not None else None
+        return (self._plug_job(self._slot(guest.screen, guest.player), front, at_rest=True)
+                if front is not None else None)
 
     def _target(self, home: str) -> str:
         """The screen a pad that arrived on `home` plays on: the one it joined,
@@ -503,7 +533,7 @@ class Router:
             return []
         old_front = self._fronts.get(real.screen)
         if old_front is not None:
-            key = (real.player, old_front)
+            key = (self._slot(real.screen, real.player), old_front)
             self._latest[key] = PadState()
             pad = self._pads.get(key)
             if pad is not None:
@@ -523,7 +553,8 @@ class Router:
         else:
             real.screen, real.player = target, self._free_player(target)
         front = self._fronts.get(target)
-        jobs.append(self._plug_job(real.player, front, at_rest=True) if front is not None else None)
+        jobs.append(self._plug_job(self._slot(target, real.player), front, at_rest=True)
+                    if front is not None else None)
         return jobs
 
     def _home_for(self, real: _Real) -> str | None:
@@ -594,8 +625,10 @@ class Router:
         if front is None:
             return home, None
         real.sent = app_state
-        self._latest[(real.player, front)] = app_state
-        key = (real.player, front)
+        key = (self._slot(real.screen, real.player), front)
+        self._latest[key] = app_state
+        if real.screen in self._one_pad:
+            self._last_used[real.screen] = next(p for p, r in self._reals.items() if r is real)
         pad = self._pads.get(key)
         if pad is not None:
             pad.set(app_state)
@@ -604,7 +637,7 @@ class Router:
         if pending is not None:
             pending.at_rest = False  # this event is real state for the new app
             return home, None
-        return home, self._plug_job(real.player, front, at_rest=False)
+        return home, self._plug_job(key[0], front, at_rest=False)
 
     def _plug_job(self, player: int, container: str, at_rest: bool) -> Callable[[], None] | None:
         """Marks (player, container) pending and returns the job that plugs
