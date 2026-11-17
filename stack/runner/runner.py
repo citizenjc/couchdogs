@@ -861,18 +861,18 @@ class Runner:
                     raise
                 log(f"{recipe.title}: {dropped}: {source} does not exist on the host, not mounted")
 
-    def watch(self, device: str) -> dict:
+    def watch(self, device: str, title: str = "") -> dict:
         """Shows `device`'s screen on this one (the TV): a viewer in front,
         replacing any viewer of another device. `device` is checked by the
-        caller (screens.py)."""
+        caller (screens.py); `title` is its name for the viewer's label."""
         with self._launch_lock:
             try:
-                self._watch(device)
+                self._watch(device, title)
             except DockerError as e:
                 raise RunnerError(str(e)) from None
         return self.state()
 
-    def _watch(self, device: str):
+    def _watch(self, device: str, title: str):
         viewer_image = core_image("viewer", self.env)
         if self.docker.image_inspect(viewer_image) is None:
             # The runner never pulls: `docker compose pull` fetches it (it is the
@@ -887,7 +887,7 @@ class Runner:
             used = {_int(c["Labels"]["couchdogs.appid"]) for c in apps
                     if c.get("State") == "running" and _name(c) != name}
             appid = _free_appid(used)
-            _, body = viewer_spec(device, appid, self.env)
+            _, body = viewer_spec(device, appid, self.env, title)
             if self.docker.inspect(name) is not None:  # another device's, or exited
                 self._remove(name, stop=True)
             self.docker.create(name, body)

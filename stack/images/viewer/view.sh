@@ -38,6 +38,23 @@ width=${size%x*}
 height=${size#*x}
 echo "view: showing $WATCH_PIPEWIRE at ${width}x${height}" >&2
 
+# "On <device>" in the top left corner while the TV shows another screen,
+# as a device that joined the TV sees "On the TV": without it the room
+# could not tell the TV from the handheld's screen. Drawn into the picture,
+# not as a Gamescope overlay, which has one slot that toasts and the touch
+# cursor need. The name is the owner's (Settings): gst-launch parses its
+# arguments as one string and textoverlay reads Pango markup, so quotes,
+# backslashes and markup characters are dropped, not escaped.
+label=()
+name=$(printf '%s' "${WATCH_NAME:-}" | tr -d '\\"<>&')
+if [[ -n "$name" ]]; then
+    # About 2.4% of the picture's height: 25 px text at 1080p.
+    size=$(( height * 24 / 1000 ))
+    label=(! textoverlay "text=On $name" valignment=top halignment=left
+           xpad=$(( height / 60 )) ypad=$(( height / 60 )) shaded-background=true
+           "font-desc=DejaVu Sans Bold ${size}px")
+fi
+
 export PIPEWIRE_REMOTE=$WATCH_PIPEWIRE
 # Two leaky buffers on the picture: a late frame is dropped, never queued
 # behind (the TV should show now, not a growing backlog).
@@ -52,6 +69,7 @@ exec gst-launch-1.0 -q \
     ! queue max-size-buffers=2 leaky=downstream \
     ! videoconvert ! videoscale add-borders=true \
     ! "video/x-raw,width=$width,height=$height,pixel-aspect-ratio=1/1" \
+    "${label[@]}" \
     ! ximagesink sync=false qos=false \
     pipewiresrc target-object=couchdogs "stream-properties=props,stream.capture.sink=true" \
     ! queue ! audioconvert ! audioresample ! pulsesink

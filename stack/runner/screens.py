@@ -505,7 +505,7 @@ class Screens:
             self._open_to_joins(device)
             if not self._has_picture(device, lambda: self._ready(device)):
                 raise ScreenUnavailable("that screen has no picture now")
-            tv.watch(device)
+            tv.watch(device, self._display(device))
         log(f"tv: showing {device}")
         self._send_joins()
         self.toast(device, f"{TV_NAME} joined")

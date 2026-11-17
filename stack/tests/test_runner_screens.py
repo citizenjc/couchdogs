@@ -930,6 +930,8 @@ def test_tv_join_shows_the_device_in_front(screens, tv, docker, padd):
     assert ("front", "tv", VIEWER, "short") in padd.calls
     # padd routes the TV's pads to the watched device's front.
     assert joins_sent(padd)[-1] == {"tv": DEVICE}
+    # The viewer labels the TV picture with the device's name.
+    assert f"WATCH_NAME={screens._display(DEVICE)}" in created(docker)[VIEWER]["Env"]
 
 
 def test_the_viewer_gets_a_free_appid(screens, tv, docker):

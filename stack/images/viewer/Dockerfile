@@ -6,9 +6,11 @@ FROM couchdogs-base:local
 
 # GStreamer from Fedora 45 (release-repo builds, as the other images) and
 # PipeWire's plugin, which must match the base's pipewire-libs, so it is not
-# pinned. xwininfo reads the TV's root size.
+# pinned. xwininfo reads the TV's root size; the DejaVu font is for the
+# "On <device>" label (textoverlay, from plugins-base's pango plugin).
 RUN dnf -y install \
         gstreamer1-plugins-base gstreamer1-plugins-good pipewire-gstreamer \
+        dejavu-sans-fonts \
         xwininfo-1.1.7-2.fc45 \
     && dnf clean all
 

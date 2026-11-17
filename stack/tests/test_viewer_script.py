@@ -72,3 +72,29 @@ def test_needs_the_watched_socket(bin_dir):
     r = run(bin_dir, WATCH_PIPEWIRE="")
     assert r.returncode != 0
     assert "WATCH_PIPEWIRE" in r.stderr
+
+
+def test_the_tv_says_whose_screen_it_shows(bin_dir):
+    fake_root(bin_dir, ROOT_1080)
+    r = run(bin_dir, WATCH_NAME="João's handheld")
+    assert r.returncode == 0, r.stderr
+    args = r.stdout.splitlines()
+    # Drawn after the scale, so it sits in the TV picture's corner at TV size.
+    assert args.index("textoverlay") > args.index("video/x-raw,width=1920,height=1080,pixel-aspect-ratio=1/1")
+    assert args.index("textoverlay") < args.index("ximagesink")
+    assert "text=On João's handheld" in args
+    assert "font-desc=DejaVu Sans Bold 25px" in args
+
+
+def test_a_name_cannot_break_the_pipeline_or_the_markup(bin_dir):
+    fake_root(bin_dir, ROOT_1080)
+    r = run(bin_dir, WATCH_NAME='Phone "x" <b>&\\')
+    assert r.returncode == 0, r.stderr
+    assert "text=On Phone x b" in r.stdout.splitlines()
+
+
+def test_no_name_no_label(bin_dir):
+    fake_root(bin_dir, ROOT_1080)
+    r = run(bin_dir)
+    assert r.returncode == 0, r.stderr
+    assert "textoverlay" not in r.stdout.splitlines()

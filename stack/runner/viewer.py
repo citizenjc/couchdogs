@@ -19,8 +19,10 @@ WATCH_DIR = "/run/watch"
 WATCH_LABEL = "couchdogs.watch"
 
 
-def viewer_spec(device: str, appid: int, env: Mapping[str, str]) -> tuple[str, dict]:
-    """The create body of the viewer of `device` (an id screens.py checked)."""
+def viewer_spec(device: str, appid: int, env: Mapping[str, str], title: str = "") -> tuple[str, dict]:
+    """The create body of the viewer of `device` (an id screens.py checked).
+    `title` is the device's name, drawn in a corner of the TV picture so the
+    room can tell the TV shows another screen (view.sh)."""
     name = f"couchdogs-{TV}-{VIEWER_APP}"
     return name, {
         "Image": core_image("viewer", env),
@@ -31,6 +33,7 @@ def viewer_spec(device: str, appid: int, env: Mapping[str, str]) -> tuple[str, d
             f"XDG_RUNTIME_DIR={RUN_DIR}",
             f"PULSE_SERVER=unix:{RUN_DIR}/pulse/native",
             f"COUCHDOGS_APPID={appid}",
+            f"WATCH_NAME={title}",
         ],
         "Labels": {
             "couchdogs.screen": TV,
