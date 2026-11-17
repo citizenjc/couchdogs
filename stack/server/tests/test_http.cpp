@@ -429,7 +429,8 @@ couchdogs::Pairing::Result begin_and_enter_pin(couchdogs::Pairing &pairing,
                                                const std::string &cache_key,
                                                const std::string &client_cert_hex,
                                                const std::string &salt,
-                                               const std::string &pin = kPin) {
+                                               const std::string &pin = kPin,
+                                               const std::string &name = {}) {
   std::optional<couchdogs::Pairing::Result> answer;
   pairing.begin({.cache_key = cache_key,
                  .name = "1234",
@@ -439,7 +440,7 @@ couchdogs::Pairing::Result begin_and_enter_pin(couchdogs::Pairing &pairing,
                 [&answer](couchdogs::Pairing::Result result) { answer = std::move(result); });
   const auto id = waiting_id(pairing, "10.0.0.2");
   REQUIRE_FALSE(id.empty());
-  REQUIRE(pairing.enter_pin(id, pin) == couchdogs::PinResult::ok);
+  REQUIRE(pairing.enter_pin(id, pin, name) == couchdogs::PinResult::ok);
   REQUIRE(answer.has_value());
   return *answer;
 }
@@ -994,6 +995,100 @@ TEST_CASE("two concurrent pairings both end up in clients.json", "[HTTP]") {
   auto reloaded = couchdogs::load_state(dir.path);
   REQUIRE(reloaded.clients.size() == 2);
   REQUIRE(state.clients.size() == 2);
+}
+
+TEST_CASE("the PIN card's pick names the paired device (ADR 0029)", "[HTTP]") {
+  TempDir dir;
+  auto state = wolf_fixture_state();
+  std::mutex clients_mutex;
+  // The router knows this one: the card's default would be "handheld", so a test
+  // can tell the pick from it.
+  couchdogs::Pairing pairing(state, dir.path, clients_mutex, std::chrono::minutes(2), fixed_dns("handheld.lan"));
+
+  // Client B is one this test generated, so two pairings write two entries and
+  // the second can collide with the first one's name.
+  auto key_b = x509::generate_key();
+  auto cert_b = x509::get_cert_pem(x509::generate_x509(key_b));
+  auto key_b_pem = x509::get_pkey_content(key_b);
+
+  SECTION("a pick replaces the router's name, and a name in use gets a number") {
+    const std::string key_a = "1234@10.0.0.2";
+    const std::string key_b_cache = "5678@10.0.0.3";
+    REQUIRE(begin_and_enter_pin(pairing, key_a, kClientCertHex, kSalt, kPin, "Phone").status == Status::ok);
+    complete_pairing(pairing, key_a, kClientCertHex, {}, kSalt, kClientPairingSecret);
+
+    std::optional<couchdogs::Pairing::Result> answer_b;
+    pairing.begin({.cache_key = key_b_cache,
+                   .name = "5678",
+                   .client_ip = "10.0.0.3",
+                   .client_cert = crypto::str_to_hex(cert_b),
+                   .salt = kSalt},
+                  [&answer_b](couchdogs::Pairing::Result result) { answer_b = std::move(result); });
+    const auto id_b = waiting_id(pairing, "10.0.0.3");
+    REQUIRE_FALSE(id_b.empty());
+    REQUIRE(pairing.enter_pin(id_b, kPin, "Phone") == couchdogs::PinResult::ok);
+    REQUIRE(answer_b.has_value());
+    complete_pairing(pairing, key_b_cache, crypto::str_to_hex(cert_b), key_b_pem, kSalt, {});
+
+    auto reloaded = couchdogs::load_state(dir.path);
+    REQUIRE(reloaded.clients.size() == 2);
+    REQUIRE(reloaded.clients[0].name == "Phone");
+    REQUIRE(reloaded.clients[1].name == "Phone 2");
+  }
+
+  SECTION("no pick keeps the router's name") {
+    REQUIRE(begin_and_enter_pin(pairing, "1234@10.0.0.2", kClientCertHex, kSalt).status == Status::ok);
+    complete_pairing(pairing, "1234@10.0.0.2", kClientCertHex, {}, kSalt, kClientPairingSecret);
+    REQUIRE(couchdogs::load_state(dir.path).clients.at(0).name == "handheld");
+  }
+
+  SECTION("a pick with nothing left in it keeps the router's name") {
+    // A junk pick never fails a pairing the person already confirmed with a PIN.
+    REQUIRE(begin_and_enter_pin(pairing, "1234@10.0.0.2", kClientCertHex, kSalt, kPin, " \x01 ").status ==
+            Status::ok);
+    complete_pairing(pairing, "1234@10.0.0.2", kClientCertHex, {}, kSalt, kClientPairingSecret);
+    REQUIRE(couchdogs::load_state(dir.path).clients.at(0).name == "handheld");
+  }
+}
+
+TEST_CASE("two pairings that picked the same name do not both keep it (ADR 0029)", "[HTTP]") {
+  TempDir dir;
+  auto state = wolf_fixture_state();
+  std::mutex clients_mutex;
+  couchdogs::Pairing pairing(state, dir.path, clients_mutex, std::chrono::minutes(2), no_dns());
+
+  auto key_b = x509::generate_key();
+  auto cert_b = x509::get_cert_pem(x509::generate_x509(key_b));
+  auto key_b_pem = x509::get_pkey_content(key_b);
+  const std::string key_a = "1234@10.0.0.2";
+  const std::string key_b_cache = "5678@10.0.0.3";
+
+  // Both PINs are entered before either device reaches phase 4, so both picks
+  // saw a clients.json without the other one in it: "Phone" looked free twice.
+  REQUIRE(begin_and_enter_pin(pairing, key_a, kClientCertHex, kSalt, kPin, "Phone").status == Status::ok);
+  std::optional<couchdogs::Pairing::Result> answer_b;
+  pairing.begin({.cache_key = key_b_cache,
+                 .name = "5678",
+                 .client_ip = "10.0.0.3",
+                 .client_cert = crypto::str_to_hex(cert_b),
+                 .salt = kSalt},
+                [&answer_b](couchdogs::Pairing::Result result) { answer_b = std::move(result); });
+  const auto id_b = waiting_id(pairing, "10.0.0.3");
+  REQUIRE_FALSE(id_b.empty());
+  REQUIRE(pairing.enter_pin(id_b, kPin, "Phone") == couchdogs::PinResult::ok);
+  REQUIRE(answer_b.has_value());
+
+  complete_pairing(pairing, key_a, kClientCertHex, {}, kSalt, kClientPairingSecret);
+  complete_pairing(pairing, key_b_cache, crypto::str_to_hex(cert_b), key_b_pem, kSalt, {});
+
+  // The second device is stored after the first, so it is the one that gets the
+  // number: the file and the live list agree.
+  auto reloaded = couchdogs::load_state(dir.path);
+  REQUIRE(reloaded.clients.size() == 2);
+  REQUIRE(reloaded.clients[0].name == "Phone");
+  REQUIRE(reloaded.clients[1].name == "Phone 2");
+  REQUIRE(state.clients.size() == 2);
+  REQUIRE(state.clients[1].name == "Phone 2");
 }
 
 TEST_CASE("two waiting devices each get their own PIN", "[HTTP]") {

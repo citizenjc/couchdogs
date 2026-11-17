@@ -1,19 +1,30 @@
 """The household's runner settings, kept in a small JSON file.
 
-One setting so far (ADR 0027): which screens refuse joins. Every screen ("tv"
-or a device id) takes joins unless its home turned "Others can join this
-screen" off; the file keeps the screens that did, as `no_join`. The file lives
-in the `DATA_DIR/runner` folder so a restart keeps the choice.
+Per screen (ADR 0027): which screens refuse joins. Every screen ("tv" or a
+device id) takes joins unless its home turned "Others can join this screen"
+off; the file keeps the screens that did, as `no_join`.
 
+For the household (ADR 0029, the TV's Settings page): `group_by_kind` (group
+the home and the Store by Watch and Play, off by default) and `clock` ("24h"
+or "12h", 24h by default, the header clock on every screen).
+
+The file lives in the `DATA_DIR/runner` folder so a restart keeps the choices.
 A missing, unreadable or junk file is never a reason to stop the runner: it
-logs one line and every screen takes joins, the default. Keys we do not know
+logs one line and every value falls back to its default. Keys we do not know
 (`shared_control`, from before ADR 0027) are ignored and kept.
 """
 import json
 import os
 import sys
 import tempfile
+import threading
 from pathlib import Path
+
+# The household values and their defaults, in one place so a bad file and a bad
+# value fall back alike.
+CLOCKS = ("24h", "12h")
+DEFAULT_GROUP_BY_KIND = False
+DEFAULT_CLOCK = "24h"
 
 
 def _log(message: str):
@@ -24,9 +35,22 @@ def _log(message: str):
 class Settings:
     def __init__(self, path):
         self.path = Path(path)
+        # One writer at a time: the runner's API is threaded, and the TV setting
+        # the clock while a device turns its joins off would otherwise lose one
+        # of the two (read, change, write interleaved). Readers need no lock:
+        # every write replaces the file atomically.
+        self._writes = threading.Lock()
         # The last bad content logged: the file is read on every home poll, so
         # one bad file must cost one log line, not one per second.
         self._logged = None
+        # The same for a bad value: name -> the last bad content logged.
+        self._bad_values = {}
+
+    def _bad_value(self, name: str, raw, message: str) -> None:
+        if self._bad_values.get(name) == raw:
+            return
+        self._bad_values[name] = raw
+        _log(message)
 
     def _bad(self, key, message: str) -> dict:
         if key != self._logged:
@@ -58,20 +82,36 @@ class Settings:
         raw = data.get("no_join")
         return {s for s in raw if isinstance(s, str)} if isinstance(raw, list) else set()
 
-    def joinable(self, screen: str) -> bool:
-        """Whether others may join `screen` ("tv" or a device id)."""
-        return screen not in self._no_join(self._read())
+    def _value(self, name: str, valid, default, fallback: str):
+        """One household value: the file's when it is valid, else the default
+        with one log line per distinct bad content (the file is polled every
+        second). `valid` is (value) -> normalized value or None."""
+        raw = self._read().get(name, default)
+        value = valid(raw)
+        if value is not None:
+            self._bad_values.pop(name, None)  # a good value again: a later bad one is news
+            return value
+        self._bad_value(name, raw, f"{name} is not one of {fallback}; using {default!r}")
+        return default
 
-    def set_joinable(self, screen: str, on) -> None:
-        if not isinstance(on, bool):
-            raise ValueError("joinable must be true or false")
-        data = self._read()
-        no_join = self._no_join(data)
-        if on:
-            no_join.discard(screen)
-        else:
-            no_join.add(screen)
-        data["no_join"] = sorted(no_join)
+    def group_by_kind(self) -> bool:
+        """Whether the home and the Store group their apps (Watch, Play)."""
+        return self._value("group_by_kind",
+                           lambda v: v if isinstance(v, bool) else None,
+                           DEFAULT_GROUP_BY_KIND, "true or false")
+
+    def clock(self) -> str:
+        """The header clock on every screen: "24h" or "12h"."""
+        return self._value("clock", lambda v: v if v in CLOCKS else None,
+                           DEFAULT_CLOCK, " or ".join(CLOCKS))
+
+    def _set(self, name: str, value) -> None:
+        with self._writes:
+            data = self._read()
+            data[name] = value
+            self._write(data)
+
+    def _write(self, data: dict) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         # Temp file in the same folder, then rename: a crash leaves the old file
         # or the new one, never half of one.
@@ -86,3 +126,30 @@ class Settings:
             except OSError:
                 pass
             raise
+
+    def set_group_by_kind(self, on) -> None:
+        if not isinstance(on, bool):
+            raise ValueError("group_by_kind must be true or false")
+        self._set("group_by_kind", on)
+
+    def set_clock(self, clock) -> None:
+        if clock not in CLOCKS:
+            raise ValueError(f"clock must be {CLOCKS[0]!r} or {CLOCKS[1]!r}")
+        self._set("clock", clock)
+
+    def joinable(self, screen: str) -> bool:
+        """Whether others may join `screen` ("tv" or a device id)."""
+        return screen not in self._no_join(self._read())
+
+    def set_joinable(self, screen: str, on) -> None:
+        if not isinstance(on, bool):
+            raise ValueError("joinable must be true or false")
+        with self._writes:
+            data = self._read()
+            no_join = self._no_join(data)
+            if on:
+                no_join.discard(screen)
+            else:
+                no_join.add(screen)
+            data["no_join"] = sorted(no_join)
+            self._write(data)

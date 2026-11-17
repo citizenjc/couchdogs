@@ -22,6 +22,7 @@
 #include <state.hpp>
 #include <string>
 #include <thread>
+#include <vector>
 #include <unistd.h>
 
 using namespace std::chrono_literals;
@@ -98,6 +99,24 @@ struct PairFixture {
   std::optional<couchdogs::Pairing::Result> answer_b;
 
   std::filesystem::path socket_path() const { return dir.path / "pair.sock"; }
+
+  /// A device that already paired (ADR 0029): a generated certificate, so every
+  /// one has its own id, saved the way a pairing saves it. Returns the id.
+  std::string paired_device(const std::string &name) {
+    auto pem = x509::get_cert_pem(x509::generate_x509(x509::generate_key()));
+    {
+      std::lock_guard lock(clients_mutex);
+      state.clients.push_back({.name = name, .pem = pem});
+      couchdogs::save_clients(dir.path, state.clients);
+    }
+    return couchdogs::device_id(pem);
+  }
+
+  /// The clients.json on disk, as a restart would read it.
+  std::vector<couchdogs::ClientCert> stored_clients() {
+    std::lock_guard lock(clients_mutex);
+    return couchdogs::load_state(dir.path).clients;
+  }
 
   void begin_pairings() {
     pairing.begin({.cache_key = "1111@10.0.0.2",
@@ -258,4 +277,110 @@ TEST_CASE("the pair socket is where PAIR_SOCKET_DIR says", "[pair-socket]") {
   REQUIRE(resolved == dir.path);
   // The default is the volume the two containers share.
   REQUIRE(couchdogs::pair_socket_dir() == "/run/couchdogs-pair");
+}
+
+// --- devices (ADR 0029) ------------------------------------------------------
+
+TEST_CASE("devices over the socket lists the paired devices by name", "[pair-socket]") {
+  PairFixture fixture;
+  fixture.start();
+  const auto phone = fixture.paired_device("Phone");
+  const auto handheld = fixture.paired_device("Handheld");
+  REQUIRE_FALSE(phone.empty());
+  REQUIRE_FALSE(handheld.empty());
+
+  auto answer = answer_of(fixture.socket_path(), R"({"op":"devices"})" "\n");
+  REQUIRE(answer.contains("devices"));
+  const auto &devices = answer.at("devices").as_array();
+  REQUIRE(devices.size() == 2);
+  // By name, so the TV's Settings list does not reorder itself: Handheld, Phone.
+  REQUIRE(devices.at(0).as_object().at("name").as_string() == "Handheld");
+  REQUIRE(devices.at(0).as_object().at("id").as_string() == handheld);
+  REQUIRE(devices.at(1).as_object().at("name").as_string() == "Phone");
+  REQUIRE(devices.at(1).as_object().at("id").as_string() == phone);
+  // Never the certificate: the id is all the shell needs to rename or forget one.
+  REQUIRE_FALSE(devices.at(0).as_object().contains("cert"));
+
+  // A server with no pairing yet lists nobody rather than answering an error.
+  PairFixture empty;
+  empty.start();
+  REQUIRE(answer_of(empty.socket_path(), R"({"op":"devices"})" "\n").at("devices").as_array().empty());
+}
+
+TEST_CASE("rename over the socket changes the stored name and numbers a clash", "[pair-socket]") {
+  PairFixture fixture;
+  fixture.start();
+  const auto handheld = fixture.paired_device("Handheld");
+  const auto phone = fixture.paired_device("Phone");
+
+  auto answer = answer_of(fixture.socket_path(),
+                          R"({"op":"rename","id":")" + phone + R"(","name":"Handheld"})" "\n");
+  REQUIRE(answer.at("ok").as_bool());
+  // The name is taken, so it gets a number instead of two "Handheld"s, and it is
+  // written where a restart finds it.
+  auto stored = fixture.stored_clients();
+  REQUIRE(stored.size() == 2);
+  REQUIRE(stored[0].name == "Handheld");
+  REQUIRE(stored[1].name == "Handheld 2");
+
+  // The pending pairing list is untouched: renaming a device is not pairing.
+  REQUIRE(fixture.pairing.waiting() == 2);
+
+  // A name that is only spaces leaves nothing to store. Any text is taken, cut
+  // to 32 bytes; only nothing left is refused.
+  auto blank = answer_of(fixture.socket_path(),
+                         R"({"op":"rename","id":")" + handheld + R"(","name":"   "})" "\n");
+  REQUIRE(blank.at("error").as_string() == "give the device a name");
+  REQUIRE(fixture.stored_clients()[0].name == "Handheld");
+
+  // An id nobody is paired under: the TV's list went stale.
+  auto stale = answer_of(fixture.socket_path(), R"({"op":"rename","id":"d000000000000","name":"Phone"})" "\n");
+  REQUIRE(stale.at("error").as_string() == "no such device");
+}
+
+TEST_CASE("forget over the socket removes the pairing from clients.json", "[pair-socket]") {
+  PairFixture fixture;
+  fixture.start();
+  const auto handheld = fixture.paired_device("Handheld");
+  const auto phone = fixture.paired_device("Phone");
+
+  REQUIRE(answer_of(fixture.socket_path(), R"({"op":"forget","id":")" + phone + R"("})" "\n").at("ok").as_bool());
+
+  auto stored = fixture.stored_clients();
+  REQUIRE(stored.size() == 1);
+  REQUIRE(stored[0].name == "Handheld");
+  REQUIRE(fixture.state.clients.size() == 1); // in memory too, so no launch is authorised
+  // The server keeps serving: a device that is not there answers like a stale id.
+  REQUIRE(answer_of(fixture.socket_path(), R"({"op":"forget","id":")" + phone + R"("})" "\n")
+              .at("error").as_string() == "no such device");
+  REQUIRE(answer_of(fixture.socket_path(), R"({"op":"devices"})" "\n").at("devices").as_array().size() == 1);
+  REQUIRE_FALSE(handheld.empty());
+}
+
+TEST_CASE("the PIN can carry the name the card picked", "[pair-socket]") {
+  PairFixture fixture;
+  fixture.start();
+  const auto id = id_at(fixture.pairing, "10.0.0.2");
+  REQUIRE_FALSE(id.empty());
+
+  auto answer = answer_of(fixture.socket_path(),
+                          R"({"op":"pin","id":")" + id + R"(","pin":"7284","name":"Phone"})" "\n");
+  // Accepted: the pick is stored when phase 4 pairs the device (test_http.cpp
+  // checks what lands in clients.json), and a junk pick never fails the PIN.
+  REQUIRE(answer.at("ok").as_bool());
+  REQUIRE(fixture.answer_a.has_value());
+}
+
+TEST_CASE("a junk name on the PIN still sends it", "[pair-socket]") {
+  PairFixture fixture;
+  fixture.start();
+  const auto id = id_at(fixture.pairing, "10.0.0.3");
+  REQUIRE_FALSE(id.empty());
+
+  // Nothing usable left of the pick: the device keeps its DNS (fallback) name,
+  // which is the server's decision, not a refusal the person cannot act on.
+  auto answer = answer_of(fixture.socket_path(),
+                          R"({"op":"pin","id":")" + id + R"(","pin":"7284","name":"   "})" "\n");
+  REQUIRE(answer.at("ok").as_bool());
+  REQUIRE(fixture.answer_b.has_value());
 }

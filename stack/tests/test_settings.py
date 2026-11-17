@@ -87,3 +87,97 @@ def test_a_bad_file_logs_once_per_content_not_per_read(tmp_path, capsys):
     s.joinable("tv")
     s.joinable("tv")
     assert capsys.readouterr().err.count("\n") == 1
+
+
+# --- the household values (ADR 0029) -----------------------------------------
+
+def test_the_household_values_start_at_their_defaults(tmp_path):
+    s = Settings(tmp_path / "settings.json")
+    assert s.group_by_kind() is False
+    assert s.clock() == "24h"
+
+
+def test_the_household_values_round_trip(tmp_path):
+    path = tmp_path / "settings.json"
+    s = Settings(path)
+    s.set_group_by_kind(True)
+    s.set_clock("12h")
+    assert Settings(path).group_by_kind() is True
+    assert Settings(path).clock() == "12h"
+    assert json.loads(path.read_text()) == {"group_by_kind": True, "clock": "12h"}
+    s.set_group_by_kind(False)
+    assert json.loads(path.read_text())["group_by_kind"] is False
+
+
+def test_the_settings_share_one_file(tmp_path):
+    path = tmp_path / "settings.json"
+    s = Settings(path)
+    s.set_joinable("tv", False)
+    s.set_clock("12h")
+    s.set_group_by_kind(True)
+    data = json.loads(path.read_text())
+    assert data == {"no_join": ["tv"], "clock": "12h", "group_by_kind": True}
+
+
+@pytest.mark.parametrize("text,name,getter,default", [
+    ('{"group_by_kind": "yes"}', "group_by_kind", "group_by_kind", False),
+    ('{"group_by_kind": 1}', "group_by_kind", "group_by_kind", False),
+    ('{"clock": "13h"}', "clock", "clock", "24h"),
+    ('{"clock": 12}', "clock", "clock", "24h"),
+])
+def test_a_bad_household_value_falls_back_and_logs_once(tmp_path, capsys, text, name, getter, default):
+    path = tmp_path / "settings.json"
+    path.write_text(text)
+    s = Settings(path)
+    for _ in range(5):
+        assert getattr(s, getter)() == default
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1 and name in err
+    # A good value again, then the same bad one: that is news again.
+    assert s._bad_values.get(name) is not None
+
+
+@pytest.mark.parametrize("value", ["yes", 1, 0, None])
+def test_a_group_by_kind_that_is_not_a_bool_is_refused(tmp_path, value):
+    s = Settings(tmp_path / "settings.json")
+    with pytest.raises(ValueError):
+        s.set_group_by_kind(value)
+    assert s.group_by_kind() is False
+
+
+@pytest.mark.parametrize("value", ["13h", "", "24", None, 24])
+def test_a_clock_that_is_not_24h_or_12h_is_refused(tmp_path, value):
+    path = tmp_path / "settings.json"
+    s = Settings(path)
+    s.set_clock("12h")
+    with pytest.raises(ValueError):
+        s.set_clock(value)
+    assert s.clock() == "12h"
+
+
+def test_two_writers_do_not_lose_each_others_change(tmp_path):
+    """The runner's API is threaded: the TV's clock and a device's join setting
+    are two requests into one file (ADR 0029 review M3)."""
+    import threading
+
+    path = tmp_path / "settings.json"
+    s = Settings(path)
+    screens = [f"d{i:012x}" for i in range(24)]
+    barrier = threading.Barrier(len(screens) + 1)
+
+    def off(screen):
+        barrier.wait()
+        s.set_joinable(screen, False)
+
+    threads = [threading.Thread(target=off, args=(screen,)) for screen in screens]
+    for thread in threads:
+        thread.start()
+    barrier.wait()
+    s.set_clock("12h")
+    s.set_group_by_kind(True)
+    for thread in threads:
+        thread.join()
+
+    data = json.loads(path.read_text())
+    assert data["no_join"] == sorted(screens)
+    assert data["clock"] == "12h" and data["group_by_kind"] is True

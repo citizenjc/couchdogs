@@ -12,6 +12,8 @@
 #include <boost/json/src.hpp>
 #include <boost/uuid/random_generator.hpp>
 #include <boost/uuid/uuid_io.hpp>
+#include <cctype>
+#include <cstdint>
 #include <crypto/crypto.hpp>
 #include <fcntl.h>
 #include <fstream>
@@ -119,7 +121,162 @@ std::string serialize_clients(const std::vector<ClientCert> &clients) {
   return boost::json::serialize(array);
 }
 
+/// ASCII lower case, for comparing picked names (ADR 0029): "Phone" and
+/// "phone" are the same name to a person reading the TV.
+std::string lower_name(std::string text) {
+  for (auto &c : text) {
+    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  }
+  return text;
+}
+
+/// Whether a codepoint is one of Unicode's format characters (category Cf) that
+/// a device name must not carry: a bidi override (U+202E) draws "Phone" as
+/// "enohP" on the TV, and the invisible joiners make a name nobody can read.
+/// The list is the Cf ranges names actually meet; a name is short and ASCII or
+/// a DNS label, so this is the whole of what matters.
+bool is_format_character(std::uint32_t code) {
+  return code == 0x00AD || code == 0x061C || code == 0x180E ||
+         (code >= 0x200B && code <= 0x200F) || // zero width space .. right-to-left mark
+         (code >= 0x202A && code <= 0x202E) || // bidi embeddings and overrides
+         (code >= 0x2060 && code <= 0x2064) || // word joiner, invisible operators
+         (code >= 0x2066 && code <= 0x206F) || // bidi isolates, deprecated format characters
+         code == 0xFEFF ||                     // zero width no-break space
+         (code >= 0xFFF9 && code <= 0xFFFB) || // interlinear annotation
+         (code >= 0x1D173 && code <= 0x1D17A); // musical format characters
+}
+
+/// The end of the last complete UTF-8 sequence at or under `limit`: a name cut
+/// to kMaxDeviceName bytes is never stored half a character (clients.json could
+/// not hold one, and a card would draw a box). A byte that is not UTF-8 ends it.
+std::size_t utf8_length(const std::string &text, std::size_t limit) {
+  std::size_t i = 0;
+  while (i < text.size() && i < limit) {
+    const auto lead = static_cast<unsigned char>(text[i]);
+    std::size_t length = 1;
+    if ((lead & 0xE0) == 0xC0) {
+      length = 2;
+    } else if ((lead & 0xF0) == 0xE0) {
+      length = 3;
+    } else if ((lead & 0xF8) == 0xF0) {
+      length = 4;
+    } else if ((lead & 0x80) != 0) {
+      return i; // a continuation byte with no lead, or a stray 0xF8..: stop before it
+    }
+    if (i + length > limit || i + length > text.size()) {
+      return i;
+    }
+    i += length;
+  }
+  return i;
+}
+
+/// The name cut to at most `limit` bytes, without a trailing space the cut may
+/// have left ("Phone " reads as a mistake on a card).
+std::string cut_name(const std::string &name, std::size_t limit) {
+  std::string cut = name.substr(0, utf8_length(name, limit));
+  while (!cut.empty() && cut.back() == ' ') {
+    cut.pop_back();
+  }
+  return cut;
+}
+
 } // namespace
+
+std::string clean_device_name(const std::string &raw) {
+  // Decoded sequence by sequence: a control or a format character is dropped as
+  // a whole, half a character is never stored (clients.json holds UTF-8 only),
+  // and a byte that is not UTF-8 at all is dropped rather than saved.
+  std::string name;
+  name.reserve(raw.size());
+  for (std::size_t i = 0; i < raw.size();) {
+    const auto byte = static_cast<unsigned char>(raw[i]);
+    if (byte < 0x20 || byte == 0x7f) {
+      ++i; // C0 controls and DEL
+      continue;
+    }
+    if (byte < 0x80) {
+      name.push_back(raw[i]);
+      ++i;
+      continue;
+    }
+    std::size_t length = 0;
+    std::uint32_t code = 0;
+    if ((byte & 0xE0) == 0xC0) {
+      length = 2;
+      code = byte & 0x1F;
+    } else if ((byte & 0xF0) == 0xE0) {
+      length = 3;
+      code = byte & 0x0F;
+    } else if ((byte & 0xF8) == 0xF0) {
+      length = 4;
+      code = byte & 0x07;
+    }
+    bool valid = length != 0 && i + length <= raw.size();
+    for (std::size_t k = 1; valid && k < length; ++k) {
+      const auto next = static_cast<unsigned char>(raw[i + k]);
+      if ((next & 0xC0) != 0x80) {
+        valid = false;
+        break;
+      }
+      code = (code << 6) | (next & 0x3F);
+    }
+    if (!valid) {
+      ++i; // not UTF-8: the byte goes, the name still works
+      continue;
+    }
+    // Well formed is not enough: an overlong form hides a control character
+    // behind two bytes (C0 80 is U+0000, C1 BF is U+007F), a surrogate is half
+    // of a pair (ED A0 80 is U+D800), and past U+10FFFF there is no character.
+    // clients.json is parsed by boost::json, which refuses all three, so one
+    // such byte would break every later start. The bytes go one at a time, as
+    // for any other invalid input; the rest of the sequence follows as stray
+    // continuation bytes.
+    const std::uint32_t shortest = length == 2 ? 0x80 : length == 3 ? 0x800 : 0x10000;
+    if (code < shortest || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) {
+      ++i;
+      continue;
+    }
+    // C1 controls (U+0080..U+009F) are control characters as much as C0 is,
+    // and a format character is invisible or reorders what follows it.
+    const bool control = code >= 0x80 && code <= 0x9F;
+    if (!control && !is_format_character(code)) {
+      name.append(raw, i, length);
+    }
+    i += length;
+  }
+  const auto first = name.find_first_not_of(' ');
+  if (first == std::string::npos) {
+    return {}; // only spaces and controls: the caller refuses it
+  }
+  name = name.substr(first, name.find_last_not_of(' ') - first + 1);
+  return cut_name(name, kMaxDeviceName);
+}
+
+std::string unique_device_name(const std::vector<ClientCert> &clients, const std::string &wanted,
+                               const std::string &except_pem) {
+  const auto taken = [&clients, &except_pem](const std::string &name) {
+    const auto lowered = lower_name(name);
+    return std::any_of(clients.begin(), clients.end(), [&lowered, &except_pem](const ClientCert &other) {
+      // A device keeping its own name (re-pairing, or renamed to what it is
+      // called now) does not clash with itself.
+      return (except_pem.empty() || other.pem != except_pem) && lower_name(other.name) == lowered;
+    });
+  };
+
+  if (wanted.empty() || !taken(wanted)) {
+    return wanted;
+  }
+  for (int number = 2; number < 1000; ++number) {
+    const auto suffix = " " + std::to_string(number);
+    const auto base = cut_name(wanted, kMaxDeviceName - suffix.size());
+    auto candidate = base + suffix;
+    if (!taken(candidate)) {
+      return candidate;
+    }
+  }
+  return wanted; // a thousand devices under one name: a duplicate beats a refusal
+}
 
 State load_state(const std::filesystem::path &state_dir) {
   std::filesystem::create_directories(state_dir);
@@ -161,7 +318,6 @@ State load_state(const std::filesystem::path &state_dir) {
 }
 
 void add_client(const std::filesystem::path &state_dir, const ClientCert &client) {
-  std::filesystem::create_directories(state_dir);
   auto clients = read_clients(state_dir / "clients.json");
 
   // Pairing the same certificate twice replaces the entry, as Wolf's pair() does,
@@ -174,6 +330,11 @@ void add_client(const std::filesystem::path &state_dir, const ClientCert &client
     clients.push_back(client);
   }
 
+  save_clients(state_dir, clients);
+}
+
+void save_clients(const std::filesystem::path &state_dir, const std::vector<ClientCert> &clients) {
+  std::filesystem::create_directories(state_dir);
   // Temp file in the same directory, then rename: atomic on POSIX, and a reader
   // (the next load_state, after a crash) never sees a truncated list.
   const auto target = state_dir / "clients.json";

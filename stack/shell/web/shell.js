@@ -10,19 +10,25 @@
 // when it runs or Uninstall when it does not. A stop is two deliberate steps (Options, then Stop), so it
 // needs no second confirmation. When the runner must close other apps to
 // make room (memory budget), it asks first in the same kind of card.
+// The TV's own options live on the Settings page (ADR 0029), the last tile on
+// every home: paired devices (rename, forget), "Others can join this screen",
+// the household password, grouping the apps by kind, the clock, and About.
+// Every home has it, but only the TV changes the household's values.
 // Starting shows a card until the runner says the app's window is really on
 // screen ("shown"), then the app covers the page.
 // A device that asks the server to pair gets a PIN card: the four digits are
 // typed with the pad (Up/Down wheel a digit, Left/Right move, A sends), because
-// the TV has no keyboard. The card never covers another card: the PIN is asked
-// on the home screen, and an app in front is not interrupted.
+// the TV has no keyboard. The card also asks what the device is (Handheld,
+// Phone, Tablet, Laptop, PC), so the household sees a name it understands
+// instead of "Device at 192.168.1.20" (ADR 0029). The card never covers another
+// card: the PIN is asked on the home screen, and an app in front is not
+// interrupted.
 // First run (M7c): on a box with no apps the page opens a wizard before the
 // home, five pages by pad (A next or toggle, B back, X other words): welcome,
-// Watch, Play, the household password, then Install. Options also holds
+// Watch, Play, the household password, then Install. The Settings page holds
 // "Household password" to change it later. Any refusal from /api/household
 // (a device's shell, the runner down, an older runner) means no wizard.
-// Every home's Options hold "Others can join this screen: On/Off" (ADR 0027,
-// A toggles). An app runs once per household: a launch refused because it
+// An app runs once per household: a launch refused because it
 // runs on another screen opens a card offering only to join it.
 // Joining (ADR 0025): every home has one "Join" tile beside the Store, only
 // while there is a screen to join, and A opens a page in the Store's tiles:
@@ -30,11 +36,10 @@
 // device that disconnected, how long ago. A on a screen opens its card.
 
 const COLS = 6;
-// Tiles grouped by what an app is for (Watch, then Play), on the home and in
-// the Store alike, each group under its heading. Off while there are only a
-// handful of apps: one switch for every page, so it can become a household
-// setting later. Recipes keep their kind either way.
-const GROUP_BY_KIND = false;
+// Household values from the runner (ADR 0029), read from every home: whether
+// the home and the Store group their apps by kind (Watch, then Play) and which
+// clock the header shows. Recipes keep their kind either way.
+let prefs = { groupByKind: false, clock: "24h" };
 const KIND_GROUPS = [["watch", "Watch"], ["play", "Play"]];
 const POLL_MS = 3000;
 const STORE_MS = 1000; // the store's own poll: progress moves every second
@@ -68,6 +73,12 @@ const GAMES_NOTE = "Games come from the games folder set with ./couchdogs setup.
 // The last tile on every home; it is not an app, it opens the store page.
 const STORE_TILE = { id: "store", store: true, icon: "icons/store.svg", title: "Store",
                      running: false, front: false, shown: false };
+// The very last tile on every home (ADR 0029): it is not an app, it opens the
+// Settings page, where the TV's own options live.
+const SETTINGS_TILE = { id: "settings", settingsPage: true, icon: "icons/settings.svg",
+                        title: "Settings", running: false, front: false, shown: false };
+// What a device may be, picked on the PIN card and when renaming one (ADR 0029).
+const DEVICE_KINDS = ["Handheld", "Phone", "Tablet", "Laptop", "PC"];
 // The one Join tile on every home (ADR 0025), just before the Store and only
 // while there is a screen to join; it is not an app, it opens the Join page.
 const JOIN_TILE = { id: "join", joinPage: true, icon: "icons/join-device.svg", title: "Join",
@@ -78,10 +89,14 @@ let joinList = [];
 // The open Join page (ADR 0025): {col}. A page of its own, like the Store's,
 // and it is drawn from the home poll: no endpoint of its own.
 let joinPage = null;
-// What the last GET /api/home said about joining (the runner's other answers
-// do not carry it): this screen's setting, whether this is the TV, the names
-// of the screens offered.
-let shared = { joinable: null, tv: false, names: {} };
+// The open Settings page (ADR 0029): {row}. Like the Store and Join pages, it
+// is drawn from the home poll; the devices are its own GET /api/devices.
+let settingsPage = null;
+let pairedDevices = null; // null until /api/devices answers
+// What the last GET /api/home said about joining and the household (the
+// runner's other answers do not carry it): this screen's setting, whether this
+// is the TV, the names of the screens offered, and the TV's About.
+let shared = { joinable: null, tv: false, names: {}, about: null };
 
 const $ = (id) => document.getElementById(id);
 document.documentElement.style.setProperty("--cols", COLS);
@@ -121,7 +136,21 @@ function byId(id) { return apps.find((a) => a.id === id); }
 function noteShared(home) {
   const names = { tv: "the TV" };
   for (const j of home.join) names[j.screen] = j.screen === "tv" ? "the TV" : j.title;
-  shared = { joinable: typeof home.joinable === "boolean" ? home.joinable : null, tv: home.tv === true, names };
+  shared = { joinable: typeof home.joinable === "boolean" ? home.joinable : null, tv: home.tv === true,
+             names, about: shared.about };
+}
+
+// The household values every home carries (ADR 0029): the page groups its apps
+// and draws its clock from them, on whichever screen it runs.
+function noteHousehold(home) {
+  if (home.settings) {
+    const clock = home.settings.clock === "12h" ? "12h" : "24h";
+    const changed = clock !== prefs.clock;
+    prefs.groupByKind = home.settings.group_by_kind === true;
+    prefs.clock = clock;
+    if (changed) tick(); // at once, not up to a tick later
+  }
+  if (home.about) shared.about = home.about; // the TV's own
 }
 
 // --- Tiles -----------------------------------------------------------------
@@ -130,6 +159,7 @@ function render() {
   if (wizard) renderWizard();
   else if (store) renderStore();
   else if (joinPage) renderJoin();
+  else if (settingsPage) renderSettings();
   else renderHome();
   drawPage();
   keepInView();
@@ -141,6 +171,7 @@ function pageView() {
   if (wizard) return { icon: "", title: "Setup" };
   if (store) return { icon: "icons/header-store.svg", title: "Store" };
   if (joinPage) return { icon: "icons/header-join.svg", title: "Join" };
+  if (settingsPage) return { icon: "icons/header-settings.svg", title: "Settings" };
   return { icon: "icons/header-home.svg", title: "Home" };
 }
 
@@ -195,13 +226,14 @@ function keepInView() {
   box.scrollTop = scrollFor(top, focused.offsetTop + focused.offsetHeight + pad, box.scrollTop, box.clientHeight);
 }
 
-// --- Tile groups (GROUP_BY_KIND) --------------------------------------------
+// --- Tile groups (the household's grouping) ---------------------------------
 
 // A page's tiles as groups of {title, items}. Off: one untitled group, the
 // list as it came. On: Watch, then Play, then the tiles without a kind (the
-// Store and Join tiles) untitled at the end; an empty group is left out.
+// Store, Join and Settings tiles) untitled at the end; an empty group is left
+// out. The switch is the household's (ADR 0029).
 function kindGroups(list) {
-  if (!GROUP_BY_KIND) return [{ title: "", items: list }];
+  if (!prefs.groupByKind) return [{ title: "", items: list }];
   const known = KIND_GROUPS.map(([kind]) => kind);
   const groups = KIND_GROUPS.map(([kind, title]) => ({ title, items: list.filter((a) => a.kind === kind) }));
   groups.push({ title: "", items: list.filter((a) => !known.includes(a.kind)) });
@@ -241,7 +273,7 @@ function gridStep(groups, row, col, dx, dy) {
 // What goes before a group's tiles: its heading, or for the untitled last
 // group a full-width break so it starts on a new line (navigation assumes it).
 function groupHead(group, r) {
-  if (!GROUP_BY_KIND) return [];
+  if (!prefs.groupByKind) return [];
   if (group.title) return [el("h2", "srow", group.title)];
   return r ? [el("div", "gbreak")] : [];
 }
@@ -308,9 +340,10 @@ function hints() {
     if (app && canRemove(app)) list.push(["menu", "Options"]);
     list.push(["back", "Home"]);
   } else if (joinPage) list = [["ok", "Open"], ["back", "Home"]];
+  else if (settingsPage) list = [["ok", "Change"], ["back", "Home"]];
   else {
     const app = apps[focus];
-    if (app && (app.store || app.joinPage)) list = [["ok", "Open"]];
+    if (app && (app.store || app.joinPage || app.settingsPage)) list = [["ok", "Open"]];
     else if (app && !stopping.has(app.id)) list = [["ok", app.running ? "Resume" : "Open"], ["menu", "Options"]];
   }
   const key = JSON.stringify(list);
@@ -365,11 +398,22 @@ function open(next) {
   if (card.kind === "pair") {
     const digits = el("div", "digits");
     card.digits.forEach((digit, i) => {
-      const box = el("span", "digit" + (i === card.sel ? " sel" : ""), String(digit));
-      box.onclick = () => { card.sel = i; drawDigits(); };
+      const box = el("span", "digit" + (card.sel === i ? " sel" : ""), String(digit));
+      box.onclick = () => { card.sel = i; drawPair(); };
       digits.append(box);
     });
     parts.push(digits);
+    // ADR 0029: what the device is. The five kinds (or the router's name when it
+    // has one) as chips, the picked one filled: Left/Right reach the row, Up/Down
+    // change it, exactly like a digit.
+    parts.push(el("p", "what", "What is it?"));
+    const kinds = el("div", "kinds" + (card.sel === card.digits.length ? " focus" : ""));
+    card.kinds.forEach((kind, i) => {
+      const chip = el("span", "kind" + (i === card.pick ? " on" : ""), kind);
+      chip.onclick = () => { card.pick = i; card.sel = card.digits.length; drawPair(); };
+      kinds.append(chip);
+    });
+    parts.push(kinds);
   }
   if (card.items) {
     const list = el("div", "items");
@@ -430,7 +474,8 @@ function cardInput(action) {
 // --- The store page (M7a) ---------------------------------------------------
 
 // The runner's catalogue is sorted Watch then Play, then by title; the page
-// groups it with GROUP_BY_KIND like the home (store.row is the group).
+// groups it like the home, when the household asked for groups (store.row is
+// the group; ADR 0029).
 function storeRows() {
   return kindGroups((store && store.apps) || []);
 }
@@ -745,6 +790,202 @@ function joinInput(action) {
   }
 }
 
+// --- The Settings page (ADR 0029) --------------------------------------------
+
+// The TV's own options live here, not in an app's Options menu: the last tile on
+// every home opens this page, a column of rows in the wizard's own shape. Every
+// screen shows the row it owns ("Others can join this screen"); the household's
+// values and the devices are the TV's, because changing them from a device would
+// change what the person on the couch sees with no way to tell them.
+function settingsRows() {
+  const onOff = (on) => (on ? "On" : "Off");
+  const rows = [];
+  if (shared.tv) {
+    const paired = pairedDevices === null ? "" : pairedDevices.length + " paired";
+    rows.push({ key: "devices", label: "Devices", value: paired });
+  }
+  if (typeof shared.joinable === "boolean") {
+    rows.push({ key: "join", label: "Others can join this screen", value: onOff(shared.joinable) });
+  }
+  if (shared.tv) {
+    rows.push({ key: "password", label: "Household password", value: "" });
+    rows.push({ key: "group", label: "Group apps by kind", value: onOff(prefs.groupByKind) });
+    rows.push({ key: "clock", label: "Clock", value: prefs.clock === "12h" ? "12-hour" : "24-hour" });
+    // Read only: what this install runs, and where the household page is.
+    rows.push({ key: "about", label: "About", value: (shared.about || {}).version || "" });
+  }
+  return rows;
+}
+
+function renderSettings() {
+  const rows = settingsRows();
+  const key = JSON.stringify([rows, settingsPage.row]);
+  if (key !== drawn) {
+    drawn = key;
+    $("apps").className = "settings";
+    const kids = [el("h2", "wtitle", "Settings")];
+    rows.forEach((row, i) => {
+      const line = el("div", "wrow" + (i === settingsPage.row ? " focus" : ""));
+      line.append(el("span", "wname", row.label));
+      if (row.value) line.append(el("span", "wabout", row.value));
+      // A click is the page's own testing path (the TV has no mouse).
+      line.onclick = () => { settingsPage.row = i; render(); settingsPlay(); };
+      kids.push(line);
+    });
+    $("apps").replaceChildren(...kids);
+  }
+  hints();
+}
+
+function openSettings() {
+  if (settingsPage) return;
+  settingsPage = { row: 0 };
+  drawn = "";
+  hinted = "";
+  render();
+  refreshSoon(); // the home poll keeps the rows true (joining, the household)
+  loadDevices();
+}
+
+function closeSettings() {
+  if (!settingsPage) return;
+  settingsPage = null;
+  drawn = "";
+  hinted = "";
+  render(); // the home from the last poll; refreshSoon brings it up to date
+  refreshSoon();
+}
+
+function settingsInput(action) {
+  if (action === "back") return closeSettings();
+  const rows = settingsRows();
+  if (!rows.length) return;
+  if (action === "ok") return settingsPlay();
+  const step = { up: -1, down: 1 }[action];
+  if (!step) return;
+  const row = settingsPage.row + step;
+  if (row < 0 || row >= rows.length) return;
+  settingsPage.row = row;
+  render();
+}
+
+function settingsPlay() {
+  const row = settingsRows()[settingsPage.row];
+  if (!row) return;
+  // The card opens from the answer, never from a list this page may not have
+  // yet (a press right after opening Settings showed "Loading..." for ever).
+  if (row.key === "devices") return loadDevices(true);
+  if (row.key === "join") return setJoinable(!shared.joinable);
+  if (row.key === "password") return openPassword();
+  if (row.key === "group") return setHousehold({ group_by_kind: !prefs.groupByKind }, "Cannot change it");
+  if (row.key === "clock") return setHousehold({ clock: prefs.clock === "12h" ? "24h" : "12h" }, "Cannot change it");
+  if (row.key === "about") return openAbout();
+}
+
+// "Others can join this screen" (ADR 0027): off ends the joins there (the runner).
+function setJoinable(next) {
+  api("/api/settings", { joinable: next }).then(() => {
+    shared.joinable = next;
+    if (settingsPage) render();
+  }, (e) => fail("Cannot change it", e));
+}
+
+// The household's own values: the runner answers the TV's home, which carries
+// them back, so the page and the runner never disagree.
+function setHousehold(body, what) {
+  api("/api/settings", body).then(update, (e) => fail(what, e));
+}
+
+// WEB_URL is a full URL and .env.example gives it with its port
+// (http://couch.lan:8970), so it is shown as it is and the port is appended
+// only when it has none: never "…:8970:8970".
+function webAddress(web) {
+  if (!web.address) return web.port ? "this machine's address, port " + web.port : "";
+  if (!web.port || /:\d+(\/|$)/.test(web.address)) return web.address;
+  return web.address + ":" + web.port;
+}
+
+function openAbout() {
+  const about = shared.about || {};
+  const version = about.version ? "Version " + about.version : "Version unknown";
+  const address = webAddress(about.web || {});
+  message("About", [version, address && "LAN page: " + address].filter(Boolean).join("\n"));
+}
+
+// --- The paired devices (ADR 0029) -------------------------------------------
+
+// Fetched when the page opens and every time the Devices row is pressed, so a
+// device that paired (or was renamed elsewhere) always shows as it is now.
+// `reopen` opens the card from this answer; a reload replaces a stale list.
+function loadDevices(reopen = false) {
+  if (!shared.tv) return;
+  api("/api/devices").then((answer) => {
+    pairedDevices = Array.isArray(answer.devices) ? answer.devices : [];
+    if (settingsPage) render();
+    // From the answer only where the press that asked for it still matters:
+    // B may have left Settings while the request was out.
+    if (reopen && settingsPage && !card) openDevices();
+  }, (e) => {
+    // Inside the card, not stacked over another one: nothing else is open when
+    // this is the Devices row that failed.
+    if (settingsPage && !card) message("Cannot load the devices", e.message);
+  });
+}
+
+function openDevices() {
+  const items = [];
+  if (pairedDevices === null) items.push({ label: "Loading...", run: () => {} });
+  else if (!pairedDevices.length) items.push({ label: "No devices have paired yet", run: () => {} });
+  for (const device of pairedDevices || []) {
+    items.push({ label: device.name, note: "Rename or forget it", run: () => deviceCard(device) });
+  }
+  items.push({ label: "Close", run: () => {} });
+  open({ kind: "menu", title: "Devices", items, sel: 0 });
+}
+
+function deviceCard(device) {
+  open({
+    kind: "menu", title: device.name, text: "Rename it, or forget it. Forgetting means it must pair again.",
+    items: [
+      { label: "Rename", run: () => renameCard(device) },
+      { label: "Forget", run: () => forgetCard(device) },
+      { label: "Close", run: () => {} },
+    ],
+    sel: 0,
+  });
+}
+
+// The same five kinds as the PIN card: a name read from the couch, not typed
+// with a pad.
+function renameCard(device) {
+  open({
+    kind: "menu", title: "What is " + device.name + "?", text: "Pick what it is.",
+    items: [...DEVICE_KINDS.map((kind) => ({ label: kind, run: () => renameDevice(device, kind) })),
+            { label: "Close", run: () => {} }],
+    sel: 0,
+  });
+}
+
+// Forget asks first, and starts on Keep: a device that has to pair again is a
+// person walking to the TV with their phone.
+function forgetCard(device) {
+  open({
+    kind: "menu", title: "Forget " + device.name + "?", text: "It must pair again.",
+    items: [{ label: "Forget", run: () => forgetDevice(device) }, { label: "Keep", run: () => {} }],
+    sel: 1,
+  });
+}
+
+function renameDevice(device, name) {
+  api("/api/devices/rename", { id: device.id, name }).then(() => loadDevices(true),
+    (e) => fail("Cannot rename " + device.name, e));
+}
+
+function forgetDevice(device) {
+  api("/api/devices/forget", { id: device.id }).then(() => loadDevices(true),
+    (e) => fail("Cannot forget " + device.name, e));
+}
+
 // --- First run: the wizard and the household password (M7c) -------------------
 
 function wordsText(words) { return words ? words.join(" ") : "Loading the words..."; }
@@ -975,19 +1216,35 @@ function passwordInput(action) {
 // --- The PIN card ----------------------------------------------------------
 
 // In place, like the menu's selection: redrawing the card replays its opening
-// animation on every press.
-function drawDigits() {
+// animation on every press. The last column is the kinds row (ADR 0029), so a
+// finger on Left/Right walks from the fourth digit to "What is it?".
+function drawPair() {
+  const onKinds = card.sel === card.digits.length;
   document.querySelectorAll("#card .digit").forEach((box, i) => {
     box.textContent = String(card.digits[i]);
-    box.className = "digit" + (i === card.sel ? " sel" : "");
+    box.className = "digit" + (card.sel === i ? " sel" : "");
+  });
+  document.querySelectorAll("#card .kind").forEach((chip, i) => {
+    chip.className = "kind" + (i === card.pick ? " on" : "");
+  });
+  document.querySelectorAll("#card .kinds").forEach((row) => {
+    row.className = "kinds" + (onKinds ? " focus" : "");
   });
 }
 
 function openPair(device) {
+  // The router's name for it when there is one (any other name is the server's
+  // "Device at <address>"): then the pick starts as that, and a person can say
+  // it is a phone instead (ADR 0029).
+  const known = device.name && !device.name.startsWith("Device at ") ? device.name : "";
   open({
     kind: "pair", id: device.id, name: device.name,
     title: "Pair " + device.name + "?", text: "Type the PIN shown on the device",
     digits: [0, 0, 0, 0], sel: 0,
+    // `kinds` are the picks and `pick` the one chosen: never `kind`, which is
+    // the card's own type everywhere else (a duplicate key in this object
+    // literal would make the whole card unreadable as a PIN card).
+    kinds: known ? [known, ...DEVICE_KINDS] : [...DEVICE_KINDS], pick: 0,
     // When the card appeared. The same A press that opened an app behind it can
     // arrive just after, and it would send the four zeros the card opens with
     // (a PIN that is certainly wrong); pairInput ignores A for a moment.
@@ -996,15 +1253,22 @@ function openPair(device) {
 }
 
 function pairInput(action) {
+  const last = card.digits.length; // the kinds row
   if (action === "up" || action === "down") {
-    // A wheel: up adds one, down takes one, both wrap around 0 to 9.
-    card.digits[card.sel] = (card.digits[card.sel] + (action === "up" ? 1 : 9)) % 10;
-    drawDigits();
+    // A wheel: up adds one, down takes one, both wrap around. On the kinds row
+    // it walks the five kinds the same way.
+    const step = action === "up" ? 1 : -1;
+    if (card.sel === last) {
+      card.pick = (card.pick + step + card.kinds.length) % card.kinds.length;
+    } else {
+      card.digits[card.sel] = (card.digits[card.sel] + step + 10) % 10;
+    }
+    drawPair();
   } else if (action === "left" || action === "right") {
     const sel = card.sel + (action === "left" ? -1 : 1);
-    if (sel >= 0 && sel < card.digits.length) {
+    if (sel >= 0 && sel <= last) {
       card.sel = sel;
-      drawDigits();
+      drawPair();
     }
   } else if (action === "ok") {
     // The press may have been meant for the tile under the card (see openPair).
@@ -1023,9 +1287,10 @@ function ignorePair(id) { ignoredPairs.add(id); }
 function sendPin() {
   const { id, name } = card;
   const pin = card.digits.join("");
+  const pick = card.kinds[card.pick];
   ignorePair(id);
   close();
-  api("/api/pair", { id, pin }).then(() => {
+  api("/api/pair", { id, pin, name: pick }).then(() => {
     // The server says the PIN reached the waiting device, not that pairing
     // worked: a wrong PIN fails on the device (Moonlight shows it there), so
     // there is nothing to say here.
@@ -1053,8 +1318,11 @@ function syncPairing(pending) {
 
 // --- Actions ---------------------------------------------------------------
 
+// Options on an app, and nothing else: the household's options moved to the
+// Settings page (ADR 0029), so an app's menu is the app's own. With no app
+// focused there is nothing to offer, and no empty menu.
 function options(app) {
-  if (app && (app.store || app.joinPage)) return; // these tiles have no menu of their own
+  if (app && (app.store || app.joinPage || app.settingsPage)) return; // these tiles have no menu of their own
   if (app && stopping.has(app.id)) return;
   const items = [];
   if (app) {
@@ -1062,31 +1330,8 @@ function options(app) {
     if (app.running) items.push({ label: "Stop", note: "Unsaved progress is lost", run: () => stop(app) });
     else items.push({ label: "Uninstall", run: () => askUninstall(app) });
   }
-  if (typeof shared.joinable === "boolean") items.push(joinableItem());
-  // The household password lives on the TV's menus only.
-  if (shared.tv) items.push({ label: "Household password", run: openPassword });
   if (!items.length) return;
-  open({ kind: "menu", app, title: app ? app.title : "Options", items, sel: 0 });
-}
-
-// "Others can join this screen: On": A toggles and the menu stays open, so the
-// value can be read and changed again. Off ends the joins there (the runner).
-function joinableItem() {
-  const label = (on) => "Others can join this screen: " + (on ? "On" : "Off");
-  const note = (on) => on ? "Other devices can show and play this screen" : "Hidden from other devices' Join page";
-  const item = {
-    keep: true, label: label(shared.joinable), note: note(shared.joinable),
-    run: () => {
-      const next = !shared.joinable;
-      api("/api/settings", { joinable: next }).then(() => {
-        shared.joinable = next;
-        item.label = label(next);
-        item.note = note(next);
-        if (card && card.items && card.items.includes(item)) drawItems();
-      }, (e) => fail("Cannot change it", e));
-    },
-  };
-  return item;
+  open({ kind: "menu", app, title: app.title, items, sel: 0 });
 }
 
 function screenName(screen) {
@@ -1099,6 +1344,7 @@ let cancelled = null; // app id whose start card was cancelled while the launch 
 function play(app, confirm = false) {
   if (app && app.store) return openStore();
   if (app && app.joinPage) return openJoin();
+  if (app && app.settingsPage) return openSettings();
   if (!app || launching || stopping.has(app.id)) return;
   launching = true;
   cancelled = null;
@@ -1224,6 +1470,7 @@ function input(action) {
   if (wizard) return wizardInput(action);
   if (store) return storeInput(action);
   if (joinPage) return joinInput(action);
+  if (settingsPage) return settingsInput(action);
   const moves = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] };
   if (moves[action]) move(...moves[action]);
   else if (action === "ok") play(apps[focus]);
@@ -1243,8 +1490,9 @@ function update(home) {
     joinList = home.join;
     noteShared(home);
   }
+  noteHousehold(home);
   const joinTile = joinList.length ? [{ ...JOIN_TILE, badge: joinList.length }] : [];
-  apps = home.apps.concat(joinTile, [STORE_TILE]);
+  apps = home.apps.concat(joinTile, [STORE_TILE, SETTINGS_TILE]);
   const again = apps.findIndex((a) => a.id === current);
   focus = again >= 0 ? again : Math.min(focus, Math.max(apps.length - 1, 0));
   for (const id of stopping) if (!(byId(id) || {}).running) stopping.delete(id);
@@ -1359,7 +1607,12 @@ function poll(now) {
 requestAnimationFrame(poll);
 
 function tick() {
-  $("clock").textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  // The household's clock (ADR 0029): 24h by default, 12h when it was picked.
+  // hourCycle, not the hour12 flag: some engines draw midnight as "24:00"
+  // when it is false, and h23 cannot.
+  $("clock").textContent = new Date().toLocaleTimeString([], {
+    hour: "2-digit", minute: "2-digit", hourCycle: prefs.clock === "12h" ? "h12" : "h23",
+  });
 }
 tick();
 setInterval(tick, 10000);

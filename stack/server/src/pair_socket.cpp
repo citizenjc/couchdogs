@@ -41,10 +41,21 @@ constexpr std::string_view kUnknownOp = "unknown op";
 constexpr std::string_view kLineTooLong = "line too long";
 constexpr std::string_view kNoLongerWaiting = "no longer waiting";
 constexpr std::string_view kBadPin = "the PIN must be 4 digits";
+constexpr std::string_view kNoSuchDevice = "no such device";
+// A name is any text, cleaned and cut to 32 bytes by the server; only nothing
+// left of it is refused.
+constexpr std::string_view kBadName = "give the device a name";
+constexpr std::string_view kCouldNotSave = "could not save it";
 
 std::string error_answer(std::string_view text) {
   boost::json::object answer;
   answer["error"] = std::string(text);
+  return boost::json::serialize(answer);
+}
+
+std::string ok_answer() {
+  boost::json::object answer;
+  answer["ok"] = true;
   return boost::json::serialize(answer);
 }
 
@@ -82,13 +93,55 @@ std::string answer_for(Pairing &pairing, const std::string &line) {
     return boost::json::serialize(answer);
   }
 
-  if (op == "pin") {
-    switch (pairing.enter_pin(string_field(request, "id"), string_field(request, "pin"))) {
-    case PinResult::ok: {
-      boost::json::object answer;
-      answer["ok"] = true;
-      return boost::json::serialize(answer);
+  if (op == "devices") {
+    // ADR 0029: the paired devices, as Settings > Devices lists them. Never
+    // with a certificate: the id is enough to rename or forget one.
+    boost::json::array devices;
+    for (const auto &device : pairing.devices()) {
+      boost::json::object entry;
+      entry["id"] = device.id;
+      entry["name"] = device.name;
+      devices.push_back(std::move(entry));
     }
+    boost::json::object answer;
+    answer["devices"] = std::move(devices);
+    return boost::json::serialize(answer);
+  }
+
+  if (op == "rename") {
+    // A clients.json that cannot be written throws: the answer is still one line,
+    // and the io thread must keep serving the TV.
+    try {
+      switch (pairing.rename(string_field(request, "id"), string_field(request, "name"))) {
+      case RenameResult::ok:
+        return ok_answer();
+      case RenameResult::bad_name:
+        return error_answer(kBadName);
+      case RenameResult::no_such_device:
+        break;
+      }
+    } catch (const std::exception &) {
+      return error_answer(kCouldNotSave);
+    }
+    return error_answer(kNoSuchDevice);
+  }
+
+  if (op == "forget") {
+    try {
+      if (pairing.forget(string_field(request, "id"))) {
+        return ok_answer();
+      }
+    } catch (const std::exception &) {
+      return error_answer(kCouldNotSave);
+    }
+    return error_answer(kNoSuchDevice);
+  }
+
+  if (op == "pin") {
+    switch (pairing.enter_pin(string_field(request, "id"), string_field(request, "pin"),
+                              string_field(request, "name"))) {
+    case PinResult::ok:
+      return ok_answer();
     case PinResult::bad_pin:
       return error_answer(kBadPin);
     case PinResult::no_such_request:

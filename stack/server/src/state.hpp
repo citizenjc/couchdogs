@@ -18,6 +18,10 @@ struct ClientCert {
   std::string pem;
 };
 
+/// The longest device name the household may pick (ADR 0029): five kinds fit
+/// with room for a DNS name, and a TV card never has to cut it.
+constexpr std::size_t kMaxDeviceName = 32;
+
 /// Everything the server must remember across restarts.
 struct State {
   std::string uniqueid;
@@ -35,6 +39,22 @@ State load_state(const std::filesystem::path &state_dir);
 /// rewrites clients.json atomically (temporary file in the same directory then
 /// rename), so a crash never leaves a half-written pairing list.
 void add_client(const std::filesystem::path &state_dir, const ClientCert &client);
+
+/// Rewrites clients.json the way add_client does (0600, temporary file, rename).
+/// The pair socket's rename and forget use it (ADR 0029).
+void save_clients(const std::filesystem::path &state_dir, const std::vector<ClientCert> &clients);
+
+/// The name a person picked, as it is stored (ADR 0029): control characters
+/// (and the DEL) removed, trimmed, at most kMaxDeviceName bytes and never cut
+/// inside a UTF-8 sequence. Empty when nothing is left, which the caller refuses.
+std::string clean_device_name(const std::string &raw);
+
+/// `wanted` made unique among `clients` (names compared case-insensitively,
+/// the entry whose PEM is `except_pem` left out): "Handheld", then
+/// "Handheld 2", "Handheld 3"... A name already long is cut to make room for
+/// the number. A name nobody else has is returned unchanged.
+std::string unique_device_name(const std::vector<ClientCert> &clients, const std::string &wanted,
+                               const std::string &except_pem = {});
 
 /// Moonlight's client id: `d` followed by the first 12 hex characters of the
 /// sha256 of the certificate's DER encoding. Stable per certificate.

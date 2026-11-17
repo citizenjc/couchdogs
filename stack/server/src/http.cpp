@@ -539,7 +539,7 @@ std::vector<Pairing::Waiting> Pairing::list() const {
   return waiting;
 }
 
-PinResult Pairing::enter_pin(const std::string &id, const std::string &pin) {
+PinResult Pairing::enter_pin(const std::string &id, const std::string &pin, const std::string &name) {
   if (!is_pin(pin)) {
     return PinResult::bad_pin;
   }
@@ -558,7 +558,7 @@ PinResult Pairing::enter_pin(const std::string &id, const std::string &pin) {
       pending_.erase(matching);
       // The answer it computed comes back with the request, so the reply below
       // happens outside the lock.
-      answer = finish_phase1(next->request, pin);
+      answer = finish_phase1(next->request, pin, name);
     }
   }
 
@@ -568,6 +568,89 @@ PinResult Pairing::enter_pin(const std::string &id, const std::string &pin) {
   }
   next->reply(*answer);
   return PinResult::ok;
+}
+
+std::vector<Paired> Pairing::devices() const {
+  std::vector<Paired> paired;
+  std::lock_guard clients_lock(clients_mutex_);
+  paired.reserve(state_.clients.size());
+  for (const auto &client : state_.clients) {
+    try {
+      paired.push_back(Paired{.id = device_id(client.pem), .name = client.name});
+    } catch (const std::runtime_error &) {
+      // A record whose certificate does not parse is not a device anybody can
+      // rename or forget: it authorises nobody either.
+    }
+  }
+  std::sort(paired.begin(), paired.end(), [](const Paired &left, const Paired &right) {
+    auto lower = [](std::string text) {
+      for (auto &c : text) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      }
+      return text;
+    };
+    return lower(left.name) < lower(right.name);
+  });
+  return paired;
+}
+
+RenameResult Pairing::rename(const std::string &id, const std::string &name) {
+  const auto cleaned = clean_device_name(name);
+  if (cleaned.empty()) {
+    return RenameResult::bad_name;
+  }
+
+  std::lock_guard clients_lock(clients_mutex_);
+  // A copy, saved before it becomes the live list: save_clients can throw
+  // (a full disk), and a rename that failed to save must not be live until the
+  // next restart (the socket would say "could not save it" about a change that
+  // happened).
+  auto clients = state_.clients;
+  for (auto &client : clients) {
+    std::string found;
+    try {
+      found = device_id(client.pem);
+    } catch (const std::runtime_error &) {
+      continue;
+    }
+    if (found != id) {
+      continue;
+    }
+    // Its own name is not a clash: a device renamed to what it is called now
+    // keeps it, and two "Phone"s become "Phone" and "Phone 2".
+    client.name = unique_device_name(clients, cleaned, client.pem);
+    save_clients(state_dir_, clients);
+    state_.clients = std::move(clients);
+    logs::log(logs::info, "pairing: renamed the device {}", found);
+    return RenameResult::ok;
+  }
+  return RenameResult::no_such_device;
+}
+
+bool Pairing::forget(const std::string &id) {
+  std::lock_guard clients_lock(clients_mutex_);
+  // Saved first, then live: a forget that could not be saved must not take
+  // effect until the next restart, or the device is gone until the file says
+  // otherwise (the socket answers "could not save it").
+  auto clients = state_.clients;
+  for (auto it = clients.begin(); it != clients.end(); ++it) {
+    std::string found;
+    try {
+      found = device_id(it->pem);
+    } catch (const std::runtime_error &) {
+      continue;
+    }
+    if (found != id) {
+      continue;
+    }
+    clients.erase(it);
+    save_clients(state_dir_, clients);
+    state_.clients = std::move(clients);
+    // The id, never the name beside a certificate: a name is user content.
+    logs::log(logs::info, "pairing: forgot the device {}", found);
+    return true;
+  }
+  return false;
 }
 
 std::size_t Pairing::drop_waiting(const std::string &address) {
@@ -597,7 +680,8 @@ std::size_t Pairing::waiting() const {
   return pending_.size();
 }
 
-Pairing::Result Pairing::finish_phase1(const Request &request, const std::string &pin) {
+Pairing::Result Pairing::finish_phase1(const Request &request, const std::string &pin,
+                                      const std::string &name) {
   if (!is_hex(request.salt) || !is_hex(request.client_cert)) {
     return {Status::bad_request, fail_pair("Malformed pair request")};
   }
@@ -612,6 +696,19 @@ Pairing::Result Pairing::finish_phase1(const Request &request, const std::string
     entry.client_cert = crypto::hex_to_str(request.client_cert, true);
     entry.aes_key = aes_key;
     entry.last_phase = 1;
+    entry.picked = false;
+    if (!name.empty()) {
+      // ADR 0029: the PIN card's pick replaces the DNS name (or "Device at
+      // <address>"). A pick with nothing left in it keeps the DNS name: a junk
+      // pick must never fail a pairing the person already confirmed with a PIN.
+      // Lock order everywhere: mutex_, then clients_mutex_.
+      const auto picked = clean_device_name(name);
+      if (!picked.empty()) {
+        std::lock_guard clients_lock(clients_mutex_);
+        entry.name = unique_device_name(state_.clients, picked, entry.client_cert);
+        entry.picked = true;
+      }
+    }
     cache_[request.cache_key] = std::move(entry);
     return {Status::ok, xml};
   } catch (const std::runtime_error &) {
@@ -731,7 +828,21 @@ Pairing::Result Pairing::phase4(const std::string &cache_key, const std::string 
   // reads the list).
   {
     std::lock_guard clients_lock(clients_mutex_);
-    ClientCert client{.name = cache.name, .pem = cache.client_cert};
+    // ADR 0029: the pick was made unique against the clients of that moment, and
+    // the device is only stored here. Two pairings that picked the same kind
+    // close together (PIN card, LAN page, ./couchdogs pair) or a rename in
+    // between would otherwise both land on it, so it is made unique again now.
+    // A DNS name is stored as it is: two routers may give two devices one name.
+    const auto name = cache.picked ? unique_device_name(state_.clients, cache.name, cache.client_cert)
+                                   : cache.name;
+    ClientCert client{.name = name, .pem = cache.client_cert};
+    // The file first: a pairing that cannot be written must not be live until
+    // the next restart (or it works now and is gone tomorrow).
+    try {
+      add_client(state_dir_, client);
+    } catch (const std::runtime_error &) {
+      return {Status::bad_request, fail_pair("The pairing could not be saved")};
+    }
     auto existing = std::find_if(state_.clients.begin(), state_.clients.end(), [&client](const ClientCert &other) {
       return other.pem == client.pem;
     });
@@ -740,7 +851,6 @@ Pairing::Result Pairing::phase4(const std::string &cache_key, const std::string 
     } else {
       state_.clients.push_back(client);
     }
-    add_client(state_dir_, client);
   }
   // The address, so an owner reading the log knows which device paired. Never the
   // certificate, a key or the PIN.
@@ -976,6 +1086,7 @@ void Http::start() {
     std::string body{std::istreambuf_iterator<char>(request->content), {}};
     std::string pin;
     std::string id;
+    std::string name;
     try {
       const auto parsed = boost::json::parse(body);
       const auto &object = parsed.as_object();
@@ -984,6 +1095,11 @@ void Http::start() {
       }
       if (const auto *value = object.if_contains("id"); value && value->is_string()) {
         id = value->as_string().c_str();
+      }
+      // The name the PIN card picked (ADR 0029); `./couchdogs pair` may pass one
+      // too, and a client that sends none keeps the DNS name.
+      if (const auto *value = object.if_contains("name"); value && value->is_string()) {
+        name = value->as_string().c_str();
       }
     } catch (const std::exception &) {
       send<SimpleWeb::HTTP>(*response, Status::bad_request, "expected {\"pin\":\"1234\"}", "text/plain");
@@ -1012,7 +1128,7 @@ void Http::start() {
       }
     }
 
-    switch (impl->pairing.enter_pin(id, pin)) {
+    switch (impl->pairing.enter_pin(id, pin, name)) {
     case PinResult::ok:
       send<SimpleWeb::HTTP>(*response, Status::ok, "OK", "text/plain");
       return;

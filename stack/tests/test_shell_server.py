@@ -609,3 +609,73 @@ def test_a_password_is_never_logged(http, runner_api, capsys):
     post(http + "/api/household/password", {"password": "zebra quilt marble"})
     err = capsys.readouterr()
     assert "zebra" not in err.out + err.err
+
+
+# --- devices and the household settings (ADR 0029) ---------------------------
+
+def test_pair_forwards_the_picked_name(pair_http):
+    url, state = pair_http
+    assert post(url + "/api/pair", {"id": "a1b2c3d4", "pin": "1234", "name": "Phone"}) == (200, {"ok": True})
+    assert state["requests"] == [{"op": "pin", "id": "a1b2c3d4", "pin": "1234", "name": "Phone"}]
+    # A name that is not text is dropped, never sent: the server keeps the DNS name.
+    assert post(url + "/api/pair", {"id": "a1b2c3d4", "pin": "1234", "name": 7}) == (200, {"ok": True})
+    assert state["requests"][1] == {"op": "pin", "id": "a1b2c3d4", "pin": "1234"}
+
+
+def test_devices_are_listed_through_the_pair_socket(pair_http):
+    url, state = pair_http
+    state["reply"] = lambda request: {"devices": [
+        {"id": "d0123456789ab", "name": "Handheld"}, {"id": "d000000000001", "name": "Phone"}]}
+    assert get(url + "/api/devices")[0] == 200
+    body = json.loads(get(url + "/api/devices")[2])
+    assert body["devices"] == [{"id": "d0123456789ab", "name": "Handheld"},
+                               {"id": "d000000000001", "name": "Phone"}]
+    assert state["requests"][0] == {"op": "devices"}
+
+
+@pytest.mark.parametrize("path,body,expected", [
+    ("/api/devices/rename", {"id": "d0123456789ab", "name": "Phone"},
+     {"op": "rename", "id": "d0123456789ab", "name": "Phone"}),
+    ("/api/devices/forget", {"id": "d0123456789ab"}, {"op": "forget", "id": "d0123456789ab"}),
+])
+def test_a_rename_and_a_forget_reach_the_server(pair_http, path, body, expected):
+    url, state = pair_http
+    assert post(url + path, body) == (200, {"ok": True})
+    assert state["requests"] == [expected]
+
+
+@pytest.mark.parametrize("path,body", [
+    ("/api/devices/rename", {"id": "d0123456789ab"}),
+    ("/api/devices/rename", {"id": "d0123456789ab", "name": "  "}),
+    ("/api/devices/rename", {"id": "d0123456789ab", "name": 7}),
+    ("/api/devices/rename", {"name": "Phone"}),
+    ("/api/devices/forget", {}),
+    ("/api/devices/forget", {"id": ""}),
+])
+def test_a_rename_or_forget_without_an_id_is_refused_before_the_socket(pair_http, path, body):
+    url, state = pair_http
+    assert post(url + path, body)[0] == 400
+    assert state["requests"] == []
+
+
+def test_a_refused_rename_shows_the_servers_sentence(pair_http):
+    url, state = pair_http
+    state["reply"] = lambda request: {"error": "no such device"}
+    assert post(url + "/api/devices/forget", {"id": "d0123456789ab"}) == (409, {"error": "no such device"})
+
+
+@pytest.mark.parametrize("body", [
+    {"group_by_kind": True}, {"clock": "12h"}, {"group_by_kind": False, "clock": "24h"},
+])
+def test_the_household_settings_reach_the_runner(shell_url, runner_api, body):
+    runner_api["replies"][("POST", "/settings")] = (200, {"settings": {"group_by_kind": True, "clock": "12h"}})
+    assert post(shell_url + "/api/settings", body) == (200, {"settings": {"group_by_kind": True, "clock": "12h"}})
+    assert runner_api["posts"] == [("/settings", body)]
+
+
+@pytest.mark.parametrize("body", [
+    {"clock": "13h"}, {"clock": 12}, {"group_by_kind": "yes"}, {"group_by_kind": 1}, {},
+])
+def test_a_household_setting_that_is_not_a_value_is_refused(shell_url, runner_api, body):
+    assert post(shell_url + "/api/settings", body)[0] == 400
+    assert runner_api["posts"] == []

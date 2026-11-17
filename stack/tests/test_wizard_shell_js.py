@@ -151,11 +151,11 @@ const CARDS = {
   out.doneDecided = run("wizardDecided");
   out.doneWizard = run("wizard");
 
-  // The Options card.
+  // The Settings page's Household password row (ADR 0029: the TV's own options
+  // moved there from the app's Options menu).
   posts.length = 0;
-  run("shared.tv = true; apps = [{ id: 'a', title: 'A' }]; focus = 0; options(apps[0]);");
-  out.optionLabels = run("card.items.map((i) => i.label)");
-  run("card.items.find((i) => i.label === 'Household password').run()"); // pick() closes first
+  run("shared.tv = true; shared.joinable = true; settingsPage = { row: 2 }; settingsPlay();");
+  out.settingLabels = run("settingsRows().map((r) => r.label)");
   await tick(); await tick();
   out.cardKind = run("card && card.kind");
   const w1 = run("card.words.join(' ')");
@@ -245,8 +245,8 @@ def test_no_wizard_is_decided_for_good(seen):
     assert seen["doneDecided"] is True and seen["doneWizard"] is None
 
 
-def test_options_holds_household_password_and_the_card_saves(seen):
-    assert "Household password" in seen["optionLabels"]
+def test_settings_holds_household_password_and_the_card_saves(seen):
+    assert "Household password" in seen["settingLabels"]
     assert seen["cardKind"] == "password"
     assert seen["changedWords"] is True
     assert ["alt", "Other words"] in seen["hintsBefore"]

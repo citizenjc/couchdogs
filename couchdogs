@@ -6,7 +6,8 @@
 # only reads /sys; it writes .env and creates the data folders, plus the
 # library subfolders after a yes (ADR 0004).
 # `./couchdogs pair` pairs a Moonlight device from a shell, for a host with no
-# TV in front of it (the TV's home screen is the usual way, M6b).
+# TV in front of it (the TV's home screen is the usual way, M6b); `devices`,
+# `rename` and `forget` do what the TV's Settings > Devices page does (ADR 0029).
 # `./couchdogs password` sets the household password for the LAN page (M7c).
 # `./couchdogs import-wolf DIR` copies a Wolf install's pairings and shared app
 # profiles into the data folder (dry run unless DRY=0).
@@ -30,7 +31,11 @@ die() { echo "couchdogs: $*" >&2; exit 1; }
 
 usage() {
     echo "usage: ./couchdogs setup          detect the TV's GPU and write .env" >&2
-    echo "       ./couchdogs pair [ID] [PIN]  list devices waiting to pair, or send one its PIN" >&2
+    echo "       ./couchdogs pair [--name NAME] [ID] [PIN]" >&2
+    echo "                     list devices waiting to pair, or send one its PIN (and a name)" >&2
+    echo "       ./couchdogs devices          list the devices that have paired" >&2
+    echo "       ./couchdogs rename ID NAME   rename a paired device (Phone, Handheld, ... or any text)" >&2
+    echo "       ./couchdogs forget ID [--yes] forget a paired device, so it must pair again" >&2
     echo "       ./couchdogs password         set the household password (for the LAN page)" >&2
     echo "       ./couchdogs import-wolf DIR  copy a Wolf data folder's pairings and app profiles (DRY=0 to act)" >&2
     exit 2
@@ -378,6 +383,10 @@ import_wolf() {  # import_wolf WOLF_DIR
 case ${1:-} in
     setup) setup ;;
     pair) shift; pair "$@" ;;
+    # The device list without a TV (ADR 0029): the same pair socket commands.
+    devices) shift; pair devices "$@" ;;
+    rename) shift; pair rename "$@" ;;
+    forget) shift; pair forget "$@" ;;
     password) password ;;
     import-wolf) shift; import_wolf "$@" ;;
     *) usage ;;

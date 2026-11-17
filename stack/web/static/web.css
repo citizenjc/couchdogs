@@ -15,6 +15,9 @@ label { display: block; margin: 8px 0 4px; }
 input[type=password], input[type=text] { width: 100%; padding: 10px; font: inherit; border-radius: 6px;
      border: 1px solid #555; background: #1d1d1f; color: inherit; }
 input.pin { width: 5.5em; text-align: center; letter-spacing: 0.3em; }
+/* The device's kind on a pairing row (ADR 0029): a short pick, not a field. */
+select.kind { font: inherit; padding: 10px; border-radius: 6px; border: 1px solid #555;
+              background: #1d1d1f; color: inherit; }
 button { font: inherit; padding: 10px 16px; margin: 8px 8px 0 0; border: 0; border-radius: 6px;
      background: #4a7bd0; color: #fff; }
 button.quiet { background: #48484d; }

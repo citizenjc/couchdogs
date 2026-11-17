@@ -1,10 +1,10 @@
-"""stack/shell/web/shell.js: GROUP_BY_KIND, one switch for the home and the Store.
+"""stack/shell/web/shell.js: the household's grouping, on the home and the Store.
 
-Off by default (see test_store_rows_shell_js); this runs the page with the
-switch on, so the day it becomes a setting both pages already group alike:
-Watch, then Play, each under its heading, then the Store and Join tiles on a
-line of their own. Up/Down cross from one group to the next, keeping the
-column where the next line is long enough.
+Off by default (see test_store_rows_shell_js); this runs the page with it on
+(the household's "Group apps by kind", ADR 0029), so both pages group alike:
+Watch, then Play, each under its heading, then the Store, Join and Settings
+tiles on a line of their own. Up/Down cross from one group to the next, keeping
+the column where the next line is long enough.
 """
 import json
 import shutil
@@ -17,7 +17,8 @@ from test_store_shell_js import HARNESS, SHELL_JS
 PROBE = r"""
 const probe = `
   (() => {
-    const out = { on: GROUP_BY_KIND };
+    prefs.groupByKind = true;
+    const out = { on: prefs.groupByKind };
     const names = () => document.getElementById("apps").kids
       .map((k) => k.className === "srow" ? "#" + k.textContent : k.className === "gbreak" ? "|" : k.className);
 
@@ -57,16 +58,12 @@ process.stdout.write(JSON.stringify(vm.runInContext(probe, sandbox)));
 
 
 @pytest.fixture(scope="module")
-def page(tmp_path_factory):
+def page():
     node = shutil.which("node")
     if node is None:
         pytest.skip("node is not installed")
-    source = SHELL_JS.read_text()
-    assert "const GROUP_BY_KIND = false;" in source
-    on = tmp_path_factory.mktemp("groups") / "shell.js"
-    on.write_text(source.replace("const GROUP_BY_KIND = false;", "const GROUP_BY_KIND = true;"))
     harness = HARNESS[:HARNESS.index("const probe")] + PROBE
-    run = subprocess.run([node, "-e", harness, str(on)], capture_output=True, text=True, timeout=120)
+    run = subprocess.run([node, "-e", harness, str(SHELL_JS)], capture_output=True, text=True, timeout=120)
     assert run.returncode == 0, run.stderr
     return json.loads(run.stdout)
 
