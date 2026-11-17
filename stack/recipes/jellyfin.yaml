@@ -18,6 +18,7 @@ mounts:
 # (recipes/plex.yaml says why each one).
 security:
   security_opt: [seccomp=unconfined, apparmor=unconfined, systempaths=unconfined]
+  why: "Jellyfin runs in Flatpak's bwrap sandbox, which needs user namespaces and its own /proc"
 store:
   about: "Jellyfin: your Jellyfin server's films, shows and music"
   kind: watch

@@ -96,3 +96,21 @@ store: {about: "x", kind: watch, size: 1g}
 """,
         "app.yaml")
     assert catalogue.check_build(tmp_path, r) is None
+
+
+def test_hash_folders_matches_source_hash(tmp_path):
+    # The host's images carry source_hash labels; a store repo that lays the
+    # same files out elsewhere must compute the same label.
+    build_folders(tmp_path)
+    other = tmp_path / "elsewhere" / "image"
+    write(other / "Dockerfile", "FROM couchdogs-base:local\n")
+    write(other / "start.sh", "run\n")
+    assert catalogue.hash_folders([("base", tmp_path / "base"), ("app", other)]) == \
+        catalogue.source_hash(tmp_path, "app")
+    assert catalogue.hash_folders([("base", tmp_path / "base")]) == catalogue.base_hash(tmp_path)
+
+
+def test_hash_folders_names_count(tmp_path):
+    build_folders(tmp_path)
+    assert catalogue.hash_folders([("base", tmp_path / "base"), ("other", tmp_path / "app")]) != \
+        catalogue.source_hash(tmp_path, "app")

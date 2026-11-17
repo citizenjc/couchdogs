@@ -38,8 +38,8 @@ STORE_KINDS = ("watch", "play")
 KEYS = {"id", "title", "icon", "image", "command", "env", "mem_limit", "devices",
         "mounts", "copies", "home_gesture", "pads", "security", "store"}
 MOUNT_KEYS = {"folder", "target", "read_only", "systems", "optional"}
-STORE_KEYS = {"about", "kind", "size", "build"}
-SECURITY_KEYS = {"cap_add", "security_opt"}
+STORE_KEYS = {"about", "kind", "size", "build", "redistribute"}
+SECURITY_KEYS = {"cap_add", "security_opt", "why"}
 # Docker capability names without the CAP_ prefix; ALL is as good as privileged.
 CAP_RE = re.compile(r"^(?!CAP_)(?!ALL$)[A-Z][A-Z_]*$")
 # Only switching Docker's default profiles off: a custom seccomp or AppArmor
@@ -69,6 +69,9 @@ class Store:
     kind: str  # a STORE_KINDS row
     size: int  # approximate disk use after install: the free-space check, and the card until installed
     build: str | None = None  # folder under stack/images/, for our own images
+    # False: the app's licence may not allow publishing its image, so the
+    # store builds it on the host instead of pulling it (ADR 0030).
+    redistribute: bool = True
 
 
 @dataclass(frozen=True)
@@ -88,6 +91,9 @@ class Recipe:
     # Flatpak sandbox. Empty for most apps.
     cap_add: list[str] = field(default_factory=list)
     security_opt: list[str] = field(default_factory=list)
+    # Why the app needs them, in plain words: the store's details card shows
+    # it, and the store repo refuses a loosened sandbox without one.
+    security_why: str = ""
     store: Store | None = None
     pads: str = "all"
 
@@ -179,6 +185,7 @@ def _store(data: dict, image: str) -> Store | None:
             kind=_choice(store, "kind", STORE_KINDS),
             size=_size(store, "size"),
             build=_build(store, image),
+            redistribute=_bool(store, "redistribute", True),
         )
     # One prefix for every store error: the failing line names its field.
     except RecipeError as e:
@@ -209,10 +216,10 @@ def _mount(item) -> Mount:
     )
 
 
-def _security(data: dict) -> tuple[list[str], list[str]]:
+def _security(data: dict) -> tuple[list[str], list[str], str]:
     security = data.get("security", {})
     if not isinstance(security, dict):
-        raise RecipeError(f"security: expected {{cap_add, security_opt}}, got {security!r}")
+        raise RecipeError(f"security: expected {{cap_add, security_opt, why}}, got {security!r}")
     unknown = set(security) - SECURITY_KEYS
     if unknown:
         raise RecipeError(f"security: unknown key(s) {', '.join(sorted(map(str, unknown)))}")
@@ -222,7 +229,26 @@ def _security(data: dict) -> tuple[list[str], list[str]]:
     opts = security.get("security_opt", [])
     if not isinstance(opts, list) or any(o not in SECURITY_OPTS for o in opts):
         raise RecipeError(f"security: security_opt: expected names from {', '.join(SECURITY_OPTS)}, got {opts!r}")
-    return list(caps), list(opts)
+    why = security.get("why", "")
+    if not isinstance(why, str):
+        raise RecipeError(f"security: why: expected text, got {why!r}")
+    return list(caps), list(opts), why.strip()
+
+
+# Options that only tighten the sandbox need no reason.
+TIGHTENING_OPTS = ("no-new-privileges",)
+
+
+def policy_errors(recipe: Recipe) -> list[str]:
+    """What the store repo refuses in a recipe the parser accepts.
+
+    A recipe that loosens Docker's sandbox (a capability, a profile off) must
+    say why, so a reviewer and the household can judge it (ADR 0030).
+    """
+    loosened = recipe.cap_add or [o for o in recipe.security_opt if o not in TIGHTENING_OPTS]
+    if loosened and not recipe.security_why:
+        return [f"{recipe.id}: security loosens the sandbox ({', '.join(loosened)}) without a why line"]
+    return []
 
 
 def _parse(data) -> Recipe:
@@ -258,7 +284,7 @@ def _parse(data) -> Recipe:
     if not isinstance(mounts, list):
         raise RecipeError(f"mounts: expected a list, got {mounts!r}")
 
-    cap_add, security_opt = _security(data)
+    cap_add, security_opt, security_why = _security(data)
     image = _image(data)
 
     return Recipe(
@@ -275,6 +301,7 @@ def _parse(data) -> Recipe:
         home_gesture=_choice(data, "home_gesture", HOME_GESTURES),
         cap_add=cap_add,
         security_opt=security_opt,
+        security_why=security_why,
         store=_store(data, image),
         pads=_choice(data, "pads", PADS),
     )

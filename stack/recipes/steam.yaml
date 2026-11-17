@@ -23,8 +23,11 @@ home_gesture: long
 # same three as Plex (recipes/plex.yaml says why each one).
 security:
   security_opt: [seccomp=unconfined, apparmor=unconfined, systempaths=unconfined]
+  why: "Steam runs games in its own bwrap container, which needs user namespaces and its own /proc"
 store:
   about: "Steam in Big Picture mode; games install into your library's games folder"
   kind: play
   size: 3g
   build: steam
+  # Its licence may not allow publishing the image: built on the host (ADR 0030).
+  redistribute: false

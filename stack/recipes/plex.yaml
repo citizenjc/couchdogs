@@ -19,9 +19,12 @@ mounts:
 # one left on fails; SYS_ADMIN is not needed.
 security:
   security_opt: [seccomp=unconfined, apparmor=unconfined, systempaths=unconfined]
+  why: "Plex runs in Flatpak's bwrap sandbox, which needs user namespaces and its own /proc"
 # The TV's Store card; `build` is the folder under stack/images/.
 store:
   about: "Plex HTPC: your Plex server's films, shows and music"
   kind: watch
   size: 3g  # measured 3.1 GB on the host (2026-11-16)
   build: plex
+  # Its licence may not allow publishing the image: built on the host (ADR 0030).
+  redistribute: false

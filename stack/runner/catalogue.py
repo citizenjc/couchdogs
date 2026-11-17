@@ -32,18 +32,28 @@ def _source_files(folder: Path) -> list[Path]:
     return sorted(files, key=lambda p: p.relative_to(folder).as_posix())
 
 
-def _hash(images_dir: Path, builds: tuple[str, ...]) -> str:
+def hash_folders(folders: list[tuple[str, Path]]) -> str:
+    """SHA-256 over each (name, folder) in order: the source label's scheme.
+
+    The name, not the folder's path, goes into the hash, so a store repo
+    that keeps an app in apps/<id>/image computes the label the runner
+    computes for images/<id> (ADR 0030).
+    """
     digest = hashlib.sha256()
-    for build in builds:
-        folder = Path(images_dir) / build
+    for name, folder in folders:
+        folder = Path(folder)
         for path in _source_files(folder):
             # The folder name is in the hash so moving a file from the base
             # to the app cannot pass as an unchanged tree.
             rel = path.relative_to(folder).as_posix()
-            digest.update(f"{build}/{rel}\0".encode())
+            digest.update(f"{name}/{rel}\0".encode())
             digest.update(path.read_bytes())
             digest.update(b"\0")
     return digest.hexdigest()
+
+
+def _hash(images_dir: Path, builds: tuple[str, ...]) -> str:
+    return hash_folders([(build, Path(images_dir) / build) for build in builds])
 
 
 def source_hash(images_dir: Path, build: str) -> str:

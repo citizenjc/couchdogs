@@ -246,13 +246,14 @@ def test_shipped_stores():
     assert recipes["es-de"].store == recipes_mod.Store(
         "Retro games from your ROM folder, with the emulators", "play", 6 * 1024**3, "es-de")
     assert recipes["plex"].store == recipes_mod.Store(
-        "Plex HTPC: your Plex server's films, shows and music", "watch", 3 * 1024**3, "plex")
+        "Plex HTPC: your Plex server's films, shows and music", "watch", 3 * 1024**3, "plex", redistribute=False)
     assert recipes["vacuumtube"].store == recipes_mod.Store(
         "YouTube's TV app, with controller support", "watch", 2 * 1024**3, "vacuumtube")
     assert recipes["jellyfin"].store == recipes_mod.Store(
         "Jellyfin: your Jellyfin server's films, shows and music", "watch", 4 * 1024**3, "jellyfin")
     assert recipes["steam"].store == recipes_mod.Store(
-        "Steam in Big Picture mode; games install into your library's games folder", "play", 3 * 1024**3, "steam")
+        "Steam in Big Picture mode; games install into your library's games folder", "play", 3 * 1024**3, "steam",
+        redistribute=False)
 
 
 def test_new_app_recipes():
@@ -271,3 +272,48 @@ def test_new_app_recipes():
     assert recipes["vacuumtube"].security_opt == []
     sandbox = ["seccomp=unconfined", "apparmor=unconfined", "systempaths=unconfined"]
     assert recipes["jellyfin"].security_opt == recipes["steam"].security_opt == sandbox
+
+
+def test_store_redistribute():
+    store = 'store: {about: "x", kind: play, size: 1g%s}\n'
+    r = recipes_mod.parse_recipe(with_key(store % ""), "demo.yaml")
+    assert r.store.redistribute is True
+    r = recipes_mod.parse_recipe(with_key(store % ", redistribute: false"), "demo.yaml")
+    assert r.store.redistribute is False
+    with pytest.raises(recipes_mod.RecipeError, match="redistribute"):
+        recipes_mod.parse_recipe(with_key(store % ", redistribute: maybe"), "demo.yaml")
+
+
+def test_security_why():
+    r = recipes_mod.parse_recipe(
+        with_key('security: {security_opt: [seccomp=unconfined], why: "bwrap needs namespaces"}'),
+        "demo.yaml")
+    assert r.security_why == "bwrap needs namespaces"
+    assert recipes_mod.parse_recipe(BASE, "demo.yaml").security_why == ""
+    with pytest.raises(recipes_mod.RecipeError, match="why"):
+        recipes_mod.parse_recipe(with_key("security: {why: [x]}"), "demo.yaml")
+
+
+@pytest.mark.parametrize("security, errors", [
+    ("", 0),
+    ("security: {security_opt: [no-new-privileges]}", 0),
+    ("security: {security_opt: [seccomp=unconfined]}", 1),
+    ("security: {cap_add: [SYS_NICE]}", 1),
+    ('security: {cap_add: [SYS_NICE], why: "realtime audio"}', 0),
+])
+def test_policy_errors_ask_why_a_sandbox_is_loosened(security, errors):
+    r = recipes_mod.parse_recipe(with_key(security) if security else BASE, "demo.yaml")
+    found = recipes_mod.policy_errors(r)
+    assert len(found) == errors
+    assert all("why" in e and "demo" in e for e in found)
+
+
+def test_shipped_recipes_pass_the_store_policy():
+    for path in sorted((STACK / "recipes").glob("*.yaml")):
+        r = recipes_mod.parse_recipe(path.read_text(), path.name)
+        assert recipes_mod.policy_errors(r) == [], path.name
+
+
+def test_plex_and_steam_are_not_redistributed():
+    loaded = recipes_mod.load_recipes(STACK / "recipes")[0]
+    assert {i for i, r in loaded.items() if not r.store.redistribute} == {"plex", "steam"}
