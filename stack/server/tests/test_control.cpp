@@ -360,10 +360,17 @@ std::string keyboard(int vk, bool down) {
 }
 
 std::string utf8_text(std::string_view text) {
-  pkts::UTF8_TEXT_PACKET packet{};
-  input_header(packet, pkts::UTF8_TEXT);
-  std::memcpy(packet.text, text.data(), std::min(text.size(), sizeof(packet.text)));
-  return as_bytes(packet);
+  // Moonlight sends only the bytes it has: 12 + n, never the full 44 byte struct,
+  // with data_size = 4 + n (LiSendUtf8TextEvent, big-endian like every header).
+  const auto length = std::min(text.size(), static_cast<std::size_t>(pkts::UTF8_TEXT_MAX_LEN));
+  pkts::INPUT_PKT header{};
+  header.packet_type = 0x0206; // INPUT_DATA
+  header.packet_len = static_cast<unsigned short>(sizeof(pkts::INPUT_PKT) + length);
+  header.data_size = boost::endian::native_to_big(static_cast<unsigned int>(4 + length));
+  header.type = pkts::UTF8_TEXT;
+  std::string bytes = as_bytes(header);
+  bytes.append(text.data(), length);
+  return bytes;
 }
 
 // netfloat is a byte array (no return by value): the float goes in little-endian.
@@ -875,7 +882,7 @@ TEST_CASE("mouse, keys and text become datagrams for the device's own screen", "
   REQUIRE(client.wait_connected(5s));
 
   client.send(mouse_move_rel(12, -7));
-  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"rel","dx":12,"dy":-7})"));
+  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"rel","dx":12,"dy":-7,"dev":"dtest"})"));
 
   // Moonlight sends the client's pointer in its own window, so the daemon gets a
   // fraction of the screen; a zero size is not a position.
@@ -886,29 +893,67 @@ TEST_CASE("mouse, keys and text become datagrams for the device's own screen", "
   CHECK(object.at("op") == "abs");
   CHECK(object.at("x").as_double() == 0.5);
   CHECK(object.at("y").as_double() == 0.5);
+  CHECK(object.at("dev") == "dtest");
   client.send(mouse_move_abs(1, 1, 0, 0));
   CHECK_FALSE(receive_json(input, 200ms).has_value());
 
   client.send(mouse_button(1, true));
-  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"button","button":1,"down":true})"));
+  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"button","button":1,"down":true,"dev":"dtest"})"));
   client.send(mouse_button(1, false));
-  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"button","button":1,"down":false})"));
+  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"button","button":1,"down":false,"dev":"dtest"})"));
   client.send(mouse_button(6, true)); // Moonlight only numbers 1 to 5
   CHECK_FALSE(receive_json(input, 200ms).has_value());
 
   client.send(mouse_scroll(120));
-  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"scroll","dy":120})"));
+  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"scroll","dy":120,"dev":"dtest"})"));
   client.send(mouse_hscroll(-120));
-  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"hscroll","dx":-120})"));
+  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"hscroll","dx":-120,"dev":"dtest"})"));
 
   // Moonlight sets the high bit of its key code; the daemon wants the VK alone.
   client.send(keyboard(0x41, true));
-  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"key","vk":65,"down":true})"));
+  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"key","vk":65,"down":true,"dev":"dtest"})"));
   client.send(keyboard(0x41, false));
-  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"key","vk":65,"down":false})"));
+  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"key","vk":65,"down":false,"dev":"dtest"})"));
 
   client.send(utf8_text("Plex"));
-  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"text","text":"Plex"})"));
+  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"text","text":"Plex","dev":"dtest"})"));
+}
+
+TEST_CASE("text arrives with the length the client sent, not a full struct", "[control][input]") {
+  // The on-screen keyboard's text is the one input a Moonlight client truncates:
+  // the packet is 12 + n bytes. A size check against the 44 byte struct dropped
+  // every character (the review's C1). "ç" is 2 UTF-8 bytes, and 32 is the most a
+  // packet holds.
+  Fixture fixture;
+  FakePadd padd_socket(fixture.dir.path);
+  const auto target = fixture.launch();
+  FakeInput input(fixture.screen_socket("dtest"));
+  FakeClient client(fixture.control.port(), target.connect_data, launch_request().aes_key);
+  REQUIRE(client.wait_connected(5s));
+
+  client.send(utf8_text("\u00e7"));
+  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"text","text":"\u00e7","dev":"dtest"})"));
+
+  const std::string full(pkts::UTF8_TEXT_MAX_LEN, 'a');
+  client.send(utf8_text(full));
+  const auto longest = receive_json(input, 5s);
+  REQUIRE(longest.has_value());
+  const auto &text = longest->as_object().at("text").as_string();
+  CHECK(std::string_view(text.data(), text.size()) == full);
+
+  // A packet shorter than its own input header is not text at all, and a
+  // data_size that claims more than arrived cannot make us read past the end.
+  pkts::INPUT_PKT short_text{};
+  short_text.packet_type = 0x0206; // INPUT_DATA
+  short_text.packet_len = 6;
+  short_text.type = pkts::UTF8_TEXT;
+  client.send(as_bytes(short_text).substr(0, 6));
+  CHECK_FALSE(receive_json(input, 200ms).has_value());
+  pkts::INPUT_PKT lying = short_text;
+  lying.packet_len = static_cast<unsigned short>(sizeof(pkts::INPUT_PKT));
+  lying.data_size = boost::endian::native_to_big(100u);
+  client.send(as_bytes(lying));
+  CHECK_FALSE(receive_json(input, 200ms).has_value());
 }
 
 TEST_CASE("touch becomes one datagram per finger event", "[control][input]") {
@@ -930,7 +975,14 @@ TEST_CASE("touch becomes one datagram per finger event", "[control][input]") {
   CHECK(object.at("y").as_double() == Catch::Approx(0.75));
 
   client.send(touch(pkts::TOUCH_EVENT_MOVE, 3, 0.5f, 0.5f));
-  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"touch","id":3,"event":"move","x":0.5,"y":0.5})"));
+  CHECK(receive_json(input, 5s) ==
+        json::parse(R"({"op":"touch","id":3,"event":"move","x":0.5,"y":0.5,"dev":"dtest"})"));
+
+  // A hover is not a finger: placing one would drag while the pen moves above
+  // the screen and click when it leaves (the review's I3).
+  client.send(touch(pkts::TOUCH_EVENT_HOVER, 3, 0.5f, 0.5f));
+  client.send(touch(pkts::TOUCH_EVENT_HOVER_LEAVE, 3, 0.5f, 0.5f));
+  CHECK_FALSE(receive_json(input, 200ms).has_value());
 
   // Moonlight's cancel-all is the daemon's cancel: no click may land.
   client.send(touch(pkts::TOUCH_EVENT_CANCEL_ALL, 0, 0.0f, 0.0f));
@@ -967,13 +1019,13 @@ TEST_CASE("input follows a join and the screen left behind is released", "[contr
     client.send(mouse_move_rel(2, 2));
     on_tv = receive_json(tv, 100ms);
   }
-  CHECK(on_tv == json::parse(R"({"op":"rel","dx":2,"dy":2})"));
+  CHECK(on_tv == json::parse(R"({"op":"rel","dx":2,"dy":2,"dev":"dtest"})"));
 
   // Before the first event on the TV's screen, the screen it left was told to let
   // go: a key held across the join must not stay down in an app there.
   bool released = false;
   while (const auto queued = receive_json(device, 100ms)) {
-    if (*queued == json::parse(R"({"op":"release"})")) {
+    if (*queued == json::parse(R"({"op":"release","dev":"dtest"})")) {
       released = true;
     }
   }
@@ -992,7 +1044,7 @@ TEST_CASE("a device that leaves lets go of its held button and key", "[control][
   REQUIRE(receive_json(input, 5s).has_value());
 
   client.disconnect_now();
-  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"release"})"));
+  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"release","dev":"dtest"})"));
 }
 
 TEST_CASE("a screen without an input daemon costs the event, not the session", "[control][input]") {

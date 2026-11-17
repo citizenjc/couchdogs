@@ -29,6 +29,15 @@ inline constexpr std::size_t kMaxInputDatagram = 4096;
 /// TV). Empty in, empty out.
 std::filesystem::path input_socket_for(const std::filesystem::path &screen_pipewire_socket);
 
+/// What a send does when the daemon's datagram queue is full (EAGAIN: the kernel
+/// refuses once `net.unix.max_dgram_qlen` datagrams wait). A move is worth
+/// nothing a moment later, so it goes; a button, a key, text or a finger's up is
+/// state the app would keep, so it waits a few milliseconds instead.
+enum class InputDelivery {
+  kDropWhenFull,
+  kRetryWhenFull,
+};
+
 /// Sends datagrams to one screen's `couchdogs-input`. Called from the control
 /// channel's ENet thread only, so it needs no lock.
 class InputClient {
@@ -50,14 +59,16 @@ public:
   bool started() const;
 
   /// One datagram, already serialized (JSON). Dropped when the daemon is not
-  /// listening, or when its queue is full; the caller never learns which event
-  /// was lost. Never logged: it carries keys and text.
-  void send(const std::filesystem::path &input_socket, std::string_view datagram);
+  /// listening, and when its queue is full unless `delivery` says to retry.
+  /// Never logged: it carries keys and text.
+  void send(const std::filesystem::path &input_socket, std::string_view datagram,
+            InputDelivery delivery = InputDelivery::kDropWhenFull);
 
-  /// `{"op":"release"}`: whatever buttons and keys that screen's daemon holds,
-  /// let go. Sent when a device leaves or its stream moves to another screen, so
-  /// a held key is not left down in an app nobody is looking at.
-  void release(const std::filesystem::path &input_socket);
+  /// `{"op":"release","dev":<device>}`: whatever buttons and keys that screen's
+  /// daemon holds for one device, let go. Sent when a device leaves or its stream
+  /// moves to another screen, so a held key is not left down in an app nobody is
+  /// looking at.
+  void release(const std::filesystem::path &input_socket, std::string_view device);
 
 private:
   struct Impl;

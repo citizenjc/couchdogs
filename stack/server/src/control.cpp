@@ -236,7 +236,7 @@ struct Control::Impl {
   /// goes up, and a touch gesture is cancelled without a click.
   void release_input(Peer &state) {
     if (!state.input_socket.empty()) {
-      input.release(state.input_socket);
+      input.release(state.input_socket, state.device);
       state.input_socket.clear();
     }
   }
@@ -244,7 +244,10 @@ struct Control::Impl {
   /// One input datagram for the screen the device is watching now (ADR 0028): its
   /// own, or the one it joined. A join moves it, and the screen that had the
   /// device's mouse and keys is told to let go first, so nothing stays held there.
-  void send_input(Peer &state, const boost::json::object &datagram) {
+  /// `delivery` is the retry the state-changing ops get: a dropped key up leaves
+  /// Xwayland autorepeating in the app.
+  void send_input(Peer &state, const boost::json::object &datagram,
+                  InputDelivery delivery = InputDelivery::kDropWhenFull) {
     // Asked per event rather than cached at connect: a join changes the answer
     // within the source poll's second, and the lookup is a map read.
     const auto target = sessions.control_target(state.connect_data);
@@ -259,8 +262,13 @@ struct Control::Impl {
       release_input(state);
       state.input_socket = socket;
     }
+    // Every datagram names its device: two devices on one screen each keep their
+    // own gesture, held keys and held buttons (M1). Copied because the caller's
+    // object is const; this is one small object per event.
+    auto with_device = datagram;
+    with_device["dev"] = state.device;
     // Serialized here and never logged: it is a person's input.
-    input.send(socket, boost::json::serialize(datagram));
+    input.send(socket, boost::json::serialize(with_device), delivery);
   }
 
   /// An input op's JSON object: `{"op": name}` with the fields the daemon reads.
@@ -568,7 +576,7 @@ struct Control::Impl {
       auto datagram = op("button");
       datagram["button"] = static_cast<std::int64_t>(packet.button);
       datagram["down"] = input.type == pkts::MOUSE_BUTTON_PRESS;
-      send_input(state, datagram);
+      send_input(state, datagram, InputDelivery::kRetryWhenFull);
       break;
     }
     case pkts::MOUSE_SCROLL: {
@@ -606,24 +614,35 @@ struct Control::Impl {
       auto datagram = op("key");
       datagram["vk"] = static_cast<std::int64_t>(raw & 0x7FFFu);
       datagram["down"] = input.type == pkts::KEY_PRESS;
-      send_input(state, datagram);
+      send_input(state, datagram, InputDelivery::kRetryWhenFull);
       break;
     }
     case pkts::UTF8_TEXT: {
-      if (plaintext.size() < sizeof(pkts::UTF8_TEXT_PACKET)) {
+      // Moonlight sends only the bytes it has: the plaintext is the 12 byte input
+      // header plus the text, never a full 44 byte struct (LiSendUtf8TextEvent
+      // sets data_size to 4 + the text's length). Wolf takes the length from
+      // data_size and so must we, or every on-screen keyboard character is lost.
+      if (plaintext.size() < sizeof(pkts::INPUT_PKT)) {
         return;
       }
-      pkts::UTF8_TEXT_PACKET packet{};
-      std::memcpy(&packet, plaintext.data(), sizeof(packet));
-      const auto length = strnlen(packet.text, sizeof(packet.text));
+      const auto claimed = boost::endian::big_to_native(input.data_size);
+      if (claimed < 4) {
+        return;
+      }
+      // The bound is what is really here, which for a well-formed packet is
+      // data_size - 4: a client that lies cannot make us read past the end.
+      const auto length = std::min<std::size_t>(
+          {static_cast<std::size_t>(claimed - 4), plaintext.size() - sizeof(pkts::INPUT_PKT),
+           static_cast<std::size_t>(pkts::UTF8_TEXT_MAX_LEN)});
       if (length == 0) {
         return;
       }
       auto datagram = op("text");
       // A JSON string, which boost escapes; the daemon types it character by
       // character. Never logged.
-      datagram["text"] = boost::json::string(std::string_view(packet.text, length));
-      send_input(state, datagram);
+      datagram["text"] =
+          boost::json::string(std::string_view(plaintext.data() + sizeof(pkts::INPUT_PKT), length));
+      send_input(state, datagram, InputDelivery::kRetryWhenFull);
       break;
     }
     case pkts::TOUCH: {
@@ -641,7 +660,9 @@ struct Control::Impl {
       datagram["event"] = std::string(event);
       datagram["x"] = clamp01(utils::from_netfloat(packet.x));
       datagram["y"] = clamp01(utils::from_netfloat(packet.y));
-      send_input(state, datagram);
+      // A finger going down, up or cancelled is state; a move is not.
+      send_input(state, datagram, std::string_view(event) == "move" ? InputDelivery::kDropWhenFull
+                                                                    : InputDelivery::kRetryWhenFull);
       break;
     }
     default:
@@ -651,17 +672,21 @@ struct Control::Impl {
   }
 
   /// Moonlight's touch event as the daemon's op, or nullptr for one that is not a
-  /// finger going down, moving or leaving (Wolf places a finger for hover too; here
-  /// hovering would be a click nobody asked for).
+  /// finger going down, moving or leaving. A hover is not a finger: Moonlight
+  /// sends HOVER repeatedly while a pen or a hover-sensing screen moves without
+  /// contact, and placing a finger there would press and drag, and click when it
+  /// leaves (the review's I3). So hovering is ignored, as the comment always said.
   static const char *touch_event(pkts::TOUCH_EVENT_TYPE type) {
     switch (type) {
     case pkts::TOUCH_EVENT_HOVER:
+    case pkts::TOUCH_EVENT_HOVER_LEAVE:
+    case pkts::TOUCH_EVENT_BUTTON_ONLY:
+      return nullptr;
     case pkts::TOUCH_EVENT_DOWN:
       return "down";
     case pkts::TOUCH_EVENT_MOVE:
       return "move";
     case pkts::TOUCH_EVENT_UP:
-    case pkts::TOUCH_EVENT_HOVER_LEAVE:
       return "up";
     case pkts::TOUCH_EVENT_CANCEL:
     case pkts::TOUCH_EVENT_CANCEL_ALL:
