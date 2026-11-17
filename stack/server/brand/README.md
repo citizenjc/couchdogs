@@ -5,12 +5,15 @@ Three PNGs, baked in at configure time (`make_includable` in
 
 ## The app icon Moonlight lists
 
-`couchdogs-icon.png` is the home screen's mark in a form Moonlight's app list can
-show (256x256 PNG). It is generated from `stack/brand/couchdogs-icon.svg` and
-kept here because the server image is built from `stack/server` alone.
+`couchdogs-boxart.png` (600x800) is the picture Moonlight shows for the one app.
+Moonlight stretches every app picture to 3:4 and shows the name only under its
+own placeholder, so it is the dogs with the word under them (a square icon came
+out squashed). It is generated from `brand/couchdogs-boxart.svg` (written by
+`brand/generate.py`) and kept here because the server image is built from
+`stack/server` alone.
 
     uv run --no-project --with cairosvg python -c \
-      'import cairosvg; cairosvg.svg2png(url="brand/couchdogs-icon.svg", write_to="stack/server/brand/couchdogs-icon.png", output_width=256, output_height=256)'
+      'import cairosvg; cairosvg.svg2png(url="brand/couchdogs-boxart.svg", write_to="stack/server/brand/couchdogs-boxart.png", output_width=600, output_height=800)'
 
 ## The "On the TV" marker
 

@@ -514,7 +514,7 @@ TEST_CASE("serverinfo over HTTPS shows PairStatus 1 for a paired client", "[HTTP
   SECTION("a device with a launch shows the server busy with the one app") {
     server.sessions.streaming_device = client.device;
     auto busy = https_get(server.http->https_port(), "/serverinfo", client);
-    REQUIRE_THAT(busy.body, ContainsSubstring("<currentgame>1</currentgame>"));
+    REQUIRE_THAT(busy.body, ContainsSubstring("<currentgame>2</currentgame>"));
     REQUIRE_THAT(busy.body, ContainsSubstring("<state>SUNSHINE_SERVER_BUSY</state>"));
   }
 }
@@ -531,7 +531,7 @@ TEST_CASE("serverinfo advertises H264 and HEVC, not AV1", "[HTTP]") {
   REQUIRE_THAT(reply.body, ContainsSubstring("<MaxLumaPixelsHEVC>1869449984</MaxLumaPixelsHEVC>"));
 }
 
-TEST_CASE("applist has one app Couchdogs id 1", "[HTTP]") {
+TEST_CASE("applist has one app Couchdogs id 2", "[HTTP]") {
   TestServer server;
   auto client = server.pair("handheld");
   server.start();
@@ -541,7 +541,7 @@ TEST_CASE("applist has one app Couchdogs id 1", "[HTTP]") {
   REQUIRE(reply.status == 200);
   REQUIRE_THAT(reply.body, ContainsSubstring("<root status_code=\"200\">"));
   REQUIRE_THAT(reply.body, ContainsSubstring("<IsHdrSupported>0</IsHdrSupported>"));
-  REQUIRE_THAT(reply.body, ContainsSubstring("<AppTitle>Couchdogs</AppTitle><ID>1</ID>"));
+  REQUIRE_THAT(reply.body, ContainsSubstring("<AppTitle>Couchdogs</AppTitle><ID>2</ID>"));
   // One app, not a list of Wolf's runners.
   REQUIRE(reply.body.find("<App>") == reply.body.rfind("<App>"));
 }
@@ -551,15 +551,26 @@ TEST_CASE("appasset serves the Couchdogs icon", "[HTTP]") {
   auto client = server.pair("phone");
   server.start();
 
-  auto reply = https_get(server.http->https_port(), "/appasset?appid=1", client);
+  auto reply = https_get(server.http->https_port(), "/appasset?appid=2", client);
 
   REQUIRE(reply.status == 200);
   REQUIRE(reply.content_type == "image/png");
   REQUIRE(reply.body.size() > 1000);
   REQUIRE(reply.body.rfind(std::string("\x89PNG\r\n\x1a\n", 8), 0) == 0);
 
+  SECTION("the picture is 3:4, as Moonlight stretches it") {
+    // IHDR: width and height are big-endian at bytes 16 and 20.
+    const auto be32 = [&](std::size_t at) {
+      uint32_t value = 0;
+      for (std::size_t i = 0; i < 4; ++i) value = (value << 8) | static_cast<unsigned char>(reply.body[at + i]);
+      return value;
+    };
+    REQUIRE(be32(16) * 4 == be32(20) * 3);
+  }
+
   SECTION("an app that does not exist has no icon") {
-    REQUIRE(https_get(server.http->https_port(), "/appasset?appid=2", client).status == 404);
+    // 1 was the app's id while its picture was square; Moonlight caches by id.
+    REQUIRE(https_get(server.http->https_port(), "/appasset?appid=1", client).status == 404);
   }
 }
 
@@ -572,7 +583,7 @@ TEST_CASE("unpaired client cannot launch", "[HTTP]") {
   // readable 401 instead of a handshake failure), the launch does not.
   auto stranger = make_client(server.dir.path, nullptr, "stranger");
 
-  auto reply = https_get(server.http->https_port(), "/launch?appid=1&mode=1920x1080x60", stranger);
+  auto reply = https_get(server.http->https_port(), "/launch?appid=2&mode=1920x1080x60", stranger);
 
   REQUIRE(reply.status == 401);
   REQUIRE_THAT(reply.body, ContainsSubstring("The client is not authorized"));
@@ -585,7 +596,7 @@ TEST_CASE("launch passes mode and rikey", "[HTTP]") {
   server.start();
 
   auto reply = https_get(server.http->https_port(),
-                         "/launch?appid=1&mode=1280x720x30&rikey=00112233445566778899aabbccddeeff&rikeyid=12345"
+                         "/launch?appid=2&mode=1280x720x30&rikey=00112233445566778899aabbccddeeff&rikeyid=12345"
                          "&surroundAudioInfo=196610",
                          client);
 
@@ -626,7 +637,7 @@ TEST_CASE("one device's launch does not block another device's request", "[HTTP]
   std::promise<Reply> slow_reply;
   std::thread launching([&] {
     slow_reply.set_value(https_get(server.http->https_port(),
-                                   "/launch?appid=1&mode=1280x720x30"
+                                   "/launch?appid=2&mode=1280x720x30"
                                    "&rikey=00112233445566778899aabbccddeeff&rikeyid=1",
                                    slow));
   });
@@ -659,7 +670,7 @@ TEST_CASE("stopping the servers does not wait for a launch stuck in the runner",
   std::thread launching([&] {
     try {
       (void)https_get(server.http->https_port(),
-                      "/launch?appid=1&mode=1280x720x30"
+                      "/launch?appid=2&mode=1280x720x30"
                       "&rikey=00112233445566778899aabbccddeeff&rikeyid=1",
                       client);
     } catch (const std::exception &) {
@@ -697,7 +708,7 @@ TEST_CASE("rikeyid accepts Moonlight's signed 32-bit values", "[HTTP]") {
   // wrapped it; both spellings of the same four bytes must start the same stream.
   auto launch = [&](const std::string &rikeyid) {
     return https_get(server.http->https_port(),
-                     "/launch?appid=1&mode=1920x1080x60&rikey=00112233445566778899aabbccddeeff&rikeyid=" +
+                     "/launch?appid=2&mode=1920x1080x60&rikey=00112233445566778899aabbccddeeff&rikeyid=" +
                          rikeyid,
                      client);
   };
@@ -736,7 +747,7 @@ TEST_CASE("resume behaves as launch", "[HTTP]") {
   auto client = server.pair("handheld");
   server.start();
 
-  auto reply = https_get(server.http->https_port(), "/resume?appid=1&mode=1920x1080x60&rikey=00112233445566778899aabbccddeeff&rikeyid=1", client);
+  auto reply = https_get(server.http->https_port(), "/resume?appid=2&mode=1920x1080x60&rikey=00112233445566778899aabbccddeeff&rikeyid=1", client);
 
   // No session resume in M6a: a fresh stream of the same screen, announced as a
   // normal game session (Task 8 replaces the running stream).

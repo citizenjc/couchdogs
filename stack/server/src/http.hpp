@@ -3,7 +3,7 @@
 //
 // Adapted from Wolf (games-on-whales/wolf, MIT) src/moonlight-server/rest/
 // endpoints.hpp, servers.cpp and custom-https.cpp at dfbcda0; changes: one app
-// ("Couchdogs", id 1) instead of Wolf's config, clients come from Task 2's state
+// ("Couchdogs", id 2) instead of Wolf's config, clients come from Task 2's state
 // directory, the client-certificate check is x509::is_paired (DER equality with
 // a stored pairing; see ORIGIN), the PIN arrives from POST /pin on the loopback
 // HTTP port or from the pair socket the TV shell reads (pair_socket.hpp), instead

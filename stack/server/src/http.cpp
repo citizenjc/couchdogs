@@ -153,11 +153,13 @@ namespace {
 using XML = moonlight::XML;
 using SimpleWeb::CaseInsensitiveMultimap;
 
-/// The only app (Moonlight app id 1): a launch means "this device's screen",
-/// and a device has one screen (Task 8).
+/// The only app: a launch means "this device's screen", and a device has one
+/// screen (Task 8). Moonlight caches an app's picture by app id for good, so
+/// the id goes up when the picture changes (2: the 3:4 box art, the square
+/// icon came out squashed).
 constexpr std::string_view kAppTitle = "Couchdogs";
-constexpr std::string_view kAppId = "1";
-constexpr int kAppIdNumber = 1;
+constexpr std::string_view kAppId = "2";
+constexpr int kAppIdNumber = 2;
 
 // A screen is 1080p; 720p is offered because the encoder scales to whatever the
 // client picks (ADR 0015: the scale_vaapi filter). AV1 is never advertised.

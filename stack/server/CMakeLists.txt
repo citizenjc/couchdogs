@@ -102,8 +102,8 @@ set(BUILD_TESTING ${COUCHDOGS_BUILD_TESTING} CACHE BOOL "" FORCE)
 # The app icon Moonlight asks for on /appasset and the "On the TV" marker's two
 # PNGs. They are baked into the binary the way Wolf bakes its PIN page, so the
 # runtime image needs no extra file; the icon is generated from
-# stack/brand/couchdogs-icon.svg (see below), the marker by make_marker.py.
-set(BRAND_ICON ${CMAKE_CURRENT_SOURCE_DIR}/brand/couchdogs-icon.png)
+# brand/couchdogs-boxart.svg (see brand/README.md), the marker by make_marker.py.
+set(BRAND_ICON ${CMAKE_CURRENT_SOURCE_DIR}/brand/couchdogs-boxart.png)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${BRAND_ICON})
 set(MARKER_PILL ${CMAKE_CURRENT_SOURCE_DIR}/brand/on-tv-pill.png)
 set(MARKER_GLYPH ${CMAKE_CURRENT_SOURCE_DIR}/brand/on-tv-glyph.png)

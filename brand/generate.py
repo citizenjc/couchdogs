@@ -226,8 +226,10 @@ def mark(couch=COUCH):
         f'<rect x="154" y="74" width="34" height="46" rx="13" fill="{couch}"/>'
         f'<rect x="30" y="58" width="140" height="62" rx="14" fill="{couch}" stroke="{BG}" stroke-width="2"/>')
 
-def wordmark(x=210, base=98, xh=33.0, track=-1.0, stroke=1.6):
-    """'couch' + 'dogs' as glyph paths, scaled so the x-height is xh px, thickened with a same-colour stroke."""
+def wordmark(x=210, base=98, xh=33.0, track=-1.0, stroke=1.6, width_only=False):
+    """'couch' + 'dogs' as glyph paths, scaled so the x-height is xh px, thickened with a same-colour stroke.
+
+    width_only: return the advance width instead, to centre the word."""
     f = TTFont(FONT)
     gs, cmap, hmtx = f.getGlyphSet(), f.getBestCmap(), f["hmtx"]
     xhu = getattr(f["OS/2"], "sxHeight", 0)
@@ -244,13 +246,22 @@ def wordmark(x=210, base=98, xh=33.0, track=-1.0, stroke=1.6):
             d.append(pen.getCommands())
             cx += hmtx[gn][0] * s + track
         svg.append(f'<path d="{" ".join(d)}" fill="{col}" stroke="{col}" stroke-width="{stroke}" stroke-linejoin="round"/>')
-    return "".join(svg)
+    return cx - x - track if width_only else "".join(svg)
 
 files = {
  "couchdogs-mark.svg": f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 140">{mark()}</svg>',
  "couchdogs-icon.svg": f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><rect width="240" height="240" rx="52" fill="{BG}"/><g transform="translate(20,40)">{mark()}</g></svg>',
  "couchdogs-logo.svg": f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 140"><rect width="640" height="140" fill="{BG}"/><g transform="translate(0,4)">{mark()}</g>{wordmark()}</svg>',
 }
+# Moonlight's app list stretches every picture to 3:4 (200x267 in AppView.qml)
+# and shows the app's name only under its own placeholder, so the box art is
+# 3:4 with the word under the dogs.
+BOX_XH = 22.0
+box_word = wordmark(x=0, base=0, xh=BOX_XH, width_only=True)
+files["couchdogs-boxart.svg"] = (
+    f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400"><rect width="300" height="400" fill="{BG}"/>'
+    f'<g transform="translate(40,104) scale(1.1)">{mark()}</g>'
+    f'{wordmark(x=(300 - box_word) / 2, base=316, xh=BOX_XH)}</svg>')
 # For dark screens (the TV's home screen): navy dogs vanish on navy and light
 # ones lost their faces, so the dogs stay as they are, lit from behind by a
 # soft blue like a TV in a dark room. The wider viewBox keeps the glow whole.
