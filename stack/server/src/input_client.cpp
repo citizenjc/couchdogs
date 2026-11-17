@@ -49,6 +49,16 @@ struct InputClient::Impl {
   /// instead of one per mouse move (a client sends dozens a second).
   bool unreachable = false;
   std::string unreachable_path;
+  /// The last configuration mistake logged, so it is one line and not one per event.
+  std::string reported;
+
+  void log_once(const std::string &message) {
+    if (reported == message) {
+      return;
+    }
+    reported = message;
+    logs::log(logs::warning, "[control] {}", message);
+  }
 
   void send_to(const sockaddr_un &address, const std::string &path, std::string_view datagram) {
     if (fd < 0) {
@@ -106,6 +116,12 @@ void InputClient::send(const std::filesystem::path &input_socket, std::string_vi
     return;
   }
   const auto path = input_socket.string();
+  if (path.size() >= sizeof(sockaddr_un::sun_path)) {
+    // A configured path that long is a bug, not a device's; never throw from the
+    // channel's thread over it.
+    impl_->log_once("input socket path too long: " + path);
+    return;
+  }
   impl_->send_to(address_for(input_socket), path, datagram);
 }
 

@@ -591,7 +591,9 @@ void SessionManager::poll_sources_once() {
       const auto it = launches_.find(entry.device);
       if (it != launches_.end()) {
         it->second->source_failed = failure.has_value();
-        if (!shown.empty()) {
+        // Only after a pass that reached the runner: a stream that failed to
+        // switch still shows its old screen, so input must stay on it too.
+        if (!shown.empty() && !failure) {
           it->second->screen_socket = shown;
         }
       }
