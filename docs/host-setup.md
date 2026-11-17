@@ -8,7 +8,7 @@ The store is a private companion repo whose CI builds and signs each app image a
 
 - `STORE_INDEX` in `.env` names the index image, e.g. `ghcr.io/<your-github-name>/couchdogs-store-index`. Leave it empty until that repo exists: the Store then says `Store not set up` instead of listing nothing.
 - `./couchdogs store-token` asks for a GitHub token with only `read:packages` and saves it in `DATA_DIR/runner/store-token` (600). Type it at the prompt (a terminal reads it without echoing, a pipe reads one line); never put it on the command line, in `.env` or in a shell history.
-- The runner checks the store's signature against its public key (`stack/runner/store.pub` in the image). Until that key is in the image, the Store says `Store signature check failed` and stays empty; `stack/runner/store.pub.README` says how the key gets there.
+- The runner checks the store's signature against its public key, `stack/runner/store.pub`, built into the runner image. A fork with its own store repo puts its own `cosign.pub` there (and in that repo's `ci/store.pub`) and rebuilds the runner; a key that does not match makes the Store say `Store signature check failed` and stay empty.
 - A new index is fetched at startup, on its own thread, then every ten minutes; a failed fetch is retried after a minute and again every ten. The TV never waits for it, and a failed fetch keeps the last good list. A lower serial than the last one accepted is refused, even if the cache folder was deleted.
 
 ## Kill runaway apps before the host freezes

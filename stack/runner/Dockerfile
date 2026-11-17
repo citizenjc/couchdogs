@@ -17,9 +17,8 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends x11-utils xdotool docker-cli docker-buildx curl \
     && rm -rf /var/lib/apt/lists/*
 # cosign verifies the store's index and each pulled app before anything runs
-# (ADR 0030); the same version the store repo's CI signs with. STORE_PUBKEY is
-# where the owner's public key goes, and stack/runner/store.pub.README says how
-# to add it: the key cannot be in this build context before the owner makes it.
+# (ADR 0030); the same version the store repo's CI signs with. store.pub is the
+# store's public key; a fork with its own store replaces that file.
 ARG COSIGN=v3.1.4
 RUN curl -fsSLo /usr/local/bin/cosign \
         "https://github.com/sigstore/cosign/releases/download/${COSIGN}/cosign-linux-amd64" \
@@ -28,7 +27,7 @@ RUN curl -fsSLo /usr/local/bin/cosign \
     && chmod 0755 /usr/local/bin/cosign
 ENV STORE_PUBKEY=/app/store.pub
 RUN pip install --no-cache-dir PyYAML==6.0.3
-COPY runner/*.py runner/words.txt /app/
+COPY runner/*.py runner/words.txt runner/store.pub /app/
 COPY rom-aliases /couchdogs/rom-aliases
 # The store builds a redistribute: false app from the index's cached folder
 # (ADR 0030); the base it builds on is still this images folder.
