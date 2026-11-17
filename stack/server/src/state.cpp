@@ -225,6 +225,18 @@ std::string clean_device_name(const std::string &raw) {
       ++i; // not UTF-8: the byte goes, the name still works
       continue;
     }
+    // Well formed is not enough: an overlong form hides a control character
+    // behind two bytes (C0 80 is U+0000, C1 BF is U+007F), a surrogate is half
+    // of a pair (ED A0 80 is U+D800), and past U+10FFFF there is no character.
+    // clients.json is parsed by boost::json, which refuses all three, so one
+    // such byte would break every later start. The bytes go one at a time, as
+    // for any other invalid input; the rest of the sequence follows as stray
+    // continuation bytes.
+    const std::uint32_t shortest = length == 2 ? 0x80 : length == 3 ? 0x800 : 0x10000;
+    if (code < shortest || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) {
+      ++i;
+      continue;
+    }
     // C1 controls (U+0080..U+009F) are control characters as much as C0 is,
     // and a format character is invisible or reorders what follows it.
     const bool control = code >= 0x80 && code <= 0x9F;

@@ -240,6 +240,13 @@ TEST_CASE("a picked device name is cleaned, trimmed and cut (ADR 0029)", "[State
   // left for boost::json to refuse.
   REQUIRE(clean_device_name("a\xFF" "b") == "ab");
   REQUIRE(clean_device_name("\xE2\x80") == ""); // half a sequence: nothing left
+
+  // Well formed but not a character: boost::json refuses all three, so one such
+  // name would break every later start (read_clients parses the file). An
+  // overlong form also hides a control character: C0 80 is U+0000.
+  REQUIRE(clean_device_name("a\xC0\x80" "b") == "ab");        // overlong U+0000
+  REQUIRE(clean_device_name("a\xED\xA0\x80" "b") == "ab");    // U+D800, a surrogate
+  REQUIRE(clean_device_name("a\xF4\x90\x80\x80" "b") == "ab"); // U+110000, past the last
 }
 
 TEST_CASE("a picked name already in use gets a number", "[State]") {
