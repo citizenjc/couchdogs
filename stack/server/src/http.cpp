@@ -836,6 +836,13 @@ Pairing::Result Pairing::phase4(const std::string &cache_key, const std::string 
     const auto name = cache.picked ? unique_device_name(state_.clients, cache.name, cache.client_cert)
                                    : cache.name;
     ClientCert client{.name = name, .pem = cache.client_cert};
+    // The file first: a pairing that cannot be written must not be live until
+    // the next restart (or it works now and is gone tomorrow).
+    try {
+      add_client(state_dir_, client);
+    } catch (const std::runtime_error &) {
+      return {Status::bad_request, fail_pair("The pairing could not be saved")};
+    }
     auto existing = std::find_if(state_.clients.begin(), state_.clients.end(), [&client](const ClientCert &other) {
       return other.pem == client.pem;
     });
@@ -844,7 +851,6 @@ Pairing::Result Pairing::phase4(const std::string &cache_key, const std::string 
     } else {
       state_.clients.push_back(client);
     }
-    add_client(state_dir_, client);
   }
   // The address, so an owner reading the log knows which device paired. Never the
   // certificate, a key or the PIN.
