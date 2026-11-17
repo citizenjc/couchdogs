@@ -39,8 +39,10 @@ export XDG_RUNTIME_DIR=$runtime
 # -e: Steam integration (Steam sets the focus atoms of this Gamescope). 1080p
 # inside; the screen's Gamescope scales the window to the TV.
 # steam.sh restarts itself when the client asks (exit code 42, an update).
+# couchdogs-steam-session also starts keep-big-picture on the nested display,
+# which reopens Big Picture when someone leaves it for the desktop client.
 gamescope --backend sdl -e -f -W 1920 -H 1080 -w 1920 -h 1080 -- \
-    dbus-run-session -- ./steam.sh -gamepadui "$@" &
+    dbus-run-session -- couchdogs-steam-session -gamepadui "$@" &
 gamescope_pid=$!
 # A stop (the runner allows 15 s) asks Steam to shut down, so a self-update,
 # a download or a cloud sync is not cut off when Gamescope goes; Steam's exit

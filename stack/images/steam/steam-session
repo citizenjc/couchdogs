@@ -1,0 +1,7 @@
+#!/bin/bash
+# Runs inside the nested Gamescope (DISPLAY is its own Xwayland): starts the
+# Big Picture keeper on that display, then becomes Steam. The keeper ends with
+# the container.
+set -euo pipefail
+keep-big-picture "$DISPLAY" &
+exec ./steam.sh "$@"
