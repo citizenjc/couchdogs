@@ -52,7 +52,21 @@ def test_apps_user_may_use_the_screen(sysfs):
     last = run(sysfs).stdout.splitlines()[-1]
     child = last.split(" -- ", 1)[1]
     assert f"xhost +si:localuser:#{spec.UID}" in child
-    assert child.rstrip("'\"").endswith("exec sleep infinity")
+
+
+def test_the_input_daemon_runs_in_gamescopes_session(sysfs):
+    # couchdogs-input needs Gamescope's DISPLAY (ADR 0028), so it is started in
+    # the child, and its respawn loop is what keeps the session up as
+    # `sleep infinity` used to. A daemon that cannot start doubles its wait up to
+    # 60 s instead of logging two lines a second for ever (the review's M6).
+    child = run(sysfs).stdout.splitlines()[-1].split(" -- ", 1)[1]
+    assert "while true; do" in child
+    assert "couchdogs-input || true;" in child
+    assert 'if [ "$ran" -ge 5 ]; then wait=1; fi' in child
+    assert "wait=$(( wait * 2 ))" in child
+    assert 'if [ "$wait" -gt 60 ]; then wait=60; fi' in child
+    assert 'sleep "$wait";' in child
+    assert child.rstrip("'\"").endswith("done")
 
 
 def test_sound_daemons_before_gamescope(sysfs):

@@ -4,11 +4,14 @@
 
 //! Couchdogs kiosk: a minimal Servo embedder for the TV home screen.
 //! Based on Servo's `winit_minimal.rs` example; the gamepad bridge follows servoshell's
-//! `desktop/gamepad.rs` (both MPL-2.0, https://github.com/servo/servo).
-//! One webview, full screen, no toolbar. Gamepads go to the page through the Gamepad API.
+//! `desktop/gamepad.rs` and the mouse and key conversions its `desktop/headed_window.rs`
+//! and `desktop/keyutils.rs` (all MPL-2.0, https://github.com/servo/servo).
+//! One webview, full screen, no toolbar. Gamepads go to the page through the Gamepad API;
+//! mouse, wheel and keys go through Servo's input events, so a Moonlight device's tap is a
+//! click on a tile and its on-screen keyboard reaches a search field (ADR 0028).
 //! Exits non-zero when the page crashes so the caller can restart it.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::net::{SocketAddr, TcpStream};
 use std::rc::Rc;
@@ -18,18 +21,28 @@ use euclid::Scale;
 use gilrs::{EventType, Gilrs};
 use log::warn;
 use servo::{
-    EventLoopWaker, GamepadEvent, GamepadIndex, GamepadInputBounds, GamepadSupportedHapticEffects,
-    GamepadUpdateType, InputEvent, LoadStatus, Preferences, RenderingContext, Servo, ServoBuilder,
-    WebView, WebViewBuilder, WindowRenderingContext,
+    Code, DevicePoint, EventLoopWaker, GamepadEvent, GamepadIndex, GamepadInputBounds,
+    GamepadSupportedHapticEffects, GamepadUpdateType, InputEvent, Key, KeyState, KeyboardEvent,
+    LoadStatus, Location, Modifiers, MouseButton as ServoMouseButton, MouseButtonAction,
+    MouseButtonEvent, MouseMoveEvent, NamedKey, Preferences, RenderingContext, Servo, ServoBuilder,
+    WebView, WebViewBuilder, WheelDelta, WheelEvent, WheelMode, WindowRenderingContext,
 };
 use url::Url;
 use winit::application::ApplicationHandler;
-use winit::event::WindowEvent;
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
+use winit::keyboard::{
+    Key as WinitKey, KeyCode, KeyLocation as WinitKeyLocation, ModifiersState,
+    NamedKey as WinitNamedKey, PhysicalKey,
+};
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::{Fullscreen, Window};
 
 const DEFAULT_URL: &str = "http://127.0.0.1:8970/";
+/// One wheel line as pixels: servoshell's value, which is what a notched wheel on a
+/// desktop scrolling a page is tuned for.
+const LINE_HEIGHT: f32 = 76.0;
+const LINE_WIDTH: f32 = 76.0;
 
 enum AppEvent {
     Wake,
@@ -69,6 +82,30 @@ struct AppState {
     webview: RefCell<Option<WebView>>,
     backend: SocketAddr,
     proxy: EventLoopProxy<AppEvent>,
+    /// The pointer's last position, in device pixels as Servo wants it: a click and
+    /// a wheel event carry no position of their own, and the hit test needs one.
+    mouse: Cell<Option<DevicePoint>>,
+    modifiers: Cell<ModifiersState>,
+}
+
+impl AppState {
+    /// One input event for the page. The page's own handlers (tiles, cards, the
+    /// keydown map) do the rest, so a Moonlight device's tap works on the home
+    /// screen the way it works in an app.
+    fn send_input(&self, event: InputEvent) {
+        let posted = match self.webview.borrow().as_ref() {
+            Some(webview) => {
+                webview.notify_input_event(event);
+                true
+            },
+            None => false,
+        };
+        if posted {
+            // Servo queues an input event; spinning here is what makes it reach the page
+            // before the next repaint, as servoshell does.
+            self.servo.spin_event_loop();
+        }
+    }
 }
 
 impl servo::WebViewDelegate for AppState {
@@ -138,6 +175,8 @@ impl ApplicationHandler<AppEvent> for App {
             webview: RefCell::new(None),
             backend: self.backend,
             proxy: self.proxy.clone(),
+            mouse: Cell::new(None),
+            modifiers: Cell::new(ModifiersState::empty()),
         });
         let webview = WebViewBuilder::new(&state.servo, state.rendering_context.clone())
             .url(self.url.clone())
@@ -171,6 +210,11 @@ impl ApplicationHandler<AppEvent> for App {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: winit::window::WindowId, event: WindowEvent) {
         let Some(state) = &self.state else { return };
         state.servo.spin_event_loop();
+        // Mouse and keys first: the page's own handlers answer them, and an app in
+        // front never sees this window's events at all (ADR 0028).
+        if let Some(input) = input_event(state, &event) {
+            state.send_input(input);
+        }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::RedrawRequested => {
@@ -184,9 +228,205 @@ impl ApplicationHandler<AppEvent> for App {
                     webview.resize(size);
                 }
             },
-            // Keyboard and mouse are deliberately not forwarded: the TV is driven by gamepads.
+            // Everything else is the window's business, or handled above.
             _ => {},
         }
+    }
+}
+
+/// The Servo input event for a window event, if it is one: pointer moves, clicks,
+/// the wheel and keys. The pointer's position is kept here because a click and a
+/// wheel event do not carry one.
+fn input_event(app: &AppState, event: &WindowEvent) -> Option<InputEvent> {
+    match event {
+        WindowEvent::CursorMoved { position, .. } => {
+            let point = DevicePoint::new(position.x as f32, position.y as f32);
+            app.mouse.set(Some(point));
+            Some(InputEvent::MouseMove(MouseMoveEvent::new(point.into())))
+        },
+        // `state` here is the button's, not the app's: the window event's own field
+        // is called state too.
+        WindowEvent::MouseInput { state, button, .. } => {
+            let action = match state {
+                ElementState::Pressed => MouseButtonAction::Down,
+                ElementState::Released => MouseButtonAction::Up,
+            };
+            let button = map_mouse_button(button);
+            let point = app.mouse.get().unwrap_or_else(|| DevicePoint::new(0.0, 0.0));
+            Some(InputEvent::MouseButton(MouseButtonEvent::new(action, button, point.into())))
+        },
+        WindowEvent::MouseWheel { delta, .. } => {
+            let (x, y) = match delta {
+                MouseScrollDelta::LineDelta(x, y) => {
+                    ((x * LINE_WIDTH) as f64, (y * LINE_HEIGHT) as f64)
+                },
+                MouseScrollDelta::PixelDelta(position) => (position.x, position.y),
+            };
+            let point = app.mouse.get().unwrap_or_else(|| DevicePoint::new(0.0, 0.0));
+            Some(InputEvent::Wheel(WheelEvent::new(
+                WheelDelta {
+                    x,
+                    y,
+                    z: 0.0,
+                    mode: WheelMode::DeltaPixel,
+                },
+                point.into(),
+            )))
+        },
+        WindowEvent::ModifiersChanged(modifiers) => {
+            app.modifiers.set(modifiers.state());
+            None
+        },
+        WindowEvent::KeyboardInput { event, .. } => {
+            let keyboard = KeyboardEvent::new_without_event(
+                match event.state {
+                    ElementState::Pressed => KeyState::Down,
+                    ElementState::Released => KeyState::Up,
+                },
+                map_key(&event.logical_key),
+                map_code(&event.physical_key),
+                map_location(event.location),
+                servo_modifiers(app.modifiers.get()),
+                event.repeat,
+                false,
+            );
+            Some(InputEvent::Keyboard(keyboard))
+        },
+        _ => None,
+    }
+}
+
+/// The page's keydown map reads `event.key` (arrows, Enter, Escape, Backspace,
+/// ContextMenu, letters), so the logical key has to survive the conversion.
+fn map_key(key: &WinitKey) -> Key {
+    match key {
+        WinitKey::Character(text) => Key::Character(text.to_string()),
+        WinitKey::Named(named) => match named {
+            WinitNamedKey::ArrowLeft => Key::Named(NamedKey::ArrowLeft),
+            WinitNamedKey::ArrowRight => Key::Named(NamedKey::ArrowRight),
+            WinitNamedKey::ArrowUp => Key::Named(NamedKey::ArrowUp),
+            WinitNamedKey::ArrowDown => Key::Named(NamedKey::ArrowDown),
+            WinitNamedKey::Enter => Key::Named(NamedKey::Enter),
+            WinitNamedKey::Escape => Key::Named(NamedKey::Escape),
+            WinitNamedKey::Backspace => Key::Named(NamedKey::Backspace),
+            WinitNamedKey::Tab => Key::Named(NamedKey::Tab),
+            WinitNamedKey::Delete => Key::Named(NamedKey::Delete),
+            WinitNamedKey::Home => Key::Named(NamedKey::Home),
+            WinitNamedKey::End => Key::Named(NamedKey::End),
+            WinitNamedKey::PageUp => Key::Named(NamedKey::PageUp),
+            WinitNamedKey::PageDown => Key::Named(NamedKey::PageDown),
+            WinitNamedKey::ContextMenu => Key::Named(NamedKey::ContextMenu),
+            WinitNamedKey::Shift => Key::Named(NamedKey::Shift),
+            WinitNamedKey::Control => Key::Named(NamedKey::Control),
+            WinitNamedKey::Alt => Key::Named(NamedKey::Alt),
+            WinitNamedKey::Super => Key::Named(NamedKey::Meta),
+            // A search field wants a space, not a named key (keyboard_types has no
+            // NamedKey::Space): this is servoshell's own mapping.
+            WinitNamedKey::Space => Key::Character(" ".to_string()),
+            _ => Key::Named(NamedKey::Unidentified),
+        },
+        WinitKey::Unidentified(_) | WinitKey::Dead(_) => Key::Named(NamedKey::Unidentified),
+    }
+}
+
+/// The physical key (`event.code`), for the pages that use it. Unidentified is a
+/// valid answer and costs nothing: nothing in the shell reads `code`.
+fn map_code(physical: &PhysicalKey) -> Code {
+    let PhysicalKey::Code(code) = physical else {
+        return Code::Unidentified;
+    };
+    match code {
+        KeyCode::KeyA => Code::KeyA,
+        KeyCode::KeyB => Code::KeyB,
+        KeyCode::KeyC => Code::KeyC,
+        KeyCode::KeyD => Code::KeyD,
+        KeyCode::KeyE => Code::KeyE,
+        KeyCode::KeyF => Code::KeyF,
+        KeyCode::KeyG => Code::KeyG,
+        KeyCode::KeyH => Code::KeyH,
+        KeyCode::KeyI => Code::KeyI,
+        KeyCode::KeyJ => Code::KeyJ,
+        KeyCode::KeyK => Code::KeyK,
+        KeyCode::KeyL => Code::KeyL,
+        KeyCode::KeyM => Code::KeyM,
+        KeyCode::KeyN => Code::KeyN,
+        KeyCode::KeyO => Code::KeyO,
+        KeyCode::KeyP => Code::KeyP,
+        KeyCode::KeyQ => Code::KeyQ,
+        KeyCode::KeyR => Code::KeyR,
+        KeyCode::KeyS => Code::KeyS,
+        KeyCode::KeyT => Code::KeyT,
+        KeyCode::KeyU => Code::KeyU,
+        KeyCode::KeyV => Code::KeyV,
+        KeyCode::KeyW => Code::KeyW,
+        KeyCode::KeyX => Code::KeyX,
+        KeyCode::KeyY => Code::KeyY,
+        KeyCode::KeyZ => Code::KeyZ,
+        KeyCode::Digit0 => Code::Digit0,
+        KeyCode::Digit1 => Code::Digit1,
+        KeyCode::Digit2 => Code::Digit2,
+        KeyCode::Digit3 => Code::Digit3,
+        KeyCode::Digit4 => Code::Digit4,
+        KeyCode::Digit5 => Code::Digit5,
+        KeyCode::Digit6 => Code::Digit6,
+        KeyCode::Digit7 => Code::Digit7,
+        KeyCode::Digit8 => Code::Digit8,
+        KeyCode::Digit9 => Code::Digit9,
+        KeyCode::ArrowLeft => Code::ArrowLeft,
+        KeyCode::ArrowRight => Code::ArrowRight,
+        KeyCode::ArrowUp => Code::ArrowUp,
+        KeyCode::ArrowDown => Code::ArrowDown,
+        KeyCode::Enter => Code::Enter,
+        KeyCode::Escape => Code::Escape,
+        KeyCode::Backspace => Code::Backspace,
+        KeyCode::Tab => Code::Tab,
+        KeyCode::Space => Code::Space,
+        KeyCode::Delete => Code::Delete,
+        KeyCode::Home => Code::Home,
+        KeyCode::End => Code::End,
+        KeyCode::PageUp => Code::PageUp,
+        KeyCode::PageDown => Code::PageDown,
+        KeyCode::ContextMenu => Code::ContextMenu,
+        KeyCode::ShiftLeft => Code::ShiftLeft,
+        KeyCode::ShiftRight => Code::ShiftRight,
+        KeyCode::ControlLeft => Code::ControlLeft,
+        KeyCode::ControlRight => Code::ControlRight,
+        KeyCode::AltLeft => Code::AltLeft,
+        KeyCode::AltRight => Code::AltRight,
+        KeyCode::SuperLeft => Code::MetaLeft,
+        KeyCode::SuperRight => Code::MetaRight,
+        _ => Code::Unidentified,
+    }
+}
+
+fn map_location(location: WinitKeyLocation) -> Location {
+    match location {
+        WinitKeyLocation::Standard => Location::Standard,
+        WinitKeyLocation::Left => Location::Left,
+        WinitKeyLocation::Right => Location::Right,
+        WinitKeyLocation::Numpad => Location::Numpad,
+    }
+}
+
+fn servo_modifiers(state: ModifiersState) -> Modifiers {
+    let mut modifiers = Modifiers::empty();
+    modifiers.set(Modifiers::CONTROL, state.control_key());
+    modifiers.set(Modifiers::SHIFT, state.shift_key());
+    modifiers.set(Modifiers::ALT, state.alt_key());
+    modifiers.set(Modifiers::META, state.super_key());
+    modifiers
+}
+
+/// winit's mouse buttons as Servo's: a tap arrives as the left one, and a
+/// device's right click and middle click are the other two.
+fn map_mouse_button(button: &MouseButton) -> ServoMouseButton {
+    match button {
+        MouseButton::Left => ServoMouseButton::Primary,
+        MouseButton::Right => ServoMouseButton::Secondary,
+        MouseButton::Middle => ServoMouseButton::Auxiliary,
+        MouseButton::Back => ServoMouseButton::Back,
+        MouseButton::Forward => ServoMouseButton::Forward,
+        MouseButton::Other(value) => ServoMouseButton::Other(*value),
     }
 }
 

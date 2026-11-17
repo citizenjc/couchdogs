@@ -1,0 +1,19 @@
+# 0028: Touch, mouse and keyboard from Moonlight through XTest
+
+Status: Proposed (2026-11-17, owner asked for touch; spike on a test device screen)
+
+## Context
+
+The server dropped every Moonlight input that was not a pad (M6a ruling: a pad-only console). On the handheld and a phone, tapping Plex, Steam or YouTube is quicker than a pad, and search fields want the on-screen keyboard. Device screens run Gamescope's headless backend, which has no libinput, so a uinput mouse or touchscreen never reaches the X apps. Spike (`d000000007c4e`, YouTube in front): XTest motion, a click and arrow keys sent to the screen's Xwayland reached the app (the click started a video, Down opened the list), but Gamescope drew no cursor into the PipeWire capture.
+
+## Decision
+
+A small daemon in the screen image, `couchdogs-input`, runs inside Gamescope's session and injects XTest events into that screen's Xwayland. It binds a datagram socket `input.sock` beside the screen's `pipewire-0`. The server turns Moonlight's mouse, scroll, keyboard, UTF-8 text and touch packets into JSON datagrams and sends them to the screen the device is watching (its own, or the one it joined), the same screen its pads go to. Touch: one finger taps (click) or drags (button held); two fingers scroll; the press waits until the finger moves or lifts, so a scroll never starts with a click. Relative mouse (Moonlight's trackpad mode) gets a cursor drawn by the daemon in a click-through overlay window, shown only while it moves. The kiosk forwards mouse and keys to Servo, so taps work on the home screen too.
+
+Not chosen: a uinput touchscreen per device (no libinput in headless Gamescope, and on the TV it would need Gamescope to accept a second seat); patching Gamescope for touch (we take it unmodified, ADR 0011).
+
+## Consequences
+
+Every datagram names the device it came from, so two devices on one screen (a handheld and a phone joined to the TV) each keep their own touch gesture, held keys, held buttons and scroll remainder, and one leaving lets go of its own only. What they cannot keep apart is X itself: two devices drive one pointer, so they share the buttons and keys that pointer holds, and a button one device presses while the other holds it ends in the app when either lets go. A touch hover is ignored (Moonlight sends it while a pen moves without contact; placing a finger there would drag and then click).
+
+No pinch or multi-finger gestures beyond scroll. A tap lands on X apps as a mouse click, so apps that ignore the mouse stay pad-only. Text is user content: the server and the daemon never log keys or text. A character the keyboard has no keycode for borrows one of up to eight free keycodes, kept for two seconds after the last text because clients fetch the keymap asynchronously, and a slot a burst comes back to waits 80 ms after its last press before its keysym changes; the same is true of a character on a group beyond shift. The overlay cursor is a root-sized window that repaints only the arrow's boxes, so Gamescope keeps treating it as the overlay rather than scaling it up; it shares Gamescope's single overlay slot with toasts while it shows.

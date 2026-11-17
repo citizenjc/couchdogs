@@ -18,6 +18,7 @@ RUN dnf -y install \
         pipewire-utils \
         gtk3 python3-gobject \
         xprop-1.2.8-6.fc45 xwininfo-1.1.7-2.fc45 xhost-1.0.10-3.fc45 \
+        libXtst \
     && dnf clean all
 
 # The base's udev hook makes /run/udev writable for padd's pads. The screen
@@ -37,3 +38,6 @@ WORKDIR /root
 COPY --chmod=755 entry.sh /usr/local/bin/couchdogs-screen
 # Messages over a running app (ADR 0019); the runner execs it.
 COPY --chmod=755 overlay.py /usr/local/bin/couchdogs-overlay
+# Touch, mouse and keys into this screen's X apps (ADR 0028); the child
+# Gamescope runs starts it. It needs libXtst (XTest) and GTK3 (the cursor).
+COPY --chmod=755 input.py /usr/local/bin/couchdogs-input

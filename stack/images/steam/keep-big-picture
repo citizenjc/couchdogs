@@ -1,0 +1,45 @@
+#!/bin/bash
+# Brings Steam back to Big Picture when someone leaves it ("Exit Big Picture"
+# or "Switch to Desktop" in Steam's power menu). Steam then shows its desktop
+# window, which a pad cannot drive, so the screen looked locked. Big Picture's
+# window is "Steam Big Picture Mode"; the desktop client's main window is
+# "Steam". Both are steamwebhelper windows on the nested Gamescope's X server.
+# Usage: keep-big-picture DISPLAY (the nested Gamescope's display, e.g. :1).
+set -euo pipefail
+display=$1
+interval=${KEEP_BP_INTERVAL:-5}
+steam_dir=$HOME/.local/share/Steam
+
+# Prints "bp", "desktop" or "none" for the nested Gamescope's windows.
+state() {
+    local list w name seen_bp=0 seen_desktop=0
+    list=$(DISPLAY=$display timeout 5 xprop -root GAMESCOPE_FOCUSABLE_WINDOWS 2> /dev/null) || { echo none; return; }
+    # "= id, appid, pid, id, appid, pid, ..."; every third number is a window.
+    while read -r w; do
+        name=$(DISPLAY=$display timeout 5 xprop -id "$w" WM_NAME 2> /dev/null | sed -n 's/^WM_NAME([A-Z_]*) = "\(.*\)"$/\1/p') || continue
+        case $name in
+            "Steam Big Picture Mode") seen_bp=1 ;;
+            Steam) seen_desktop=1 ;;
+        esac
+    done < <(sed 's/.*= //; s/,//g' <<< "$list" | awk '{for (i = 1; i <= NF; i += 3) print $i}')
+    if ((seen_bp)); then echo bp
+    elif ((seen_desktop)); then echo desktop
+    else echo none; fi
+}
+
+# Two looks in a row: Steam briefly shows windows of both kinds while it
+# switches, and a single look could catch the gap.
+strikes=0
+while sleep "$interval"; do
+    if [[ $(state) == desktop ]]; then
+        strikes=$((strikes + 1))
+    else
+        strikes=0
+    fi
+    if ((strikes >= 2)); then
+        echo "couchdogs: Steam left Big Picture, opening it again"
+        (cd "$steam_dir" && timeout 30 ./steam.sh steam://open/bigpicture > /dev/null 2>&1) || true
+        strikes=0
+        sleep 10
+    fi
+done

@@ -1,8 +1,8 @@
-// Adapted from Wolf (games-on-whales/wolf, MIT) src/moonlight-server/control/control.cpp and src/moonlight-server/control/input_handler.cpp at dfbcda0; changes: matched on the connect data alone, pads handed to padd instead of to inputtino, launch endings told to the channel by the session layer instead of the event bus, every received size checked, mouse/keyboard/touch/pen dropped: see third_party/wolf/ORIGIN.
+// Adapted from Wolf (games-on-whales/wolf, MIT) src/moonlight-server/control/control.cpp and src/moonlight-server/control/input_handler.cpp at dfbcda0; changes: matched on the connect data alone, pads handed to padd instead of to inputtino, mouse/keyboard/touch forwarded to the screen's input daemon instead of inputtino devices, launch endings told to the channel by the session layer instead of the event bus, every received size checked, pen and the rest dropped: see third_party/wolf/ORIGIN.
 //
 // Couchdogs' Moonlight control channel (M6a Task 9): ENet on BASE_PORT + 10,
-// where SETUP sent the client, carrying its pads, its IDR requests and the
-// termination packet.
+// where SETUP sent the client, carrying its pads, its mouse, keys and touch, its
+// IDR requests and the termination packet.
 
 #pragma once
 
@@ -17,6 +17,7 @@
 
 #include <moonlight/control.hpp>
 
+#include <input_client.hpp>
 #include <padd_client.hpp>
 #include <session_manager.hpp>
 
@@ -28,10 +29,12 @@ namespace couchdogs {
 /// A client connects with the 16 bytes SETUP gave it (Moonlight's connect data),
 /// which is how it is matched to its launch and its AES key. Everything it sends
 /// afterwards is an encrypted control-stream packet (Moonlight's v2 AES-GCM
-/// format); decrypted controller input goes to padd, an IDR request to that
-/// device's stream, and a launch that ends (relaunch, cancel, stop_all) sends the
-/// client Moonlight's termination packet and disconnects it, releasing every pad
-/// the device had. An unknown connect is disconnected at once.
+/// format); decrypted controller input goes to padd, mouse, scroll, keyboard and
+/// touch to the input daemon of the screen the device is watching (ADR 0028), an
+/// IDR request to that device's stream, and a launch that ends (relaunch, cancel,
+/// stop_all) sends the client Moonlight's termination packet and disconnects it,
+/// releasing every pad the device had and every button and key the daemon holds.
+/// An unknown connect is disconnected at once.
 ///
 /// Thread-safe: start/stop come from the serving thread, on_launch_ended and the
 /// rumble callback from whichever thread those run on, and everything that
@@ -44,7 +47,7 @@ public:
   /// `poll` is how long one ENet service call waits for an event: pad events and
   /// queued rumble go out at this granularity, and stop() waits at most one of
   /// these plus the flush. Keep it far inside Docker's 10 s.
-  Control(int port, SessionManager &sessions, PaddClient &padd,
+  Control(int port, SessionManager &sessions, PaddClient &padd, InputClient &input,
           std::chrono::milliseconds poll = std::chrono::milliseconds(10));
   ~Control();
 
@@ -68,7 +71,7 @@ private:
 };
 
 /// Serves the control channel until the process ends. Blocks.
-void run_control(int port, SessionManager &sessions, PaddClient &padd);
+void run_control(int port, SessionManager &sessions, PaddClient &padd, InputClient &input);
 
 /// One Moonlight control packet, encrypted with a launch's 16-byte key
 /// (Moonlight's v2 AES-GCM format: an ENCRYPTED header, the sequence number, the
