@@ -141,6 +141,7 @@ std::string SessionManager::launch(const LaunchRequest &request) {
   launch->height = request.height;
   launch->fps = request.fps;
   launch->screen = std::move(screen);
+  launch->screen_socket = launch->screen.pipewire_socket;
 
   {
     std::lock_guard lock(mutex_);
@@ -311,7 +312,7 @@ std::optional<SessionManager::ControlTarget> SessionManager::control_target(std:
   std::lock_guard lock(mutex_);
   for (const auto &[device, launch] : launches_) {
     if (launch->connect_data == connect_data) {
-      return ControlTarget{launch->device, launch->aes_key, launch->stream};
+      return ControlTarget{launch->device, launch->aes_key, launch->stream, launch->screen_socket};
     }
   }
   return std::nullopt;
@@ -568,12 +569,15 @@ void SessionManager::poll_sources_once() {
     }
 
     std::optional<std::string> failure;
+    // The screen the device watches after this pass, for the input daemon (ADR
+    // 0028): a join moves it, and the channel's datagrams follow.
+    std::filesystem::path shown;
     try {
       // No answer for the device means the runner does not know its screen (it
       // restarted): the device sees its own screen, the one it launched on.
       const auto info = runner_.source(entry.device);
-      const auto socket = info ? info->pipewire_socket : entry.own_screen;
-      if (entry.stream->switch_source(socket)) {
+      shown = info ? info->pipewire_socket : entry.own_screen;
+      if (entry.stream->switch_source(shown)) {
         logs::log(logs::info, "[session {}] the stream now shows screen {}", entry.device,
                   info ? info->screen : entry.device);
       }
@@ -587,6 +591,9 @@ void SessionManager::poll_sources_once() {
       const auto it = launches_.find(entry.device);
       if (it != launches_.end()) {
         it->second->source_failed = failure.has_value();
+        if (!shown.empty()) {
+          it->second->screen_socket = shown;
+        }
       }
     }
     // One line per failing streak: this runs every second.

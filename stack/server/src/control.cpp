@@ -1,4 +1,4 @@
-// Adapted from Wolf (games-on-whales/wolf, MIT) src/moonlight-server/control/control.cpp and src/moonlight-server/control/input_handler.cpp at dfbcda0; changes: matched on the connect data alone, pads handed to padd instead of to inputtino, launch endings told to the channel by the session layer instead of the event bus, every received size checked, mouse/keyboard/touch/pen dropped: see third_party/wolf/ORIGIN.
+// Adapted from Wolf (games-on-whales/wolf, MIT) src/moonlight-server/control/control.cpp and src/moonlight-server/control/input_handler.cpp at dfbcda0; changes: matched on the connect data alone, pads handed to padd instead of to inputtino, mouse/keyboard/touch forwarded to the screen's input daemon instead of inputtino devices, launch endings told to the channel by the session layer instead of the event bus, every received size checked, pen and the rest dropped: see third_party/wolf/ORIGIN.
 //
 // Couchdogs' Moonlight control channel (M6a Task 9). See control.hpp for what it
 // is and how it differs from Wolf's.
@@ -8,7 +8,9 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <format>
 #include <future>
 #include <map>
@@ -17,14 +19,17 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
 
 #include <boost/endian/conversion.hpp>
+#include <boost/json.hpp>
 #include <crypto/crypto/crypto.hpp>
 #include <enet/enet.h>
 #include <helpers/logger.hpp>
+#include <helpers/utils.hpp>
 
 namespace couchdogs {
 
@@ -100,6 +105,10 @@ struct Peer {
   /// costs one log line rather than one per event.
   std::set<int> reported_types;
   bool reported_unencrypted = false;
+  /// The input daemon's socket this peer's mouse, keys and touch went to last.
+  /// A join moves it to the joined screen, and the old one is told to let go
+  /// before the new one is used (ADR 0028). Empty until the first event.
+  std::filesystem::path input_socket;
 };
 
 /// Work for the service thread, queued by threads that must not touch ENet: a
@@ -152,6 +161,7 @@ struct Control::Impl {
   int port;
   SessionManager &sessions;
   PaddClient &padd;
+  InputClient &input;
   std::chrono::milliseconds poll;
   ENetHost *host = nullptr;
   std::thread thread;
@@ -165,8 +175,9 @@ struct Control::Impl {
   std::mutex commands_mutex;
   std::vector<Command> commands;
 
-  Impl(int port, SessionManager &sessions, PaddClient &padd, std::chrono::milliseconds poll)
-      : port(port), sessions(sessions), padd(padd), poll(poll) {}
+  Impl(int port, SessionManager &sessions, PaddClient &padd, InputClient &input,
+       std::chrono::milliseconds poll)
+      : port(port), sessions(sessions), padd(padd), input(input), poll(poll) {}
 
   void queue(Command command) {
     std::lock_guard lock(commands_mutex);
@@ -221,12 +232,53 @@ struct Control::Impl {
     }
   }
 
+  /// The same for the input daemon: every button and key it holds for this device
+  /// goes up, and a touch gesture is cancelled without a click.
+  void release_input(Peer &state) {
+    if (!state.input_socket.empty()) {
+      input.release(state.input_socket);
+      state.input_socket.clear();
+    }
+  }
+
+  /// One input datagram for the screen the device is watching now (ADR 0028): its
+  /// own, or the one it joined. A join moves it, and the screen that had the
+  /// device's mouse and keys is told to let go first, so nothing stays held there.
+  void send_input(Peer &state, const boost::json::object &datagram) {
+    // Asked per event rather than cached at connect: a join changes the answer
+    // within the source poll's second, and the lookup is a map read.
+    const auto target = sessions.control_target(state.connect_data);
+    if (!target) {
+      return; // the launch ended: there is no screen to drive
+    }
+    const auto socket = input_socket_for(target->screen_socket);
+    if (socket.empty()) {
+      return;
+    }
+    if (state.input_socket != socket) {
+      release_input(state);
+      state.input_socket = socket;
+    }
+    // Serialized here and never logged: it is a person's input.
+    input.send(socket, boost::json::serialize(datagram));
+  }
+
+  /// An input op's JSON object: `{"op": name}` with the fields the daemon reads.
+  static boost::json::object op(std::string_view name) {
+    boost::json::object datagram;
+    datagram["op"] = std::string(name);
+    return datagram;
+  }
+
+  static double clamp01(double value) { return std::clamp(value, 0.0, 1.0); }
+
   void forget(ENetPeer *peer) {
     const auto it = peers.find(peer);
     if (it == peers.end()) {
       return;
     }
     release_pads(it->second);
+    release_input(it->second);
     const auto device = it->second.device;
     peers.erase(it);
     const auto at = by_device.find(device);
@@ -458,13 +510,174 @@ struct Control::Impl {
       break;
     }
     default:
-      // Mouse, keyboard, touch, pen, motion and battery: a pad-only console (M6a
-      // ruling). One line per kind per session, never the payload.
-      if (state.reported_types.insert(input.type).second) {
-        logs::log(logs::info, "[control {}] ignoring input type 0x{:x}: this console is pads only", state.device,
-                  static_cast<unsigned>(input.type));
-      }
+      // Everything a pad is not: the screen's mouse, keys and touch (below), or an
+      // input this console does nothing with.
+      on_mouse_or_key(state, input, plaintext);
       break;
+    }
+  }
+
+  /// Mouse, scroll, keyboard and touch: JSON datagrams for the screen's input
+  /// daemon (ADR 0028). Wolf's field use is kept (moonlight-common-c's byte
+  /// orders), so what reached the app in the spike reaches it here.
+  void on_mouse_or_key(Peer &state, const pkts::INPUT_PKT &input, std::string_view plaintext) {
+    switch (input.type) {
+    case pkts::MOUSE_MOVE_REL: {
+      if (plaintext.size() < sizeof(pkts::MOUSE_MOVE_REL_PACKET)) {
+        return;
+      }
+      pkts::MOUSE_MOVE_REL_PACKET packet{};
+      std::memcpy(&packet, plaintext.data(), sizeof(packet));
+      auto datagram = op("rel");
+      datagram["dx"] = static_cast<std::int64_t>(boost::endian::big_to_native(packet.delta_x));
+      datagram["dy"] = static_cast<std::int64_t>(boost::endian::big_to_native(packet.delta_y));
+      send_input(state, datagram);
+      break;
+    }
+    case pkts::MOUSE_MOVE_ABS: {
+      if (plaintext.size() < sizeof(pkts::MOUSE_MOVE_ABS_PACKET)) {
+        return;
+      }
+      pkts::MOUSE_MOVE_ABS_PACKET packet{};
+      std::memcpy(&packet, plaintext.data(), sizeof(packet));
+      // The client sends its pointer in its own window's pixels, so the screen's
+      // app gets a fraction of the whole screen.
+      const auto width = boost::endian::big_to_native(packet.width);
+      const auto height = boost::endian::big_to_native(packet.height);
+      if (width <= 0 || height <= 0) {
+        return;
+      }
+      auto datagram = op("abs");
+      datagram["x"] = clamp01(static_cast<double>(boost::endian::big_to_native(packet.x)) / width);
+      datagram["y"] = clamp01(static_cast<double>(boost::endian::big_to_native(packet.y)) / height);
+      send_input(state, datagram);
+      break;
+    }
+    case pkts::MOUSE_BUTTON_PRESS:
+    case pkts::MOUSE_BUTTON_RELEASE: {
+      if (plaintext.size() < sizeof(pkts::MOUSE_BUTTON_PACKET)) {
+        return;
+      }
+      pkts::MOUSE_BUTTON_PACKET packet{};
+      std::memcpy(&packet, plaintext.data(), sizeof(packet));
+      // Moonlight numbers 1 to 5 (left, middle, right, X1, X2); the daemon maps
+      // them to X's 1, 2, 3, 8, 9.
+      if (packet.button < 1 || packet.button > 5) {
+        return;
+      }
+      auto datagram = op("button");
+      datagram["button"] = static_cast<std::int64_t>(packet.button);
+      datagram["down"] = input.type == pkts::MOUSE_BUTTON_PRESS;
+      send_input(state, datagram);
+      break;
+    }
+    case pkts::MOUSE_SCROLL: {
+      if (plaintext.size() < sizeof(pkts::MOUSE_SCROLL_PACKET)) {
+        return;
+      }
+      pkts::MOUSE_SCROLL_PACKET packet{};
+      std::memcpy(&packet, plaintext.data(), sizeof(packet));
+      auto datagram = op("scroll");
+      datagram["dy"] = static_cast<std::int64_t>(boost::endian::big_to_native(packet.scroll_amt1));
+      send_input(state, datagram);
+      break;
+    }
+    case pkts::MOUSE_HSCROLL: {
+      if (plaintext.size() < sizeof(pkts::MOUSE_HSCROLL_PACKET)) {
+        return;
+      }
+      pkts::MOUSE_HSCROLL_PACKET packet{};
+      std::memcpy(&packet, plaintext.data(), sizeof(packet));
+      auto datagram = op("hscroll");
+      datagram["dx"] = static_cast<std::int64_t>(boost::endian::big_to_native(packet.scroll_amount));
+      send_input(state, datagram);
+      break;
+    }
+    case pkts::KEY_PRESS:
+    case pkts::KEY_RELEASE: {
+      if (plaintext.size() < sizeof(pkts::KEYBOARD_PACKET)) {
+        return;
+      }
+      pkts::KEYBOARD_PACKET packet{};
+      std::memcpy(&packet, plaintext.data(), sizeof(packet));
+      // Moonlight always sets the high bit of its key code (Wolf masks it too);
+      // the rest is a Windows virtual-key code.
+      const auto raw = boost::endian::little_to_native(static_cast<std::uint16_t>(packet.key_code));
+      auto datagram = op("key");
+      datagram["vk"] = static_cast<std::int64_t>(raw & 0x7FFFu);
+      datagram["down"] = input.type == pkts::KEY_PRESS;
+      send_input(state, datagram);
+      break;
+    }
+    case pkts::UTF8_TEXT: {
+      if (plaintext.size() < sizeof(pkts::UTF8_TEXT_PACKET)) {
+        return;
+      }
+      pkts::UTF8_TEXT_PACKET packet{};
+      std::memcpy(&packet, plaintext.data(), sizeof(packet));
+      const auto length = strnlen(packet.text, sizeof(packet.text));
+      if (length == 0) {
+        return;
+      }
+      auto datagram = op("text");
+      // A JSON string, which boost escapes; the daemon types it character by
+      // character. Never logged.
+      datagram["text"] = boost::json::string(std::string_view(packet.text, length));
+      send_input(state, datagram);
+      break;
+    }
+    case pkts::TOUCH: {
+      if (plaintext.size() < sizeof(pkts::TOUCH_PACKET)) {
+        return;
+      }
+      pkts::TOUCH_PACKET packet{};
+      std::memcpy(&packet, plaintext.data(), sizeof(packet));
+      const auto *event = touch_event(packet.event_type);
+      if (event == nullptr) {
+        return; // a hover or button-only event is not one of our fingers
+      }
+      auto datagram = op("touch");
+      datagram["id"] = static_cast<std::int64_t>(boost::endian::little_to_native(packet.pointer_id));
+      datagram["event"] = std::string(event);
+      datagram["x"] = clamp01(utils::from_netfloat(packet.x));
+      datagram["y"] = clamp01(utils::from_netfloat(packet.y));
+      send_input(state, datagram);
+      break;
+    }
+    default:
+      drop_inert(state, input.type);
+      break;
+    }
+  }
+
+  /// Moonlight's touch event as the daemon's op, or nullptr for one that is not a
+  /// finger going down, moving or leaving (Wolf places a finger for hover too; here
+  /// hovering would be a click nobody asked for).
+  static const char *touch_event(pkts::TOUCH_EVENT_TYPE type) {
+    switch (type) {
+    case pkts::TOUCH_EVENT_HOVER:
+    case pkts::TOUCH_EVENT_DOWN:
+      return "down";
+    case pkts::TOUCH_EVENT_MOVE:
+      return "move";
+    case pkts::TOUCH_EVENT_UP:
+    case pkts::TOUCH_EVENT_HOVER_LEAVE:
+      return "up";
+    case pkts::TOUCH_EVENT_CANCEL:
+    case pkts::TOUCH_EVENT_CANCEL_ALL:
+      // Cancelling the whole gesture: a click that was half done must not land.
+      return "cancel";
+    default:
+      return nullptr;
+    }
+  }
+
+  /// Input this console does nothing with (pen, controller touch/motion/battery,
+  /// haptics): one log line per kind per session, never the payload.
+  void drop_inert(Peer &state, int type) {
+    if (state.reported_types.insert(type).second) {
+      logs::log(logs::info, "[control {}] ignoring input type 0x{:x}", state.device,
+                static_cast<unsigned>(type));
     }
   }
 
@@ -522,8 +735,9 @@ struct Control::Impl {
   }
 };
 
-Control::Control(int port, SessionManager &sessions, PaddClient &padd, std::chrono::milliseconds poll)
-    : impl_(std::make_unique<Impl>(port, sessions, padd, poll)) {}
+Control::Control(int port, SessionManager &sessions, PaddClient &padd, InputClient &input,
+                 std::chrono::milliseconds poll)
+    : impl_(std::make_unique<Impl>(port, sessions, padd, input, poll)) {}
 
 Control::~Control() {
   stop();
@@ -587,8 +801,8 @@ int Control::port() const {
   return impl_->port;
 }
 
-void run_control(int port, SessionManager &sessions, PaddClient &padd) {
-  Control control(port, sessions, padd);
+void run_control(int port, SessionManager &sessions, PaddClient &padd, InputClient &input) {
+  Control control(port, sessions, padd, input);
   control.start();
   // The channel runs on its own thread and only a signal ends it, so waiting for
   // a promise that is never set is the whole of running in this thread.
