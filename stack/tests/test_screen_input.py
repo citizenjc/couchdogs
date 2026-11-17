@@ -684,7 +684,9 @@ def test_the_cursor_is_root_sized_and_repaints_only_the_arrows_boxes(gtk):
     window = cursor.window
     assert ("resize", 1920, 1080) in window.calls
     assert window.visible
-    assert ("queue_draw_area", 100, 200, cursor.ARROW, cursor.ARROW) in window.calls
+    # The box takes in the outline, which reaches past the arrow on every side.
+    pad, box = cursor.PAD, cursor.ARROW + 2 * cursor.PAD
+    assert ("queue_draw_area", 100 - pad, 200 - pad, box, box) in window.calls
     # Nothing moves the window: its position is the screen's, not the pointer's.
     assert not [call for call in window.calls if call[0] == "move" and call[1:2] != (0,)]
 
@@ -694,8 +696,11 @@ def test_the_cursor_is_root_sized_and_repaints_only_the_arrows_boxes(gtk):
     gtk.run()
     # One GTK wake-up for both, and the old and final boxes only.
     boxes = [call for call in window.calls if call[0] == "queue_draw_area"]
-    assert boxes == [("queue_draw_area", 100, 200, cursor.ARROW, cursor.ARROW),
-                     ("queue_draw_area", 160, 280, cursor.ARROW, cursor.ARROW)]
+    assert boxes == [("queue_draw_area", 100 - pad, 200 - pad, box, box),
+                     ("queue_draw_area", 160 - pad, 280 - pad, box, box)]
+    # The arrow is drawn where the box was queued, not at a newer position.
+    cursor.show(300, 300)
+    assert cursor.drawn == (160, 280)
 
     cursor.hide()
     gtk.run()
@@ -834,6 +839,23 @@ def test_a_full_queue_drops_the_oldest_moves_and_never_a_held_key():
     assert kept.qsize() == 2
     kept.put(b'{"op":"abs","x":0.5,"y":0.5}')
     assert kept.qsize() == 2 and kept.dropped == 1
+
+
+def test_finger_moves_are_dropped_before_a_finger_going_up():
+    # A finger's move carries its whole position, so a full queue may lose it; its
+    # up may not, or the finger stays down in the app (the review's n1).
+    move = b'{"op":"touch","id":0,"event":"move","x":0.5,"y":0.5,"dev":"a"}'
+    up = b'{"op":"touch","id":0,"event":"up","x":0.5,"y":0.5,"dev":"a"}'
+    assert screen_input.droppable(move)
+    assert not screen_input.droppable(up)
+    assert not screen_input.droppable(b'{"op":"touch","id":0,"event":"down","x":0,"y":0}')
+    assert not screen_input.droppable(b'{"op":"text","text":"\\"event\\":\\"move\\""}')
+    ops = screen_input.OpQueue(limit=3)
+    for _ in range(3):
+        ops.put(move)
+    ops.put(up)  # would wait forever if moves counted as state
+    assert ops.qsize() == 3 and ops.dropped == 1
+    assert [ops.get() for _ in range(3)][-1] == up
 
 
 def test_a_full_state_queue_makes_the_reader_wait_instead_of_dropping():

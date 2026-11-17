@@ -183,6 +183,17 @@ def op_kind(datagram: bytes) -> str:
     return datagram[quote + 1:end].decode("ascii", "replace")
 
 
+def droppable(datagram: bytes) -> bool:
+    """Whether a full queue may lose this datagram: a pointer or wheel move, or a
+    finger moving. A finger's move carries its whole position, so the next one
+    (or its up) puts it right; a finger going down or up is state. The server
+    writes touch ops with boost::json, which has no spaces, hence the fixed form."""
+    kind = op_kind(datagram)
+    if kind in MOVE_OPS:
+        return True
+    return kind == "touch" and b'"event":"move"' in datagram
+
+
 class XTestBackend:
     """XTest and the keyboard map, through Xlib. Needs DISPLAY."""
 
@@ -817,6 +828,7 @@ class GtkCursor:
 
     # The arrow's box: 12.5 x 20.5 of stroke, plus the 3 px outline's half width.
     ARROW = 24
+    PAD = 4  # the outline half-width, rounded up, plus a pixel of antialiasing
 
     def __init__(self):
         import gi
@@ -865,7 +877,8 @@ class GtkCursor:
         cr.paint()
         cr.set_operator(cairo.OPERATOR_OVER)
         # A small arrow with a dark outline, legible on any app, at the pointer.
-        x, y = self.at
+        # Where _redraw queued it, so the drawing and the queued box agree.
+        x, y = self.drawn if self.drawn is not None else self.at
         points = ((0, 0), (0, 18), (4.5, 14), (7.5, 20.5), (10, 19.5), (7, 13), (12.5, 12.5))
         for colour, width in (((0.1, 0.1, 0.11), 3.0), ((0.98, 0.96, 0.93), 1.4)):
             cr.set_line_width(width)
@@ -924,9 +937,13 @@ class GtkCursor:
         """Queue the arrow's old and new boxes only."""
         x, y = round(self.at[0]), round(self.at[1])
         old, self.drawn = self.drawn, (x, y)
+        # The outline is 3 px wide and centred on the path, so it reaches past
+        # the arrow's box on every side: queue a margin, or the tip's outline
+        # stays behind as a trail.
+        pad, box = self.PAD, self.ARROW + 2 * self.PAD
         if old is not None and old != (x, y):
-            self.window.queue_draw_area(old[0], old[1], self.ARROW, self.ARROW)
-        self.window.queue_draw_area(x, y, self.ARROW, self.ARROW)
+            self.window.queue_draw_area(old[0] - pad, old[1] - pad, box, box)
+        self.window.queue_draw_area(x - pad, y - pad, box, box)
 
     def _unmap(self):
         self._stop_timer()
@@ -967,7 +984,7 @@ class OpQueue:
         self.dropped = 0  # how many moves the limit has thrown away
 
     def put(self, datagram: bytes) -> None:
-        move = op_kind(datagram) in MOVE_OPS
+        move = droppable(datagram)
         with self.ready:
             while len(self.items) >= self.limit:
                 if self._drop_oldest_move():
@@ -986,7 +1003,7 @@ class OpQueue:
 
     def _drop_oldest_move(self) -> bool:
         for index, datagram in enumerate(self.items):
-            if op_kind(datagram) in MOVE_OPS:
+            if droppable(datagram):
                 del self.items[index]
                 self.dropped += 1
                 return True
