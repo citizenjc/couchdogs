@@ -74,6 +74,11 @@ POLL = 0.2
 # captured through that screen's own socket (SCREENS_DIR, below).
 TV_PIPEWIRE = "/run/couchdogs-tv/pipewire-0"
 NODE = ["pw-cli", "ls", "Node"]  # Gamescope's node.name is "gamescope" (session_manager.hpp)
+# The TV screen's container has no XDG_RUNTIME_DIR (compose sets none; its
+# entry exports it only for its own processes), so a bare exec of pw-cli fails
+# with "Host is down" and the TV never looked ready to join. Device screens get
+# it in their container env.
+TV_NODE = ["env", f"XDG_RUNTIME_DIR={RUN_DIR}", *NODE]
 TV_SCREEN = "couchdogs-screen-tv-1"  # compose project couchdogs, service screen-tv
 # How long a "this screen has a picture" answer is reused: every home poll and
 # join asks, and each check is a docker exec.
@@ -408,7 +413,7 @@ class Screens:
         screen's (_ready)."""
         def check() -> bool:
             try:
-                code, out = self.docker.exec(TV_SCREEN, NODE, timeout=5)
+                code, out = self.docker.exec(TV_SCREEN, TV_NODE, timeout=5)
             except DockerError as e:
                 log(f"tv: {e}")
                 return False

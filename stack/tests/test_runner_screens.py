@@ -26,6 +26,9 @@ GB = 1024**3
 SOCKET = "/run/couchdogs-screens"
 
 
+TV_SCREEN = "couchdogs-screen-tv-1"
+
+
 class Clock:
     """Fake wall clock: sleep moves it instead of waiting."""
 
@@ -60,6 +63,11 @@ class Docker(BaseDocker):
 
     def exec(self, name, cmd, user="root", timeout=30):
         self.execs.append((name, list(cmd)))
+        if name == TV_SCREEN and cmd[:2] == ["pw-cli", "ls"]:
+            # The real TV container has no XDG_RUNTIME_DIR: bare pw-cli fails.
+            return 1, 'Error: "failed to connect: Host is down"\n'
+        if cmd[:1] == ["env"]:
+            cmd = [c for c in cmd[1:] if "=" not in c]
         if cmd[:2] == ["pw-cli", "ls"]:
             return 0, "" if name in self.no_picture else self.exec_output
         return 0, ""
@@ -851,8 +859,6 @@ def test_only_a_true_test_key_opens_a_test_screen(server, docker, value, tested)
     assert ("couchdogs.test" in labels) is tested
 
 
-TV_SCREEN = "couchdogs-screen-tv-1"
-
 
 def test_a_tv_without_a_picture_is_not_offered(screens, docker, clock):
     screens.open(DEVICE, 1280, 720, 60)
@@ -868,6 +874,15 @@ def test_a_tv_without_a_picture_is_not_offered(screens, docker, clock):
     assert screens.home(DEVICE)["join"] == [{"screen": "tv", "title": "The TV",
                                             "front_title": None, "away_minutes": None}]
     assert screens.join(DEVICE, "tv")["joined"] == "tv"
+
+
+def test_the_tv_check_points_pw_cli_at_the_screens_runtime_dir(screens, docker):
+    # Found live: the TV screen's container has no XDG_RUNTIME_DIR, so the
+    # bare check said "Host is down" and no device was ever offered the TV.
+    screens.open(DEVICE, 1280, 720, 60)
+    assert screens.home(DEVICE)["join"][0]["screen"] == "tv"
+    tv = [cmd for name, cmd in docker.execs if name == TV_SCREEN]
+    assert tv and tv[-1][:2] == ["env", "XDG_RUNTIME_DIR=/run/couchdogs"]
 
 
 def test_tv_readiness_is_cached_briefly(screens, docker, clock):
