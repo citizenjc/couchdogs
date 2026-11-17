@@ -49,7 +49,7 @@ from dockerapi import Docker, DockerError
 from focus import TIMEOUT, Screen
 from install import Installer
 from sizes import ConfigError, parse_size
-from runner import NAME_LABEL, Runner, RunnerError, _web_port, log
+from runner import NAME_LABEL, TV_SCREEN, Runner, RunnerError, _web_port, log
 from images import core_image
 from settings import CLOCKS, Settings
 from spec import RUN_DIR, SCREENS_VOLUME, gpu_requests, volume_mount
@@ -77,7 +77,6 @@ NODE = ["pw-cli", "ls", "Node"]  # Gamescope's node.name is "gamescope" (session
 # with "Host is down" and the TV never looked ready to join. Device screens get
 # it in their container env.
 TV_NODE = ["env", f"XDG_RUNTIME_DIR={RUN_DIR}", *NODE]
-TV_SCREEN = "couchdogs-screen-tv-1"  # compose project couchdogs, service screen-tv
 # How long a "this screen has a picture" answer is reused: every home poll and
 # join asks, and each check is a docker exec.
 TV_READY_CACHE = 2.0

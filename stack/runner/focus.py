@@ -139,3 +139,15 @@ class Screen:
     def focused(self) -> int | None:
         """The appid Gamescope has in front (GAMESCOPE_FOCUSED_APP), None if none."""
         return self._root("GAMESCOPE_FOCUSED_APP")
+
+    def describe(self) -> str:
+        """One log line on what Gamescope sees: its focus properties, then every
+        top-level window with machine, appid and map state."""
+        out = self._x("xprop", "-root", "GAMESCOPE_FOCUSABLE_APPS", "GAMESCOPE_FOCUSABLE_WINDOWS",
+                      "GAMESCOPE_FOCUSED_WINDOW", "GAMESCOPECTRL_BASELAYER_APPID")
+        parts = [" ".join(f"{k}={v}" for k, v in _props(out).items())] if out else ["root unreadable"]
+        for w in self.windows():
+            info = self._x("xwininfo", "-id", w.id) or ""
+            m = re.search(r"Map State: (\w+)", info)
+            parts.append(f"{w.id} {w.machine or '-'} {w.appid} {m.group(1) if m else '?'}")
+        return "; ".join(parts)

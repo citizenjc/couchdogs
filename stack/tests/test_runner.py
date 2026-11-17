@@ -133,6 +133,9 @@ class FakeDocker:
         self.calls.append(("remove", name, kw))
         del self.containers[name]
 
+    def restart(self, name, timeout=15):
+        self.calls.append(("restart", name))
+
     def exec(self, name, cmd, user="root", timeout=30):
         # A device screen's X11 goes through docker exec (screens.py).
         self.calls.append(("exec", name, list(cmd)))
@@ -183,6 +186,9 @@ class FakeScreen:
     def focused(self):
         self.focus_reads += 1
         return self.focus if self.up else None
+
+    def describe(self):
+        return "described"
 
 
 class FakePadd:
@@ -1316,3 +1322,81 @@ def test_other_create_errors_still_fail_the_launch(lib_r):
     lib_r.docker.create = boom
     with pytest.raises(runner_mod.RunnerError, match="/data/apps/lib"):
         lib_r.launch("lib")
+
+
+# Blank TV watchdog: the home is the front, the baselayer is the shell's, yet
+# Gamescope focuses nothing, so HDMI stays off. Kiosk first, then the screen.
+
+def blank_tv(r):
+    r._start = lambda fn: fn()
+    r.docker.add("couchdogs-tv-shell", {"couchdogs.screen": "tv"})
+    r.reconcile()  # sets the baselayer on a fresh screen
+    assert r.screen.base == SHELL_APPID and r.screen.focus is None
+
+
+def passes(r, seconds, step=1):
+    for _ in range(int(seconds / step)):
+        r.clock.now += step
+        r.reconcile()
+
+
+def test_blank_home_restarts_the_kiosk_then_the_screen_once(r):
+    blank_tv(r)
+    passes(r, runner_mod.BLANK_AFTER - 2)
+    assert r.docker.named("restart") == []
+    passes(r, 3)
+    assert r.docker.named("restart") == [("restart", "couchdogs-tv-shell")]
+    passes(r, runner_mod.BLANK_AGAIN)
+    assert r.docker.named("restart") == [("restart", "couchdogs-tv-shell"),
+                                         ("restart", runner_mod.TV_SCREEN)]
+    passes(r, 120)  # still blank: nothing more until the screen goes down
+    assert len(r.docker.named("restart")) == 2
+
+
+def test_blank_screen_restart_is_rate_limited(r):
+    blank_tv(r)
+    passes(r, runner_mod.BLANK_AFTER + runner_mod.BLANK_AGAIN + 2)
+    r.screen.up = False  # the screen restart
+    r.reconcile()
+    r.screen.up = True
+    passes(r, runner_mod.BLANK_AFTER + runner_mod.BLANK_AGAIN + 2)
+    restarts = [c[1] for c in r.docker.named("restart")]
+    # The kiosk again, but the screen not twice within BLANK_SCREEN_EVERY.
+    assert restarts == ["couchdogs-tv-shell", runner_mod.TV_SCREEN, "couchdogs-tv-shell"]
+
+
+def test_home_on_screen_is_left_alone(r):
+    blank_tv(r)
+    r.screen.focus = SHELL_APPID
+    passes(r, 200)
+    assert r.docker.named("restart") == []
+
+
+def test_blank_timer_resets_when_the_home_shows(r):
+    blank_tv(r)
+    passes(r, runner_mod.BLANK_AFTER - 5)
+    r.screen.focus = SHELL_APPID
+    passes(r, 2)
+    r.screen.focus = None
+    passes(r, runner_mod.BLANK_AFTER - 5)
+    assert r.docker.named("restart") == []
+
+
+def test_an_app_in_front_is_not_a_blank_home(r):
+    blank_tv(r)
+    r.launch("es-de")  # focus stays None: the app has no window yet
+    passes(r, 200)
+    assert r.docker.named("restart") == []
+
+
+def test_device_screens_have_no_blank_watchdog(env, apps_dir):
+    docker, screen, clock = FakeDocker(), FakeScreen(), Clock()
+    run = runner_mod.Runner(env, docker, screen, FakePadd(), clock=clock, screen_id="d1")
+    run.installer = fake_installer(env, docker)
+    run._start = lambda fn: fn()
+    docker.add("couchdogs-d1-shell", {"couchdogs.screen": "d1"})
+    run.reconcile()
+    for _ in range(200):
+        clock.now += 1
+        run.reconcile()
+    assert docker.named("restart") == []

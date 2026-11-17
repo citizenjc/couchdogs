@@ -52,6 +52,7 @@ from images import core_image
 from viewer import VIEWER_APP, WATCH_LABEL, viewer_spec
 
 SCREEN = "tv"
+TV_SCREEN = "couchdogs-screen-tv-1"  # compose project couchdogs, service screen-tv
 # A device screen's name (the paired client's), a label on its screen container.
 NAME_LABEL = "couchdogs.name"
 FIRST_APPID = 1000
@@ -71,6 +72,14 @@ SCREEN_RESTART_WINDOW = 30
 # At most one reopen per app per this many seconds, so an app that resets the
 # GPU at every start cannot loop; the next one waits for the player.
 REOPEN_EVERY = 600
+# The TV home not on screen this long (screen up, baselayer the shell's, no
+# focused app) restarts the kiosk; still not on screen BLANK_AGAIN later, the
+# screen container, at most once per BLANK_SCREEN_EVERY. Gamescope only lights
+# the output once something is focused, so this is a blank TV. Seen twice on
+# 2026-11-17 and not reproduced since; the log line keeps the evidence.
+BLANK_AFTER = 30
+BLANK_AGAIN = 60
+BLANK_SCREEN_EVERY = 600
 
 
 def log(message: str):
@@ -224,6 +233,11 @@ class Runner:
         # display but did not die with it (Plex did not), so they are stopped
         # on the next pass that owns the containers.
         self._stale: set[str] = set()
+        # Blank home watchdog (TV only): since when, what was tried, and when
+        # the screen was last restarted for it.
+        self._blank_since: float | None = None
+        self._blank_step = 0
+        self._blank_screen_at: float | None = None
         # How a reopen runs: on its own thread, since a launch may pull for
         # minutes and the 1 s loop must not wait (tests run it inline).
         self._start = lambda fn: threading.Thread(target=fn, daemon=True).start()
@@ -925,6 +939,7 @@ class Runner:
         if not up:
             with self._lock:
                 self._focused = None
+            self._watch_blank(False)
             return
 
         hosts = {_name(c): _int(c["Labels"]["couchdogs.appid"]) for c in running.values()}
@@ -957,7 +972,43 @@ class Runner:
             # Read after tagging, under the lock: a front switch since would
             # otherwise get the old app's focus.
             self._focused = self.screen.focused()
+            # base None is a fresh Gamescope (set just now) or no answer: not blank yet.
+            blank = self._front is None and base == SHELL_APPID and self._focused is None
+        self._watch_blank(blank)
         self._reopen_if_due()
+
+    def _watch_blank(self, blank: bool):
+        """Heals a TV whose home is not shown: kiosk first, then the screen."""
+        if self.screen_id != SCREEN or not blank:
+            self._blank_since, self._blank_step = None, 0
+            return
+        now = self.clock()
+        if self._blank_since is None:
+            self._blank_since = now
+            return
+        gone = now - self._blank_since
+        if self._blank_step == 0 and gone >= BLANK_AFTER:
+            self._blank_step = 1
+            log(f"home not on screen for {int(gone)} s, restarting the kiosk; {self.screen.describe()}")
+            self._restart(self.shell_container)
+        elif self._blank_step == 1 and gone >= BLANK_AFTER + BLANK_AGAIN:
+            self._blank_step = 2
+            last = self._blank_screen_at
+            if last is not None and now - last < BLANK_SCREEN_EVERY:
+                log(f"home still not on screen; the screen was restarted for this {int(now - last)} s ago, "
+                    f"not again; {self.screen.describe()}")
+                return
+            self._blank_screen_at = now
+            log(f"home still not on screen, restarting {TV_SCREEN}; {self.screen.describe()}")
+            self._restart(TV_SCREEN)
+
+    def _restart(self, name: str):
+        def run():
+            try:
+                self.docker.restart(name)
+            except DockerError as e:
+                log(f"could not restart {name}: {e}")
+        self._start(run)
 
     def _reopen_if_due(self):
         """Opens the app a screen restart took away, at its own start (a
