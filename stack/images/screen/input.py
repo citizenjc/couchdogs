@@ -6,7 +6,7 @@ sends them to `input.sock` in the runtime dir of the screen the device is
 watching (beside that screen's `pipewire-0`):
 
     {"op":"abs","x":0.5,"y":0.25}                 pointer to a fraction of the screen
-    {"op":"rel","dx":-3,"dy":8}                   pointer by pixels (shows the cursor)
+    {"op":"rel","dx":-3,"dy":8}                   pointer by pixels
     {"op":"button","button":1,"down":true}        Moonlight's 1..5 (left, middle, right, X1, X2)
     {"op":"scroll","dy":120}                      Moonlight units, 120 = one notch, up is positive
     {"op":"hscroll","dx":-120}
@@ -26,24 +26,18 @@ screens run Gamescope's headless backend, which has no libinput: a uinput mouse
 or touchscreen never reaches the X apps there. The whole point of touch is
 "tap = click" in Plex, Steam, YouTube, ES-DE and the home screen.
 
-Gamescope draws no cursor into the capture, so relative motion (Moonlight's
-trackpad mode) gets one from a GTK window with an empty input shape: the arrow
-shows over the app while the pointer moves, clicks pass through it, and it is
-unmapped 3 s after the last move so the overlay slot is free for a toast. The
-window has to cover the root, because Gamescope scales a narrower overlay window
-up to the whole screen at a fixed place; a move repaints only the boxes the
-arrow left and reached. The pointer a touch leaves behind is not drawn: the
-finger already says where it is.
+Gamescope draws its own pointer into the capture on both backends, so the
+daemon draws none (an earlier overlay arrow showed as a second cursor); the
+screen hides Gamescope's after 3 s still (entry.sh's -C).
 
-The X backend, the socket and GTK are three places with their own rules. One
+The X backend and the socket are two places with their own rules. One
 reader thread only copies datagrams out of the socket into a bounded queue (the
 kernel refuses a send when ten datagrams wait, and a dropped button-up is a
 button held in the app); one worker thread does everything that touches X,
-because an X connection belongs to one thread; GTK gets its drawing posted to
-its own loop, so it never runs on the worker's path.
+because an X connection belongs to one thread.
 
 The touch state machine and the key map are separate from the socket and from
-GTK, so the tests run them with a fake keyboard and no display.
+X, so the tests run them with a fake keyboard and no display.
 
 Never logged: keys, text, coordinates. A bad datagram logs one line per kind.
 """
@@ -73,8 +67,6 @@ NOTCH = 120
 SLOP = 0.015
 # Scrolling: one notch per this fraction of the screen's height (and width).
 SCROLL_STEP = 0.05
-# How long the drawn cursor stays after the last relative move.
-CURSOR_HIDE_MS = 3000
 # How long a spare keycode keeps its keysym after the last text: clients fetch the
 # keymap asynchronously, so reverting in the same burst as the press lost the
 # character (I2).
@@ -325,10 +317,10 @@ class XTestBackend:
 
 
 class Input:
-    """The screen's pointer and keyboard: what a datagram does, without GTK.
+    """The screen's pointer and keyboard: what a datagram does, without X.
 
-    `backend` is XTestBackend, or a fake with the same methods in the tests;
-    `cursor` is the drawn pointer (GtkCursor), or None. Coordinates in datagrams
+    `backend` is XTestBackend, or a fake with the same methods in the tests.
+    Coordinates in datagrams
     are fractions of the screen; the backend gets pixels. `clock` is
     time.monotonic and `sleep` is time.sleep unless a test wants to move time.
 
@@ -339,9 +331,8 @@ class Input:
     the other's drag.
     """
 
-    def __init__(self, backend, cursor=None, clock=None, sleep=None):
+    def __init__(self, backend, clock=None, sleep=None):
         self.backend = backend
-        self.cursor = cursor
         self.clock = clock or time.monotonic
         self.sleep = sleep or time.sleep
         self.width, self.height = backend.screen_size()
@@ -397,17 +388,12 @@ class Input:
         self.width, self.height = size
         self.pointer = (min(max(self.pointer[0], 0.0), self.width - 1.0),
                         min(max(self.pointer[1], 0.0), self.height - 1.0))
-        # Gamescope only treats a STEAM_OVERLAY window as the overlay while it is
-        # at least as wide as the root, so the cursor window follows the root (I-A).
-        if self.cursor is not None:
-            self.cursor.size(self.width, self.height)
 
     def move_abs(self, x: float, y: float) -> None:
         x = min(max(x, 0.0), self.width - 1.0)
         y = min(max(y, 0.0), self.height - 1.0)
         self.pointer = (x, y)
         self.backend.move_abs(round(x), round(y))
-        self.hide_cursor()  # a finger or an absolute jump leaves the arrow wrong
 
     def press_button(self, xbutton: int) -> None:
         if xbutton in self.buttons:
@@ -420,14 +406,6 @@ class Input:
             return
         self.backend.button(xbutton, False)
         self.buttons.discard(xbutton)
-
-    def show_cursor(self) -> None:
-        if self.cursor is not None:
-            self.cursor.show(self.pointer[0], self.pointer[1])
-
-    def hide_cursor(self) -> None:
-        if self.cursor is not None:
-            self.cursor.hide()
 
     # --- text and the spare keycodes ----------------------------------------
 
@@ -537,7 +515,6 @@ class Input:
         x = min(max(self.pointer[0] + dx, 0.0), self.width - 1.0)
         y = min(max(self.pointer[1] + dy, 0.0), self.height - 1.0)
         self.pointer = (x, y)
-        self.show_cursor()
 
     def _op_button(self, op):
         device = self.device(op.get("dev"))
@@ -669,7 +646,6 @@ class Device:
             self.owner.backend.key(self.owner.keycodes[vk], False)
         self.keys.clear()
         self.scroll_v = self.scroll_h = 0.0
-        self.owner.hide_cursor()
         # Nothing is held any more and no finger is down: forget the device, so a
         # client that never repeats an id cannot grow this map without a bound.
         self.owner.devices.pop(self.name, None)
@@ -806,164 +782,6 @@ class Touch:
                                 horizontal=-dx / (SCROLL_STEP * self.owner.width) * NOTCH)
 
 
-class GtkCursor:
-    """The pointer Gamescope does not draw, as a click-through overlay window.
-
-    The recipe is the toast's (ADR 0019): an RGBA window tagged STEAM_OVERLAY=1
-    after realize, so Gamescope draws it over the app and leaves focus alone. Its
-    input shape is empty, so a click at the arrow reaches the app under it. The
-    window has to be root-sized: Gamescope treats a narrower overlay window as its
-    notification popup, scales it to fill the screen and centres it, whatever the
-    window's position says (the review's I-A). So the window covers the root and is
-    never moved; a move repaints only the two arrow-sized rectangles the pointer
-    left and reached, with queue_draw_area, and the draw callback clears just its
-    clip (transparent) and strokes the arrow. Mapped only while it shows, and
-    unmapped after a few idle seconds, because Gamescope has one overlay slot.
-
-    show(), hide() and size() are called from the worker thread, so they only
-    record what is wanted and post the GTK work with idle_add: GTK runs on its own
-    thread, and a move that arrives while one is still pending only moves the
-    target.
-    """
-
-    # The arrow's box: 12.5 x 20.5 of stroke, plus the 3 px outline's half width.
-    ARROW = 24
-    PAD = 4  # the outline half-width, rounded up, plus a pixel of antialiasing
-
-    def __init__(self):
-        import gi
-        gi.require_version("Gtk", "3.0")
-        from gi.repository import GLib, Gtk
-        self.GLib = GLib
-        self.Gtk = Gtk
-        window = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
-        window.set_title("couchdogs-input")
-        window.set_decorated(False)
-        window.set_accept_focus(False)
-        window.set_skip_taskbar_hint(True)
-        visual = window.get_screen().get_rgba_visual()
-        if visual is not None:
-            window.set_visual(visual)
-        window.set_app_paintable(True)
-        window.fullscreen()
-        window.connect("draw", self._draw)
-        window.connect("realize", self._realize)
-        self.window = window
-        # The root's size, replaced by Input's reading of it as soon as it changes.
-        self.root_size = (window.get_screen().get_width(), window.get_screen().get_height())
-        self.sized = None  # the size the window was last resized to
-        self.at = (0.0, 0.0)
-        self.drawn = None  # where the arrow is on screen now, or None
-        self.wanted = False
-        self.pending = False  # an idle callback is already queued
-        self.shown = False
-        self.timer = 0
-
-    def _realize(self, window):
-        import cairo
-        import subprocess
-        # No input at all: clicks reach the app and focus never moves here.
-        window.input_shape_combine_region(cairo.Region())
-        xid = window.get_window().get_xid()
-        # Once, on realize, not per move: this is a fork and an exec.
-        subprocess.run(["xprop", "-id", str(xid), "-f", "STEAM_OVERLAY", "32c",
-                        "-set", "STEAM_OVERLAY", "1"], check=False)
-
-    def _draw(self, widget, cr):
-        import cairo
-        # GTK clips this to the queued rectangles, so both of these touch a few
-        # hundred pixels per move and not the whole screen.
-        cr.set_operator(cairo.OPERATOR_CLEAR)
-        cr.paint()
-        cr.set_operator(cairo.OPERATOR_OVER)
-        # A small arrow with a dark outline, legible on any app, at the pointer.
-        # Where _redraw queued it, so the drawing and the queued box agree.
-        x, y = self.drawn if self.drawn is not None else self.at
-        points = ((0, 0), (0, 18), (4.5, 14), (7.5, 20.5), (10, 19.5), (7, 13), (12.5, 12.5))
-        for colour, width in (((0.1, 0.1, 0.11), 3.0), ((0.98, 0.96, 0.93), 1.4)):
-            cr.set_line_width(width)
-            cr.move_to(x + points[0][0], y + points[0][1])
-            for px, py in points[1:]:
-                cr.line_to(x + px, y + py)
-            cr.close_path()
-            cr.set_source_rgb(*colour)
-            cr.stroke()
-        return False
-
-    # --- from the worker thread: record, and post the GTK work -------------
-
-    def show(self, x, y):
-        self.at = (x, y)
-        self.wanted = True
-        self._post()
-
-    def hide(self):
-        self.wanted = False
-        self._post()
-
-    def size(self, width, height):
-        self.root_size = (int(width), int(height))
-        self._post()
-
-    def _post(self):
-        """One queued idle at a time: a burst of moves costs one GTK wake-up."""
-        if not self.pending:
-            self.pending = True
-            self.GLib.idle_add(self._apply)
-
-    # --- on GTK's loop ------------------------------------------------------
-
-    def _apply(self):
-        self.pending = False
-        if not self.wanted:
-            self._unmap()
-            return False
-        if self.sized != self.root_size:
-            # At least as wide as the root, or Gamescope scales the arrow up to
-            # fill the screen instead of drawing it as the overlay (I-A).
-            self.sized = self.root_size
-            self.window.resize(*self.root_size)
-            self.window.move(0, 0)
-            self.drawn = None  # nothing on screen to clear: the resize wiped it
-        if not self.shown:
-            self.window.show_all()
-            self.shown = True
-        self._redraw()
-        self._stop_timer()
-        self.timer = self.GLib.timeout_add(CURSOR_HIDE_MS, self._timeout)
-        return False
-
-    def _redraw(self):
-        """Queue the arrow's old and new boxes only."""
-        x, y = round(self.at[0]), round(self.at[1])
-        old, self.drawn = self.drawn, (x, y)
-        # The outline is 3 px wide and centred on the path, so it reaches past
-        # the arrow's box on every side: queue a margin, or the tip's outline
-        # stays behind as a trail.
-        pad, box = self.PAD, self.ARROW + 2 * self.PAD
-        if old is not None and old != (x, y):
-            self.window.queue_draw_area(old[0] - pad, old[1] - pad, box, box)
-        self.window.queue_draw_area(x - pad, y - pad, box, box)
-
-    def _unmap(self):
-        self._stop_timer()
-        if self.shown:
-            self.window.hide()
-            self.shown = False
-        self.drawn = None
-
-    def _stop_timer(self):
-        if self.timer:
-            self.GLib.source_remove(self.timer)
-            self.timer = 0
-
-    def _timeout(self):
-        self.timer = 0
-        self.wanted = False
-        self._unmap()
-        return False
-
-
 class OpQueue:
     """The reader's hand-off to the worker: bounded, and full of moves it drops the
     oldest move rather than anything a finger or a key is holding.
@@ -1098,22 +916,9 @@ class Daemon:
             self.handle(data)
 
 
-def run_gtk(daemon: Daemon) -> None:
-    """The cursor overlay and GTK's loop. The worker is already running: starting a
-    second one here would put two threads on one Xlib connection (m6)."""
-    import gi
-    gi.require_version("Gtk", "3.0")
-    from gi.repository import Gtk
-    cursor = GtkCursor()
-    cursor.size(daemon.input.width, daemon.input.height)
-    daemon.input.cursor = cursor
-    Gtk.main()
-
-
 def main() -> int:
-    # Gamescope's child has its own Xwayland on DISPLAY; GTK must not pick Wayland.
+    # Gamescope's child has its own Xwayland on DISPLAY.
     os.environ.setdefault("DISPLAY", ":0")
-    os.environ.setdefault("GDK_BACKEND", "x11")
     path = socket_path()
     try:
         sock = bind(path)
@@ -1127,15 +932,9 @@ def main() -> int:
         return 1
     daemon = Daemon(Input(backend))
     log(f"listening on {path}")
-    # Exactly one reader and one worker, started before GTK: the socket must be
-    # drained while GTK starts, and a GTK failure must not start a second worker.
+    # Exactly one reader and one worker: an X connection belongs to one thread.
     threading.Thread(target=daemon.read_forever, args=(sock,), name="input-reader", daemon=True).start()
-    threading.Thread(target=daemon.work_forever, name="input-worker", daemon=True).start()
-    try:
-        run_gtk(daemon)
-    except Exception as error:  # noqa: BLE001 - GTK failing costs the cursor, not input
-        log(f"no cursor window ({error}), injecting without it")
-        threading.Event().wait()  # the worker thread keeps injecting
+    daemon.work_forever()
     return 0
 
 

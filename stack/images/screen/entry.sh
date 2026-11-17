@@ -174,11 +174,15 @@ fi
 # A headless device screen has no output to select and no window to size to
 # it: Gamescope's headless backend takes the output size from -W/-H (the
 # client's resolution) and -e still makes it show the baselayer's window.
+#
+# -C 3000: Gamescope draws its pointer into the picture and the capture on both
+# backends and leaves it there; a touch or a trackpad move brings it up, and
+# 3 s still hides it again, so a pad-driven screen is not left with an arrow.
 if [ "$backend" = drm ]; then
     gamescope_args=(--backend drm "${output[@]}" -e -W "$width" -H "$height"
-                    -w "$width" -h "$height" -r "$fps")
+                    -w "$width" -h "$height" -r "$fps" -C 3000)
 else
-    gamescope_args=(--backend headless -W "$width" -H "$height" -r "$fps" -e)
+    gamescope_args=(--backend headless -W "$width" -H "$height" -r "$fps" -e -C 3000)
 fi
 # Doubling starts at 1 s: a daemon that dies at once is retried ever less often,
 # and a run of 5 s or more starts again at 1 s. Single quotes so the loop's own

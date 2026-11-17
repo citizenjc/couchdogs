@@ -39,5 +39,5 @@ COPY --chmod=755 entry.sh /usr/local/bin/couchdogs-screen
 # Messages over a running app (ADR 0019); the runner execs it.
 COPY --chmod=755 overlay.py /usr/local/bin/couchdogs-overlay
 # Touch, mouse and keys into this screen's X apps (ADR 0028); the child
-# Gamescope runs starts it. It needs libXtst (XTest) and GTK3 (the cursor).
+# Gamescope runs starts it. It needs libXtst (XTest).
 COPY --chmod=755 input.py /usr/local/bin/couchdogs-input

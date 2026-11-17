@@ -36,7 +36,7 @@ def run(sysfs: Path, **env: str) -> subprocess.CompletedProcess:
 def test_gamescope_on_the_connected_output(sysfs):
     r = run(sysfs)
     assert r.returncode == 0, r.stderr
-    assert "gamescope --backend drm -O HDMI-A-2 -e -W 1920 -H 1080 -w 1920 -h 1080 -r 60 -- " in r.stdout
+    assert "gamescope --backend drm -O HDMI-A-2 -e -W 1920 -H 1080 -w 1920 -h 1080 -r 60 -C 3000 -- " in r.stdout
     last = r.stdout.splitlines()[-1]
     assert last.startswith("exec ")
     for var in ("WLR_LIBINPUT_NO_DEVICES=1", "LIBSEAT_BACKEND=noop", "R600_DEBUG=nodcc",
@@ -145,7 +145,7 @@ def test_headless_mode_command(sysfs):
     # the default. Gamescope's headless backend needs the render node only.
     r = run(sysfs, SCREEN_BACKEND="headless", SCREEN_RESOLUTION="1280x720", SCREEN_FPS="60")
     assert r.returncode == 0, r.stderr
-    assert "gamescope --backend headless -W 1280 -H 720 -r 60" in r.stdout
+    assert "gamescope --backend headless -W 1280 -H 720 -r 60 -e -C 3000" in r.stdout
     assert " --backend drm" not in r.stdout
     assert "pactl load-module module-null-sink sink_name=couchdogs" in r.stdout
     assert "default sink: couchdogs" in r.stdout

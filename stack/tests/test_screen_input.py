@@ -1,8 +1,7 @@
 """stack/images/screen/input.py: couchdogs-input's datagrams, keys and touch.
 
 There is no X server and no GTK here: the backend is a fake keyboard that records
-what would be injected, and the cursor is a recorder. GTK is imported only inside
-run_gtk, which these tests do not call."""
+what would be injected."""
 import json
 import socket
 import stat
@@ -90,19 +89,6 @@ class FakeX:
     def _now(self):
         return self.clock.now if self.clock is not None else 0.0
 
-class FakeCursor:
-    def __init__(self):
-        self.calls = []
-
-    def show(self, x, y):
-        self.calls.append(("show", x, y))
-
-    def hide(self):
-        self.calls.append(("hide",))
-
-    def size(self, width, height):
-        self.calls.append(("size", width, height))
-
 class FakeClock:
     """Time the spare keycode's holds and waits can be spent in without sleeping."""
 
@@ -118,98 +104,6 @@ class FakeClock:
         self.now += seconds
 
 
-class FakeScreen:
-    def __init__(self, width=1280, height=720):
-        self.width, self.height = width, height
-
-    def get_rgba_visual(self):
-        return None
-
-    def get_width(self):
-        return self.width
-
-    def get_height(self):
-        return self.height
-
-
-class FakeWindow:
-    """The Gtk.Window calls GtkCursor makes, recorded instead of drawn."""
-
-    def __init__(self, **kwargs):
-        self.calls = []
-        self.screen = FakeScreen()
-        self.visible = False
-        self.handlers = {}
-
-    def __getattr__(self, name):
-        # set_title, set_decorated, fullscreen and the rest: nothing to do.
-        return lambda *args, **kwargs: None
-
-    def get_screen(self):
-        return self.screen
-
-    def connect(self, name, handler):
-        self.handlers[name] = handler
-
-    def show_all(self):
-        self.visible = True
-        self.calls.append(("show_all",))
-
-    def hide(self):
-        self.visible = False
-        self.calls.append(("hide",))
-
-    def resize(self, width, height):
-        self.calls.append(("resize", width, height))
-
-    def move(self, x, y):
-        self.calls.append(("move", x, y))
-
-    def queue_draw_area(self, x, y, width, height):
-        self.calls.append(("queue_draw_area", x, y, width, height))
-
-
-class FakeGLib:
-    """GLib's idle and timeout sources, run only when a test asks."""
-
-    def __init__(self):
-        self.idle = []
-        self.removed = []
-
-    def idle_add(self, callback):
-        self.idle.append(callback)
-        return len(self.idle)
-
-    def timeout_add(self, milliseconds, callback):
-        return 1000 + milliseconds
-
-    def source_remove(self, source):
-        self.removed.append(source)
-
-    def run(self):
-        pending, self.idle = self.idle, []
-        for callback in pending:
-            callback()
-
-
-@pytest.fixture
-def gtk(monkeypatch):
-    """A stand-in for gi so GtkCursor's own logic can be tested without GTK."""
-    import types
-
-    glib = FakeGLib()
-    gtk_module = types.SimpleNamespace(WindowType=types.SimpleNamespace(TOPLEVEL=0),
-                                       Window=FakeWindow)
-    repository = types.ModuleType("gi.repository")
-    repository.GLib = glib
-    repository.Gtk = gtk_module
-    gi_module = types.ModuleType("gi")
-    gi_module.require_version = lambda *args: None
-    gi_module.repository = repository
-    monkeypatch.setitem(sys.modules, "gi", gi_module)
-    monkeypatch.setitem(sys.modules, "gi.repository", repository)
-    return glib
-
 @pytest.fixture
 def x():
     return FakeX()
@@ -219,12 +113,8 @@ def clock():
     return FakeClock()
 
 @pytest.fixture
-def cursor():
-    return FakeCursor()
-
-@pytest.fixture
-def inp(x, cursor):
-    return screen_input.Input(x, cursor)
+def inp(x):
+    return screen_input.Input(x)
 
 @pytest.fixture
 def logged(monkeypatch):
@@ -259,13 +149,11 @@ def test_abs_places_the_pointer_at_a_fraction_of_the_screen(inp, x):
     feed(inp, op="abs", x="half", y=0.5)
     assert x.calls == [("move_abs", 640, 180), ("move_abs", 1279, 0)]
 
-def test_rel_moves_the_pointer_and_shows_the_cursor(inp, x, cursor):
+def test_rel_moves_the_pointer(inp, x):
     feed(inp, op="rel", dx=10, dy=-5)
     assert x.calls == [("move_rel", 10, -5)]
-    assert cursor.calls == [("show", 650, 355)]
-    # An absolute jump (a tap) leaves the arrow at the wrong place: hide it.
-    feed(inp, op="abs", x=0.1, y=0.1)
-    assert cursor.calls[-1] == ("hide",)
+    # Gamescope draws the pointer itself; the daemon only tracks where it is.
+    assert inp.pointer == (650, 355)
 
 def test_rel_without_numbers_is_ignored(inp, x):
     feed(inp, op="rel", dx=1.5, dy=2)
@@ -670,53 +558,6 @@ def test_the_screen_size_is_read_again_on_a_point(x, clock):
     clock.now = 1.0
     feed(inp, op="abs", x=0.5, y=0.5)
     assert x.calls[-1] == ("move_abs", 960, 540)
-
-# --- the cursor window -------------------------------------------------------
-
-def test_the_cursor_is_root_sized_and_repaints_only_the_arrows_boxes(gtk):
-    # Gamescope scales an overlay window narrower than the root up to fill the
-    # screen, so the window covers the root and a move repaints two small boxes
-    # (the review's I-A).
-    cursor = screen_input.GtkCursor()
-    cursor.size(1920, 1080)
-    cursor.show(100, 200)
-    gtk.run()
-    window = cursor.window
-    assert ("resize", 1920, 1080) in window.calls
-    assert window.visible
-    # The box takes in the outline, which reaches past the arrow on every side.
-    pad, box = cursor.PAD, cursor.ARROW + 2 * cursor.PAD
-    assert ("queue_draw_area", 100 - pad, 200 - pad, box, box) in window.calls
-    # Nothing moves the window: its position is the screen's, not the pointer's.
-    assert not [call for call in window.calls if call[0] == "move" and call[1:2] != (0,)]
-
-    window.calls.clear()
-    cursor.show(140, 260)
-    cursor.show(160, 280)  # a second move before the loop got to the first
-    gtk.run()
-    # One GTK wake-up for both, and the old and final boxes only.
-    boxes = [call for call in window.calls if call[0] == "queue_draw_area"]
-    assert boxes == [("queue_draw_area", 100 - pad, 200 - pad, box, box),
-                     ("queue_draw_area", 160 - pad, 280 - pad, box, box)]
-    # The arrow is drawn where the box was queued, not at a newer position.
-    cursor.show(300, 300)
-    assert cursor.drawn == (160, 280)
-
-    cursor.hide()
-    gtk.run()
-    assert not window.visible
-
-
-def test_the_cursor_window_follows_a_root_size_change(gtk):
-    cursor = screen_input.GtkCursor()
-    cursor.size(1280, 720)
-    cursor.show(10, 10)
-    gtk.run()
-    cursor.size(1920, 1080)  # a TV mode change, from the worker's reading
-    cursor.show(20, 20)
-    gtk.run()
-    assert ("resize", 1920, 1080) in cursor.window.calls
-
 
 # --- the socket -------------------------------------------------------------
 
