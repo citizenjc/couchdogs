@@ -38,7 +38,7 @@ width=${size%x*}
 height=${size#*x}
 echo "view: showing $WATCH_PIPEWIRE at ${width}x${height}" >&2
 
-# "On <device>" in the top left corner while the TV shows another screen,
+# "On <device>" in the bottom right corner while the TV shows another screen,
 # as a device that joined the TV sees "On the TV": without it the room
 # could not tell the TV from the handheld's screen. Drawn into the picture,
 # not as a Gamescope overlay, which has one slot that toasts and the touch
@@ -48,10 +48,14 @@ echo "view: showing $WATCH_PIPEWIRE at ${width}x${height}" >&2
 label=()
 name=$(printf '%s' "${WATCH_NAME:-}" | tr -d '\\"<>&')
 if [[ -n "$name" ]]; then
-    # About 2.4% of the picture's height: 25 px text at 1080p.
-    size=$(( height * 24 / 1000 ))
-    label=(! textoverlay "text=On $name" valignment=top halignment=left
-           xpad=$(( height / 60 )) ypad=$(( height / 60 )) shaded-background=true
+    # About 2.8% of the picture's height: 30 px text at 1080p. auto-resize
+    # is off because textoverlay otherwise scales the font by the picture's
+    # width over 640 (three times the size at 1080p, the giant label). Bottom
+    # right is the one corner the home screen leaves empty (the logo is top
+    # left, the clock top right, the key hints bottom left).
+    size=$(( height * 28 / 1000 ))
+    label=(! textoverlay "text=On $name" valignment=bottom halignment=right auto-resize=false
+           xpad=$(( height / 40 )) ypad=$(( height / 40 )) shaded-background=true
            "font-desc=DejaVu Sans Bold ${size}px")
 fi
 
@@ -59,13 +63,14 @@ export PIPEWIRE_REMOTE=$WATCH_PIPEWIRE
 # Two leaky buffers on the picture: a late frame is dropped, never queued
 # behind (the TV should show now, not a growing backlog).
 #
-# qos=false: Gamescope stamps every frame with the same timestamp. A video sink
-# sends QoS upstream after a frame ("late up to time T"), and videoconvert and
-# videoscale then drop every later frame, since all carry that same T: the TV
-# froze on the second frame while the device moved on. sync=false already
-# draws each frame as it comes, so QoS has nothing to add.
+# do-timestamp=true: Gamescope stamps every frame with the same timestamp, and
+# any element that reads timestamps then drops all frames after the first or
+# second (the TV froze on the device's first picture twice: once from the
+# sink's QoS, once from textoverlay). Stamping each frame with the time it was
+# read gives them rising timestamps. qos=false stays: sync=false draws each
+# frame as it comes, so QoS has nothing to add.
 exec gst-launch-1.0 -q \
-    pipewiresrc target-object=gamescope always-copy=true \
+    pipewiresrc target-object=gamescope always-copy=true do-timestamp=true \
     ! queue max-size-buffers=2 leaky=downstream \
     ! videoconvert ! videoscale add-borders=true \
     ! "video/x-raw,width=$width,height=$height,pixel-aspect-ratio=1/1" \

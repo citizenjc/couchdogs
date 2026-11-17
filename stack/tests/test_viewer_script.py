@@ -52,6 +52,9 @@ def test_pipeline_scales_to_the_tv_root(bin_dir):
     # Gamescope gives every frame the same timestamp: sink QoS would make
     # videoconvert drop all frames after the second (the frozen TV).
     assert "qos=false" in args
+    # ...and any element reading timestamps drops the repeats (textoverlay froze
+    # the TV the same way): frames are stamped when read.
+    assert "do-timestamp=true" in args
     # The device's picture and its sound, as in the spike.
     assert args.count("pipewiresrc") == 2
     assert "target-object=gamescope" in args and "target-object=couchdogs" in args
@@ -83,7 +86,10 @@ def test_the_tv_says_whose_screen_it_shows(bin_dir):
     assert args.index("textoverlay") > args.index("video/x-raw,width=1920,height=1080,pixel-aspect-ratio=1/1")
     assert args.index("textoverlay") < args.index("ximagesink")
     assert "text=On João's handheld" in args
-    assert "font-desc=DejaVu Sans Bold 25px" in args
+    # The real size: textoverlay's auto-resize tripled it at 1080p.
+    assert "font-desc=DejaVu Sans Bold 30px" in args
+    assert "auto-resize=false" in args
+    assert "valignment=bottom" in args and "halignment=right" in args
 
 
 def test_a_name_cannot_break_the_pipeline_or_the_markup(bin_dir):
