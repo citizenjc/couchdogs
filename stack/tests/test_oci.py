@@ -302,3 +302,10 @@ def test_a_real_http_server_401_challenge_reaches_the_login():
     assert digest == "sha256:" + hashlib.sha256(manifest).hexdigest()
     assert [path.split("?")[0] for path, _ in seen] == [
         "/v2/store/index/manifests/latest", "/token", "/v2/store/index/manifests/latest"]
+
+
+def test_a_manifest_over_the_cap_is_refused_after_reading_one_byte_past_it():
+    huge = json.dumps({"mediaType": oci.MANIFEST_TYPES[0], "padding": "a" * oci.MANIFEST_LIMIT}).encode()
+    opener = Fake({MANIFEST_PATH: (200, huge, {"Content-Type": oci.MANIFEST_TYPES[0]})})
+    with pytest.raises(oci.RegistryError, match="cap"):
+        oci.Registry(HOST, REPO, opener=opener).manifest("latest")

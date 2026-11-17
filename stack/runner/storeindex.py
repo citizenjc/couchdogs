@@ -19,6 +19,7 @@ folder; it is never in argv, an environment value or a log line.
 from __future__ import annotations
 
 import base64
+import getpass
 import io
 import json
 import os
@@ -57,7 +58,11 @@ IMAGE_RE = re.compile(
     r"@sha256:[0-9a-f]{64}$")
 SOURCE_RE = re.compile(r"^[0-9a-f]{64}$")
 REFRESH_SECONDS = 600
-VERIFY_TIMEOUT = 120  # s; cosign calls the registry a few times# The store's own files: an index that asks for more than this is broken or
+# A failed fetch gets one quick retry, then waits the normal ten minutes: a
+# registry blip must not need someone to open the Store page.
+RETRY_SECONDS = 60
+VERIFY_TIMEOUT = 120  # s; cosign calls the registry a few times
+# The store's own files: an index that asks for more than this is broken or
 # hostile, and the runner's volume is shared with everything else.
 MAX_EXTRACT = 512 * 1024 * 1024
 MAX_MEMBERS = 20000
@@ -65,6 +70,9 @@ MAX_MEMBERS = 20000
 TOKEN_ERROR = "Store needs a token: run ./couchdogs store-token on the host"
 UNREACHABLE = "Store not reachable, showing the last list"
 SIGNATURE = "Store signature check failed"
+# No index was ever configured: there is no last list to show, so saying one
+# is being kept would be a lie.
+NOT_SETUP = "Store not set up"
 
 
 def log(message: str):
@@ -72,7 +80,11 @@ def log(message: str):
 
 
 class VerifyError(Exception):
-    """cosign refused, timed out or is not there."""
+    """cosign refused, timed out or is not there, with the household text."""
+
+    def __init__(self, text: str):
+        super().__init__(text)
+        self.text = text
 
 
 class StoreError(Exception):
@@ -111,7 +123,9 @@ def verify(ref: str, token: str | None, run: Callable = subprocess.run,
             result = run(argv, env=env, capture_output=True, text=True,
                          timeout=VERIFY_TIMEOUT)
         except (subprocess.TimeoutExpired, OSError):
-            raise VerifyError(SIGNATURE) from None
+            # cosign could not even reach the registry: that is the network's
+            # answer, not a signature that failed.
+            raise VerifyError(UNREACHABLE) from None
         if result.returncode != 0:
             raise VerifyError(SIGNATURE)
     finally:
@@ -206,19 +220,27 @@ def _validate(index, layers: dict[str, dict]) -> list[dict]:
     return apps
 
 
-def _safe_extract(data: bytes, dest: Path) -> int:
-    """Unpack a layer, refusing anything that could land outside `dest`."""
+def _safe_extract(data: bytes, dest: Path, top: set[str]) -> int:
+    """Unpack a layer, refusing anything that could land outside `dest`.
+
+    Every member must start with one of `top` (an app id): the store's layers
+    are `<id>/...`, and a member outside them is a layer that is not what its
+    title says. The stream is read once, with the caps counted as it goes.
+    """
     total = 0
+    count = 0
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
-        members = tar.getmembers()
-        if len(members) > MAX_MEMBERS:
-            raise StoreError(f"a layer holds {len(members)} members, over the {MAX_MEMBERS} cap")
-        for member in members:
+        for member in tar:
+            count += 1
+            if count > MAX_MEMBERS:
+                raise StoreError(f"a layer holds over the {MAX_MEMBERS} member cap")
             name = member.name
             parts = Path(name).parts
             if (not parts or name.startswith("/") or Path(name).is_absolute()
                     or ".." in parts):
                 raise StoreError(f"layer member {name!r} is outside the folder")
+            if parts[0] not in top:
+                raise StoreError(f"layer member {name!r} is outside its app's folder")
             if member.issym() or member.islnk():
                 raise StoreError(f"layer member {name!r} is a link")
             if not (member.isdir() or member.isfile()):
@@ -248,7 +270,6 @@ class StoreIndex:
                  config_root: str | None = None):
         self.state_dir = Path(env.get("STATE_DIR") or DEFAULT_STATE_DIR)
         self.store = self.state_dir / "store"
-        self.store_new = self.state_dir / "store.new"
         self.store_old = self.state_dir / "store.old"
         self.serial_path = self.store / "serial"
         # The highest serial ever accepted, kept beside the cache so deleting
@@ -267,6 +288,8 @@ class StoreIndex:
         # all ask at once, and two would download and swap the same index.
         self._lock = threading.Lock()
         self._last_attempt: float | None = None
+        self._next_attempt: float | None = None
+        self._retrying = False
         self._error: str | None = None
 
     def token(self) -> str | None:
@@ -369,7 +392,7 @@ class StoreIndex:
         if self.token() is None:
             return TOKEN_ERROR
         if not self.repo:
-            return UNREACHABLE
+            return NOT_SETUP
         return None
 
     def refresh(self, force: bool = False) -> str | None:
@@ -381,7 +404,7 @@ class StoreIndex:
         start_refresh() instead, so even a free slot never blocks it.
         """
         now = self.now()
-        if not force and self._last_attempt is not None and now - self._last_attempt < REFRESH_SECONDS:
+        if not self._due(now, force):
             return self._error
         if not self._lock.acquire(blocking=False):
             return self._error  # one is in flight: the cache is what we have
@@ -389,8 +412,25 @@ class StoreIndex:
             self._last_attempt = now
             self._refresh()
         finally:
+            self._retry_soon(now)
             self._lock.release()
         return self._error
+
+    def _due(self, now: float, force: bool) -> bool:
+        if force:
+            return True
+        if self._next_attempt is not None:
+            return now >= self._next_attempt
+        return self._last_attempt is None or now - self._last_attempt >= REFRESH_SECONDS
+
+    def _retry_soon(self, now: float) -> None:
+        """After a failure: one retry in a minute, then the normal ten."""
+        if self._error is None:
+            self._retrying = False
+            self._next_attempt = None
+            return
+        self._next_attempt = now + (REFRESH_SECONDS if self._retrying else RETRY_SECONDS)
+        self._retrying = True
 
     def start_refresh(self, force: bool = False) -> bool:
         """Start a due fetch on its own daemon thread; never blocks the caller.
@@ -399,14 +439,24 @@ class StoreIndex:
         now and asks here, and the runner's start uses this too. One fetch at
         a time, because refresh() takes the same lock.
         """
-        now = self.now()
-        if not force and self._last_attempt is not None and now - self._last_attempt < REFRESH_SECONDS:
+        if not self._due(self.now(), force):
             return False
         if self._lock.locked():
             return False
         threading.Thread(target=self.refresh, args=(force,), daemon=True,
                          name="store-refresh").start()
         return True
+
+    def retry_forever(self, stop: threading.Event, every: float = 15.0) -> None:
+        """Keep the store fresh by itself: due after ten minutes, or a minute
+        after a failed fetch. Nobody has to open the Store for a retry."""
+        while not stop.wait(every):
+            if self._lock.locked() or not self._due(self.now(), False):
+                continue
+            try:
+                self.refresh()
+            except Exception as e:  # noqa: BLE001  the loop must never end
+                log(f"store: a retry failed ({e.__class__.__name__})")
 
     def _refresh(self) -> None:
         token = self.token()
@@ -415,14 +465,15 @@ class StoreIndex:
             log("no store token: run ./couchdogs store-token on the host")
             return
         if not self.repo:
-            self._error = UNREACHABLE
+            self._error = NOT_SETUP
             log("STORE_INDEX is not set, so there is no index to fetch")
             return
         try:
             self._fetch(token)
-        except VerifyError:
-            self._error = SIGNATURE
-            log("the index did not verify")
+        except VerifyError as e:
+            self._error = e.text
+            log("the index did not verify" if e.text == SIGNATURE
+                else "cosign could not reach the registry")
         except oci.DigestError as e:
             self._error = SIGNATURE
             log(f"refused the index: {e}")
@@ -435,6 +486,9 @@ class StoreIndex:
         except (OSError, ValueError) as e:
             self._error = SIGNATURE
             log(f"the cache could not be written or read ({e.__class__.__name__})")
+        except Exception as e:  # noqa: BLE001  a bug must not leave the store silent
+            self._error = SIGNATURE
+            log(f"the store fetch failed unexpectedly ({e.__class__.__name__})")
         else:
             self._error = None
 
@@ -457,6 +511,8 @@ class StoreIndex:
             manifest = json.loads(raw)
         except ValueError:
             raise StoreError("the manifest is not JSON") from None
+        if not isinstance(manifest, dict):
+            raise StoreError("the manifest is not an object")
         if manifest.get("artifactType") != INDEX_TYPE:
             raise StoreError(f"the artifact type is {manifest.get('artifactType')!r}, not the store index")
         layers = _layers(manifest)
@@ -475,26 +531,29 @@ class StoreIndex:
         builds = {app["id"]: self._blob(registry, layers[f"build-{app['id']}.tar.gz"])
                   for app in apps if not app["redistribute"]}
 
-        # From here on the cache is written, but only in store.new: the swap
-        # at the end is the single step the household can see.
-        if self.store_new.exists():
-            shutil.rmtree(self.store_new)
-        self.store_new.mkdir(parents=True)
+        # From here on the cache is written, but only in a staging folder of
+        # its own: the swap at the end is the single step the household sees,
+        # and a second fetch (there cannot be one: the lock) or a crash cannot
+        # find half of an older one there.
+        stage = self._stage()
         try:
-            _safe_extract(icons, self.store_new / "icons")
+            # Layers are <id>/... (the store's own contract): an icon or a
+            # build folder outside an app of this index is refused, not laid
+            # down loosely.
+            _safe_extract(icons, stage / "icons", top={app["id"] for app in apps})
             for app_id, data in builds.items():
-                _safe_extract(data, self.store_new / "build" / app_id)
+                _safe_extract(data, stage / "build", top={app_id})
             for app in apps:
                 if not app["redistribute"]:
-                    folder = self.store_new / "build" / app["id"]
+                    folder = stage / "build" / app["id"]
                     if not folder.is_dir():
                         raise StoreError(f"{app['id']}: the build layer has no folder")
-            (self.store_new / "index.json").write_bytes(index_raw)
-            (self.store_new / "serial").write_text(f"{index['serial']}\n")
+            (stage / "index.json").write_bytes(index_raw)
+            (stage / "serial").write_text(f"{index['serial']}\n")
         except BaseException:
-            shutil.rmtree(self.store_new, ignore_errors=True)
+            shutil.rmtree(stage, ignore_errors=True)
             raise
-        self._swap()
+        self._swap(stage)
         try:
             self._remember_serial(index["serial"])
         except OSError as e:
@@ -502,14 +561,19 @@ class StoreIndex:
             # cache's own serial still guards until the next accepted index.
             log(f"could not record the serial ({e.__class__.__name__})")
 
-    def _swap(self) -> None:
-        """store.new becomes store, with the old one dropped after."""
+    def _stage(self) -> Path:
+        """A staging folder beside the cache, with a name of its own."""
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        return Path(tempfile.mkdtemp(prefix="store.", dir=self.state_dir))
+
+    def _swap(self, stage: Path) -> None:
+        """The staging folder becomes store, with the old one dropped after."""
         if self.store_old.exists():
             shutil.rmtree(self.store_old)
         if self.store.exists():
             self.store.rename(self.store_old)
         try:
-            self.store_new.rename(self.store)
+            stage.rename(self.store)
         except OSError:
             # Put the last good index back rather than leave an empty store.
             if self.store_old.exists() and not self.store.exists():
@@ -547,8 +611,13 @@ def main(argv: list[str] | None = None) -> int:
     if args != ["token"]:
         print("usage: storeindex.py token   (the token is read from stdin)", file=sys.stderr)
         return 2
-    # One line only: a stray paste after the newline is not part of the token.
-    token = sys.stdin.readline()
+    if sys.stdin.isatty():
+        # Typed at a terminal: getpass reads without echoing it.
+        token = getpass.getpass("Store token: ")
+    else:
+        # Piped in (or `-T`): one line only, so a stray paste after the
+        # newline is not part of the token.
+        token = sys.stdin.readline()
     try:
         path = save_token(Path(os.environ.get("STATE_DIR") or DEFAULT_STATE_DIR), token)
     except (OSError, ValueError) as e:

@@ -219,12 +219,13 @@ class Registry:
                f"{urllib.parse.quote(ref, safe=':@')}")
         response = self._get(url, {"Accept": ACCEPT})
         try:
-            raw = response.read()
+            # One byte past the cap is enough to know it is over it.
+            raw = response.read(MANIFEST_LIMIT + 1)
             header_media = _header(getattr(response, "headers", None), "Content-Type")
         finally:
             _close(response)
         if len(raw) > MANIFEST_LIMIT:
-            raise RegistryError(f"the manifest is {len(raw)} bytes, over the {MANIFEST_LIMIT} cap")
+            raise RegistryError(f"the manifest is over the {MANIFEST_LIMIT} byte cap")
         digest = "sha256:" + hashlib.sha256(raw).hexdigest()
         if DIGEST_RE.match(ref) and ref != digest:
             raise DigestError(f"the manifest bytes hash to {digest}, not the {ref} asked for")

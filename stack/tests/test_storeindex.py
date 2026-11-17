@@ -155,7 +155,7 @@ def good(tmp_path: Path, run=None, **artifact_over):
     apps = [pull_app(), built_app()]
     registry, titles = artifact(apps,
                                 icons=tarball({"jellyfin/logo.svg": b"<svg/>"}),
-                                builds={"plex": tarball({"Dockerfile": b"FROM couchdogs-base:local\n"})},
+                                builds={"plex": tarball({"plex/Dockerfile": b"FROM couchdogs-base:local\n"})},
                                 **artifact_over)
     store = make(tmp_path, registry, run=run)
     assert store.refresh(force=True) is None
@@ -169,7 +169,7 @@ def test_refresh_caches_the_index_icons_and_build_folder(tmp_path):
     assert json.loads((cache / "index.json").read_text())["serial"] == SERIAL
     assert (cache / "icons" / "jellyfin" / "logo.svg").read_bytes() == b"<svg/>"
     assert (cache / "build" / "plex" / "Dockerfile").read_bytes() == b"FROM couchdogs-base:local\n"
-    assert not (store.state_dir / "store.new").exists()
+    assert not list(store.state_dir.glob("store.*"))
 
     recipes, errors, icons, builds, error = store.load()
     assert set(recipes) == {"jellyfin", "plex"}
@@ -227,7 +227,7 @@ def test_a_bad_blob_digest_is_a_failed_check_and_keeps_the_cache(tmp_path):
     assert store.refresh(force=True) == storeindex.SIGNATURE
     assert (store.state_dir / "store" / "index.json").read_bytes() == before
     assert (store.state_dir / "store" / "serial").read_text().strip() == str(SERIAL)
-    assert not (store.state_dir / "store.new").exists()
+    assert not list(store.state_dir.glob("store.*"))
 
 
 def test_a_lower_serial_is_refused_and_logged(tmp_path, capsys):
@@ -270,13 +270,13 @@ def test_a_hostile_icon_layer_is_refused_and_nothing_lands(tmp_path, member):
     store = make(tmp_path, registry)
     assert store.refresh(force=True) == storeindex.SIGNATURE
     assert not (store.state_dir / "store").exists()
-    assert not (store.state_dir / "store.new").exists()
+    assert not list(store.state_dir.glob("store.*"))
     assert not Path(escaped).exists()
 
 
 def test_a_hostile_build_layer_is_refused(tmp_path):
     registry, _ = artifact([built_app()],
-                           builds={"plex": tarball({"../escaped": b"x"})})
+                           builds={"plex": tarball({"plex/../escaped": b"x"})})
     store = make(tmp_path, registry)
     assert store.refresh(force=True) == storeindex.SIGNATURE
     assert not (store.state_dir / "store").exists()
@@ -311,14 +311,14 @@ def test_an_index_that_breaks_the_rules_is_refused(tmp_path, case):
     elif case == "built_with_image":
         apps[0]["redistribute"] = False
         apps[0]["size"] = None
-        builds = {"jellyfin": tarball({"Dockerfile": b"FROM x\n"})}
+        builds = {"jellyfin": tarball({"jellyfin/Dockerfile": b"FROM x\n"})}
     elif case == "no_build_layer":
         apps[0]["redistribute"] = False
         apps[0]["image"] = apps[0]["size"] = None
     elif case == "recipe_id":
         apps[0]["id"] = "plex"
     elif case == "unknown_build":
-        builds = {"sonarr": tarball({"Dockerfile": b"FROM x\n"})}
+        builds = {"sonarr": tarball({"sonarr/Dockerfile": b"FROM x\n"})}
     elif case == "artifact_type":
         kwargs["artifact_type"] = "application/vnd.example.other"
     elif case == "no_icons":
@@ -335,7 +335,7 @@ def test_an_index_that_breaks_the_rules_is_refused(tmp_path, case):
     store = make(tmp_path, registry)
     assert store.refresh(force=True) == storeindex.SIGNATURE
     assert not (store.state_dir / "store").exists()
-    assert not (store.state_dir / "store.new").exists()
+    assert not list(store.state_dir.glob("store.*"))
 
 
 def test_a_missing_token_is_the_household_line_and_no_fetch(tmp_path):
@@ -383,11 +383,12 @@ def test_the_config_folder_is_removed_after_a_failed_verify(tmp_path):
     assert not (store.state_dir / "store").exists()
 
 
-def test_a_verify_timeout_is_the_signature_line(tmp_path):
+def test_a_verify_that_could_not_reach_the_registry_is_the_network_line(tmp_path):
     registry, _ = artifact([pull_app()])
     run = FakeRun(raises=subprocess.TimeoutExpired("cosign", 120))
     store = make(tmp_path, registry, run=run)
-    assert store.refresh(force=True) == storeindex.SIGNATURE
+    assert store.refresh(force=True) == storeindex.UNREACHABLE
+    assert store.refresh(force=True) == storeindex.UNREACHABLE  # nothing cached
 
 
 def test_verify_never_puts_the_token_in_its_error():
@@ -425,14 +426,14 @@ def test_a_failed_refresh_keeps_the_last_list(tmp_path):
     assert error == storeindex.UNREACHABLE
 
 
-def test_a_stale_store_new_is_replaced(tmp_path):
+def test_a_staging_folder_is_its_own_and_nothing_is_left_behind(tmp_path):
     store = make(tmp_path, None)
-    (store.state_dir / "store.new").mkdir()
-    (store.state_dir / "store.new" / "junk").write_text("x")
     registry, _ = artifact([pull_app()])
     store.registry = lambda host, repo, token: registry
     assert store.refresh(force=True) is None
-    assert not (store.state_dir / "store.new").exists()
+    # The cache is the only store.* folder left: the staging folder was
+    # renamed into place, not copied over a fixed store.new.
+    assert [p.name for p in store.state_dir.glob("store.*")] == []
     assert (store.state_dir / "store" / "serial").exists()
 
 
@@ -454,7 +455,9 @@ def test_load_without_a_cache_is_empty(tmp_path):
 def test_a_missing_index_setting_fetches_nothing(tmp_path):
     store = make(tmp_path, None, extra={"STORE_INDEX": ""})
     store.registry = lambda *a: (_ for _ in ()).throw(AssertionError("fetched without an index"))
-    assert store.refresh(force=True) == storeindex.UNREACHABLE
+    assert store.refresh(force=True) == storeindex.NOT_SETUP
+    # No last list exists: saying one is being kept would be a lie.
+    assert "last list" not in store.offline_error()
 
 
 def test_entries_gives_the_source_and_the_image_per_app(tmp_path):
@@ -557,3 +560,93 @@ def test_start_refresh_skips_a_fetch_that_is_not_due(tmp_path):
     while (len(registry.refs) < 2 and time.monotonic() < deadline):
         time.sleep(0.01)
     assert len(registry.refs) == 2
+
+
+# --- The store contract and the fetch's own failures (review) -----------------
+
+def test_a_build_layer_outside_its_app_is_refused(tmp_path):
+    registry, _ = artifact([built_app()],
+                           builds={"plex": tarball({"steam/Dockerfile": b"FROM x\n"})})
+    store = make(tmp_path, registry)
+    assert store.refresh(force=True) == storeindex.SIGNATURE
+    assert not (store.state_dir / "store").exists()
+
+
+def test_an_icon_layer_outside_the_index_ids_is_refused(tmp_path):
+    registry, _ = artifact([pull_app()], icons=tarball({"other/logo.svg": b"<svg/>"}))
+    store = make(tmp_path, registry)
+    assert store.refresh(force=True) == storeindex.SIGNATURE
+    assert not (store.state_dir / "store").exists()
+
+
+def test_a_manifest_that_is_json_but_not_an_object_is_refused_cleanly(tmp_path, capsys):
+    registry, _ = artifact([pull_app()])
+    registry.raw = b"[]"  # a list: `.get` would raise and kill the thread
+    store = make(tmp_path, registry)
+    assert store.refresh(force=True) == storeindex.SIGNATURE
+    assert "not an object" in capsys.readouterr().err
+    assert not (store.state_dir / "store").exists()
+
+
+def test_an_unexpected_failure_is_logged_and_recorded_not_raised(tmp_path, monkeypatch, capsys):
+    registry, _ = artifact([pull_app()])
+    store = make(tmp_path, registry)
+
+    def broken(token):
+        raise RuntimeError("a bug in the fetch")
+    monkeypatch.setattr(store, "_fetch", broken)
+    assert store.refresh(force=True) == storeindex.SIGNATURE
+    assert "unexpectedly" in capsys.readouterr().err
+
+
+def test_a_failed_fetch_is_retried_in_a_minute_then_waits_ten(tmp_path):
+    clock = [1000.0]
+    registry, _ = artifact([pull_app()])
+    registry.fail_manifest = oci.RegistryError("registry answered 500")
+    store = make(tmp_path, registry, clock=lambda: clock[0])
+    assert store.refresh() == storeindex.UNREACHABLE
+    clock[0] += storeindex.RETRY_SECONDS - 1
+    assert store.refresh() == storeindex.UNREACHABLE  # not due yet
+    assert len(registry.refs) == 1
+    clock[0] += 2
+    assert store.refresh() == storeindex.UNREACHABLE  # the quick retry
+    assert len(registry.refs) == 2
+    # That failed too: back to the normal ten minutes.
+    clock[0] += storeindex.RETRY_SECONDS + 1
+    assert store.refresh() == storeindex.UNREACHABLE
+    assert len(registry.refs) == 2
+    clock[0] += storeindex.REFRESH_SECONDS
+    assert store.refresh() == storeindex.UNREACHABLE
+    assert len(registry.refs) == 3
+
+
+def test_a_good_fetch_after_a_failure_clears_the_backoff(tmp_path):
+    clock = [1000.0]
+    registry, _ = artifact([pull_app()])
+    registry.fail_manifest = oci.RegistryError("registry answered 500")
+    store = make(tmp_path, registry, clock=lambda: clock[0])
+    assert store.refresh() == storeindex.UNREACHABLE
+    registry.fail_manifest = None
+    clock[0] += storeindex.RETRY_SECONDS + 1
+    assert store.refresh() is None
+    clock[0] += storeindex.RETRY_SECONDS + 1
+    assert store.refresh() is None  # a good fetch waits the normal ten minutes
+    assert len(registry.refs) == 2
+
+
+def test_the_token_cli_reads_without_echo_on_a_terminal(tmp_path, monkeypatch, capsys):
+    # A terminal would echo a pasted token; getpass reads it without echo.
+    monkeypatch.setenv("STATE_DIR", str(tmp_path / "state"))
+
+    class Tty(io.StringIO):
+        def isatty(self):
+            return True
+
+    monkeypatch.setattr("sys.stdin", Tty(""))
+    prompts = []
+    monkeypatch.setattr("getpass.getpass",
+                        lambda prompt="": prompts.append(prompt) or "typed-at-a-tty")
+    assert storeindex.main(["token"]) == 0
+    assert prompts == ["Store token: "]
+    assert (tmp_path / "state" / "store-token").read_text() == "typed-at-a-tty\n"
+    assert "typed-at-a-tty" not in capsys.readouterr().out
