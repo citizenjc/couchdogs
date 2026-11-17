@@ -19,8 +19,10 @@ const probe = `
   (() => {
     prefs.groupByKind = true;
     const out = { on: prefs.groupByKind };
+    // A group grid shows as "|" followed by its tiles.
     const names = () => document.getElementById("apps").kids
-      .map((k) => k.className === "srow" ? "#" + k.textContent : k.className === "gbreak" ? "|" : k.className);
+      .flatMap((k) => k.className === "ggrid" ? ["|", ...k.kids.map((t) => t.className)]
+        : [k.className === "srow" ? "#" + k.textContent : k.className]);
 
     // The Store: 5 to watch, 4 to play (fewer than COLS each, one line each).
     const list = [];
@@ -43,6 +45,11 @@ const probe = `
     drawn = "";
     renderHome();
     out.home = names().map((n) => n.startsWith("tile") ? "tile" : n);
+    out.homeClass = document.getElementById("apps").className;
+    // The household switch alone redraws (nothing else changed).
+    prefs.groupByKind = false; renderHome();
+    out.offHome = names().map((n) => n.startsWith("tile") ? "tile" : n);
+    prefs.groupByKind = true; renderHome();
     const id = () => apps[focus].id;
     move(1, 0); out.right = id();
     move(0, 1); out.downToPlay = id();
@@ -83,7 +90,8 @@ def test_store_down_and_up_cross_groups(page):
 
 
 def test_the_home_groups_with_the_same_switch(page):
-    assert page["home"] == ["#Watch", "tile", "tile", "#Play", "tile", "|", "tile", "tile"]
+    assert page["home"] == ["#Watch", "|", "tile", "tile", "#Play", "|", "tile", "|", "tile", "tile"]
+    assert page["homeClass"] == "grouped"
 
 
 def test_home_moves_follow_the_groups_not_the_list_order(page):
@@ -95,3 +103,7 @@ def test_home_moves_follow_the_groups_not_the_list_order(page):
     assert page["rightToJoin"] == "join"
     assert page["upFromJoin"] == "es-de"
     assert page["upToWatch"] == "plex"
+
+
+def test_turning_the_switch_redraws_the_home(page):
+    assert page["offHome"] == ["tile"] * 5

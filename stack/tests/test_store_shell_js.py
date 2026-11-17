@@ -36,7 +36,7 @@ function stub(id) {
   return stubs.get(id);
 }
 function node() {
-  return { className: "", textContent: "", append() {}, remove() {}, onclick: null };
+  return { className: "", textContent: "", kids: [], append(...kids) { this.kids.push(...kids); }, remove() {}, onclick: null };
 }
 
 const sandbox = {

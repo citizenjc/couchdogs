@@ -289,25 +289,28 @@ function gridStep(groups, row, col, dx, dy) {
   return [r, Math.min(line + (col % COLS), next.length - 1)];
 }
 
-// What goes before a group's tiles: its heading, or for the untitled last
-// group a full-width break so it starts on a new line (navigation assumes it).
-function groupHead(group, r) {
-  if (!prefs.groupByKind) return [];
-  if (group.title) return [el("h2", "srow", group.title)];
-  return r ? [el("div", "gbreak")] : [];
+// A page's groups as elements. Off: the tiles straight in the page's grid.
+// On: each group is a grid of its own under its heading (the untitled last
+// one has none), so every group starts on a new line, which navigation
+// assumes. Full-width headings inside one shared grid made Servo draw tiles
+// on top of each other. tileOf(item, r, i) makes one tile.
+function groupKids(groups, tileOf) {
+  if (!prefs.groupByKind) {
+    return groups.flatMap((group, r) => group.items.map((item, i) => tileOf(item, r, i)));
+  }
+  return groups.flatMap((group, r) => {
+    const grid = el("div", "ggrid");
+    grid.append(...group.items.map((item, i) => tileOf(item, r, i)));
+    return group.title ? [el("h2", "srow", group.title), grid] : [grid];
+  });
 }
 
 function renderHome() {
-  const key = JSON.stringify([apps, focus, [...stopping], iconRetryKey()]);
+  const key = JSON.stringify([apps, focus, [...stopping], iconRetryKey(), prefs.groupByKind]);
   if (key !== drawn) {
     drawn = key;
-    $("apps").className = "";
-    const kids = [];
-    kindGroups(apps).forEach((group, r) => {
-      kids.push(...groupHead(group, r));
-      kids.push(...group.items.map((app) => homeTile(app, apps.indexOf(app))));
-    });
-    $("apps").replaceChildren(...kids);
+    $("apps").className = prefs.groupByKind ? "grouped" : "";
+    $("apps").replaceChildren(...groupKids(kindGroups(apps), (app) => homeTile(app, apps.indexOf(app))));
     if (apps.length && !apps.some((a) => !a.store && !a.joinPage)) {
       $("apps").append(el("p", "empty", "No apps here yet: add them from the Store."));
     }
@@ -546,30 +549,26 @@ function noteText(app) {
 
 function renderStore() {
   const rows = storeRows();
-  const key = JSON.stringify([store.apps, store.row, store.col, store.storeError, iconRetryKey()]);
+  const key = JSON.stringify([store.apps, store.row, store.col, store.storeError, iconRetryKey(), prefs.groupByKind]);
   if (key !== drawn) {
     drawn = key;
-    $("apps").className = "store";
-    const kids = [];
-    rows.forEach((group, r) => {
-      kids.push(...groupHead(group, r));
-      group.items.forEach((app, i) => {
-        // The home's tile (icon, name) with one chip in the home's badge place;
-        // the about line, size and actions are on the card A opens.
-        const tile = el("div", "tile " + app.state + (r === store.row && i === store.col ? " focus" : ""));
-        if (app.icon) tile.append(appIcon(app.icon));
-        const chip = chipText(app);
-        if (chip) tile.append(el("span", "badge", chip));
-        tile.append(el("span", "name", app.title));
-        if (app.state === "installing") {
-          const bar = el("span", "progress");
-          bar.style.setProperty("--done", progressPct(app) + "%");
-          tile.append(bar);
-        }
-        // A click is the page's own testing path (the TV has no mouse).
-        tile.onclick = () => { store.row = r; store.col = i; render(); storePlay(); };
-        kids.push(tile);
-      });
+    $("apps").className = "store" + (prefs.groupByKind ? " grouped" : "");
+    const kids = groupKids(rows, (app, r, i) => {
+      // The home's tile (icon, name) with one chip in the home's badge place;
+      // the about line, size and actions are on the card A opens.
+      const tile = el("div", "tile " + app.state + (r === store.row && i === store.col ? " focus" : ""));
+      if (app.icon) tile.append(appIcon(app.icon));
+      const chip = chipText(app);
+      if (chip) tile.append(el("span", "badge", chip));
+      tile.append(el("span", "name", app.title));
+      if (app.state === "installing") {
+        const bar = el("span", "progress");
+        bar.style.setProperty("--done", progressPct(app) + "%");
+        tile.append(bar);
+      }
+      // A click is the page's own testing path (the TV has no mouse).
+      tile.onclick = () => { store.row = r; store.col = i; render(); storePlay(); };
+      return tile;
     });
     if (store.apps && !store.apps.length && !store.storeError) {
       kids.push(el("p", "empty", "Nothing in the Store yet."));

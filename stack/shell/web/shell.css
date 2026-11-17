@@ -57,11 +57,15 @@ main { display: grid; grid-template-columns: repeat(var(--cols, 5), 1fr); gap: 3
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* Group headings (Watch, Play) on the home and in the Store, only when the
-   household turned "Group apps by kind" on (ADR 0029); the break starts the
-   untitled last group (Store, Join, Settings) on its own line. */
+   household turned "Group apps by kind" on (ADR 0029). Grouped, the page is
+   a column of groups and each group is a grid of its own (the untitled last
+   one holds Store, Join, Settings): full-width items inside one shared grid
+   made Servo draw tiles over each other. */
+main.grouped { display: block; }
+#apps .ggrid { display: grid; grid-template-columns: repeat(var(--cols, 5), 1fr); gap: 3vh; margin: 0 0 3vh; }
 #apps .srow { grid-column: 1 / -1; margin: 1vh 0 0; color: var(--dim);
               font: 700 3vh Quicksand, system-ui, sans-serif; }
-#apps .gbreak { grid-column: 1 / -1; height: 0; }
+#apps.grouped .srow { margin: 1vh 0 2vh; }
 /* The store page: the home's tiles. An installed app has an "Installed" chip
    in the Running colour, one that is not has nothing; other chips (Update,
    Waiting, N%, Failed) need a look; a bar on the bottom edge while it installs. */
