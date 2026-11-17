@@ -7,6 +7,7 @@
 // functions took the key as Moonlight's hex string and ours take the launch's 16
 // bytes, which is the only change.
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -36,6 +37,8 @@
 #include <unistd.h>
 
 #include <control.hpp>
+#include <helpers/utils.hpp>
+#include <input_client.hpp>
 #include <padd_client.hpp>
 #include <runner_client.hpp>
 #include <session_manager.hpp>
@@ -97,14 +100,30 @@ int free_port() {
 /// screen calls are recorded so a case can see a release (Critical C1).
 class FakeRunner final : public couchdogs::RunnerClient {
 public:
+  /// `root` is where the screens' runtime dirs are made: a temp dir, so a case can
+  /// bind the input daemon's socket the path points into (ADR 0028).
+  explicit FakeRunner(std::filesystem::path root = "/run/couchdogs-screens") : root_(std::move(root)) {}
+
   couchdogs::ScreenInfo open_screen(const std::string &device, int, int, int, const std::string &) override {
     std::lock_guard lock(mutex_);
+    const auto socket = root_ / device / "run/pipewire-0";
+    std::filesystem::create_directories(socket.parent_path());
     opens_.push_back(device);
-    return {device, std::filesystem::path("/run/couchdogs-screens") / device / "run/pipewire-0"};
+    return {device, socket};
   }
   void release_screen(const std::string &device) override {
     std::lock_guard lock(mutex_);
     released_.push_back(device);
+  }
+  std::optional<couchdogs::ScreenInfo> source(const std::string &) override {
+    std::lock_guard lock(mutex_);
+    return source_;
+  }
+
+  /// What the source poll answers: a join switches the stream (and input) to it.
+  void set_source(std::optional<couchdogs::ScreenInfo> info) {
+    std::lock_guard lock(mutex_);
+    source_ = std::move(info);
   }
 
   std::vector<std::string> opens() const {
@@ -118,9 +137,11 @@ public:
   }
 
 private:
+  std::filesystem::path root_;
   mutable std::mutex mutex_;
   std::vector<std::string> opens_;
   std::vector<std::string> released_;
+  std::optional<couchdogs::ScreenInfo> source_;
 };
 
 couchdogs::LaunchRequest launch_request(const std::string &device = "dtest") {
@@ -241,6 +262,132 @@ private:
   boost::asio::local::datagram_protocol::socket send_{io_};
 };
 
+// --- the input daemon's side of the sockets ---------------------------------
+
+/// `couchdogs-input`'s end of the screen's input socket: it receives the JSON
+/// datagrams the control channel sends (ADR 0028).
+class FakeInput {
+public:
+  explicit FakeInput(const std::filesystem::path &screen_socket) {
+    const auto path = couchdogs::input_socket_for(screen_socket).string();
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path());
+    std::filesystem::remove(path);
+    receive_.open();
+    receive_.bind(boost::asio::local::datagram_protocol::endpoint(path));
+  }
+
+  /// One datagram, waiting up to `timeout`.
+  std::optional<std::string> receive(std::chrono::milliseconds timeout) {
+    pollfd waiting{receive_.native_handle(), POLLIN, 0};
+    if (::poll(&waiting, 1, static_cast<int>(timeout.count())) <= 0) {
+      return std::nullopt;
+    }
+    std::array<char, 4096> buffer{};
+    const auto size = receive_.receive(boost::asio::buffer(buffer));
+    return std::string(buffer.data(), size);
+  }
+
+private:
+  boost::asio::io_context io_;
+  boost::asio::local::datagram_protocol::socket receive_{io_};
+};
+
+// --- Mouse, keyboard and touch packets, as moonlight-common-c writes them ----
+//
+// The bytes and their order are what matters here: a wrong byte order is the
+// whole of "the click landed somewhere else".
+
+template <typename Packet>
+std::string as_bytes(const Packet &packet) {
+  return {reinterpret_cast<const char *>(&packet), sizeof(packet)};
+}
+
+template <typename Packet>
+void input_header(Packet &packet, pkts::INPUT_TYPE type) {
+  packet.packet_type = 0x0206; // INPUT_DATA
+  packet.packet_len = sizeof(packet);
+  packet.data_size = sizeof(packet) - sizeof(pkts::INPUT_PKT);
+  packet.type = type;
+}
+
+std::string mouse_move_rel(short dx, short dy) {
+  pkts::MOUSE_MOVE_REL_PACKET packet{};
+  input_header(packet, pkts::MOUSE_MOVE_REL);
+  packet.delta_x = boost::endian::native_to_big(dx);
+  packet.delta_y = boost::endian::native_to_big(dy);
+  return as_bytes(packet);
+}
+
+std::string mouse_move_abs(short x, short y, short width, short height) {
+  pkts::MOUSE_MOVE_ABS_PACKET packet{};
+  input_header(packet, pkts::MOUSE_MOVE_ABS);
+  packet.x = boost::endian::native_to_big(x);
+  packet.y = boost::endian::native_to_big(y);
+  packet.width = boost::endian::native_to_big(width);
+  packet.height = boost::endian::native_to_big(height);
+  return as_bytes(packet);
+}
+
+std::string mouse_button(int button, bool down) {
+  pkts::MOUSE_BUTTON_PACKET packet{};
+  input_header(packet, down ? pkts::MOUSE_BUTTON_PRESS : pkts::MOUSE_BUTTON_RELEASE);
+  packet.button = static_cast<unsigned char>(button);
+  return as_bytes(packet);
+}
+
+std::string mouse_scroll(short amount) {
+  pkts::MOUSE_SCROLL_PACKET packet{};
+  input_header(packet, pkts::MOUSE_SCROLL);
+  packet.scroll_amt1 = boost::endian::native_to_big(amount);
+  packet.scroll_amt2 = packet.scroll_amt1;
+  return as_bytes(packet);
+}
+
+std::string mouse_hscroll(short amount) {
+  pkts::MOUSE_HSCROLL_PACKET packet{};
+  input_header(packet, pkts::MOUSE_HSCROLL);
+  packet.scroll_amount = boost::endian::native_to_big(amount);
+  return as_bytes(packet);
+}
+
+std::string keyboard(int vk, bool down) {
+  pkts::KEYBOARD_PACKET packet{};
+  input_header(packet, down ? pkts::KEY_PRESS : pkts::KEY_RELEASE);
+  // Moonlight always sets the high bit of its key code, little-endian (LE16).
+  packet.key_code =
+      static_cast<short>(boost::endian::native_to_little(static_cast<std::uint16_t>(vk | 0x8000)));
+  return as_bytes(packet);
+}
+
+std::string utf8_text(std::string_view text) {
+  // Moonlight sends only the bytes it has: 12 + n, never the full 44 byte struct,
+  // with data_size = 4 + n (LiSendUtf8TextEvent, big-endian like every header).
+  const auto length = std::min(text.size(), static_cast<std::size_t>(pkts::UTF8_TEXT_MAX_LEN));
+  pkts::INPUT_PKT header{};
+  header.packet_type = 0x0206; // INPUT_DATA
+  header.packet_len = static_cast<unsigned short>(sizeof(pkts::INPUT_PKT) + length);
+  header.data_size = boost::endian::native_to_big(static_cast<unsigned int>(4 + length));
+  header.type = pkts::UTF8_TEXT;
+  std::string bytes = as_bytes(header);
+  bytes.append(text.data(), length);
+  return bytes;
+}
+
+// netfloat is a byte array (no return by value): the float goes in little-endian.
+void store_netfloat(utils::netfloat &out, float value) {
+  boost::endian::endian_store<float, sizeof(float), boost::endian::order::little>(out, value);
+}
+
+std::string touch(int event, std::uint32_t pointer, float x, float y) {
+  pkts::TOUCH_PACKET packet{};
+  input_header(packet, pkts::TOUCH);
+  packet.event_type = static_cast<pkts::TOUCH_EVENT_TYPE>(event);
+  packet.pointer_id = boost::endian::native_to_little(pointer);
+  store_netfloat(packet.x, x);
+  store_netfloat(packet.y, y);
+  return as_bytes(packet);
+}
+
 // --- the Moonlight side -----------------------------------------------------
 
 /// A Moonlight client's ENet host on loopback: connects with the launch's connect
@@ -349,15 +496,20 @@ private:
 // --- the whole channel ------------------------------------------------------
 
 struct Fixture {
-  Fixture() : sessions(settings(), runner, parts.factory()), padd(dir.path), control(free_port(), sessions, padd) {
+  Fixture()
+      : sessions(settings(), runner, parts.factory()),
+        padd(dir.path),
+        control(free_port(), sessions, padd, input) {
     sessions.start();
     padd.start();
+    input.start();
     control.start();
   }
 
   ~Fixture() {
     control.stop();
     padd.stop();
+    input.stop();
     sessions.stop_all();
   }
 
@@ -369,7 +521,15 @@ struct Fixture {
     settings.base_port = 47000;
     settings.video_port = 0;
     settings.audio_port = 0;
+    // A join's source poll, short so an input case does not wait a second a step.
+    settings.source_poll = 50ms;
     return settings;
+  }
+
+  /// The PipeWire socket of `device`'s own screen: the input daemon's socket is
+  /// beside it (ADR 0028).
+  std::filesystem::path screen_socket(const std::string &device) const {
+    return dir.path / "screens" / device / "run/pipewire-0";
   }
 
   /// A launch of `device` and the connect data its control connection uses.
@@ -381,10 +541,11 @@ struct Fixture {
   }
 
   TempDir dir;
-  FakeRunner runner;
+  FakeRunner runner{dir.path / "screens"};
   fake::Parts parts;
   couchdogs::SessionManager sessions;
   couchdogs::PaddClient padd;
+  couchdogs::InputClient input;
   couchdogs::Control control;
 };
 
@@ -699,4 +860,205 @@ TEST_CASE("rumble from padd reaches the client encrypted", "[control]") {
   CHECK(boost::endian::little_to_native(packet.controller_number) == 1);
   CHECK(boost::endian::little_to_native(packet.low_freq) == 4660);
   CHECK(boost::endian::little_to_native(packet.high_freq) == 65535);
+}
+
+// --- mouse, keyboard and touch to the screen's input daemon (ADR 0028) ------
+
+/// The next JSON datagram the daemon's socket receives, or nothing.
+std::optional<json::value> receive_json(FakeInput &input, std::chrono::milliseconds timeout) {
+  const auto datagram = input.receive(timeout);
+  if (!datagram) {
+    return std::nullopt;
+  }
+  return json::parse(*datagram);
+}
+
+TEST_CASE("mouse, keys and text become datagrams for the device's own screen", "[control][input]") {
+  Fixture fixture;
+  FakePadd padd_socket(fixture.dir.path);
+  const auto target = fixture.launch();
+  FakeInput input(fixture.screen_socket("dtest"));
+  FakeClient client(fixture.control.port(), target.connect_data, launch_request().aes_key);
+  REQUIRE(client.wait_connected(5s));
+
+  client.send(mouse_move_rel(12, -7));
+  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"rel","dx":12,"dy":-7,"dev":"dtest"})"));
+
+  // Moonlight sends the client's pointer in its own window, so the daemon gets a
+  // fraction of the screen; a zero size is not a position.
+  client.send(mouse_move_abs(320, 180, 640, 360));
+  const auto absolute = receive_json(input, 5s);
+  REQUIRE(absolute.has_value());
+  const auto &object = absolute->as_object();
+  CHECK(object.at("op") == "abs");
+  CHECK(object.at("x").as_double() == 0.5);
+  CHECK(object.at("y").as_double() == 0.5);
+  CHECK(object.at("dev") == "dtest");
+  client.send(mouse_move_abs(1, 1, 0, 0));
+  CHECK_FALSE(receive_json(input, 200ms).has_value());
+
+  client.send(mouse_button(1, true));
+  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"button","button":1,"down":true,"dev":"dtest"})"));
+  client.send(mouse_button(1, false));
+  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"button","button":1,"down":false,"dev":"dtest"})"));
+  client.send(mouse_button(6, true)); // Moonlight only numbers 1 to 5
+  CHECK_FALSE(receive_json(input, 200ms).has_value());
+
+  client.send(mouse_scroll(120));
+  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"scroll","dy":120,"dev":"dtest"})"));
+  client.send(mouse_hscroll(-120));
+  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"hscroll","dx":-120,"dev":"dtest"})"));
+
+  // Moonlight sets the high bit of its key code; the daemon wants the VK alone.
+  client.send(keyboard(0x41, true));
+  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"key","vk":65,"down":true,"dev":"dtest"})"));
+  client.send(keyboard(0x41, false));
+  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"key","vk":65,"down":false,"dev":"dtest"})"));
+
+  client.send(utf8_text("Plex"));
+  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"text","text":"Plex","dev":"dtest"})"));
+}
+
+TEST_CASE("text arrives with the length the client sent, not a full struct", "[control][input]") {
+  // The on-screen keyboard's text is the one input a Moonlight client truncates:
+  // the packet is 12 + n bytes. A size check against the 44 byte struct dropped
+  // every character (the review's C1). "ç" is 2 UTF-8 bytes, and 32 is the most a
+  // packet holds.
+  Fixture fixture;
+  FakePadd padd_socket(fixture.dir.path);
+  const auto target = fixture.launch();
+  FakeInput input(fixture.screen_socket("dtest"));
+  FakeClient client(fixture.control.port(), target.connect_data, launch_request().aes_key);
+  REQUIRE(client.wait_connected(5s));
+
+  client.send(utf8_text("\u00e7"));
+  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"text","text":"\u00e7","dev":"dtest"})"));
+
+  const std::string full(pkts::UTF8_TEXT_MAX_LEN, 'a');
+  client.send(utf8_text(full));
+  const auto longest = receive_json(input, 5s);
+  REQUIRE(longest.has_value());
+  const auto &text = longest->as_object().at("text").as_string();
+  CHECK(std::string_view(text.data(), text.size()) == full);
+
+  // A packet shorter than its own input header is not text at all, and a
+  // data_size that claims more than arrived cannot make us read past the end.
+  pkts::INPUT_PKT short_text{};
+  short_text.packet_type = 0x0206; // INPUT_DATA
+  short_text.packet_len = 6;
+  short_text.type = pkts::UTF8_TEXT;
+  client.send(as_bytes(short_text).substr(0, 6));
+  CHECK_FALSE(receive_json(input, 200ms).has_value());
+  pkts::INPUT_PKT lying = short_text;
+  lying.packet_len = static_cast<unsigned short>(sizeof(pkts::INPUT_PKT));
+  lying.data_size = boost::endian::native_to_big(100u);
+  client.send(as_bytes(lying));
+  CHECK_FALSE(receive_json(input, 200ms).has_value());
+}
+
+TEST_CASE("touch becomes one datagram per finger event", "[control][input]") {
+  Fixture fixture;
+  FakePadd padd_socket(fixture.dir.path);
+  const auto target = fixture.launch();
+  FakeInput input(fixture.screen_socket("dtest"));
+  FakeClient client(fixture.control.port(), target.connect_data, launch_request().aes_key);
+  REQUIRE(client.wait_connected(5s));
+
+  client.send(touch(pkts::TOUCH_EVENT_DOWN, 3, 0.25f, 0.75f));
+  const auto down = receive_json(input, 5s);
+  REQUIRE(down.has_value());
+  const auto &object = down->as_object();
+  CHECK(object.at("op") == "touch");
+  CHECK(object.at("id").as_int64() == 3);
+  CHECK(object.at("event") == "down");
+  CHECK(object.at("x").as_double() == Catch::Approx(0.25));
+  CHECK(object.at("y").as_double() == Catch::Approx(0.75));
+
+  client.send(touch(pkts::TOUCH_EVENT_MOVE, 3, 0.5f, 0.5f));
+  CHECK(receive_json(input, 5s) ==
+        json::parse(R"({"op":"touch","id":3,"event":"move","x":0.5,"y":0.5,"dev":"dtest"})"));
+
+  // A hover is not a finger: placing one would drag while the pen moves above
+  // the screen and click when it leaves (the review's I3).
+  client.send(touch(pkts::TOUCH_EVENT_HOVER, 3, 0.5f, 0.5f));
+  client.send(touch(pkts::TOUCH_EVENT_HOVER_LEAVE, 3, 0.5f, 0.5f));
+  CHECK_FALSE(receive_json(input, 200ms).has_value());
+
+  // Moonlight's cancel-all is the daemon's cancel: no click may land.
+  client.send(touch(pkts::TOUCH_EVENT_CANCEL_ALL, 0, 0.0f, 0.0f));
+  const auto cancel = receive_json(input, 5s);
+  REQUIRE(cancel.has_value());
+  CHECK(cancel->as_object().at("event") == "cancel");
+}
+
+TEST_CASE("input follows a join and the screen left behind is released", "[control][input]") {
+  Fixture fixture;
+  FakePadd padd_socket(fixture.dir.path);
+  const auto target = fixture.launch();
+  FakeInput device(fixture.screen_socket("dtest"));
+  FakeInput tv(fixture.screen_socket("tv"));
+
+  // A stream must be running for the source poll to run at all (it follows the
+  // screens of running streams), exactly as a device that is watching one.
+  fixture.sessions.announce("dtest", stream_config());
+  fake::ClientSocket video;
+  video.send_to(fake::payload_ping(target.ping_payload), fixture.sessions.video_port());
+  REQUIRE(fixture.parts.video->wait_for_calls(2, 5s));
+
+  FakeClient client(fixture.control.port(), target.connect_data, launch_request().aes_key);
+  REQUIRE(client.wait_connected(5s));
+
+  client.send(mouse_move_rel(1, 1));
+  REQUIRE(receive_json(device, 5s).has_value());
+
+  // The device joins the TV: the source poll moves the stream, and input follows.
+  fixture.runner.set_source(couchdogs::ScreenInfo{"tv", fixture.screen_socket("tv")});
+  std::optional<json::value> on_tv;
+  const auto deadline = std::chrono::steady_clock::now() + 5s;
+  while (!on_tv && std::chrono::steady_clock::now() < deadline) {
+    client.send(mouse_move_rel(2, 2));
+    on_tv = receive_json(tv, 100ms);
+  }
+  CHECK(on_tv == json::parse(R"({"op":"rel","dx":2,"dy":2,"dev":"dtest"})"));
+
+  // Before the first event on the TV's screen, the screen it left was told to let
+  // go: a key held across the join must not stay down in an app there.
+  bool released = false;
+  while (const auto queued = receive_json(device, 100ms)) {
+    if (*queued == json::parse(R"({"op":"release","dev":"dtest"})")) {
+      released = true;
+    }
+  }
+  CHECK(released);
+}
+
+TEST_CASE("a device that leaves lets go of its held button and key", "[control][input]") {
+  Fixture fixture;
+  FakePadd padd_socket(fixture.dir.path);
+  const auto target = fixture.launch();
+  FakeInput input(fixture.screen_socket("dtest"));
+  FakeClient client(fixture.control.port(), target.connect_data, launch_request().aes_key);
+  REQUIRE(client.wait_connected(5s));
+
+  client.send(mouse_button(1, true));
+  REQUIRE(receive_json(input, 5s).has_value());
+
+  client.disconnect_now();
+  CHECK(receive_json(input, 5s) == json::parse(R"({"op":"release","dev":"dtest"})"));
+}
+
+TEST_CASE("a screen without an input daemon costs the event, not the session", "[control][input]") {
+  // A screen whose daemon never started (an older image, a crash loop): the
+  // mouse and key datagrams are dropped, and the pads keep working.
+  Fixture fixture;
+  FakePadd padd_socket(fixture.dir.path);
+  const auto target = fixture.launch();
+  FakeClient client(fixture.control.port(), target.connect_data, launch_request().aes_key);
+  REQUIRE(client.wait_connected(5s));
+
+  client.send(mouse_move_rel(4, 4));
+  client.send(keyboard(0x41, true));
+  client.send(controller_arrival(0));
+  REQUIRE(padd_socket.receive(5s).has_value());
+  CHECK_FALSE(padd_socket.receive(100ms).has_value());
 }

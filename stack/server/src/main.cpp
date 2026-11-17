@@ -34,6 +34,7 @@
 #include <control.hpp>
 #include <helpers/logger.hpp>
 #include <http.hpp>
+#include <input_client.hpp>
 #include <padd_client.hpp>
 #include <pair_socket.hpp>
 #include <rtsp.hpp>
@@ -147,7 +148,17 @@ int serve() {
   } catch (const std::exception &error) {
     logs::log(logs::warning, "[control] no padd socket ({}): remote pads will not reach padd", error.what());
   }
-  couchdogs::Control control(base_port + couchdogs::Control::kPortOffset, sessions, padd_sink);
+  // A device's mouse, keys and touch (ADR 0028) go to the input daemon beside the
+  // PipeWire socket of the screen it watches. One sending socket for every
+  // device; without it a device still plays with its pads, it just cannot tap.
+  couchdogs::InputClient input_sink;
+  try {
+    input_sink.start();
+  } catch (const std::exception &error) {
+    logs::log(logs::warning, "[control] no input socket ({}): remote devices get no mouse, keys or touch",
+              error.what());
+  }
+  couchdogs::Control control(base_port + couchdogs::Control::kPortOffset, sessions, padd_sink, input_sink);
   control.start();
 
   couchdogs::Http http(state, state_dir, sessions, base_port, base_port - 5);
@@ -199,6 +210,7 @@ int serve() {
   sessions.stop_all();
   control.stop();
   padd_sink.stop();
+  input_sink.stop();
   // Also in the watcher; calling it twice is defined and keeps the path quiet when
   // something other than a signal ended the servers.
   if (pair_socket) {

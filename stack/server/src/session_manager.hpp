@@ -15,6 +15,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -108,12 +109,18 @@ public:
   void announce(const std::string &device, const StreamConfig &config);
 
   /// What Task 9's control channel needs about a launched device: the key its
-  /// client encrypted its input with, and the stream to ask for an IDR. `stream`
-  /// is empty until the client's ANNOUNCE builds it.
+  /// client encrypted its input with, the stream to ask for an IDR, and the screen
+  /// the stream shows now. `stream` is empty until the client's ANNOUNCE builds
+  /// it.
   struct ControlTarget {
     std::string device;
     std::array<std::uint8_t, 16> aes_key{};
     std::shared_ptr<Stream> stream;
+    /// The PipeWire socket of the screen the device watches: its own, or the one
+    /// it joined (the source poll keeps it current). The input daemon's socket is
+    /// beside it (ADR 0028), so this is what the channel's mouse, keyboard and
+    /// touch datagrams travel to.
+    std::filesystem::path screen_socket;
   };
 
   /// The launch whose Moonlight connect data is `connect_data`, or nothing. That
@@ -172,6 +179,10 @@ private:
     int fps = 0;
     ScreenInfo screen;
     std::shared_ptr<Stream> stream;
+    /// The PipeWire socket of the screen the stream shows now: `screen`'s, or the
+    /// one a join switched it to (see poll_sources_once). The input daemon's
+    /// socket sits in that screen's runtime dir (ADR 0028).
+    std::filesystem::path screen_socket;
     /// The device left on the control channel and its screen was released. Set
     /// once: a disconnect and the client's termination packet both arrive for the
     /// same peer, and the screen is released once.

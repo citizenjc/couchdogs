@@ -1,0 +1,1143 @@
+#!/usr/bin/python3
+"""couchdogs-input: a device's mouse, keyboard and touch into a screen's X apps (ADR 0028).
+
+The server turns Moonlight's input packets into one JSON object per datagram and
+sends them to `input.sock` in the runtime dir of the screen the device is
+watching (beside that screen's `pipewire-0`):
+
+    {"op":"abs","x":0.5,"y":0.25}                 pointer to a fraction of the screen
+    {"op":"rel","dx":-3,"dy":8}                   pointer by pixels (shows the cursor)
+    {"op":"button","button":1,"down":true}        Moonlight's 1..5 (left, middle, right, X1, X2)
+    {"op":"scroll","dy":120}                      Moonlight units, 120 = one notch, up is positive
+    {"op":"hscroll","dx":-120}
+    {"op":"key","vk":65,"down":true}              a Windows virtual-key code
+    {"op":"text","text":"hello"}                  up to 32 characters
+    {"op":"touch","id":1,"event":"down","x":0.5,"y":0.5}
+    {"op":"release"}                              let go of that device's buttons and keys
+
+Every datagram also carries `"dev":"<device id>"` (M1): one screen can have two
+devices on it (a handheld and a phone joined to the TV), and each keeps its own
+gesture, held keys, held buttons and scroll remainder, so one leaving does not
+cancel the other's drag. A datagram without `dev` is the empty device, which is
+what a test or an older server sends.
+
+Events are injected with XTest into the screen's Xwayland, because device
+screens run Gamescope's headless backend, which has no libinput: a uinput mouse
+or touchscreen never reaches the X apps there. The whole point of touch is
+"tap = click" in Plex, Steam, YouTube, ES-DE and the home screen.
+
+Gamescope draws no cursor into the capture, so relative motion (Moonlight's
+trackpad mode) gets one from a GTK window with an empty input shape: the arrow
+shows over the app while the pointer moves, clicks pass through it, and it is
+unmapped 3 s after the last move so the overlay slot is free for a toast. The
+window has to cover the root, because Gamescope scales a narrower overlay window
+up to the whole screen at a fixed place; a move repaints only the boxes the
+arrow left and reached. The pointer a touch leaves behind is not drawn: the
+finger already says where it is.
+
+The X backend, the socket and GTK are three places with their own rules. One
+reader thread only copies datagrams out of the socket into a bounded queue (the
+kernel refuses a send when ten datagrams wait, and a dropped button-up is a
+button held in the app); one worker thread does everything that touches X,
+because an X connection belongs to one thread; GTK gets its drawing posted to
+its own loop, so it never runs on the worker's path.
+
+The touch state machine and the key map are separate from the socket and from
+GTK, so the tests run them with a fake keyboard and no display.
+
+Never logged: keys, text, coordinates. A bad datagram logs one line per kind.
+"""
+import collections
+import json
+import math
+import os
+import queue
+import socket
+import sys
+import threading
+import time
+from pathlib import Path
+
+# The screen's run directory: the volume the server and the screen share. Not
+# XDG_RUNTIME_DIR only, because a run without it still has to work.
+RUN_DIR = "/run/couchdogs"
+SOCKET_NAME = "input.sock"
+# One JSON object per datagram, and the server never sends more than this.
+MAX_DATAGRAM = 4096
+# Moonlight's UTF8_TEXT_PACKET holds 32 bytes.
+MAX_TEXT = 32
+# Moonlight's wheel: one notch is 120, positive up (moonlight-common-c LI_WHEEL_DELTA).
+NOTCH = 120
+# A finger that moves this fraction of the screen diagonal is dragging, not
+# tapping. Small enough for a shaky thumb, large enough that a tap does not drag.
+SLOP = 0.015
+# Scrolling: one notch per this fraction of the screen's height (and width).
+SCROLL_STEP = 0.05
+# How long the drawn cursor stays after the last relative move.
+CURSOR_HIDE_MS = 3000
+# How long a spare keycode keeps its keysym after the last text: clients fetch the
+# keymap asynchronously, so reverting in the same burst as the press lost the
+# character (I2).
+SPARE_HOLD_S = 2.0
+# How many keycodes the spare path rotates through. Only keycodes that held
+# NoSymbol when the daemon started are ever used.
+SPARE_KEYCODES = 8
+# A slot a burst comes back to waits this long after its last press before its
+# keysym is rewritten: clients resolve the press from the keymap they fetch later
+# (I2), so a keycode must not change under a press that just happened. Eight slots
+# make this rare; the wait is xdotool's own answer to the same race.
+SPARE_REMAP_HOLD_S = 0.08
+# How often the worker wakes with no datagram, to revert a spare keycode.
+WORKER_TICK_S = 0.5
+# How often the root size is re-read, so a TV mode change does not scale every
+# coordinate to the old size (M7).
+SIZE_CHECK_S = 1.0
+# How many datagrams may wait for the worker. A stalled worker (Xwayland or
+# Gamescope hung) must not queue minutes of stale input into a capped container.
+QUEUE_LIMIT = 512
+# The ops a full queue may drop: a move says where the finger or pointer was, and
+# a stale one is worse than none. Everything else (button, key, text, touch,
+# release) is state, and dropping it leaves it held in the app.
+MOVE_OPS = frozenset({"rel", "abs", "scroll", "hscroll"})
+
+# Moonlight's button numbers are 1 to 5; X's are 1, 2, 3 then 8 and 9 (X1, X2).
+BUTTONS = {1: 1, 2: 2, 3: 3, 4: 8, 5: 9}
+
+# Windows virtual-key codes to X keysym names. Letters and digits are ranges
+# built below; everything else Moonlight's keyboard can send is named here.
+VK_KEYSYMS = {
+    0x08: "BackSpace", 0x09: "Tab", 0x0D: "Return", 0x10: "Shift_L", 0x11: "Control_L",
+    0x12: "Alt_L", 0x13: "Pause", 0x14: "Caps_Lock", 0x1B: "Escape", 0x20: "space",
+    0x21: "Prior", 0x22: "Next", 0x23: "End", 0x24: "Home", 0x25: "Left", 0x26: "Up",
+    0x27: "Right", 0x28: "Down", 0x2C: "Print", 0x2D: "Insert", 0x2E: "Delete",
+    0x0C: "Clear", 0xE2: "less",
+    0x5B: "Super_L", 0x5C: "Super_R", 0x5D: "Menu", 0x6A: "KP_Multiply", 0x6B: "KP_Add",
+    0x6C: "KP_Separator", 0x6D: "KP_Subtract", 0x6E: "KP_Decimal", 0x6F: "KP_Divide",
+    0x90: "Num_Lock", 0x91: "Scroll_Lock",
+    0xA0: "Shift_L", 0xA1: "Shift_R", 0xA2: "Control_L", 0xA3: "Control_R",
+    0xA4: "Alt_L", 0xA5: "Alt_R",
+    0xBA: "semicolon", 0xBB: "equal", 0xBC: "comma", 0xBD: "minus", 0xBE: "period",
+    0xBF: "slash", 0xC0: "grave", 0xDB: "bracketleft", 0xDC: "backslash",
+    0xDD: "bracketright", 0xDE: "apostrophe",
+}
+# 0x30..0x39 are the digits and 0x41..0x5A are the letters; X names a letter by
+# its lowercase keysym, which is also what a keyboard's unshifted level holds.
+VK_KEYSYMS.update({code: chr(code) for code in range(0x30, 0x3A)})
+VK_KEYSYMS.update({code: chr(code).lower() for code in range(0x41, 0x5B)})
+VK_KEYSYMS.update({0x60 + digit: f"KP_{digit}" for digit in range(10)})
+VK_KEYSYMS.update({0x70 + index: f"F{index + 1}" for index in range(12)})
+# VK_F13..VK_F24 (0x7C..0x87): a hardware keyboard on the handheld sends them.
+VK_KEYSYMS.update({0x7C + index: f"F{index + 13}" for index in range(12)})
+
+
+def log(message: str) -> None:
+    print(f"couchdogs-input: {message}", file=sys.stderr, flush=True)
+
+
+def socket_path() -> Path:
+    # The screen entrypoint exports XDG_RUNTIME_DIR as /run/couchdogs for
+    # Gamescope; a run without it (or a test) uses the same place.
+    return Path(os.environ.get("XDG_RUNTIME_DIR") or RUN_DIR) / SOCKET_NAME
+
+
+def keysym_for(char: str) -> int:
+    """The keysym a character types: Latin-1 is its code point, the rest is
+    Unicode's 0x01000000 + code point range (as xdotool and Xlib do it)."""
+    code = ord(char)
+    return code if 0x20 <= code <= 0xFF else 0x01000000 + code
+
+
+def number(value):
+    """A JSON number as a float, or None for anything else (a bool is not one)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value):
+        return None
+    return float(value)
+
+
+def integer(value):
+    """A JSON integer, or None (a bool, a float or a string is not one)."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def op_kind(datagram: bytes) -> str:
+    """The op name a datagram claims, without parsing it as JSON: the reader needs
+    this to know what a full queue may drop, and the socket is the one place that
+    must only copy bytes. The server writes `"op"` first, and anything this cannot
+    read counts as state, which is never dropped."""
+    key = datagram.find(b'"op"')
+    if key < 0:
+        return ""
+    colon = datagram.find(b":", key + 4)
+    if colon < 0:
+        return ""
+    quote = datagram.find(b'"', colon + 1)
+    if quote < 0:
+        return ""
+    end = datagram.find(b'"', quote + 1)
+    if end < 0:
+        return ""
+    return datagram[quote + 1:end].decode("ascii", "replace")
+
+
+def droppable(datagram: bytes) -> bool:
+    """Whether a full queue may lose this datagram: a pointer or wheel move, or a
+    finger moving. A finger's move carries its whole position, so the next one
+    (or its up) puts it right; a finger going down or up is state. The server
+    writes touch ops with boost::json, which has no spaces, hence the fixed form."""
+    kind = op_kind(datagram)
+    if kind in MOVE_OPS:
+        return True
+    return kind == "touch" and b'"event":"move"' in datagram
+
+
+class XTestBackend:
+    """XTest and the keyboard map, through Xlib. Needs DISPLAY."""
+
+    def __init__(self):
+        import ctypes
+
+        self.ctypes = ctypes
+        self.x11 = ctypes.CDLL("libX11.so.6")
+        self.xtst = ctypes.CDLL("libXtst.so.6")
+        x11 = self.x11
+        x11.XOpenDisplay.restype = ctypes.c_void_p
+        x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        x11.XFlush.argtypes = [ctypes.c_void_p]
+        x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        x11.XDefaultScreen.argtypes = [ctypes.c_void_p]
+        x11.XDefaultScreen.restype = ctypes.c_int
+        x11.XDisplayWidth.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        x11.XDisplayWidth.restype = ctypes.c_int
+        x11.XDisplayHeight.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        x11.XDisplayHeight.restype = ctypes.c_int
+        x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+        x11.XDefaultRootWindow.restype = ctypes.c_ulong
+        x11.XGetGeometry.argtypes = [ctypes.c_void_p, ctypes.c_ulong,
+                                     ctypes.POINTER(ctypes.c_ulong),
+                                     ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
+                                     ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint),
+                                     ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint)]
+        x11.XGetGeometry.restype = ctypes.c_int
+        x11.XStringToKeysym.argtypes = [ctypes.c_char_p]
+        x11.XStringToKeysym.restype = ctypes.c_ulong
+        x11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        x11.XKeysymToKeycode.restype = ctypes.c_ubyte
+        x11.XDisplayKeycodes.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int),
+                                         ctypes.POINTER(ctypes.c_int)]
+        x11.XGetKeyboardMapping.argtypes = [ctypes.c_void_p, ctypes.c_ubyte, ctypes.c_int,
+                                           ctypes.POINTER(ctypes.c_int)]
+        x11.XGetKeyboardMapping.restype = ctypes.POINTER(ctypes.c_ulong)
+        x11.XChangeKeyboardMapping.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+                                               ctypes.POINTER(ctypes.c_ulong), ctypes.c_int]
+        x11.XFree.argtypes = [ctypes.c_void_p]
+        self.xtst.XTestFakeMotionEvent.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+                                                   ctypes.c_int, ctypes.c_ulong]
+        self.xtst.XTestFakeRelativeMotionEvent.argtypes = [ctypes.c_void_p, ctypes.c_int,
+                                                           ctypes.c_int, ctypes.c_ulong]
+        self.xtst.XTestFakeButtonEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int,
+                                                   ctypes.c_ulong]
+        self.xtst.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int,
+                                                ctypes.c_ulong]
+        self.display = x11.XOpenDisplay(os.environ.get("DISPLAY", ":0").encode())
+        if not self.display:
+            raise RuntimeError("cannot open the X display")
+        self.screen = x11.XDefaultScreen(self.display)
+        self.root = x11.XDefaultRootWindow(self.display)
+
+    def screen_size(self):
+        """The root's size as X reports it now. XDisplayWidth is a macro over the
+        Screen this connection filled at XOpenDisplay, and this connection never
+        reads the event that would refresh it, so a mode change was invisible (m1).
+        One round trip, once a second, is what refresh_size() asks for."""
+        root = self.ctypes.c_ulong()
+        x, y = self.ctypes.c_int(), self.ctypes.c_int()
+        width, height = self.ctypes.c_uint(), self.ctypes.c_uint()
+        border, depth = self.ctypes.c_uint(), self.ctypes.c_uint()
+        found = self.x11.XGetGeometry(
+            self.display, self.root, self.ctypes.byref(root), self.ctypes.byref(x),
+            self.ctypes.byref(y), self.ctypes.byref(width), self.ctypes.byref(height),
+            self.ctypes.byref(border), self.ctypes.byref(depth))
+        if not found:
+            return (self.x11.XDisplayWidth(self.display, self.screen),
+                    self.x11.XDisplayHeight(self.display, self.screen))
+        return (int(width.value), int(height.value))
+
+    def move_abs(self, x: int, y: int) -> None:
+        self.xtst.XTestFakeMotionEvent(self.display, self.screen, x, y, 0)
+        self.x11.XFlush(self.display)
+
+    def move_rel(self, dx: int, dy: int) -> None:
+        self.xtst.XTestFakeRelativeMotionEvent(self.display, dx, dy, 0)
+        self.x11.XFlush(self.display)
+
+    def button(self, xbutton: int, down: bool) -> None:
+        self.xtst.XTestFakeButtonEvent(self.display, xbutton, 1 if down else 0, 0)
+        self.x11.XFlush(self.display)
+
+    def key(self, keycode: int, down: bool) -> None:
+        self.xtst.XTestFakeKeyEvent(self.display, keycode, 1 if down else 0, 0)
+        self.x11.XFlush(self.display)
+
+    def keysym(self, name: str) -> int:
+        return int(self.x11.XStringToKeysym(name.encode()))
+
+    def keycode_for(self, keysym: int) -> int:
+        return int(self.x11.XKeysymToKeycode(self.display, keysym))
+
+    def levels(self, keycode: int):
+        """The keysyms a keycode produces, level by level (shift is every odd one)."""
+        per = self.ctypes.c_int()
+        keysyms = self.x11.XGetKeyboardMapping(self.display, keycode, 1,
+                                               self.ctypes.byref(per))
+        if not keysyms:
+            return ()
+        count = per.value
+        values = tuple(int(keysyms[index]) for index in range(count))
+        self.x11.XFree(self.ctypes.cast(keysyms, self.ctypes.c_void_p))
+        return values
+
+    def keycode_range(self):
+        low, high = self.ctypes.c_int(), self.ctypes.c_int()
+        self.x11.XDisplayKeycodes(self.display, self.ctypes.byref(low), self.ctypes.byref(high))
+        return low.value, high.value
+
+    def spare_keycodes(self, count: int):
+        """Up to `count` keycodes with no keysym at all, for typing a character
+        the keyboard does not have (xdotool's way). From the top down, because
+        layouts leave the far end of the range empty."""
+        low, high = self.keycode_range()
+        free = []
+        for keycode in range(high, low - 1, -1):
+            if not any(self.levels(keycode)):
+                free.append(keycode)
+                if len(free) == count:
+                    break
+        return free
+
+    def remap(self, keycode: int, keysyms) -> None:
+        values = (self.ctypes.c_ulong * len(keysyms))(*keysyms)
+        self.x11.XChangeKeyboardMapping(self.display, keycode, len(keysyms), values, 1)
+        self.x11.XSync(self.display, 0)
+
+
+class Input:
+    """The screen's pointer and keyboard: what a datagram does, without GTK.
+
+    `backend` is XTestBackend, or a fake with the same methods in the tests;
+    `cursor` is the drawn pointer (GtkCursor), or None. Coordinates in datagrams
+    are fractions of the screen; the backend gets pixels. `clock` is
+    time.monotonic and `sleep` is time.sleep unless a test wants to move time.
+
+    The pointer is the screen's one pointer, so its position is here. Everything
+    that is a device's own is per dev: buttons, held keys, scroll remainders and
+    the touch gesture (M1). Two devices on one screen (a handheld and a phone
+    joined to the TV) must not share a gesture, and one leaving must not let go of
+    the other's drag.
+    """
+
+    def __init__(self, backend, cursor=None, clock=None, sleep=None):
+        self.backend = backend
+        self.cursor = cursor
+        self.clock = clock or time.monotonic
+        self.sleep = sleep or time.sleep
+        self.width, self.height = backend.screen_size()
+        self.size_checked = -math.inf
+        self.pointer = (self.width / 2.0, self.height / 2.0)
+        self.buttons = set()  # X button numbers really down (one pointer)
+        self.devices = {}
+        self.keycodes = {}
+        for vk, name in VK_KEYSYMS.items():
+            code = backend.keycode_for(backend.keysym(name))
+            if code:
+                # Resolved once: the only remapping this daemon does is on a
+                # spare keycode, so a key's own keycode never changes.
+                self.keycodes[vk] = code
+        self.shift_keycode = backend.keycode_for(backend.keysym("Shift_L"))
+        # Either side: a hardware keyboard on the handheld holds Shift_R as readily
+        # as Shift_L, and a held Shift upper-cases typed text (m3).
+        self.shift_keycodes = [code for code in (
+            self.shift_keycode, backend.keycode_for(backend.keysym("Shift_R"))) if code]
+        # Typing a character this keyboard does not have remaps a keycode that
+        # holds nothing. The mapping stays in place, because clients fetch the
+        # keymap asynchronously and reverting at once lost the character (I2);
+        # it is reverted after SPARE_HOLD_S without text, and the slots are chosen
+        # so a mapping is never rewritten just after a press on it.
+        self.spare_pool = list(backend.spare_keycodes(SPARE_KEYCODES))
+        self.spare_mapped = {}  # keycode -> keysym now mapped there
+        self.spare_pressed = {}  # keycode -> clock time of the last press there
+        self.spare_deadline = None
+
+    # --- per-device state ---------------------------------------------------
+
+    def device(self, name):
+        """The state for one datagram's `dev`; no `dev` is the empty device."""
+        if not isinstance(name, str):
+            name = ""
+        state = self.devices.get(name)
+        if state is None:
+            state = self.devices[name] = Device(self, name)
+        return state
+
+    # --- the screen's one pointer -------------------------------------------
+
+    def refresh_size(self) -> None:
+        """Re-read the root size, at most once a second: a TV mode change would
+        otherwise scale every coordinate to the old size (M7)."""
+        now = self.clock()
+        if now - self.size_checked < SIZE_CHECK_S:
+            return
+        self.size_checked = now
+        size = self.backend.screen_size()
+        if size == (self.width, self.height):
+            return
+        self.width, self.height = size
+        self.pointer = (min(max(self.pointer[0], 0.0), self.width - 1.0),
+                        min(max(self.pointer[1], 0.0), self.height - 1.0))
+        # Gamescope only treats a STEAM_OVERLAY window as the overlay while it is
+        # at least as wide as the root, so the cursor window follows the root (I-A).
+        if self.cursor is not None:
+            self.cursor.size(self.width, self.height)
+
+    def move_abs(self, x: float, y: float) -> None:
+        x = min(max(x, 0.0), self.width - 1.0)
+        y = min(max(y, 0.0), self.height - 1.0)
+        self.pointer = (x, y)
+        self.backend.move_abs(round(x), round(y))
+        self.hide_cursor()  # a finger or an absolute jump leaves the arrow wrong
+
+    def press_button(self, xbutton: int) -> None:
+        if xbutton in self.buttons:
+            return
+        self.backend.button(xbutton, True)
+        self.buttons.add(xbutton)
+
+    def release_button(self, xbutton: int) -> None:
+        if xbutton not in self.buttons:
+            return
+        self.backend.button(xbutton, False)
+        self.buttons.discard(xbutton)
+
+    def show_cursor(self) -> None:
+        if self.cursor is not None:
+            self.cursor.show(self.pointer[0], self.pointer[1])
+
+    def hide_cursor(self) -> None:
+        if self.cursor is not None:
+            self.cursor.hide()
+
+    # --- text and the spare keycodes ----------------------------------------
+
+    def type_char(self, device, char: str) -> None:
+        keysym = keysym_for(char)
+        code = self.backend.keycode_for(keysym)
+        levels = self.backend.levels(code) if code else ()
+        if not code or keysym not in levels or levels.index(keysym) >= 2:
+            # No key types it, or it sits on a level this keyboard reaches only
+            # with a group switch (M4): a spare keycode says the character itself.
+            self.type_with_spare(device, keysym)
+            return
+        # Odd levels need shift ("a" is level 0, "A" level 1).
+        shift = levels.index(keysym) % 2 == 1 and bool(self.shift_keycode)
+        held = self.lift_shifts(device)
+        if shift:
+            self.backend.key(self.shift_keycode, True)
+        self.backend.key(code, True)
+        self.backend.key(code, False)
+        if shift:
+            self.backend.key(self.shift_keycode, False)
+        self.restore_shifts(held)
+
+    def lift_shifts(self, device):
+        """Every Shift this device holds goes up, and is returned to be pressed
+        again after the character: a held one upper-cases a lower-case character,
+        and a spare keycode mapped to a cased letter would give its capital (M4,
+        m3)."""
+        held = [code for code in self.shift_keycodes
+                if any(self.keycodes.get(vk) == code for vk in device.keys)]
+        for code in held:
+            self.backend.key(code, False)
+        return held
+
+    def restore_shifts(self, held) -> None:
+        for code in held:
+            self.backend.key(code, True)
+
+    def type_with_spare(self, device, keysym: int) -> None:
+        """Type a keysym on a keycode the keyboard does not use, and leave the
+        mapping there until the text has been away for SPARE_HOLD_S."""
+        if not self.spare_pool:
+            return
+        # A slot that already holds the keysym needs no mapping and no wait, which
+        # is what repeated characters and a burst of a few characters cost.
+        keycode = next((code for code, mapped in self.spare_mapped.items() if mapped == keysym),
+                       None)
+        if keycode is None:
+            # Otherwise the slot pressed longest ago, so a long burst spreads over
+            # the pool instead of rewriting the slot it pressed a moment ago: the
+            # press resolves from the keymap a client fetches later (I-B).
+            keycode = min(self.spare_pool,
+                          key=lambda code: self.spare_pressed.get(code, -math.inf))
+            last = self.spare_pressed.get(keycode)
+            if last is not None:
+                wait = SPARE_REMAP_HOLD_S - (self.clock() - last)
+                if wait > 0:
+                    # The worker thread is the only one that gets here, so waiting
+                    # costs the datagrams already queued, not the socket (I1).
+                    self.sleep(wait)
+            if self.spare_mapped.get(keycode) != keysym:
+                self.backend.remap(keycode, (keysym,))
+                self.spare_mapped[keycode] = keysym
+        held = self.lift_shifts(device)
+        self.backend.key(keycode, True)
+        self.backend.key(keycode, False)
+        self.restore_shifts(held)
+        self.spare_pressed[keycode] = self.clock()
+        self.spare_deadline = self.clock() + SPARE_HOLD_S
+
+    def tick(self) -> None:
+        """Work that is due with no datagram: the spare mappings go back after
+        SPARE_HOLD_S without text, never in the same burst as the press."""
+        if self.spare_deadline is not None and self.clock() >= self.spare_deadline:
+            self.clear_spares()
+
+    def clear_spares(self) -> None:
+        self.spare_deadline = None
+        for keycode in sorted(self.spare_mapped):
+            self.backend.remap(keycode, (0,))
+        self.spare_mapped.clear()
+
+    # --- datagrams ----------------------------------------------------------
+
+    def feed(self, op: dict) -> bool:
+        """One datagram as a JSON object: True when it was understood."""
+        self.tick()
+        name = op.get("op")
+        handler = getattr(self, "_op_" + name, None) if isinstance(name, str) else None
+        if handler is None:
+            return False
+        handler(op)
+        return True
+
+    def _op_abs(self, op):
+        x, y = number(op.get("x")), number(op.get("y"))
+        if x is None or y is None:
+            return
+        self.refresh_size()
+        self.move_abs(min(max(x, 0.0), 1.0) * self.width, min(max(y, 0.0), 1.0) * self.height)
+
+    def _op_rel(self, op):
+        dx, dy = integer(op.get("dx")), integer(op.get("dy"))
+        if dx is None or dy is None:
+            return
+        self.backend.move_rel(dx, dy)
+        x = min(max(self.pointer[0] + dx, 0.0), self.width - 1.0)
+        y = min(max(self.pointer[1] + dy, 0.0), self.height - 1.0)
+        self.pointer = (x, y)
+        self.show_cursor()
+
+    def _op_button(self, op):
+        device = self.device(op.get("dev"))
+        button = integer(op.get("button"))
+        down = op.get("down")
+        if button not in BUTTONS or not isinstance(down, bool):
+            return
+        if down:
+            device.press_button(BUTTONS[button])
+        else:
+            device.release_button(BUTTONS[button])
+
+    def _op_scroll(self, op):
+        dy = integer(op.get("dy"))
+        if dy is not None:
+            self.device(op.get("dev")).scroll_units(vertical=dy)
+
+    def _op_hscroll(self, op):
+        dx = integer(op.get("dx"))
+        if dx is not None:
+            self.device(op.get("dev")).scroll_units(horizontal=dx)
+
+    def _op_key(self, op):
+        device = self.device(op.get("dev"))
+        vk = integer(op.get("vk"))
+        down = op.get("down")
+        code = self.keycodes.get(vk) if vk is not None else None
+        if code is None or not isinstance(down, bool):
+            return
+        if down:
+            self.backend.key(code, True)
+            device.keys.add(vk)
+        elif vk in device.keys:
+            self.backend.key(code, False)
+            device.keys.discard(vk)
+
+    def _op_text(self, op):
+        text = op.get("text")
+        if not isinstance(text, str):
+            return
+        device = self.device(op.get("dev"))
+        for char in text[:MAX_TEXT]:
+            self.type_char(device, char)
+
+    def _op_touch(self, op):
+        device = self.device(op.get("dev"))
+        finger = integer(op.get("id"))
+        event = op.get("event")
+        x, y = number(op.get("x")), number(op.get("y"))
+        if finger is None or not isinstance(event, str) or x is None or y is None:
+            return
+        self.refresh_size()
+        x = min(max(x, 0.0), 1.0) * self.width
+        y = min(max(y, 0.0), 1.0) * self.height
+        if event == "down":
+            device.touch.down(finger, x, y)
+        elif event == "move":
+            device.touch.move(finger, x, y)
+        elif event == "up":
+            device.touch.up(finger)
+        elif event == "cancel":
+            device.touch.cancel()
+
+    def _op_release(self, op):
+        self.device(op.get("dev")).release()
+
+
+class Device:
+    """One device's buttons, held keys, scroll remainders and touch gesture.
+
+    The X pointer and the X buttons are the screen's, so this forwards to Input;
+    what it keeps is what this device is holding, which is what a release for it
+    may let go of.
+    """
+
+    def __init__(self, owner, name):
+        self.owner = owner
+        self.name = name
+        self.buttons = set()  # X button numbers this device pressed
+        self.keys = set()  # virtual-key codes this device holds
+        self.scroll_v = 0.0  # Moonlight scroll units held back
+        self.scroll_h = 0.0
+        self.touch = Touch(self)
+
+    @property
+    def width(self):
+        return self.owner.width
+
+    @property
+    def height(self):
+        return self.owner.height
+
+    def move_abs(self, x: float, y: float) -> None:
+        self.owner.move_abs(x, y)
+
+    def press_button(self, xbutton: int) -> None:
+        if xbutton in self.buttons:
+            return
+        self.buttons.add(xbutton)
+        self.owner.press_button(xbutton)
+
+    def release_button(self, xbutton: int) -> None:
+        if xbutton not in self.buttons:
+            return
+        self.buttons.discard(xbutton)
+        self.owner.release_button(xbutton)
+
+    def scroll_units(self, vertical: float = 0.0, horizontal: float = 0.0) -> None:
+        """Moonlight wheel units; a whole notch is one X button press."""
+        self.scroll_v = self._notches(self.scroll_v + vertical, 4, 5)
+        self.scroll_h = self._notches(self.scroll_h + horizontal, 7, 6)
+
+    def _notches(self, pending: float, positive: int, negative: int) -> float:
+        while abs(pending) >= NOTCH:
+            button = positive if pending > 0 else negative
+            self.press_button(button)
+            self.release_button(button)
+            pending -= NOTCH if pending > 0 else -NOTCH
+        return pending  # the remainder waits for the next datagram
+
+    def release(self) -> None:
+        """This device's buttons and keys, and its gesture: what a device that
+        leaves or switches screen must not leave held in an app."""
+        self.touch.cancel()
+        for button in sorted(self.buttons):
+            self.release_button(button)
+        for vk in sorted(self.keys):
+            # A keycode the keymap has lost since it went down is harmless here.
+            self.owner.backend.key(self.owner.keycodes[vk], False)
+        self.keys.clear()
+        self.scroll_v = self.scroll_h = 0.0
+        self.owner.hide_cursor()
+        # Nothing is held any more and no finger is down: forget the device, so a
+        # client that never repeats an id cannot grow this map without a bound.
+        self.owner.devices.pop(self.name, None)
+
+
+class Touch:
+    """Fingers on the screen as a click, a drag or a scroll.
+
+    One finger: the pointer goes where it lands and nothing is pressed. If it
+    moves more than SLOP of the diagonal the button goes down at the landing
+    point and the pointer follows (a drag). If it lifts first, that point is a
+    click. A second finger makes the gesture a scroll: two fingers' average
+    movement turns into wheel notches, natural direction (fingers up scroll
+    down), and a button already down goes up first. So a scroll never starts
+    with a click in the app.
+    """
+
+    def __init__(self, owner):
+        self.owner = owner
+        self.fingers = {}
+        self.primary = None
+        self.start = (0.0, 0.0)
+        self.anchor = (0.0, 0.0)
+        self.pressed = False
+        self.scrolling = False
+
+    def _diagonal(self):
+        return math.hypot(self.owner.width, self.owner.height)
+
+    def _average(self):
+        count = len(self.fingers)
+        x = sum(position[0] for position in self.fingers.values()) / count
+        y = sum(position[1] for position in self.fingers.values()) / count
+        return (x, y)
+
+    def down(self, finger, x, y):
+        if finger in self.fingers:
+            # Clients reuse pointer ids: a down for a finger still held is a new
+            # gesture (its old up was lost), not a move from the old start. The old
+            # one ends without a click, then this one starts fresh (I1).
+            self.cancel()
+        self.fingers[finger] = (x, y)
+        if self.primary is None:
+            self.primary = finger
+            self.start = (x, y)
+            self.owner.move_abs(x, y)
+            return
+        # Second finger: a scroll, never a click, and whatever the first finger
+        # already pressed is let go first.
+        if self.pressed:
+            self.owner.release_button(1)
+            self.pressed = False
+        if not self.scrolling:
+            self.scrolling = True
+            self.anchor = self._average()
+        else:
+            self.anchor = self._average()  # a third finger must not jump the average
+
+    def move(self, finger, x, y):
+        if finger not in self.fingers:
+            return
+        self.fingers[finger] = (x, y)
+        if self.scrolling:
+            return self._scroll()
+        if finger != self.primary:
+            return
+        if self.pressed:
+            self.owner.move_abs(x, y)
+            return
+        if math.hypot(x - self.start[0], y - self.start[1]) < SLOP * self._diagonal():
+            return
+        self.owner.move_abs(*self.start)
+        self.owner.press_button(1)
+        self.pressed = True
+        self.owner.move_abs(x, y)
+
+    def up(self, finger):
+        if finger not in self.fingers:
+            return
+        del self.fingers[finger]
+        if self.scrolling:
+            if self.fingers:
+                # The average jumps when a finger leaves; that jump is not a
+                # scroll, so the anchor starts again from the fingers left.
+                self.anchor = self._average()
+            else:
+                self._end()
+            return
+        if finger != self.primary:
+            return
+        if self.pressed:
+            self.owner.release_button(1)
+            self.pressed = False
+        else:
+            self.owner.move_abs(*self.start)
+            self.owner.press_button(1)
+            self.owner.release_button(1)  # a tap is a click at the landing point
+        self.primary = None
+        if self.fingers:
+            # The remaining fingers are a scroll now, not a second click.
+            self.scrolling = True
+            self.anchor = self._average()
+        else:
+            self._end()
+
+    def cancel(self):
+        """No click: whatever is held goes up, and the gesture ends."""
+        if self.pressed:
+            self.owner.release_button(1)
+        self._end()
+
+    def _end(self):
+        self.fingers.clear()
+        self.primary = None
+        self.pressed = False
+        self.scrolling = False
+        # A remainder from the last gesture must not push the next scroll or the
+        # app's first notch the wrong way (M3).
+        self.owner.scroll_v = self.owner.scroll_h = 0.0
+
+    def _scroll(self):
+        average = self._average()
+        dx = average[0] - self.anchor[0]
+        dy = average[1] - self.anchor[1]
+        self.anchor = average
+        if not dx and not dy:
+            return
+        # Fingers up (y down) push the content up, which is Moonlight's scroll
+        # down (a notch up is +120), so the movement's sign is the wheel's. Sideways
+        # is the other way round: fingers to the left move the content left, so the
+        # view goes right, which is X's scroll right (button 7), and that is the
+        # negated movement (M2).
+        self.owner.scroll_units(vertical=dy / (SCROLL_STEP * self.owner.height) * NOTCH,
+                                horizontal=-dx / (SCROLL_STEP * self.owner.width) * NOTCH)
+
+
+class GtkCursor:
+    """The pointer Gamescope does not draw, as a click-through overlay window.
+
+    The recipe is the toast's (ADR 0019): an RGBA window tagged STEAM_OVERLAY=1
+    after realize, so Gamescope draws it over the app and leaves focus alone. Its
+    input shape is empty, so a click at the arrow reaches the app under it. The
+    window has to be root-sized: Gamescope treats a narrower overlay window as its
+    notification popup, scales it to fill the screen and centres it, whatever the
+    window's position says (the review's I-A). So the window covers the root and is
+    never moved; a move repaints only the two arrow-sized rectangles the pointer
+    left and reached, with queue_draw_area, and the draw callback clears just its
+    clip (transparent) and strokes the arrow. Mapped only while it shows, and
+    unmapped after a few idle seconds, because Gamescope has one overlay slot.
+
+    show(), hide() and size() are called from the worker thread, so they only
+    record what is wanted and post the GTK work with idle_add: GTK runs on its own
+    thread, and a move that arrives while one is still pending only moves the
+    target.
+    """
+
+    # The arrow's box: 12.5 x 20.5 of stroke, plus the 3 px outline's half width.
+    ARROW = 24
+    PAD = 4  # the outline half-width, rounded up, plus a pixel of antialiasing
+
+    def __init__(self):
+        import gi
+        gi.require_version("Gtk", "3.0")
+        from gi.repository import GLib, Gtk
+        self.GLib = GLib
+        self.Gtk = Gtk
+        window = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
+        window.set_title("couchdogs-input")
+        window.set_decorated(False)
+        window.set_accept_focus(False)
+        window.set_skip_taskbar_hint(True)
+        visual = window.get_screen().get_rgba_visual()
+        if visual is not None:
+            window.set_visual(visual)
+        window.set_app_paintable(True)
+        window.fullscreen()
+        window.connect("draw", self._draw)
+        window.connect("realize", self._realize)
+        self.window = window
+        # The root's size, replaced by Input's reading of it as soon as it changes.
+        self.root_size = (window.get_screen().get_width(), window.get_screen().get_height())
+        self.sized = None  # the size the window was last resized to
+        self.at = (0.0, 0.0)
+        self.drawn = None  # where the arrow is on screen now, or None
+        self.wanted = False
+        self.pending = False  # an idle callback is already queued
+        self.shown = False
+        self.timer = 0
+
+    def _realize(self, window):
+        import cairo
+        import subprocess
+        # No input at all: clicks reach the app and focus never moves here.
+        window.input_shape_combine_region(cairo.Region())
+        xid = window.get_window().get_xid()
+        # Once, on realize, not per move: this is a fork and an exec.
+        subprocess.run(["xprop", "-id", str(xid), "-f", "STEAM_OVERLAY", "32c",
+                        "-set", "STEAM_OVERLAY", "1"], check=False)
+
+    def _draw(self, widget, cr):
+        import cairo
+        # GTK clips this to the queued rectangles, so both of these touch a few
+        # hundred pixels per move and not the whole screen.
+        cr.set_operator(cairo.OPERATOR_CLEAR)
+        cr.paint()
+        cr.set_operator(cairo.OPERATOR_OVER)
+        # A small arrow with a dark outline, legible on any app, at the pointer.
+        # Where _redraw queued it, so the drawing and the queued box agree.
+        x, y = self.drawn if self.drawn is not None else self.at
+        points = ((0, 0), (0, 18), (4.5, 14), (7.5, 20.5), (10, 19.5), (7, 13), (12.5, 12.5))
+        for colour, width in (((0.1, 0.1, 0.11), 3.0), ((0.98, 0.96, 0.93), 1.4)):
+            cr.set_line_width(width)
+            cr.move_to(x + points[0][0], y + points[0][1])
+            for px, py in points[1:]:
+                cr.line_to(x + px, y + py)
+            cr.close_path()
+            cr.set_source_rgb(*colour)
+            cr.stroke()
+        return False
+
+    # --- from the worker thread: record, and post the GTK work -------------
+
+    def show(self, x, y):
+        self.at = (x, y)
+        self.wanted = True
+        self._post()
+
+    def hide(self):
+        self.wanted = False
+        self._post()
+
+    def size(self, width, height):
+        self.root_size = (int(width), int(height))
+        self._post()
+
+    def _post(self):
+        """One queued idle at a time: a burst of moves costs one GTK wake-up."""
+        if not self.pending:
+            self.pending = True
+            self.GLib.idle_add(self._apply)
+
+    # --- on GTK's loop ------------------------------------------------------
+
+    def _apply(self):
+        self.pending = False
+        if not self.wanted:
+            self._unmap()
+            return False
+        if self.sized != self.root_size:
+            # At least as wide as the root, or Gamescope scales the arrow up to
+            # fill the screen instead of drawing it as the overlay (I-A).
+            self.sized = self.root_size
+            self.window.resize(*self.root_size)
+            self.window.move(0, 0)
+            self.drawn = None  # nothing on screen to clear: the resize wiped it
+        if not self.shown:
+            self.window.show_all()
+            self.shown = True
+        self._redraw()
+        self._stop_timer()
+        self.timer = self.GLib.timeout_add(CURSOR_HIDE_MS, self._timeout)
+        return False
+
+    def _redraw(self):
+        """Queue the arrow's old and new boxes only."""
+        x, y = round(self.at[0]), round(self.at[1])
+        old, self.drawn = self.drawn, (x, y)
+        # The outline is 3 px wide and centred on the path, so it reaches past
+        # the arrow's box on every side: queue a margin, or the tip's outline
+        # stays behind as a trail.
+        pad, box = self.PAD, self.ARROW + 2 * self.PAD
+        if old is not None and old != (x, y):
+            self.window.queue_draw_area(old[0] - pad, old[1] - pad, box, box)
+        self.window.queue_draw_area(x - pad, y - pad, box, box)
+
+    def _unmap(self):
+        self._stop_timer()
+        if self.shown:
+            self.window.hide()
+            self.shown = False
+        self.drawn = None
+
+    def _stop_timer(self):
+        if self.timer:
+            self.GLib.source_remove(self.timer)
+            self.timer = 0
+
+    def _timeout(self):
+        self.timer = 0
+        self.wanted = False
+        self._unmap()
+        return False
+
+
+class OpQueue:
+    """The reader's hand-off to the worker: bounded, and full of moves it drops the
+    oldest move rather than anything a finger or a key is holding.
+
+    The socket must be drained as fast as the kernel fills it, or the server's
+    sends fail (I1). The worker can still stall (Xwayland or Gamescope hung), and
+    then an unbounded queue would collect minutes of stale input in a container
+    with a memory cap and replay it at once when X answers (m4). So the queue has a
+    limit and one rule: a move is worth nothing once it is old, a held button or
+    key is not; a state op is never dropped, and the reader waits for room instead
+    (the kernel's ten datagrams then make the server retry, which state ops do).
+    """
+
+    def __init__(self, limit: int = QUEUE_LIMIT):
+        self.limit = limit
+        self.items = collections.deque()
+        self.ready = threading.Condition()
+        self.dropped = 0  # how many moves the limit has thrown away
+
+    def put(self, datagram: bytes) -> None:
+        move = droppable(datagram)
+        with self.ready:
+            while len(self.items) >= self.limit:
+                if self._drop_oldest_move():
+                    continue
+                if move:
+                    # Everything waiting is state, and this datagram is the one
+                    # worth nothing: drop it rather than the queue.
+                    self.dropped += 1
+                    return
+                # Only state ops wait. Never drop one: wait for the worker, in
+                # slices, so the thread stays responsive (and this is bounded by
+                # the state ops the worker can apply).
+                self.ready.wait(WORKER_TICK_S / 50)
+            self.items.append(datagram)
+            self.ready.notify_all()
+
+    def _drop_oldest_move(self) -> bool:
+        for index, datagram in enumerate(self.items):
+            if droppable(datagram):
+                del self.items[index]
+                self.dropped += 1
+                return True
+        return False
+
+    def get(self, timeout=None) -> bytes:
+        """The next datagram, or queue.Empty after `timeout` seconds (None waits)."""
+        with self.ready:
+            if not self.items:
+                self.ready.wait(timeout)
+            if not self.items:
+                raise queue.Empty
+            datagram = self.items.popleft()
+            self.ready.notify_all()
+            return datagram
+
+    def qsize(self) -> int:
+        with self.ready:
+            return len(self.items)
+
+
+def bind(path: Path) -> socket.socket:
+    """The datagram socket the server sends to: 0777, because the server is
+    another container (uid 1000) and a stale file would block bind for ever."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.unlink(missing_ok=True)
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    sock.bind(str(path))
+    os.chmod(path, 0o777)
+    return sock
+
+
+class Daemon:
+    """The socket's side: datagrams in on a reader thread, applied on a worker.
+
+    `recv` does nothing but copy the datagram into a bounded queue (see OpQueue).
+    It has to: the kernel refuses a send once ten datagrams wait, and a dropped
+    button-up is a button left held in the app (I1). One worker thread does
+    everything that touches the X display, which is the only thread that may use
+    the XTest connection.
+    """
+
+    def __init__(self, inp: Input):
+        self.input = inp
+        self.reported = set()
+        self.queue = OpQueue()
+
+    def handle(self, datagram: bytes) -> bool:
+        try:
+            text = datagram.decode("utf-8")
+        except UnicodeDecodeError:
+            self._once("a datagram that is not UTF-8")
+            return False
+        try:
+            op = json.loads(text)
+        except (ValueError, RecursionError):
+            self._once("a datagram that is not JSON")
+            return False
+        if not isinstance(op, dict):
+            self._once("a datagram that is not a JSON object")
+            return False
+        understood = self.input.feed(op)
+        if not understood:
+            self._once("an unknown op")
+        return understood
+
+    def _once(self, kind: str) -> None:
+        # One line per kind, never the contents: this is a device's input.
+        if kind not in self.reported:
+            self.reported.add(kind)
+            log(f"ignoring {kind}")
+
+    def read_forever(self, sock: socket.socket) -> None:
+        """Only the socket, on its own thread, so a full queue is never the socket's."""
+        while True:
+            try:
+                data = sock.recv(MAX_DATAGRAM)
+            except OSError:
+                if sock.fileno() < 0:
+                    return  # the socket is closed: this thread's work is over
+                continue  # a datagram too long for the buffer is not one of ours
+            self.queue.put(data)
+
+    def work_forever(self) -> None:
+        """Apply what the reader queued, and tick when nothing comes."""
+        while True:
+            try:
+                data = self.queue.get(timeout=WORKER_TICK_S)
+            except queue.Empty:
+                self.input.tick()  # the spare keycode's 2 s, with no op to notice
+                continue
+            self.handle(data)
+
+
+def run_gtk(daemon: Daemon) -> None:
+    """The cursor overlay and GTK's loop. The worker is already running: starting a
+    second one here would put two threads on one Xlib connection (m6)."""
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+    cursor = GtkCursor()
+    cursor.size(daemon.input.width, daemon.input.height)
+    daemon.input.cursor = cursor
+    Gtk.main()
+
+
+def main() -> int:
+    # Gamescope's child has its own Xwayland on DISPLAY; GTK must not pick Wayland.
+    os.environ.setdefault("DISPLAY", ":0")
+    os.environ.setdefault("GDK_BACKEND", "x11")
+    path = socket_path()
+    try:
+        sock = bind(path)
+    except OSError as error:
+        log(f"cannot bind {path}: {error}")
+        return 1
+    try:
+        backend = XTestBackend()
+    except Exception as error:  # noqa: BLE001 - any libX11 failure is the same to us
+        log(f"cannot use the X display: {error}")
+        return 1
+    daemon = Daemon(Input(backend))
+    log(f"listening on {path}")
+    # Exactly one reader and one worker, started before GTK: the socket must be
+    # drained while GTK starts, and a GTK failure must not start a second worker.
+    threading.Thread(target=daemon.read_forever, args=(sock,), name="input-reader", daemon=True).start()
+    threading.Thread(target=daemon.work_forever, name="input-worker", daemon=True).start()
+    try:
+        run_gtk(daemon)
+    except Exception as error:  # noqa: BLE001 - GTK failing costs the cursor, not input
+        log(f"no cursor window ({error}), injecting without it")
+        threading.Event().wait()  # the worker thread keeps injecting
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
