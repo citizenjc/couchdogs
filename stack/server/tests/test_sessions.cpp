@@ -611,6 +611,9 @@ TEST_CASE("the keepalive stops after the device left", "[sessions]") {
 
 TEST_CASE("the source poll moves a stream to the screen its device joined", "[sessions][switch]") {
   Manager manager(std::chrono::minutes(5), 30ms);
+  // Tall enough for the "On the TV" marker to be readable at it (marker.hpp).
+  manager.parts.frame_width = 640;
+  manager.parts.frame_height = 360;
   manager.sessions.launch(launch_request());
   manager.sessions.announce("dtest", stream_config());
   const auto target = manager.sessions.target_for_ip("127.0.0.1");
@@ -626,6 +629,15 @@ TEST_CASE("the source poll moves a stream to the screen its device joined", "[se
   manager.runner.set_source("dtest", couchdogs::ScreenInfo{"tv", tv});
   REQUIRE(wait_until([&] { return manager.parts.opened_sockets().back() == tv; }));
 
+  // And the guest's picture is marked "On the TV" (marker.hpp): the pill, at the
+  // mockup's margin from the top left corner, past the glyph.
+  const auto fill = std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20};
+  const auto marker = [&] {
+    const auto picture = manager.parts.video->picture();
+    return picture ? picture->pixel(60, 12) : fill;
+  };
+  REQUIRE(wait_until([&] { return marker() != fill; }));
+
   // A runner that errors leaves the stream on the TV.
   manager.runner.fail_sources(true);
   const auto opened = manager.parts.opened_sockets().size();
@@ -634,10 +646,12 @@ TEST_CASE("the source poll moves a stream to the screen its device joined", "[se
   CHECK(manager.parts.opened_sockets().size() == opened);
   CHECK(manager.sessions.streaming("dtest"));
 
-  // Left (or a restarted runner that answers 404): back on its own screen.
+  // Left (or a restarted runner that answers 404): back on its own screen, and
+  // the marker is gone with it.
   manager.runner.fail_sources(false);
   manager.runner.set_source("dtest", std::nullopt);
   REQUIRE(wait_until([&] { return manager.parts.opened_sockets().back() == own; }));
+  REQUIRE(wait_until([&] { return marker() == fill; }));
   CHECK(manager.runner.opens().size() == 1);
   manager.sessions.cancel("dtest");
 }

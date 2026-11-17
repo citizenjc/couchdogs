@@ -107,6 +107,7 @@ Code copied or ported into this repo keeps its licence and says where it came fr
 | `stack/server/src/control.{hpp,cpp}` (Wolf's ENet control channel: the encrypted input stream, IDR requests and the termination packet, with the pads handed to padd) | [Wolf](https://github.com/games-on-whales/wolf) `src/moonlight-server/control` `dfbcda0`, Games on Whales | MIT |
 | Virtual pads in `padd` (Python bindings built from source) | [inputtino](https://github.com/games-on-whales/inputtino) `d28ec79`, Games on Whales | MIT |
 | `stack/runner/words.txt` (the household password word list) | [EFF short wordlist 1](https://www.eff.org/dice), Electronic Frontier Foundation | CC BY 3.0 |
+| Quicksand Bold, the home screen's font and the letters of the server's "On the TV" marker (the marker's PNG is drawn from it, `stack/server/brand/`) | [Quicksand](https://github.com/andrew-paglinawan/QuicksandFamily), The Quicksand Project Authors (`stack/shell/web/brand/OFL.txt`) | SIL OFL 1.1 |
 | Reading real pads in `padd` | [python-evdev](https://github.com/gvalkov/python-evdev) | BSD |
 | Which button is which on each pad, in `padd` (`stack/padd/sdlmap.py` reads it, ADR 0014) | [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) `9d63598`, SDL community | zlib |
 | Base image entrypoint and device groups (`stack/images/base/`) | Wildlife base image ([gow](https://github.com/games-on-whales/gow) `c6f3f3d`), Games on Whales | MIT |

@@ -577,7 +577,11 @@ void SessionManager::poll_sources_once() {
       // restarted): the device sees its own screen, the one it launched on.
       const auto info = runner_.source(entry.device);
       shown = info ? info->pipewire_socket : entry.own_screen;
-      if (entry.stream->switch_source(shown)) {
+      // The TV's screen id is exactly "tv" (the runner names a device's own screen
+      // after the device). That is what makes the stream mark its picture with
+      // "On the TV" (marker.hpp): the guest needs to know whose picture it sees.
+      const bool on_tv = info && info->screen == "tv";
+      if (entry.stream->switch_source(shown, on_tv)) {
         logs::log(logs::info, "[session {}] the stream now shows screen {}", entry.device,
                   info ? info->screen : entry.device);
       }

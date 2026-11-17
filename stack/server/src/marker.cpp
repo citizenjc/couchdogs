@@ -1,0 +1,273 @@
+// Couchdogs' "On the TV" marker (M6c). See marker.hpp for what it is and why the
+// server draws it into one device's stream.
+//
+// Ours, not copied: no upstream project has this marker. The PNGs are drawn by
+// brand/make_marker.py and baked into the binary at configure time, so the
+// runtime image needs no asset files, the same way the app icon is.
+
+#include <marker.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <format>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+// The baked art (see CMakeLists.txt's make_includable).
+#include <brand/marker-glyph.include.hpp>
+#include <brand/marker-pill.include.hpp>
+
+// FFmpeg's public headers are C: they carry no extern "C" guards.
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavutil/error.h>
+#include <libavutil/frame.h>
+#include <libavutil/pixdesc.h>
+#include <libavutil/pixfmt.h>
+}
+
+namespace couchdogs {
+namespace {
+
+/// One decoder context and its frame, freed however we leave.
+struct Decoder {
+  AVCodecContext *context = nullptr;
+  AVPacket *packet = nullptr;
+  AVFrame *frame = nullptr;
+
+  ~Decoder() {
+    av_frame_free(&frame);
+    av_packet_free(&packet);
+    avcodec_free_context(&context);
+  }
+};
+
+/// libav's message for `error`, for an exception a reader can act on.
+std::string av_error(int error) {
+  std::array<char, AV_ERROR_MAX_STRING_SIZE> text{};
+  av_strerror(error, text.data(), text.size());
+  return text.data();
+}
+
+/// libav's name for a pixel format value, for an exception that says what the
+/// decoder actually produced.
+std::string pix_fmt_name(int format) {
+  const auto *name = av_get_pix_fmt_name(static_cast<AVPixelFormat>(format));
+  return name != nullptr ? name : std::format("unknown format {}", format);
+}
+
+/// One straight-alpha BGRA pixel from a decoded frame, whatever byte order the
+/// decoder chose. The PNGs here are 8-bit RGBA, which libavcodec reports as
+/// AV_PIX_FMT_RGBA; BGRA is accepted too since some builds hand that back.
+/// `frame` is asked for its format, so a caller checks the format once.
+void read_pixel(const AVFrame *frame, const std::uint8_t *from, std::uint8_t *to) {
+  switch (static_cast<AVPixelFormat>(frame->format)) {
+  case AV_PIX_FMT_RGBA:
+    to[0] = from[2]; // B
+    to[1] = from[1]; // G
+    to[2] = from[0]; // R
+    to[3] = from[3]; // A
+    return;
+  case AV_PIX_FMT_BGRA:
+    std::memcpy(to, from, 4);
+    return;
+  default:
+    throw std::runtime_error(std::format("the marker PNG decoded to {}, not RGBA", pix_fmt_name(frame->format)));
+  }
+}
+
+bool same_format(const AVFrame *frame) {
+  return frame->format == AV_PIX_FMT_RGBA || frame->format == AV_PIX_FMT_BGRA;
+}
+
+} // namespace
+
+MarkerImage decode_png_bgra(std::span<const std::uint8_t> png) {
+  const auto *codec = avcodec_find_decoder(AV_CODEC_ID_PNG);
+  if (codec == nullptr) {
+    throw std::runtime_error("this libavcodec has no PNG decoder, so the marker art cannot be read");
+  }
+  Decoder decoder;
+  decoder.context = avcodec_alloc_context3(codec);
+  if (decoder.context == nullptr) {
+    throw std::runtime_error("cannot allocate the marker PNG's decoder");
+  }
+  if (const auto error = avcodec_open2(decoder.context, codec, nullptr); error < 0) {
+    throw std::runtime_error(std::format("cannot open the marker PNG's decoder: {}", av_error(error)));
+  }
+  decoder.packet = av_packet_alloc();
+  decoder.frame = av_frame_alloc();
+  if (decoder.packet == nullptr || decoder.frame == nullptr) {
+    throw std::runtime_error("cannot allocate the marker PNG's packet or frame");
+  }
+  // av_new_packet copies nothing and gives the packet a padded buffer, which the
+  // decoder may read past the end of.
+  if (const auto error = av_new_packet(decoder.packet, static_cast<int>(png.size())); error < 0) {
+    throw std::runtime_error(std::format("cannot allocate the marker PNG's packet: {}", av_error(error)));
+  }
+  std::memcpy(decoder.packet->data, png.data(), png.size());
+  if (const auto error = avcodec_send_packet(decoder.context, decoder.packet); error < 0) {
+    throw std::runtime_error(std::format("the marker PNG was refused: {}", av_error(error)));
+  }
+  if (const auto error = avcodec_receive_frame(decoder.context, decoder.frame); error < 0) {
+    throw std::runtime_error(std::format("the marker PNG did not decode: {}", av_error(error)));
+  }
+  if (!same_format(decoder.frame)) {
+    throw std::runtime_error(
+        std::format("the marker PNG decoded to {}, not RGBA", pix_fmt_name(decoder.frame->format)));
+  }
+
+  MarkerImage image;
+  image.width = decoder.frame->width;
+  image.height = decoder.frame->height;
+  image.stride = image.width * 4;
+  image.pixels.resize(static_cast<std::size_t>(image.stride) * static_cast<std::size_t>(image.height));
+  for (int y = 0; y < image.height; ++y) {
+    auto *out = image.pixels.data() + static_cast<std::ptrdiff_t>(y) * image.stride;
+    const auto *in = decoder.frame->data[0] + static_cast<std::ptrdiff_t>(y) * decoder.frame->linesize[0];
+    for (int x = 0; x < image.width; ++x) {
+      read_pixel(decoder.frame, in + x * 4, out + x * 4);
+    }
+  }
+  return image;
+}
+
+MarkerImage scale_image(const MarkerImage &image, int width, int height) {
+  if (width <= 0 || height <= 0 || image.empty()) {
+    throw std::invalid_argument("scale_image needs a size and an image");
+  }
+  MarkerImage out;
+  out.width = width;
+  out.height = height;
+  out.stride = width * 4;
+  out.pixels.resize(static_cast<std::size_t>(out.stride) * static_cast<std::size_t>(height));
+  const double scale_x = static_cast<double>(image.width) / width;
+  const double scale_y = static_cast<double>(image.height) / height;
+  for (int y = 0; y < height; ++y) {
+    // Pixel centres, so an edge pixel of the scale is the edge pixel of the art
+    // rather than a blend with the nothing outside it.
+    const double fy = std::clamp((y + 0.5) * scale_y - 0.5, 0.0, static_cast<double>(image.height - 1));
+    const auto y0 = static_cast<int>(fy);
+    const auto y1 = std::min(y0 + 1, image.height - 1);
+    const double wy = fy - y0;
+    auto *dst = out.pixels.data() + static_cast<std::ptrdiff_t>(y) * out.stride;
+    for (int x = 0; x < width; ++x, dst += 4) {
+      const double fx = std::clamp((x + 0.5) * scale_x - 0.5, 0.0, static_cast<double>(image.width - 1));
+      const auto x0 = static_cast<int>(fx);
+      const auto x1 = std::min(x0 + 1, image.width - 1);
+      const double wx = fx - x0;
+
+      // Each sample is premultiplied before it is averaged: an average of
+      // straight colours would pull the pill's edge towards the black of the
+      // transparent pixels and leave a dark fringe.
+      const int rows[2] = {y0, y1};
+      const double row_weights[2] = {1.0 - wy, wy};
+      const int columns[2] = {x0, x1};
+      const double column_weights[2] = {1.0 - wx, wx};
+      double premultiplied[3]{};
+      double alpha = 0;
+      for (int r = 0; r < 2; ++r) {
+        for (int c = 0; c < 2; ++c) {
+          const auto *src = image.row(rows[r]) + columns[c] * 4;
+          const double weight = row_weights[r] * column_weights[c];
+          const double a = src[3] / 255.0;
+          for (int channel = 0; channel < 3; ++channel) {
+            premultiplied[channel] += weight * a * src[channel];
+          }
+          alpha += weight * a;
+        }
+      }
+      if (alpha > 0) {
+        for (int channel = 0; channel < 3; ++channel) {
+          dst[channel] = static_cast<std::uint8_t>(std::clamp(std::lround(premultiplied[channel] / alpha), 0L, 255L));
+        }
+      }
+      dst[3] = static_cast<std::uint8_t>(std::clamp(std::lround(alpha * 255.0), 0L, 255L));
+    }
+  }
+  return out;
+}
+
+void blend_bgra(std::span<std::uint8_t> pixels, int stride, int width, int height,
+                const MarkerImage &image, int x, int y) {
+  if (stride < width * 4 || pixels.size() < static_cast<std::size_t>(stride) * static_cast<std::size_t>(height)) {
+    throw std::invalid_argument("blend_bgra needs a buffer of at least stride * height bytes");
+  }
+  const int first_x = std::max(0, x);
+  const int first_y = std::max(0, y);
+  const int last_x = std::min(width, x + image.width);
+  const int last_y = std::min(height, y + image.height);
+  for (int row = first_y; row < last_y; ++row) {
+    const auto *src = image.row(row - y) + (first_x - x) * 4;
+    auto *dst = pixels.data() + static_cast<std::ptrdiff_t>(row) * stride + first_x * 4;
+    for (int column = first_x; column < last_x; ++column, src += 4, dst += 4) {
+      const unsigned alpha = src[3];
+      if (alpha == 0) {
+        continue;
+      }
+      if (alpha == 255) {
+        // The pill's border and words are opaque: no arithmetic, no rounding.
+        std::memcpy(dst, src, 3);
+        continue;
+      }
+      const unsigned rest = 255 - alpha;
+      for (int channel = 0; channel < 3; ++channel) {
+        dst[channel] = static_cast<std::uint8_t>((src[channel] * alpha + dst[channel] * rest + 127) / 255);
+      }
+      // dst[3] stays as it was: BGRx's X is not a colour, and a BGRA capture's
+      // alpha is the screen's, not the marker's.
+    }
+  }
+}
+
+MarkerState marker_state(bool on_tv, std::chrono::milliseconds since_switch,
+                         std::chrono::milliseconds words) {
+  if (!on_tv) {
+    return MarkerState::none;
+  }
+  return since_switch < words ? MarkerState::pill : MarkerState::glyph;
+}
+
+const MarkerArt &marker_art() {
+  // Decoded once for the process: every stream that shows the TV blends the same
+  // art, and a decode per launch would be wasted work.
+  static const MarkerArt art{
+      decode_png_bgra(std::span<const std::uint8_t>(kOnTvPillPng, kOnTvPillPngSize)),
+      decode_png_bgra(std::span<const std::uint8_t>(kOnTvGlyphPng, kOnTvGlyphPngSize)),
+  };
+  return art;
+}
+
+const MarkerImage *Marker::art_for(MarkerState state, int frame_height) {
+  if (state == MarkerState::none || frame_height <= 0) {
+    return nullptr;
+  }
+  const MarkerImage &original = state == MarkerState::pill ? art_.pill : art_.glyph;
+  auto &scaled = state == MarkerState::pill ? pill_ : glyph_;
+  if (scaled.height == frame_height) {
+    return &scaled.image;
+  }
+  // The art is drawn for a 1080p frame, so a shorter frame gets it smaller (720p
+  // is two thirds) and the marker keeps the same share of the picture.
+  const auto scale = static_cast<double>(frame_height) / kMarkerArtHeight;
+  const auto height = std::max(1, static_cast<int>(std::lround(original.height * scale)));
+  const auto width = std::max(1, static_cast<int>(std::lround(original.width * scale)));
+  scaled.image = scale_image(original, width, height);
+  scaled.height = frame_height;
+  return &scaled.image;
+}
+
+void Marker::draw(std::span<std::uint8_t> pixels, int width, int height, int stride, MarkerState state) {
+  const auto *image = art_for(state, height);
+  if (image == nullptr) {
+    return;
+  }
+  const auto margin = std::max(1, static_cast<int>(std::lround(
+                                     static_cast<double>(kMarkerMargin) * height / kMarkerArtHeight)));
+  blend_bgra(pixels, stride, width, height, *image, margin, margin);
+}
+
+} // namespace couchdogs

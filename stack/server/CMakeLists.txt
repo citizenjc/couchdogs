@@ -99,22 +99,28 @@ set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(simplewebserver)
 set(BUILD_TESTING ${COUCHDOGS_BUILD_TESTING} CACHE BOOL "" FORCE)
 
-# The app icon Moonlight asks for on /appasset. It is baked into the binary the
-# way Wolf bakes its PIN page, so the runtime image needs no extra file; the
-# PNG is generated from stack/brand/couchdogs-icon.svg (see brand/README.md).
+# The app icon Moonlight asks for on /appasset and the "On the TV" marker's two
+# PNGs. They are baked into the binary the way Wolf bakes its PIN page, so the
+# runtime image needs no extra file; the icon is generated from
+# stack/brand/couchdogs-icon.svg (see below), the marker by make_marker.py.
 set(BRAND_ICON ${CMAKE_CURRENT_SOURCE_DIR}/brand/couchdogs-icon.png)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${BRAND_ICON})
-function(make_includable input_file output_file)
+set(MARKER_PILL ${CMAKE_CURRENT_SOURCE_DIR}/brand/on-tv-pill.png)
+set(MARKER_GLYPH ${CMAKE_CURRENT_SOURCE_DIR}/brand/on-tv-glyph.png)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${MARKER_PILL} ${MARKER_GLYPH})
+function(make_includable input_file output_file symbol)
     # HEX first: the bytes are a PNG, and a raw string literal in C++ source
     # cannot hold arbitrary binary safely.
     file(READ ${input_file} content HEX)
     string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," content "${content}")
     file(WRITE ${output_file}
             "// Generated from ${input_file} at configure time; do not edit.\n"
-            "inline constexpr unsigned char kBrandIconPng[] = {${content}};\n"
-            "inline constexpr unsigned long kBrandIconPngSize = sizeof(kBrandIconPng);\n")
+            "inline constexpr unsigned char ${symbol}[] = {${content}};\n"
+            "inline constexpr unsigned long ${symbol}Size = sizeof(${symbol});\n")
 endfunction()
-make_includable(${BRAND_ICON} ${CMAKE_CURRENT_BINARY_DIR}/brand/icon.include.hpp)
+make_includable(${BRAND_ICON} ${CMAKE_CURRENT_BINARY_DIR}/brand/icon.include.hpp kBrandIconPng)
+make_includable(${MARKER_PILL} ${CMAKE_CURRENT_BINARY_DIR}/brand/marker-pill.include.hpp kOnTvPillPng)
+make_includable(${MARKER_GLYPH} ${CMAKE_CURRENT_BINARY_DIR}/brand/marker-glyph.include.hpp kOnTvGlyphPng)
 
 # Everything in src/ except the entry point, so tests can link the parts.
 file(GLOB CORE_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
@@ -125,7 +131,8 @@ if(CORE_SOURCES)
     add_library(couchdogs_core STATIC ${CORE_SOURCES})
     target_link_libraries(couchdogs_core PUBLIC wolf::moonlight simple-web-server enet PkgConfig::PipeWire PkgConfig::LibAV)
     target_include_directories(couchdogs_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-    # src/http.cpp includes the generated icon header (brand/icon.include.hpp).
+    # src/http.cpp includes the generated icon header and src/marker.cpp the two
+    # marker headers (brand/*.include.hpp).
     target_include_directories(couchdogs_core PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 else()
     # Nothing but main.cpp yet: Task 2 adds the first real source. An INTERFACE
@@ -161,6 +168,7 @@ add_executable(server_tests
         tests/test_encode_process.cpp
         tests/test_encoder.cpp
         tests/test_http.cpp
+        tests/test_marker.cpp
         tests/test_moonlight.cpp
         tests/test_pacer.cpp
         tests/test_pair_socket.cpp

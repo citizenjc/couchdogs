@@ -7,11 +7,13 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <atomic>
-#include <chrono>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -370,6 +372,112 @@ TEST_CASE("a screen lost after a switch is recovered on the switched screen", "[
   REQUIRE(wait_until([&] { return parts.sources->load() >= sources + 2; }, 2s));
   CHECK(parts.opened_sockets().back() == "/run/couchdogs-tv/pipewire-0");
   CHECK_FALSE(stream.failed());
+  stream.stop();
+}
+
+TEST_CASE("a stream on the TV marks its frames and its own screen does not", "[stream][marker]") {
+  couchdogs::RtpPorts ports(0, 0);
+  fake::Parts parts;
+  // A frame tall enough for the marker to be readable at it: 360p draws the pill
+  // 96 x 24 at 4 px from the corner (marker.hpp scales the 1080p art).
+  parts.frame_width = 640;
+  parts.frame_height = 360;
+  couchdogs::StreamSettings stream_settings = settings();
+  couchdogs::Stream stream(stream_settings, ports, parts.factory());
+  fake::ClientSocket client;
+
+  stream.start();
+  stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
+  require_first_idr(client);
+  REQUIRE(parts.video->wait_for_calls(2, 2s));
+  // Its own screen: the captured picture, byte for byte.
+  const auto fill = std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20};
+  CHECK_FALSE(stream.on_tv());
+  REQUIRE(parts.video->picture().has_value());
+  CHECK(parts.video->picture()->pixel(60, 12) == fill);
+
+  // Joined the TV: the pill, at the mockup's margin from the top left corner.
+  const auto before = parts.video->calls();
+  CHECK(stream.switch_source("/run/couchdogs-tv/pipewire-0", true));
+  CHECK(stream.on_tv());
+  REQUIRE(parts.video->wait_for_calls(before + 3, 2s));
+  const auto joined = parts.video->picture();
+  REQUIRE(joined.has_value());
+  // (60, 12) is inside the pill, past the glyph and in the words' half.
+  CHECK(joined->pixel(60, 12) != fill);
+  // Outside the pill the picture is the capture's: the marker is drawn into the
+  // guest's stream only, never into the screen.
+  CHECK(joined->pixel(600, 300) == fill);
+  CHECK(joined->pixel(2, 2) == fill);
+
+  // Back on its own screen: nothing drawn again, the frame is the capture's.
+  const auto second = parts.video->calls();
+  CHECK(stream.switch_source("/run/couchdogs-screens/dtest/run/pipewire-0", false));
+  CHECK_FALSE(stream.on_tv());
+  REQUIRE(parts.video->wait_for_calls(second + 3, 2s));
+  CHECK(parts.video->picture()->pixel(60, 12) == fill);
+  CHECK_FALSE(stream.failed());
+  stream.stop();
+}
+
+TEST_CASE("the marker's pill becomes the glyph after its words' time", "[stream][marker]") {
+  couchdogs::RtpPorts ports(0, 0);
+  fake::Parts parts;
+  parts.frame_width = 640;
+  parts.frame_height = 360;
+  couchdogs::StreamSettings stream_settings = settings();
+  // A second would make the case slow; the server's own default is kMarkerWords.
+  stream_settings.marker_words = 200ms;
+  couchdogs::Stream stream(stream_settings, ports, parts.factory());
+  fake::ClientSocket client;
+
+  stream.start();
+  stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
+  require_first_idr(client);
+  CHECK(stream.switch_source("/run/couchdogs-tv/pipewire-0", true));
+  REQUIRE(parts.video->wait_for_calls(2, 2s));
+  const auto fill = std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20};
+  // The pill: the words' half is marked, and the glyph's corner too.
+  REQUIRE(parts.video->picture().has_value());
+  CHECK(parts.video->picture()->pixel(60, 12) != fill);
+  CHECK(parts.video->picture()->pixel(16, 16) != fill);
+
+  std::this_thread::sleep_for(300ms);
+  const auto before = parts.video->calls();
+  REQUIRE(parts.video->wait_for_calls(before + 2, 2s));
+  // The glyph alone: the words' half is back to the picture, the glyph stays.
+  REQUIRE(parts.video->picture().has_value());
+  CHECK(parts.video->picture()->pixel(60, 12) == fill);
+  CHECK(parts.video->picture()->pixel(16, 16) != fill);
+  CHECK_FALSE(stream.failed());
+  stream.stop();
+}
+
+TEST_CASE("a still picture is marked once, not again on every repeated frame", "[stream][marker]") {
+  couchdogs::RtpPorts ports(0, 0);
+  fake::Parts parts;
+  parts.frame_width = 640;
+  parts.frame_height = 360;
+  couchdogs::Stream stream(settings(), ports, parts.factory());
+  fake::ClientSocket client;
+
+  stream.start();
+  stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
+  require_first_idr(client);
+  CHECK(stream.switch_source("/run/couchdogs-tv/pipewire-0", true));
+  const auto before = parts.video->calls();
+  REQUIRE(parts.video->wait_for_calls(before + 5, 2s));
+
+  const auto first = parts.video->picture(before + 1);
+  const auto later = parts.video->picture();
+  REQUIRE(first.has_value());
+  REQUIRE(later.has_value());
+  // The fake capture publishes one frame, so the pacer repeats the same buffer:
+  // the marked copy is built once and handed over again, not copied and blended
+  // 30 times a second (which would also darken the translucent pill).
+  CHECK(first->data.get() == later->data.get());
+  CHECK(first->pixel(60, 12) == later->pixel(60, 12));
+  CHECK(later->pixel(60, 12) != std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20});
   stream.stop();
 }
 

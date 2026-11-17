@@ -7,9 +7,11 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
@@ -29,12 +31,14 @@
 
 namespace fake {
 
-/// One 64x64 BGRx frame: small enough for a packetizer test, a real size for the
-/// encoder settings the stream would compute.
-inline couchdogs::Frame frame(std::uint8_t mark = 0x20) {
+/// One BGRx frame filled with `mark`: small enough for a packetizer test, a real
+/// size for the encoder settings the stream would compute. A marker case asks
+/// for a bigger frame, since the marker is drawn at a share of the frame's height
+/// (marker.hpp).
+inline couchdogs::Frame frame(std::uint8_t mark = 0x20, int width = 64, int height = 64) {
   couchdogs::Frame frame;
-  frame.width = 64;
-  frame.height = 64;
+  frame.width = width;
+  frame.height = height;
   frame.stride = frame.width * 4;
   frame.drm_format = couchdogs::kDrmFormatXrgb8888;
   frame.data = std::make_shared<std::vector<std::uint8_t>>(
@@ -42,6 +46,27 @@ inline couchdogs::Frame frame(std::uint8_t mark = 0x20) {
   frame.at = std::chrono::steady_clock::now();
   return frame;
 }
+
+/// A frame a fake encoder was handed. The stream never writes a buffer it has
+/// given to the encoder (capture.hpp, stream.hpp), so this holds the pointer
+/// rather than a copy and a case can look at the pixels the encoder saw.
+struct Snapshot {
+  int width = 0;
+  int height = 0;
+  int stride = 0;
+  std::shared_ptr<const std::vector<std::uint8_t>> data;
+
+  std::array<std::uint8_t, 4> pixel(int x, int y) const {
+    std::array<std::uint8_t, 4> bgra{};
+    const auto offset = static_cast<std::size_t>(y) * static_cast<std::size_t>(stride) +
+                        static_cast<std::size_t>(x) * 4;
+    if (x < 0 || y < 0 || x >= width || y >= height || !data || offset + 4 > data->size()) {
+      throw std::out_of_range("no such pixel in the encoded frame");
+    }
+    std::copy_n(data->begin() + static_cast<std::ptrdiff_t>(offset), 4, bgra.begin());
+    return bgra;
+  }
+};
 
 /// What a fake encoder was asked to do, readable while the stream's own thread
 /// writes it.
@@ -51,9 +76,27 @@ struct EncodeLog {
     idr_flags_.push_back(force_idr);
   }
 
+  /// `force_idr` for the frame's encode, plus the picture itself.
+  void add(bool force_idr, const couchdogs::Frame &picture) {
+    std::lock_guard lock(mutex_);
+    idr_flags_.push_back(force_idr);
+    pictures_.push_back({picture.width, picture.height, picture.stride, picture.data});
+  }
+
   int calls() const {
     std::lock_guard lock(mutex_);
     return static_cast<int>(idr_flags_.size());
+  }
+
+  /// The `call`th frame the encoder was handed (negative counts from the newest);
+  /// nothing when that call was not a video frame or has not happened yet.
+  std::optional<Snapshot> picture(int call = -1) const {
+    std::lock_guard lock(mutex_);
+    const auto index = call < 0 ? static_cast<int>(pictures_.size()) + call : call;
+    if (index < 0 || index >= static_cast<int>(pictures_.size())) {
+      return std::nullopt;
+    }
+    return pictures_[static_cast<std::size_t>(index)];
   }
 
   /// Whether the first frame was asked for as an IDR, which is what a client's
@@ -103,6 +146,7 @@ private:
 
   mutable std::mutex mutex_;
   std::vector<bool> idr_flags_;
+  std::vector<Snapshot> pictures_;
 };
 
 /// A capture with no PipeWire daemon: the newest published frame, forever, until
@@ -111,8 +155,10 @@ class FakeFrameSource final : public couchdogs::FrameSource {
 public:
   FakeFrameSource(std::shared_ptr<std::atomic<int>> latest_calls,
                   std::uint8_t mark,
-                  std::shared_ptr<std::atomic<bool>> lost = std::make_shared<std::atomic<bool>>(false))
-      : latest_calls_(std::move(latest_calls)), frame_(frame(mark)), lost_(std::move(lost)) {}
+                  std::shared_ptr<std::atomic<bool>> lost = std::make_shared<std::atomic<bool>>(false),
+                  int width = 64,
+                  int height = 64)
+      : latest_calls_(std::move(latest_calls)), frame_(frame(mark, width, height)), lost_(std::move(lost)) {}
 
   std::optional<couchdogs::Frame> latest() override {
     latest_calls_->fetch_add(1);
@@ -156,12 +202,12 @@ public:
 
   /// Throws while `fail` is above zero, counting it down: an encoder helper that
   /// died on a GPU reset.
-  std::vector<std::uint8_t> encode(const couchdogs::Frame & /*frame*/, bool force_idr) override {
+  std::vector<std::uint8_t> encode(const couchdogs::Frame &picture, bool force_idr) override {
     if (fail_->load() > 0) {
       fail_->fetch_sub(1);
       throw std::runtime_error("the encoder helper exited");
     }
-    log_->add(force_idr);
+    log_->add(force_idr, picture);
     return std::vector<std::uint8_t>(64, 0x42);
   }
 
@@ -201,6 +247,10 @@ struct Parts {
   /// How many of the next video captures fail to open (the screen's daemon is
   /// not back yet).
   std::shared_ptr<std::atomic<int>> refused_sources = std::make_shared<std::atomic<int>>(0);
+  /// The size of the frames every fake capture publishes. 64x64 unless a case
+  /// that looks at the picture (the "On the TV" marker, marker.hpp) wants more.
+  int frame_width = 64;
+  int frame_height = 64;
   /// The lost flag of the newest captures: lose_screen() sets them.
   std::mutex lost_mutex;
   std::vector<std::shared_ptr<std::atomic<bool>>> lost_flags;
@@ -240,7 +290,8 @@ struct Parts {
         video_sockets.push_back(socket);
       }
       sources->fetch_add(1);
-      return std::unique_ptr<couchdogs::FrameSource>(std::make_unique<FakeFrameSource>(latest, 0x20, new_lost_flag()));
+      return std::unique_ptr<couchdogs::FrameSource>(
+          std::make_unique<FakeFrameSource>(latest, 0x20, new_lost_flag(), frame_width, frame_height));
     };
     factory.audio = [this](const std::filesystem::path & /*socket*/, int /*channels*/) {
       sources->fetch_add(1);
