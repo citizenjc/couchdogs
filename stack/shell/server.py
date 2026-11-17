@@ -15,11 +15,21 @@ calls to the runner's internal API at RUNNER_URL:
   POST /api/stop   {app_id}                 the runner's answer
   POST /api/home                            shell in front, apps keep running (the
                                             start card's Back); the runner's state
-  POST /api/pair   {id, pin}                {"ok": true} | 409 {"error": text}
+  POST /api/pair   {id, pin, name?}         {"ok": true} | 409 {"error": text};
+                                            name is the PIN card's pick
+                                            (Handheld, Phone, ...), ADR 0029
   POST /api/join   {screen}                 the runner's home state, now joined
   POST /api/settings {joinable}             "Others can join this screen" on this
                                             home's screen; the runner's home state
                                             (ADR 0027)
+  POST /api/settings {group_by_kind}        the household's grouping and clock,
+  POST /api/settings {clock}                TV only (a device gets the runner's 403)
+                                            (ADR 0029); the runner's home state
+
+  GET  /api/devices                         the paired devices, {id, name}
+  POST /api/devices/rename {id, name}       {"ok": true}; 409 with the server's text
+  POST /api/devices/forget {id}              {"ok": true}; the device must pair again
+                                            (ADR 0029, through the pair socket)
   POST /api/launch                          an app that runs on another screen
                                             answers 409 {"error", "busy": {screen,
                                             title, join, own}} as the runner sent it
@@ -77,6 +87,9 @@ PAIR_TIMEOUT = 2
 PAIR_SOCKET_DEFAULT = "/run/couchdogs-pair/pair.sock"
 # Moonlight's PIN is four digits; the server checks it again.
 PIN = re.compile(r"[0-9]{4}")
+# The two clock forms the household may pick (ADR 0029).
+CLOCKS = ("24h", "12h")
+SETTINGS_HINT = 'expected {"joinable": true|false}, {"group_by_kind": true|false} or {"clock": "24h"|"12h"}'
 # Python's table has no font types; the brand font is .ttf.
 mimetypes.add_type("font/ttf", ".ttf")
 
@@ -146,8 +159,25 @@ class RunnerShell:
             body["own"] = True  # a second copy, `copies: many` only (ADR 0027)
         return self._runner("POST", "/launch", body, timeout=RUNNER_ACTION_TIMEOUT)
 
-    def settings(self, joinable: bool) -> dict:
-        return self._runner("POST", "/settings", {"joinable": joinable})
+    def settings(self, body: dict) -> dict:
+        """POST /api/settings: one screen's own value, or the household's.
+
+        The runner decides what is a household value and which screen may set
+        it (a device's shell gets 403, ADR 0029), so the body goes as the page
+        sent it.
+        """
+        return self._runner("POST", "/settings", body)
+
+    # The paired devices (ADR 0029), through the pair socket: the shell never
+    # reaches the server's own port.
+    def devices(self) -> dict:
+        return {"devices": self.pair.devices()}
+
+    def rename_device(self, id: str, name: str) -> dict:
+        return self.pair.rename(id, name)
+
+    def forget_device(self, id: str) -> dict:
+        return self.pair.forget(id)
 
     def stop(self, app_id: str) -> dict:
         return self._runner("POST", "/stop", {"app_id": app_id}, timeout=RUNNER_ACTION_TIMEOUT)
@@ -234,8 +264,36 @@ class PairSocket:
                  "address": str(p.get("address", ""))}
                 for p in pending if isinstance(p, dict)]
 
-    def pin(self, id: str, pin: str) -> dict:
-        answer = self._ask({"op": "pin", "id": id, "pin": pin})
+    def pin(self, id: str, pin: str, name: str | None = None) -> dict:
+        request = {"op": "pin", "id": id, "pin": pin}
+        if name:
+            # The card's pick (ADR 0029): the server cleans it, and a device whose
+            # pick was dropped keeps its DNS name.
+            request["name"] = name
+        answer = self._ask(request)
+        if answer.get("error"):
+            raise ShellError(str(answer["error"]))
+        return {"ok": True}
+
+    def devices(self) -> list[dict]:
+        """The paired devices: id and name, as Settings > Devices lists them."""
+        answer = self._ask({"op": "devices"})
+        if answer.get("error"):
+            raise ShellError(str(answer["error"]))
+        devices = answer.get("devices")
+        if not isinstance(devices, list):
+            raise ShellError("the server answered something unexpected")
+        return [{"id": str(d.get("id", "")), "name": str(d.get("name", ""))}
+                for d in devices if isinstance(d, dict)]
+
+    def rename(self, id: str, name: str) -> dict:
+        answer = self._ask({"op": "rename", "id": id, "name": name})
+        if answer.get("error"):
+            raise ShellError(str(answer["error"]))
+        return {"ok": True}
+
+    def forget(self, id: str) -> dict:
+        answer = self._ask({"op": "forget", "id": id})
         if answer.get("error"):
             raise ShellError(str(answer["error"]))
         return {"ok": True}
@@ -286,6 +344,8 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
                 return self.api(shell.store)
             if path == "/api/household":
                 return self.api(shell.household)
+            if path == "/api/devices":
+                return self.api(shell.devices)
             try:
                 file = (root / path.lstrip("/")).resolve()
                 if file.is_dir():
@@ -302,7 +362,7 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
             if self.path == "/api/home":  # no body needed
                 return self.api(shell.go_home)
             if self.path not in ("/api/launch", "/api/stop", "/api/pair", "/api/join",
-                             "/api/settings",
+                             "/api/settings", "/api/devices/rename", "/api/devices/forget",
                              "/api/store/install", "/api/store/remove",
                              "/api/household/words", "/api/household/password",
                              "/api/household/wizard"):
@@ -328,22 +388,43 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
             if self.path == "/api/pair":
                 id = body.get("id") if isinstance(body, dict) else None
                 pin = body.get("pin") if isinstance(body, dict) else None
+                # The card's pick (ADR 0029), optional: the server owns the
+                # cleaning, so only the type is checked here.
+                name = body.get("name") if isinstance(body, dict) else None
+                if name is not None and not isinstance(name, str):
+                    name = None
                 # Checked before the socket is opened: a PIN the server would
                 # refuse never leaves this container.
                 if not isinstance(id, str) or not id or not isinstance(pin, str) or not PIN.fullmatch(pin):
                     return self.reply(400, {"error": 'expected {"id": "<id>", "pin": "1234"}'})
                 # 409: the socket answered with an error the card shows as is.
-                return self.api(lambda: shell.pair.pin(id, pin), error_code=409)
+                return self.api(lambda: shell.pair.pin(id, pin, name), error_code=409)
+            if self.path in ("/api/devices/rename", "/api/devices/forget"):
+                id = body.get("id") if isinstance(body, dict) else None
+                name = body.get("name") if isinstance(body, dict) else None
+                if not isinstance(id, str) or not id:
+                    return self.reply(400, {"error": 'expected {"id": "<device id>"}'})
+                if self.path == "/api/devices/forget":
+                    return self.api(lambda: shell.forget_device(id), error_code=409)
+                if not isinstance(name, str) or not name.strip():
+                    return self.reply(400, {"error": 'expected {"id": "<device id>", "name": "Phone"}'})
+                return self.api(lambda: shell.rename_device(id, name), error_code=409)
             if self.path == "/api/join":
                 screen = body.get("screen") if isinstance(body, dict) else None
                 if not isinstance(screen, str) or not screen:
                     return self.reply(400, {"error": 'expected {"screen": "tv"}'})
                 return self.api(lambda: shell.join(screen))
             if self.path == "/api/settings":
-                value = body.get("joinable") if isinstance(body, dict) else None
-                if not isinstance(value, bool):
-                    return self.reply(400, {"error": 'expected {"joinable": true|false}'})
-                return self.api(lambda: shell.settings(value))
+                # ADR 0027's per-screen value and ADR 0029's household ones, as the
+                # page sent them; the runner decides who may set which.
+                wanted = ({key: body[key] for key in ("joinable", "group_by_kind", "clock")
+                           if key in body} if isinstance(body, dict) else {})
+                if not wanted:
+                    return self.reply(400, {"error": SETTINGS_HINT})
+                if not all(isinstance(wanted[key], bool) for key in ("joinable", "group_by_kind")
+                           if key in wanted) or wanted.get("clock", "24h") not in CLOCKS:
+                    return self.reply(400, {"error": SETTINGS_HINT})
+                return self.api(lambda: shell.settings(wanted))
             if self.path in ("/api/store/install", "/api/store/remove"):
                 app_id = _app_id(body)
                 if app_id is None:

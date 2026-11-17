@@ -10,13 +10,20 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       [{screen, title, front_title,
                                       away_minutes}], and "joined": the device
                                       the TV shows, or null; "joinable":
-                                      whether others may join the TV; "tv": true
+                                      whether others may join the TV; "tv": true;
+                                      "settings" ({group_by_kind, clock}) and
+                                      "about" ({version, web: {port, address}})
+                                      on the TV, for the Settings page (ADR 0029)
   POST /home                          shell in front (Guide, from padd); ends
                                       showing a device
   POST /join {screen}                 the TV shows that device's screen and
                                       its pads play there (M6c step 2)
   POST /settings {joinable}           true | false: "Others can join this screen"
-                                      (ADR 0027); off ends the joins there
+                                      (ADR 0027); off ends the joins there.
+                                      {group_by_kind} and {clock: "24h"|"12h"}
+                                      are the household's, TV only (403 on a
+                                      device's shell, ADR 0029); any of them
+                                      answers that screen's home
   POST /launch {app_id, confirm_stop?, own?}
                                       {"started"} | {"front"} | {"needs_stop": [ids],
                                       "stop_on": {id: where it runs}};
@@ -64,7 +71,8 @@ A remote device's own screen (M6a, screens.py; the server calls these):
                                       "tv" or another device's (M6c step 1,
                                       ADR 0025); 409 when it does not take joins
   POST /screens/<device>/settings {joinable}
-                                      as the bare path, for that screen
+                                      as the bare path, for that screen; a
+                                      household value here is 403 (TV only)
   GET  /screens/<device>/source       {"screen", "pipewire"} the device's
                                       stream shows; the server polls it
   GET  /screens/<device>/store        the household's store, from any screen
@@ -104,7 +112,8 @@ from focus import Screen
 from install import DEFAULT_STATE_DIR, InstallError, Installer
 from runner import (APPS_DIR, HouseholdConflict, PaddClient, Runner, RunnerBusy, RunnerError, StoreBusy,
                     WrongPassword, log)
-from screens import TV_SCREEN, NoSuchScreen, ScreenError, ScreenNotReady, Screens, ScreenUnavailable
+from screens import (TV_SCREEN, NoSuchScreen, ScreenError, ScreenForbidden, ScreenNotReady, Screens,
+                     ScreenUnavailable)
 
 MIN_TOKEN = 16
 SCREEN_CONTAINER = TV_SCREEN
@@ -191,6 +200,9 @@ class _Handler(BaseHTTPRequestHandler):
             self.reply(e.code, {"error": e.message})
         except NoSuchScreen as e:
             self.reply(404, {"error": str(e)})
+        except ScreenForbidden as e:
+            # A household setting asked of a device's shell: the TV sets it.
+            self.reply(403, {"error": str(e)})
         except ScreenUnavailable as e:
             self.reply(409, {"error": str(e)})
         except ScreenNotReady as e:
@@ -254,7 +266,7 @@ class _Handler(BaseHTTPRequestHandler):
         if body is None:
             return
         if action == "settings":
-            return self.call(lambda: registry.set_joinable(device, body.get("joinable")))
+            return self.call(lambda: registry.set_settings(device, body))
         if action == "join":
             screen = body.get("screen")
             if not isinstance(screen, str):
@@ -338,8 +350,8 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
             body = self.body()
             if body is None:
                 return
-            if self.path == "/settings":  # the TV's own screen
-                return self.call(lambda: registry().set_joinable("tv", body.get("joinable")))
+            if self.path == "/settings":  # the TV's own screen, and the household
+                return self.call(lambda: registry().set_settings("tv", body))
             if self.path == "/join":
                 screen = body.get("screen")
                 if not isinstance(screen, str):

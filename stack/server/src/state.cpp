@@ -12,6 +12,7 @@
 #include <boost/json/src.hpp>
 #include <boost/uuid/random_generator.hpp>
 #include <boost/uuid/uuid_io.hpp>
+#include <cctype>
 #include <crypto/crypto.hpp>
 #include <fcntl.h>
 #include <fstream>
@@ -119,7 +120,96 @@ std::string serialize_clients(const std::vector<ClientCert> &clients) {
   return boost::json::serialize(array);
 }
 
+/// ASCII lower case, for comparing picked names (ADR 0029): "Phone" and
+/// "phone" are the same name to a person reading the TV.
+std::string lower_name(std::string text) {
+  for (auto &c : text) {
+    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  }
+  return text;
+}
+
+/// The end of the last complete UTF-8 sequence at or under `limit`: a name cut
+/// to kMaxDeviceName bytes is never stored half a character (clients.json could
+/// not hold one, and a card would draw a box). A byte that is not UTF-8 ends it.
+std::size_t utf8_length(const std::string &text, std::size_t limit) {
+  std::size_t i = 0;
+  while (i < text.size() && i < limit) {
+    const auto lead = static_cast<unsigned char>(text[i]);
+    std::size_t length = 1;
+    if ((lead & 0xE0) == 0xC0) {
+      length = 2;
+    } else if ((lead & 0xF0) == 0xE0) {
+      length = 3;
+    } else if ((lead & 0xF8) == 0xF0) {
+      length = 4;
+    } else if ((lead & 0x80) != 0) {
+      return i; // a continuation byte with no lead, or a stray 0xF8..: stop before it
+    }
+    if (i + length > limit || i + length > text.size()) {
+      return i;
+    }
+    i += length;
+  }
+  return i;
+}
+
+/// The name cut to at most `limit` bytes, without a trailing space the cut may
+/// have left ("Phone " reads as a mistake on a card).
+std::string cut_name(const std::string &name, std::size_t limit) {
+  std::string cut = name.substr(0, utf8_length(name, limit));
+  while (!cut.empty() && cut.back() == ' ') {
+    cut.pop_back();
+  }
+  return cut;
+}
+
 } // namespace
+
+std::string clean_device_name(const std::string &raw) {
+  std::string name;
+  name.reserve(raw.size());
+  for (const char c : raw) {
+    const auto byte = static_cast<unsigned char>(c);
+    // C0 controls and DEL only: everything above is a UTF-8 byte of a name a
+    // router handed out, and what a card can draw is the page's business.
+    if (byte < 0x20 || byte == 0x7f) {
+      continue;
+    }
+    name.push_back(c);
+  }
+  const auto first = name.find_first_not_of(' ');
+  if (first == std::string::npos) {
+    return {}; // only spaces and controls: the caller refuses it
+  }
+  name = name.substr(first, name.find_last_not_of(' ') - first + 1);
+  return cut_name(name, kMaxDeviceName);
+}
+
+std::string unique_device_name(const std::vector<ClientCert> &clients, const std::string &wanted,
+                               const std::string &except_pem) {
+  const auto taken = [&clients, &except_pem](const std::string &name) {
+    const auto lowered = lower_name(name);
+    return std::any_of(clients.begin(), clients.end(), [&lowered, &except_pem](const ClientCert &other) {
+      // A device keeping its own name (re-pairing, or renamed to what it is
+      // called now) does not clash with itself.
+      return (except_pem.empty() || other.pem != except_pem) && lower_name(other.name) == lowered;
+    });
+  };
+
+  if (wanted.empty() || !taken(wanted)) {
+    return wanted;
+  }
+  for (int number = 2; number < 1000; ++number) {
+    const auto suffix = " " + std::to_string(number);
+    const auto base = cut_name(wanted, kMaxDeviceName - suffix.size());
+    auto candidate = base + suffix;
+    if (!taken(candidate)) {
+      return candidate;
+    }
+  }
+  return wanted; // a thousand devices under one name: a duplicate beats a refusal
+}
 
 State load_state(const std::filesystem::path &state_dir) {
   std::filesystem::create_directories(state_dir);
@@ -161,7 +251,6 @@ State load_state(const std::filesystem::path &state_dir) {
 }
 
 void add_client(const std::filesystem::path &state_dir, const ClientCert &client) {
-  std::filesystem::create_directories(state_dir);
   auto clients = read_clients(state_dir / "clients.json");
 
   // Pairing the same certificate twice replaces the entry, as Wolf's pair() does,
@@ -174,6 +263,11 @@ void add_client(const std::filesystem::path &state_dir, const ClientCert &client
     clients.push_back(client);
   }
 
+  save_clients(state_dir, clients);
+}
+
+void save_clients(const std::filesystem::path &state_dir, const std::vector<ClientCert> &clients) {
+  std::filesystem::create_directories(state_dir);
   // Temp file in the same directory, then rename: atomic on POSIX, and a reader
   // (the next load_state, after a crash) never sees a truncated list.
   const auto target = state_dir / "clients.json";

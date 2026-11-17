@@ -1101,9 +1101,42 @@ def test_screen_name_label(screens, docker, raw, label):
 
 
 def test_a_reused_screen_keeps_its_first_name(screens, docker):
+    # ADR 0029: the name is a container label, so it is applied by making the
+    # screen again; the same name (every launch of an unchanged device) reuses
+    # the running one.
+    screen = f"couchdogs-screen-{DEVICE}"
+    created = lambda: [c[1] for c in docker.calls if c[0] == "create" and c[1] == screen]
+
     screens.open(DEVICE, 1280, 720, 60, name="First")
+    assert len(created()) == 1
+    screens.open(DEVICE, 1280, 720, 60, name="First")
+    assert len(created()) == 1
+    assert docker.containers[screen]["labels"]["couchdogs.name"] == "First"
+
+    # Renamed: the device's next connect makes its screen again, with the new
+    # name (the volumes live outside the containers, so nothing is lost).
+    screens.open(DEVICE, 1280, 720, 60, name="Second")
+    assert len(created()) == 2
+    assert docker.containers[screen]["labels"]["couchdogs.name"] == "Second"
+
+    # A launch that sends no name (an older server, or none stored) keeps it.
+    screens.open(DEVICE, 1280, 720, 60)
+    assert docker.containers[screen]["labels"]["couchdogs.name"] == "Second"
+
+
+def test_a_rename_waits_for_a_screen_with_an_app_on_it(screens, docker):
+    # Making the screen again would take the app's display away, so a screen
+    # somebody is playing on keeps the old name and shows the new one at its
+    # next start (ADR 0029).
+    screens.open(DEVICE, 1280, 720, 60, name="First")
+    docker.add(f"couchdogs-plex-{DEVICE}", {"couchdogs.screen": DEVICE, "couchdogs.app": "plex"})
+
     screens.open(DEVICE, 1280, 720, 60, name="Second")
     assert docker.containers[f"couchdogs-screen-{DEVICE}"]["labels"]["couchdogs.name"] == "First"
+
+    docker.containers[f"couchdogs-plex-{DEVICE}"]["state"] = "exited"
+    screens.open(DEVICE, 1280, 720, 60, name="Second")
+    assert docker.containers[f"couchdogs-screen-{DEVICE}"]["labels"]["couchdogs.name"] == "Second"
 
 
 def test_tv_join_over_http(server, docker):
@@ -1417,6 +1450,46 @@ def test_joinable_over_http_and_kept_over_a_restart(server, screens, env, docker
     fresh = screens_mod.Screens(env, docker, padd, clock=clock, tv=tv)
     assert fresh.settings.joinable("tv") is False and fresh.settings.joinable(DEVICE) is False
     assert fresh.settings.joinable(OTHER) is True
+
+
+def test_the_household_settings_ride_on_every_home(server, screens, env):
+    # ADR 0029: the page groups its apps and draws its clock from these, so every
+    # home carries them; About is the TV's own.
+    screens.open(DEVICE, 1280, 720, 60)
+    code, home = request(server + "/home")
+    assert code == 200
+    assert home["settings"] == {"group_by_kind": False, "clock": "24h"}
+    # The runner image's tag is the version here (a clone: ADR 0029); the LAN
+    # page's port comes from WEB_PORT, and WEB_URL names the address when set.
+    assert home["about"] == {"version": "local", "web": {"port": 8970, "address": None}}
+
+    code, device_home = request(server + f"/screens/{DEVICE}/home")
+    assert code == 200 and device_home["settings"] == {"group_by_kind": False, "clock": "24h"}
+    assert "about" not in device_home and "tv" not in device_home
+
+
+def test_the_tv_sets_the_household_settings_and_a_device_shell_cannot(server, screens, env, docker):
+    screens.open(DEVICE, 1280, 720, 60)
+    code, home = request(server + "/settings", "POST", {"group_by_kind": True, "clock": "12h"})
+    assert code == 200 and home["settings"] == {"group_by_kind": True, "clock": "12h"}
+    # Written where a restart finds them, like the join setting.
+    assert screens.settings.group_by_kind() is True and screens.settings.clock() == "12h"
+    fresh = screens_mod.Screens(env, docker, screens.padd, clock=screens.clock, tv=screens.tv)
+    assert fresh.settings.group_by_kind() is True and fresh.settings.clock() == "12h"
+
+    # A device's shell may not change the household's values: 403, not a quiet
+    # change every other screen would follow (ADR 0029).
+    code, body = request(server + f"/screens/{DEVICE}/settings", "POST", {"clock": "24h"})
+    assert code == 403 and "TV" in body["error"]
+    assert screens.settings.clock() == "12h"
+    # Its own setting still works there.
+    assert request(server + f"/screens/{DEVICE}/settings", "POST", {"joinable": False})[0] == 200
+
+    # A value that is neither of the two is refused, and changes nothing.
+    assert request(server + "/settings", "POST", {"clock": "13h"})[0] == 400
+    assert request(server + "/settings", "POST", {"group_by_kind": "yes"})[0] == 400
+    assert request(server + "/settings", "POST", {"joinable": None})[0] == 400
+    assert screens.settings.clock() == "12h" and screens.settings.group_by_kind() is True
 
 
 def test_the_room_card_names_where_each_app_runs(screens, tv):

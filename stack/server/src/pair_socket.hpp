@@ -21,16 +21,28 @@ namespace couchdogs {
 std::filesystem::path pair_socket_dir();
 
 /// The line-JSON API the shell's backend reads, one request per connection and
-/// then the server closes (M6b, design notes):
+/// then the server closes (M6b, design notes; devices in ADR 0029):
 ///
 ///   {"op":"list"}                          -> {"pending":[{"id","name","address","waiting_s"}]}
-///   {"op":"pin","id":"<id>","pin":"1234"}  -> {"ok":true} | {"error":"<fixed text>"}
+///   {"op":"pin","id":"<id>","pin":"1234","name":"Phone"?}
+///                                          -> {"ok":true} | {"error":"<fixed text>"}
+///   {"op":"devices"}                       -> {"devices":[{"id","name"}]}
+///   {"op":"rename","id":"<id>","name":"Phone"}
+///                                          -> {"ok":true} | {"error":"<fixed text>"}
+///   {"op":"forget","id":"<id>"}           -> {"ok":true} | {"error":"<fixed text>"}
 ///
 /// Anything else answers `{"error":"unknown op"}`; a line over 4096 bytes answers
 /// `{"error":"line too long"}`; a PIN under an id nobody waits under answers
 /// `{"error":"no longer waiting"}` (the device gave up, or the shell's card is
 /// stale); a PIN that is not four digits answers `{"error":"the PIN must be 4
-/// digits"}`. The error texts are shown on the TV, so they are sentences.
+/// digits"}`. `name` on `pin` is the card's pick (Handheld, Phone, Tablet,
+/// Laptop, PC), left out to keep the device's DNS name; on `rename` it is the
+/// same five kinds, cleaned and made unique ("Phone 2") by the server, and a
+/// name with nothing in it answers `{"error":"the name must be 1 to 32
+/// characters"}`. Rename and forget name a paired device by its id from
+/// `devices`; an id nobody is paired under answers `{"error":"no such device"}`,
+/// and a clients.json that cannot be written answers `{"error":"could not save
+/// it"}`. The error texts are shown on the TV, so they are sentences.
 ///
 /// Runs on its own thread. Constructing it binds the socket (creating the
 /// directory and unlinking a stale socket file first) and throws when it cannot,

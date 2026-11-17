@@ -63,6 +63,18 @@ std::string device_name(const std::string &address, const NameResolver &resolver
 /// device gave up, or the shell's card is stale).
 enum class PinResult { ok, no_such_request, bad_pin };
 
+/// One paired device as the Settings page lists it (ADR 0029): the id the pair
+/// socket's rename and forget take, and the household's name for it.
+struct Paired {
+  std::string id;
+  std::string name;
+};
+
+/// What Pairing::rename answers. `bad_name` means nothing usable was left of the
+/// text (empty, only control characters, or only spaces); the pair socket turns
+/// both refusals into sentences for the TV.
+enum class RenameResult { ok, no_such_device, bad_name };
+
 /// Moonlight's pairing as Wolf kept it: four phases over plain HTTP, a fifth
 /// over HTTPS to confirm the client certificate, and one client per phase at a
 /// time. Phase 1 needs the PIN the operator reads on the device, which arrives
@@ -131,7 +143,28 @@ public:
   /// is not four digits, `no_such_request` when nothing waits under that id
   /// (M6b Task 1: the PIN used to go to the oldest request, so two devices
   /// waiting at once had their PINs swapped).
-  PinResult enter_pin(const std::string &id, const std::string &pin);
+  ///
+  /// `name` is the pick from the PIN card (ADR 0029): Handheld, Phone, Tablet,
+  /// Laptop or PC, cleaned and made unique when it is used, so the device is
+  /// stored under it instead of its DNS name. Empty keeps the DNS name, and so
+  /// does a name nothing is left of: a junk pick never fails a pairing.
+  PinResult enter_pin(const std::string &id, const std::string &pin, const std::string &name = {});
+
+  /// The paired devices, by name, as the TV's Settings lists them (ADR 0029).
+  /// A record whose certificate does not parse names nobody and is left out.
+  std::vector<Paired> devices() const;
+
+  /// Settings > Devices > Rename (ADR 0029): the device `id` takes `name`, made
+  /// unique among the others the way a pick at pairing is. Rewrites clients.json
+  /// atomically. The runner reads the name at the device's next connect, so a
+  /// rename never cuts a stream.
+  RenameResult rename(const std::string &id, const std::string &name);
+
+  /// Settings > Devices > Forget (ADR 0029): removes the pairing from memory and
+  /// clients.json, so the device must pair again. A stream already running is not
+  /// cut; nothing can start a new one without pairing. False when no device has
+  /// that id.
+  bool forget(const std::string &id);
 
   /// The requests waiting for a PIN, oldest first, with the ids the shell names
   /// them by. Requests past `pin_timeout` are left out (expire() answers them).
@@ -182,8 +215,9 @@ private:
   };
 
   /// Phase 1 once a PIN is known: derive the key, answer the server certificate
-  /// and store the cache entry. Requires mutex_.
-  Result finish_phase1(const Request &request, const std::string &pin);
+  /// and store the cache entry. `name` is the PIN card's pick, empty for the
+  /// device's DNS name (ADR 0029). Requires mutex_.
+  Result finish_phase1(const Request &request, const std::string &pin, const std::string &name);
 
   /// Requests whose PIN never came, removed from pending_. Requires mutex_.
   std::vector<Pending> take_expired();

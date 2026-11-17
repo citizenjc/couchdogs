@@ -12,6 +12,7 @@
 #include <state.hpp>
 #include <string>
 #include <unistd.h>
+#include <vector>
 
 namespace {
 
@@ -199,4 +200,68 @@ TEST_CASE("load_state reads what import_wolf writes", "[State]") {
     REQUIRE((perms & perms::group_read) == perms::none);
     REQUIRE((perms & perms::others_read) == perms::none);
   }
+}
+
+TEST_CASE("a picked device name is cleaned, trimmed and cut (ADR 0029)", "[State]") {
+  using couchdogs::clean_device_name;
+
+  REQUIRE(clean_device_name("Handheld") == "Handheld");
+  // The pick comes from a card, but the rule is the server's: anything sent
+  // through the pair socket gets the same treatment.
+  REQUIRE(clean_device_name("  Phone  ") == "Phone");
+  // Control characters are removed, not replaced: a newline is never a name.
+  REQUIRE(clean_device_name("Tab\tlet") == "Tablet");
+  REQUIRE(clean_device_name("a\nb") == "ab");
+  REQUIRE(clean_device_name("a\x7f" "b") == "ab");
+  // Nothing left is empty, which the caller (rename) refuses and a pairing keeps
+  // the DNS name for.
+  REQUIRE(clean_device_name("") == "");
+  REQUIRE(clean_device_name("   ") == "");
+  REQUIRE(clean_device_name("\n\t") == "");
+
+  // At most 32 bytes, and never half a UTF-8 character: 31 ASCII plus a two-byte
+  // "é" is 33 bytes, so the cut stops before the é.
+  REQUIRE(clean_device_name(std::string(40, 'x')) == std::string(32, 'x'));
+  const auto cut = clean_device_name(std::string(31, 'x') + "\xC3\xA9");
+  REQUIRE(cut == std::string(31, 'x'));
+  // A cut that would leave a trailing space drops it.
+  REQUIRE(clean_device_name(std::string(31, 'x') + " y") == std::string(31, 'x'));
+}
+
+TEST_CASE("a picked name already in use gets a number", "[State]") {
+  const std::vector<couchdogs::ClientCert> clients = {
+      {.name = "Handheld", .pem = "cert-a"},
+      {.name = "Handheld 2", .pem = "cert-b"},
+  };
+
+  REQUIRE(couchdogs::unique_device_name(clients, "Phone") == "Phone");
+  // "Handheld" and "Handheld 2" are taken, so the next one is 3, not 2.
+  REQUIRE(couchdogs::unique_device_name(clients, "Handheld") == "Handheld 3");
+  // The same name in another case is the same name to a person reading the TV.
+  REQUIRE(couchdogs::unique_device_name(clients, "handheld") == "handheld 3");
+  // A device keeping its own name (re-pairing, or renamed to what it is called
+  // now) does not clash with itself.
+  REQUIRE(couchdogs::unique_device_name(clients, "Handheld", "cert-a") == "Handheld");
+
+  // A full-length name makes room for the number instead of overflowing.
+  const auto longest =
+      couchdogs::unique_device_name({{.name = std::string(32, 'x'), .pem = "cert-c"}}, std::string(32, 'x'));
+  REQUIRE(longest.size() <= couchdogs::kMaxDeviceName);
+  REQUIRE(longest == std::string(30, 'x') + " 2");
+}
+
+TEST_CASE("save_clients writes the list load_state reads", "[State]") {
+  TempDir dir;
+  std::filesystem::create_directories(dir.path);
+
+  // What the pair socket's rename and forget rewrite (ADR 0029): the same file
+  // and the same atomic write as add_client.
+  couchdogs::save_clients(dir.path, {{.name = "TV", .pem = kClientPem}, {.name = "Phone", .pem = "second-cert"}});
+
+  auto state = couchdogs::load_state(dir.path);
+  REQUIRE(state.clients.size() == 2);
+  REQUIRE(state.clients[0].name == "TV");
+  REQUIRE(state.clients[1].name == "Phone");
+  REQUIRE(entries(dir.path) ==
+          std::set<std::string>{"cert.pem", "clients.json", "hostname", "key.pem", "uniqueid"});
 }
