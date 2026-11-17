@@ -17,6 +17,9 @@
            space above the bar. */
         --top-h: 12vh; --bar-h: 10vh; }
 * { box-sizing: border-box; }
+/* A touch or mouse drag (a device's touchscreen, ADR 0028) must not select
+   text or drag images: the page has no text to copy and no input fields. */
+* { user-select: none; -webkit-user-select: none; -webkit-user-drag: none; }
 /* Exactly one screen tall: the header and the bar stay put and only the grid
    scrolls (shell.js keepInView moves it with the focus). */
 body { margin: 0; height: 100vh; overflow: hidden; background: var(--bg); color: var(--text);

@@ -1,4 +1,10 @@
 "use strict";
+// A drag from a touchscreen or mouse (ADR 0028) must not select text or drag
+// tiles; the CSS says so too, this covers engines that ignore user-select.
+// Clicks still fire: only the default (selection, drag) is cancelled.
+for (const kind of ["selectstart", "dragstart", "mousedown"]) {
+  document.addEventListener(kind, (e) => e.preventDefault());
+}
 // Couchdogs home screen, for a game pad today and a TV remote later, so
 // every action has a pad button and a remote key (shown together in the
 // hints at the bottom):
