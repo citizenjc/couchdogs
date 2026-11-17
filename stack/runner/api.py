@@ -82,6 +82,7 @@ A remote device's own screen (M6a, screens.py; the server calls these):
   GET  /screens/<device>/source       {"screen", "pipewire"} the device's
                                       stream shows; the server polls it
   GET  /screens/<device>/store        the household's store, from any screen
+  GET  /screens/<device>/store/icon/<id>  the same icon as /store/icon/<id>
   POST /screens/<device>/store/install|remove
                                       as the bare paths; no open screen needed
 
@@ -138,6 +139,9 @@ MAX_FPS = 240
 SCREEN_PATH = re.compile(
     r"^/screens/([^/]+)(?:/(release|home|launch|stop|join|source|settings|store)"
     r"(?:/(install|remove))?)?$")
+# A device shell's icon request: its RUNNER_URL ends in /screens/<device>, and
+# the icons are the household's, so the device part only has to be there.
+SCREEN_ICON_PATH = re.compile(r"^/screens/[^/]+/store/icon/(.+)$")
 
 
 def reconcile_forever(runner: Runner, stop: threading.Event, every: float = RECONCILE_EVERY):
@@ -339,6 +343,9 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 return self.call(runner.store)
             if self.path.startswith("/store/icon/"):
                 return self.store_icon(self.path[len("/store/icon/"):])
+            icon = SCREEN_ICON_PATH.match(self.path)
+            if icon:
+                return self.store_icon(icon.group(1))
             if self.path == "/household":
                 return self.call(runner.household_view)
             match = SCREEN_PATH.match(self.path)

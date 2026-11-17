@@ -705,6 +705,11 @@ def test_the_store_icon_is_the_cached_file_with_its_type(tmp_path):
         # Only ids the verified index lists: nothing from the request is a path.
         assert get_raw(url + "/store/icon/nope")[0] == 404
         assert get_raw(url + "/store/icon/..%2F..%2Fetc%2Fpasswd")[0] == 404
+        # A device's shell asks under its own prefix (RUNNER_URL ends in
+        # /screens/<device>): the same household icon, the same refusals.
+        assert get_raw(url + "/screens/d1/store/icon/plex") == (200, "image/svg+xml", b"<svg>p</svg>")
+        assert get_raw(url + "/screens/d1/store/icon/nope")[0] == 404
+        assert get_raw(url + "/screens/d1/store/icon/..%2F..%2Fetc%2Fpasswd")[0] == 404
     finally:
         srv.shutdown()
         srv.server_close()
