@@ -254,3 +254,51 @@ def test_a_redirect_to_another_host_drops_the_token():
     same = handler.redirect_request(request, None, 302, "Found", {},
                                     f"https://{HOST}/v2/x/blobs/sha256:" + "0" * 64)
     assert same is not None and same.headers["Authorization"] == "Bearer bearer-1"
+
+
+def test_a_real_http_server_401_challenge_reaches_the_login():
+    # The fake opener above returns 401s as responses; real urllib raises
+    # HTTPError on a 401, so this runs the default opener against a real
+    # server on loopback to keep the challenge path honest.
+    import http.server
+    import threading
+
+    manifest = json.dumps({"mediaType": oci.MANIFEST_TYPES[0], "layers": []}).encode()
+    seen = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            port = self.server.server_address[1]
+            seen.append((self.path, self.headers.get("Authorization")))
+            if self.path.startswith("/token"):
+                body = json.dumps({"token": "bearer-1"}).encode()
+                self.send_response(200)
+            elif self.headers.get("Authorization") == "Bearer bearer-1":
+                body = manifest
+                self.send_response(200)
+                self.send_header("Content-Type", oci.MANIFEST_TYPES[0])
+            else:
+                body = b"{}"
+                self.send_response(401)
+                self.send_header("WWW-Authenticate",
+                                 f'Bearer realm="http://127.0.0.1:{port}/token",service="t"')
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        registry = oci.Registry(f"127.0.0.1:{server.server_address[1]}", "store/index", "pat")
+        digest, raw, _ = registry.manifest("latest")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert raw == manifest
+    assert digest == "sha256:" + hashlib.sha256(manifest).hexdigest()
+    assert [path.split("?")[0] for path, _ in seen] == [
+        "/v2/store/index/manifests/latest", "/token", "/v2/store/index/manifests/latest"]

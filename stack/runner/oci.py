@@ -121,6 +121,10 @@ class Registry:
         try:
             return self.opener(request, timeout=TIMEOUT)
         except urllib.error.HTTPError as e:
+            if e.code == 401:
+                # urllib raises on a 401, but it is the login challenge: hand
+                # it back as a response so _get can read WWW-Authenticate.
+                return e
             e.close()
             raise RegistryError(f"registry answered {e.code}") from None
         except (urllib.error.URLError, OSError) as e:
