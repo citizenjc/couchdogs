@@ -1189,6 +1189,29 @@ def test_a_restart_keeps_a_rename_off_a_live_stream(env, screens, docker, padd, 
     assert docker.containers[screen]["labels"]["couchdogs.name"] == "Second"
 
 
+def test_a_rename_waits_for_a_device_joined_to_the_screen(screens, docker):
+    # N4: the owner left, but another device still watches the screen through a
+    # join. Making it again would send that device home, so the rename waits
+    # until the joiner has gone too.
+    screen = f"couchdogs-screen-{DEVICE}"
+    created = lambda: [c[1] for c in docker.calls if c[0] == "create" and c[1] == screen]
+
+    screens.open(DEVICE, 1280, 720, 60, name="First")
+    screens.open(OTHER, 1280, 720, 60, name="Phone")
+    screens.join(OTHER, DEVICE)
+    screens.release(DEVICE)
+    screens.open(DEVICE, 1280, 720, 60, name="Second")
+    assert len(created()) == 1
+    assert docker.containers[screen]["labels"]["couchdogs.name"] == "First"
+    assert screens._renames[DEVICE] == "Second"
+
+    screens._leave(OTHER)
+    screens.release(DEVICE)
+    screens.open(DEVICE, 1280, 720, 60, name="Second")
+    assert len(created()) == 2
+    assert docker.containers[screen]["labels"]["couchdogs.name"] == "Second"
+
+
 def test_a_rename_waits_for_a_screen_with_an_app_on_it(screens, docker, capsys):
     # Making the screen again would take the app's display away, so a screen
     # somebody is playing on keeps the old name, the deferral is logged once (not

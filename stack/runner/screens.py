@@ -967,7 +967,8 @@ class Screens:
         where the screen is free, and only there: free means the screen is not
         running (a stopped screen has no stream to end, and an idle stop leaves
         it stopped) or its owner had left (`release` sets `_left_at`, read here
-        before open() pops it), and no app runs on it. Never while an app runs
+        before open() pops it) and nobody else watches it (a device joined to
+        it, or the TV showing it), and no app runs on it. Never while an app runs
         there (that screen would lose its display) and never while its owner
         still has a stream on it (the server's five-minute keepalive also posts
         /screens, and recreating the screen under a live stream is a black
@@ -996,6 +997,9 @@ class Screens:
         running = bool((info.get("State") or {}).get("Running"))
         running_app = any(entry.get("State") == "running" and "couchdogs.app" in (entry.get("Labels") or {})
                           for entry in self.docker.list({"couchdogs.screen": device}))
+        # Outside the lock: it asks Docker. A screen the TV shows is watched even
+        # after its owner left (N4).
+        tv_watching = running and self._watching() == device
         with self._lock:
             logged_before = self._renames.get(device) == title
             self._renames[device] = title
@@ -1004,7 +1008,10 @@ class Screens:
             # from "found at start" and a keepalive would recreate the screen
             # under a live stream (N2). Read before open() pops it.
             in_use = running and device not in self._left_at
-        if running_app or in_use:
+            # Another device joined to it, or the TV showing it: recreating the
+            # screen would send them home, so the rename waits for them too (N4).
+            watched = tv_watching or (running and device in self._joins.values())
+        if running_app or in_use or watched:
             if logged_before:
                 return
             # Once per (screen, wanted name): a keepalive every five minutes must
@@ -1012,9 +1019,12 @@ class Screens:
             if running_app:
                 log(f"{device}: renamed while an app runs on it: its screen keeps the old "
                     f"name ({labels.get(NAME_LABEL, 'none')}) until the app closes and the screen stops")
-            else:
+            elif in_use:
                 log(f"{device}: renamed while it streams: its screen keeps the old name "
                     f"({labels.get(NAME_LABEL, 'none')}) until the device leaves")
+            else:
+                log(f"{device}: renamed while others watch its screen: it keeps the old name "
+                    f"({labels.get(NAME_LABEL, 'none')}) until they leave")
             return
         self._recreate_screen(device, name, title)
 
