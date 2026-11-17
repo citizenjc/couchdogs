@@ -66,6 +66,21 @@ def base_hash(images_dir: Path) -> str:
     return _hash(Path(images_dir), (BASE,))
 
 
+def check_folder(folder: Path, recipe: Recipe) -> str | None:
+    """Why this build folder cannot be built, or None when it can.
+
+    The folder is separate from the images: a store app's build folder comes
+    from the signed index's cache, not from stack/images/.
+    """
+    folder = Path(folder)
+    if not folder.is_dir():
+        return (f"{recipe.id}: build folder {folder.name!r} is missing "
+                f"(looked in {folder.parent})")
+    if not (folder / DOCKERFILE).is_file():
+        return f"{recipe.id}: build folder {folder.name!r} has no {DOCKERFILE}"
+    return None
+
+
 def check_build(images_dir: Path, recipe: Recipe) -> str | None:
     """Why the recipe's build folder cannot be built, or None when it can.
 
@@ -75,9 +90,4 @@ def check_build(images_dir: Path, recipe: Recipe) -> str | None:
     store = recipe.store
     if store is None or store.build is None:
         return None
-    folder = Path(images_dir) / store.build
-    if not folder.is_dir():
-        return f"{recipe.id}: build folder {store.build!r} is missing (looked in {images_dir})"
-    if not (folder / DOCKERFILE).is_file():
-        return f"{recipe.id}: build folder {store.build!r} has no {DOCKERFILE}"
-    return None
+    return check_folder(Path(images_dir) / store.build, recipe)

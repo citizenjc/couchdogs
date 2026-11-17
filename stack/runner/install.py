@@ -1,9 +1,12 @@
-"""The installer: builds an app's image on the host for the Store.
+"""The installer: pulls a signed image, or builds one on the host.
 
-"Installed" means the recipe's image is in Docker, so installing is one
-build and updating is the same build with a new source label. Builds run one
-at a time in a thread, because a build is heavy on a home server and the
-household is watching the TV on the same box.
+"Installed" means the recipe's image is in Docker. A store app whose image
+is published is pulled by digest only after cosign verified it and its
+`couchdogs.source` label matched the signed index, then tagged
+`couchdogs-<id>:local`; an app whose licence keeps its image off the registry
+(`redistribute: false`) is built here from the folder the index carried
+(ADR 0030). Installs run one at a time in a thread: a build is heavy on a
+home server and the household is watching the TV on the same box.
 
 The builder is ours and capped: a `docker-container` buildx builder with its
 own memory limit (INSTALL_MEM, default 4g), no swap (memory-swap equal to it,
@@ -39,6 +42,8 @@ from pathlib import Path
 from typing import Callable, Mapping
 
 import catalogue
+import recipes
+import storeindex
 from dockerapi import DockerError
 from recipes import Recipe
 
@@ -60,6 +65,8 @@ GB = 1024**3
 # full disk breaks more than the store.
 RESERVE = 5 * GB
 BUILD_COPIES = 2
+# A pull keeps one copy of the app: nothing is built on the host.
+PULL_COPIES = 1
 BUILD_TIMEOUT = 3600  # s per build; a stuck build must not hold the queue for ever
 KEEP_LINES = 30
 # HTTP status for the install endpoint (Task 3): the household sees the text.
@@ -85,12 +92,41 @@ class InstallError(Exception):
 
 
 class _Failed(Exception):
-    """A build step failed; the log lines are what the shell shows."""
+    """An install step failed; `error` is the line the shell's card shows."""
 
     def __init__(self, reason: str, error: str):
         super().__init__(reason)
         self.reason = reason
         self.error = error
+
+
+# A pulled image whose label is not the index's source is not the image the
+# store signed off on: refused and removed, never tagged.
+STORE_MISMATCH = "Store image does not match the index"
+
+
+@dataclass(frozen=True)
+class StoreApp:
+    """A recipe plus what only the signed index knows about it (Task 5).
+
+    `source` is the index's `couchdogs.source`: the label a pulled image must
+    carry. `build_folder` is where the index's build layer was extracted, for
+    a `redistribute: false` app; None for a pull. A plain Recipe still works
+    for today's callers and means the recipe's own folder under IMAGES_DIR.
+    """
+    recipe: Recipe
+    source: str = ""
+    build_folder: Path | None = None
+
+
+def _as_app(app: StoreApp | Recipe) -> StoreApp:
+    return app if isinstance(app, StoreApp) else StoreApp(app)
+
+
+def _is_pull(recipe: Recipe) -> bool:
+    """Whether the store installs this app by pulling its image."""
+    store = recipe.store
+    return store is not None and store.build is None and recipes.from_registry(recipe.image)
 
 
 @dataclass
@@ -121,7 +157,8 @@ class Installer:
     def __init__(self, env: Mapping[str, str], docker,
                  run: Callable[[list[str], Callable[[str], None]], int] | None = None,
                  statvfs=os.statvfs,
-                 start: Callable[[Callable[[], None]], None] | None = None):
+                 start: Callable[[Callable[[], None]], None] | None = None,
+                 store: "storeindex.StoreIndex | None" = None):
         self.images_dir = Path(env.get("IMAGES_DIR") or DEFAULT_IMAGES_DIR)
         self.docker_root = env.get("DOCKER_ROOT_MOUNT") or DEFAULT_DOCKER_ROOT_MOUNT
         self.install_mem = env.get("INSTALL_MEM") or DEFAULT_INSTALL_MEM
@@ -134,11 +171,15 @@ class Installer:
         self.base_source = self.cache_dir / "base-oci.source"
         self.docker_config = env.get("DOCKER_CONFIG") or str(self.cache_dir / DEFAULT_DOCKER_CONFIG)
         self.docker = docker
+        # The store's token, public key and cosign runner: a pull checks the
+        # signature and the label before anything is tagged. Constructing it
+        # touches no disk and no network, so a build-only runner pays nothing.
+        self.store = store or storeindex.StoreIndex(env)
         self.run = run or self._subprocess_run
         self.statvfs = statvfs
         self._start = start or (lambda fn: threading.Thread(target=fn, daemon=True).start())
         self._lock = threading.Lock()
-        self._queue: list[Recipe] = []
+        self._queue: list[StoreApp] = []
         self._entries: dict[str, _Entry] = {}
         # Each installed image's real size (Docker's Size), noted by status()
         # from the inspect it already does, so the store shows it for free.
@@ -147,27 +188,52 @@ class Installer:
         # starts the worker synchronously, when is_alive() would say nothing.
         self._working = False
 
-    def check(self, recipes: list[Recipe]) -> None:
+    def check(self, apps: list[StoreApp | Recipe]) -> None:
         """Raise the InstallError that request() would raise for any of these,
         with the disk check summed over the ones not yet queued. Nothing is
         queued: the wizard asks this before it changes anything.
         """
         need = 0
-        for recipe in recipes:
-            if self._build_ok(recipe):
-                need += BUILD_COPIES * recipe.store.size
+        titles = []
+        for app in map(_as_app, apps):
+            if self._install_ok(app):
+                need += self._copies(app) * app.recipe.store.size
+                titles.append(app.recipe.title)
         if need:
-            self._disk_ok(need + RESERVE, " and ".join(r.title for r in recipes))
+            self._disk_ok(need + RESERVE, " and ".join(titles))
 
-    def _build_ok(self, recipe: Recipe) -> bool:
-        """Raise when the recipe cannot build; False when it is queued already."""
+    def _copies(self, app: StoreApp) -> int:
+        # A build holds its own copy and the loaded image at once, on the one
+        # filesystem this check measures; a pull keeps only the image.
+        return PULL_COPIES if _is_pull(app.recipe) else BUILD_COPIES
+
+    def _check_build(self, app: StoreApp) -> str | None:
+        store = app.recipe.store
+        folder = (Path(app.build_folder) if app.build_folder is not None
+                  else self.images_dir / store.build)
+        return catalogue.check_folder(folder, app.recipe)
+
+    def _install_ok(self, app: StoreApp) -> bool:
+        """Raise when the app cannot be installed; False when it is queued."""
+        recipe = app.recipe
         store = recipe.store
-        if store is None or store.build is None:
+        if store is None:
+            raise InstallError(f"{recipe.id}: the recipe has no store block to install",
+                               RECIPE_CODE)
+        if _is_pull(recipe):
+            if not app.source:
+                # Without the index's source there is nothing to check the
+                # pulled image against, and a pull nobody checked is exactly
+                # the fallback this store must never do.
+                raise InstallError(
+                    f"{recipe.id}: the store did not say which image to expect", RECIPE_CODE)
+        elif store.build is None:
             raise InstallError(f"{recipe.id}: the recipe has no build folder to install",
                                RECIPE_CODE)
-        error = catalogue.check_build(self.images_dir, recipe)
-        if error is not None:
-            raise InstallError(error, RECIPE_CODE)
+        else:
+            error = self._check_build(app)
+            if error is not None:
+                raise InstallError(error, RECIPE_CODE)
         return not self._queued(recipe.id)
 
     def _disk_ok(self, need: int, title: str) -> None:
@@ -179,25 +245,25 @@ class Installer:
                 f"{_whole_gb_up(need)} GB, {_whole_gb_down(free)} GB free",
                 DISK_CODE)
 
-    def request(self, recipe: Recipe) -> None:
-        """Queue a build, or raise InstallError with the status to answer.
+    def request(self, app: StoreApp | Recipe) -> None:
+        """Queue an install, or raise InstallError with the status to answer.
 
-        Pressing Install twice (or on two screens at once) queues one build.
+        Pressing Install twice (or on two screens at once) queues one install.
         """
-        if not self._build_ok(recipe):
+        app = _as_app(app)
+        recipe = app.recipe
+        if not self._install_ok(app):
             # A second press is not an error, and it must not fail the disk
             # check either. It still kicks: a worker whose thread failed to
             # start left the queue behind.
             self._kick()
             return
-        # Twice the app's size: the build's working copy and the image it
-        # loads exist at once, on the one filesystem this check measures.
-        self._disk_ok(BUILD_COPIES * recipe.store.size + RESERVE, recipe.title)
+        self._disk_ok(self._copies(app) * recipe.store.size + RESERVE, recipe.title)
         with self._lock:
             # Asked again under the lock: two screens can press at once.
             if not self._queued_locked(recipe.id):
                 self._entries[recipe.id] = _Entry("waiting")
-                self._queue.append(recipe)
+                self._queue.append(app)
         self._kick()
 
     def _queued(self, app_id: str) -> bool:
@@ -210,8 +276,10 @@ class Installer:
         entry = self._entries.get(app_id)
         return entry is not None and entry.state != "failed"
 
-    def status(self, recipe: Recipe) -> tuple[str, dict | None, str | None]:
+    def status(self, app: StoreApp | Recipe) -> tuple[str, dict | None, str | None]:
         """The store state of one app, its progress and why it failed."""
+        app = _as_app(app)
+        recipe = app.recipe
         with self._lock:
             entry = self._entries.get(recipe.id)
             if entry is not None and entry.state == "failed":
@@ -227,12 +295,27 @@ class Installer:
                 self._sizes.pop(recipe.id, None)
         if image is None:
             return "install", None, None
-        # A digest-pinned image has no folder of ours to compare with.
-        if store is None or store.build is None:
-            return "installed", None, None
         labels = (image.get("Config") or {}).get("Labels") or {}
-        source = catalogue.source_hash(self.images_dir, store.build)
-        return ("installed" if labels.get(SOURCE_LABEL) == source else "update"), None, None
+        if store is None:
+            return "installed", None, None
+        if store.build is None:
+            # A pulled app: the index's source is what CI stamped on the image,
+            # so a new index entry offers an update.
+            if not app.source:
+                return "installed", None, None
+            expected = app.source
+        else:
+            expected = self._build_source(app.build_folder, store.build)
+        return ("installed" if labels.get(SOURCE_LABEL) == expected else "update"), None, None
+
+    def _build_source(self, build_folder: Path | None, build: str) -> str:
+        """The label an app's build should have, computed here, not trusted."""
+        if build_folder is None:
+            return catalogue.source_hash(self.images_dir, build)
+        # The store CI's scheme: the folder's name, not its path, so the cache
+        # folder hashes as the app's folder did when CI built the image.
+        return catalogue.hash_folders([(catalogue.BASE, self.images_dir / catalogue.BASE),
+                                       (build, Path(build_folder))])
 
     def measured_size(self, app_id: str) -> int | None:
         """The image's size in bytes as of the last status() call, or None
@@ -266,11 +349,12 @@ class Installer:
                 if not self._queue:
                     self._working = False
                     return
-                recipe = self._queue.pop(0)
+                app = self._queue.pop(0)
+                recipe = app.recipe
                 self._entries[recipe.id] = _Entry("installing")
             log(f"{recipe.id}: install started")
             try:
-                self._install(recipe)
+                self._install(app)
             except _Failed as e:
                 with self._lock:
                     self._entries[recipe.id] = _Entry("failed", error=e.error)
@@ -295,9 +379,20 @@ class Installer:
             if entry is not None and entry.state == "installing":
                 entry.progress = progress
 
-    def _install(self, recipe: Recipe):
+    def _install(self, app: StoreApp):
+        # The two shapes of a store app: an image pulled by digest, or a build
+        # from a folder the signed index carried (redistribute: false).
+        if _is_pull(app.recipe):
+            self._pull(app)
+        else:
+            self._build(app)
+
+    def _build(self, app: StoreApp):
+        recipe = app.recipe
         # request() refused a recipe without a build folder, so this is set.
         build = recipe.store.build
+        folder = (Path(app.build_folder) if app.build_folder is not None
+                  else self.images_dir / build)
         lines: deque[str] = deque(maxlen=KEEP_LINES)
 
         def reader(stage: str):
@@ -337,16 +432,97 @@ class Installer:
         # The image the tag points at before this build: after a good --load
         # it has no tag left, and nothing else would ever reclaim it.
         before = self._image_id(recipe.image)
-        app_source = catalogue.source_hash(self.images_dir, build)
+        app_source = self._build_source(app.build_folder, build)
         code = self.run(["docker", "buildx", "build", "--builder", BUILDER,
                          "--progress", "plain", "--load",
                          "-t", recipe.image,
                          "--label", f"{SOURCE_LABEL}={app_source}",
                          "--build-context", f"{BASE_CONTEXT}=oci-layout://{self.base_oci}",
-                         str(self.images_dir / build)], reader("app"))
+                         str(folder)], reader("app"))
         if code != 0:
             self._fail(f"building {recipe.title}", code, lines)
         self._drop_previous(recipe.id, recipe.image, before)
+
+    def _pull(self, app: StoreApp):
+        """Verify, pull by digest, check the label, then tag (ADR 0030).
+
+        Every step before the tag can fail without taking the app away: the
+        old couchdogs-<id>:local is only replaced after the image has been
+        verified, pulled and matched to the index's source.
+        """
+        recipe = app.recipe
+        local = f"couchdogs-{recipe.id}:local"
+        token = self.store.token()
+        if token is None:
+            raise _Failed("the store has no token", storeindex.TOKEN_ERROR)
+        self._progress(recipe.id, {"stage": "pull", "step": 0, "steps": 0, "line": ""})
+        try:
+            storeindex.verify(recipe.image, token, run=self.store.run,
+                              pubkey=self.store.pubkey)
+        except storeindex.VerifyError:
+            # Nothing is pulled and the old tag stays: no unverified fallback.
+            raise _Failed("checking the image's signature", storeindex.SIGNATURE) from None
+        try:
+            self.docker.pull(recipe.image, auth=self._auth(recipe.image, token),
+                             on_event=self._pull_progress(recipe.id))
+        except DockerError as e:
+            raise _Failed("pulling the image", str(e)) from None
+        image = self.docker.image_inspect(recipe.image)
+        labels = ((image or {}).get("Config") or {}).get("Labels") or {}
+        if labels.get(SOURCE_LABEL) != app.source:
+            self._discard(recipe.id, recipe.image)
+            raise _Failed("checking the image against the index", STORE_MISMATCH)
+        before = self._image_id(local)
+        try:
+            self.docker.tag(recipe.image, local)
+        except DockerError as e:
+            self._discard(recipe.id, recipe.image)
+            raise _Failed("tagging the pulled image", str(e)) from None
+        # The tag moved, so the image it named before has no name left and
+        # nothing else would reclaim it (ADR 0020's rule for a build).
+        self._drop_previous(recipe.id, local, before)
+
+    def _pull_progress(self, app_id: str) -> Callable[[dict], None]:
+        """The daemon's layer events as the card's step count.
+
+        `steps` is every layer named so far and `step` the ones finished, the
+        same shape a build reports, so the shell's bar works unchanged.
+        """
+        seen: set[str] = set()
+        done: set[str] = set()
+
+        def on_event(event: dict):
+            layer, status = event.get("id"), event.get("status") or ""
+            if isinstance(layer, str) and layer:
+                seen.add(layer)
+                if status in ("Pull complete", "Already exists"):
+                    done.add(layer)
+            self._progress(app_id, {"stage": "pull", "step": len(done),
+                                    "steps": len(seen), "line": status})
+
+        return on_event
+
+    @staticmethod
+    def _auth(image: str, token: str) -> dict:
+        """The Engine API login for a pulled image; any username works."""
+        return {"username": "couchdogs", "password": token,
+                "serveraddress": image.split("/", 1)[0]}
+
+    def _discard(self, app_id: str, image: str):
+        """Remove an image the store refused, so it does not sit on the disk.
+
+        Never the image the app's tag already points at: an install that was
+        refused must leave the working app launchable.
+        """
+        current = self._image_id(f"couchdogs-{app_id}:local")
+        if current is not None and current == self._image_id(image):
+            log(f"{app_id}: the refused image is the installed one; keeping it")
+            return
+        try:
+            self.docker.remove_image(image)
+            log(f"{app_id}: removed the refused image")
+        except DockerError as e:
+            log(f"{app_id}: keeping the refused image: {e}")
 
     def _build_base(self, source: str, on_line: Callable[[str], None], lines: deque[str]):
         """Export the base into a fresh folder and swap it in.

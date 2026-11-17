@@ -608,7 +608,7 @@ def test_wizard_sets_password_queues_in_order_and_runs_once(hh):
     body = {"apps": ["es-de", "plex"], "password": "acid acorn acre"}
     assert request(url + "/household/wizard", "POST", body) == (200, {"queued": ["es-de", "plex"]})
     assert run.household.check("acid acorn acre") and run.household.wizard_done
-    assert [r.id for r in run.installer._queue] == ["es-de", "plex"]
+    assert [app.recipe.id for app in run.installer._queue] == ["es-de", "plex"]
     assert request(url + "/household/wizard", "POST", body)[0] == 409
     view = request(url + "/household")[1]
     assert view["wizard"] is False and view["watch"] == [] and view["play"] == []
