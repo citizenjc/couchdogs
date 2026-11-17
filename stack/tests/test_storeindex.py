@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import shutil
 import stat
 import subprocess
 import tarfile
@@ -87,11 +88,11 @@ class FakeRun:
         return subprocess.CompletedProcess(argv, self.code)
 
 
-def pull_app(app_id: str = "jellyfin", **over) -> dict:
-    recipe = {"id": app_id, "title": "Jellyfin", "image": PULL_IMAGE, "mem_limit": "2g",
+def pull_app(app_id: str = "jellyfin", image: str = PULL_IMAGE, **over) -> dict:
+    recipe = {"id": app_id, "title": "Jellyfin", "image": image, "mem_limit": "2g",
               "store": {"about": "Your films", "kind": "watch", "size": "2g"}}
     entry = {"id": app_id, "recipe": recipe, "icon": "logo.svg", "redistribute": True,
-             "source": "b" * 64, "image": PULL_IMAGE, "size": 1234}
+             "source": "b" * 64, "image": image, "size": 1234}
     entry.update(over)
     return entry
 
@@ -175,6 +176,8 @@ def test_refresh_caches_the_index_icons_and_build_folder(tmp_path):
     assert icons["jellyfin"] == cache / "icons" / "jellyfin" / "logo.svg"
     assert builds["plex"] == cache / "build" / "plex"
     assert set(builds) == {"plex"} and set(icons) == {"jellyfin", "plex"}
+    assert (store.state_dir / "store-serial").read_text().strip() == str(SERIAL)
+    assert not list(store.state_dir.glob("store-serial.*"))
 
 
 def test_verify_covers_the_digest_of_the_bytes_just_read(tmp_path):
@@ -195,6 +198,26 @@ def test_verify_covers_the_digest_of_the_bytes_just_read(tmp_path):
     assert not call["folder"].exists()
 
 
+@pytest.mark.parametrize("prefix", ["127.0.0.1:5000", "localhost:5000"])
+def test_a_loopback_registry_image_is_allowed_for_the_e2e_check(tmp_path, prefix):
+    # The host check runs a throwaway registry:2 on loopback; its images are
+    # digest pinned and signature checked by verify() like any other.
+    image = f"{prefix}/acme/couchdogs-app-jellyfin@sha256:" + "a" * 64
+    registry, _ = artifact([pull_app(image=image)])
+    store = make(tmp_path, registry)
+    assert store.refresh(force=True) is None
+    assert store.load()[0]["jellyfin"].image == image
+
+
+def test_verify_allows_http_only_for_a_loopback_registry():
+    loopback = FakeRun()
+    storeindex.verify("127.0.0.1:5000/acme/x@sha256:" + "0" * 64, TOKEN, run=loopback)
+    assert "--allow-http-registry" in loopback.calls[0]["argv"]
+    real = FakeRun()
+    storeindex.verify(f"{INDEX}@sha256:{'0' * 64}", TOKEN, run=real)
+    assert "--allow-http-registry" not in real.calls[0]["argv"]
+
+
 def test_a_bad_blob_digest_is_a_failed_check_and_keeps_the_cache(tmp_path):
     store, registry, titles = good(tmp_path)
     before = (store.state_dir / "store" / "index.json").read_bytes()
@@ -212,6 +235,22 @@ def test_a_lower_serial_is_refused_and_logged(tmp_path, capsys):
     assert store.refresh(force=True) == storeindex.SIGNATURE
     assert (store.state_dir / "store" / "serial").read_text().strip() == str(SERIAL)
     assert "lower" in capsys.readouterr().err
+
+
+def test_rollback_protection_survives_a_deleted_cache(tmp_path):
+    # store-serial is the high-water mark precisely so that removing the
+    # cache cannot make an older signed index acceptable again.
+    store, _, _ = good(tmp_path)
+    assert (store.state_dir / "store-serial").read_text().strip() == str(SERIAL)
+    shutil.rmtree(store.state_dir / "store")
+    older, _ = artifact([pull_app()], serial=SERIAL - 1)
+    store.registry = lambda host, repo, token: older
+    assert store.refresh(force=True) == storeindex.SIGNATURE
+    assert not (store.state_dir / "store").exists()
+    newer, _ = artifact([pull_app()], serial=SERIAL + 1)
+    store.registry = lambda host, repo, token: newer
+    assert store.refresh(force=True) is None
+    assert (store.state_dir / "store-serial").read_text().strip() == str(SERIAL + 1)
 
 
 @pytest.mark.parametrize("member", ["dotdot", "absolute", "symlink", "hardlink", "fifo", "device"])
@@ -251,8 +290,8 @@ def test_a_layer_over_the_size_cap_is_refused(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("case", [
-    "version", "serial_text", "pinned_image", "built_with_image", "no_build_layer",
-    "recipe_id", "unknown_build", "artifact_type", "no_icons", "icon_path"])
+    "version", "serial_text", "pinned_image", "foreign_registry", "built_with_image",
+    "no_build_layer", "recipe_id", "unknown_build", "artifact_type", "no_icons", "icon_path"])
 def test_an_index_that_breaks_the_rules_is_refused(tmp_path, case):
     apps = [pull_app()]
     builds, icons = {}, tarball({"jellyfin/logo.svg": b"<svg/>"})
@@ -263,6 +302,9 @@ def test_an_index_that_breaks_the_rules_is_refused(tmp_path, case):
         kwargs["serial"] = "7"
     elif case == "pinned_image":
         apps[0]["image"] = "ghcr.io/acme/couchdogs-app-jellyfin:latest"
+        apps[0]["recipe"]["image"] = apps[0]["image"]
+    elif case == "foreign_registry":
+        apps[0]["image"] = "example.com/acme/couchdogs-app-jellyfin@sha256:" + "a" * 64
         apps[0]["recipe"]["image"] = apps[0]["image"]
     elif case == "built_with_image":
         apps[0]["redistribute"] = False

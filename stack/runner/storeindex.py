@@ -46,13 +46,17 @@ INDEX_TYPE = "application/vnd.couchdogs.store.index.v1"
 TITLE = "org.opencontainers.image.title"
 ICONS = "icons.tar.gz"
 BUILD_RE = re.compile(r"^build-([a-z][a-z0-9-]*)\.tar\.gz$")
-# Pull apps come from the store repo's CI, which pushes to GHCR; the digest
-# pin is what makes an install reproducible.
-IMAGE_RE = re.compile(r"^ghcr\.io/[a-z0-9][a-z0-9._/-]*@sha256:[0-9a-f]{64}$")
+# A pull app's image is pinned by digest. It comes from the store repo's CI
+# on ghcr.io; the host's end-to-end check also pins a throwaway registry on
+# loopback, and only verify() ever accepts those (plain http there, signed by
+# the test key). Any other registry is refused.
+IMAGE_RE = re.compile(
+    r"^(?:ghcr\.io/[a-z0-9][a-z0-9._/-]*"
+    r"|(?:127\.0\.0\.1|localhost)(?::\d+)?/[a-z0-9][a-z0-9._/-]*)"
+    r"@sha256:[0-9a-f]{64}$")
 SOURCE_RE = re.compile(r"^[0-9a-f]{64}$")
 REFRESH_SECONDS = 600
-VERIFY_TIMEOUT = 120  # s; cosign calls the registry a few times
-# The store's own files: an index that asks for more than this is broken or
+VERIFY_TIMEOUT = 120  # s; cosign calls the registry a few times# The store's own files: an index that asks for more than this is broken or
 # hostile, and the runner's volume is shared with everything else.
 MAX_EXTRACT = 512 * 1024 * 1024
 MAX_MEMBERS = 20000
@@ -95,7 +99,13 @@ def verify(ref: str, token: str | None, run: Callable = subprocess.run,
         with os.fdopen(fd, "w") as f:
             json.dump({"auths": auths}, f)
         env = dict(os.environ, DOCKER_CONFIG=str(folder))
-        argv = ["cosign", "verify", "--key", pubkey, "--insecure-ignore-tlog=true", ref]
+        argv = ["cosign", "verify", "--key", pubkey, "--insecure-ignore-tlog=true"]
+        if oci.plain_http(host):
+            # cosign speaks plain http only when told to, and only a loopback
+            # registry (the host's e2e check) is ever plain: a real host stays
+            # https, so this flag never reaches ghcr.io.
+            argv.append("--allow-http-registry")
+        argv.append(ref)
         try:
             result = run(argv, env=env, capture_output=True, text=True,
                          timeout=VERIFY_TIMEOUT)
@@ -240,6 +250,10 @@ class StoreIndex:
         self.store_new = self.state_dir / "store.new"
         self.store_old = self.state_dir / "store.old"
         self.serial_path = self.store / "serial"
+        # The highest serial ever accepted, kept beside the cache so deleting
+        # the cache cannot reopen the door to an older signed index. A cache
+        # alone is not enough for rollback protection.
+        self.high_serial_path = self.state_dir / "store-serial"
         self.token_path = self.state_dir / "store-token"
         self.pubkey = env.get("STORE_PUBKEY") or DEFAULT_PUBKEY
         self.index_image = (env.get("STORE_INDEX") or DEFAULT_INDEX).strip().strip("/")
@@ -263,6 +277,30 @@ class StoreIndex:
             return int(self.serial_path.read_text().strip())
         except (OSError, ValueError):
             return 0
+
+    def accepted_serial(self) -> int:
+        """The highest serial accepted so far, cache or high-water file."""
+        values = [self.cached_serial()]
+        try:
+            values.append(int(self.high_serial_path.read_text().strip()))
+        except (OSError, ValueError):
+            pass
+        return max(values)
+
+    def _remember_serial(self, serial: int) -> None:
+        """Record the accepted serial in one atomic write.
+
+        A temp file with a name of its own, then rename: two refreshes racing
+        would still leave one whole serial, never half of one.
+        """
+        fd, temp = tempfile.mkstemp(prefix="store-serial.", dir=self.state_dir)
+        try:
+            with os.fdopen(fd, "w") as f:
+                f.write(f"{serial}\n")
+            os.replace(temp, self.high_serial_path)
+        except BaseException:
+            Path(temp).unlink(missing_ok=True)
+            raise
 
     def load(self) -> tuple[dict[str, recipes.Recipe], list[str], dict[str, Path],
                             dict[str, Path], str | None]:
@@ -372,7 +410,7 @@ class StoreIndex:
         except ValueError:
             raise StoreError("index.json is not JSON") from None
         apps = _validate(index, layers)
-        serial = self.cached_serial()
+        serial = self.accepted_serial()
         if index["serial"] < serial:
             raise StoreError(f"serial {index['serial']} is lower than the cached {serial}")
         icons = self._blob(registry, layers[ICONS])
@@ -399,6 +437,12 @@ class StoreIndex:
             shutil.rmtree(self.store_new, ignore_errors=True)
             raise
         self._swap()
+        try:
+            self._remember_serial(index["serial"])
+        except OSError as e:
+            # The new index is in place, so the store keeps working; the
+            # cache's own serial still guards until the next accepted index.
+            log(f"could not record the serial ({e.__class__.__name__})")
 
     def _swap(self) -> None:
         """store.new becomes store, with the old one dropped after."""
