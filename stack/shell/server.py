@@ -37,10 +37,13 @@ calls to the runner's internal API at RUNNER_URL:
                                             only; none today, ADR 0027)
 
   GET  /api/store                           the catalogue, with each app's state,
-                                            install progress and last error
+                                            install progress and last error, the
+                                            plain `uses` lines and `store_error`
+  GET  /api/store/icon/<id>                 that app's icon, from the runner's
+                                            verified cache (ADR 0030)
   POST /api/store/install {app_id}          202 {"queued"}; any refusal or failure
                                             keeps the runner's status and body
-                                            (507 no disk space, 400 cannot build,
+                                            (507 no disk space, 400 cannot install,
                                             503 docker down)
   POST /api/store/remove  {app_id}          {"removed"}; 409 while it runs or
                                             installs, other codes as sent
@@ -87,6 +90,10 @@ PAIR_TIMEOUT = 2
 PAIR_SOCKET_DEFAULT = "/run/couchdogs-pair/pair.sock"
 # Moonlight's PIN is four digits; the server checks it again.
 PIN = re.compile(r"[0-9]{4}")
+# An app's icon, by id: the id is looked up in the index by the runner, so no
+# part of this path becomes a file name here.
+ICON_PATH = re.compile(r"^/api/store/icon/([a-z0-9-]+)$")
+MAX_ICON = 2 * 1024 * 1024
 # The two clock forms the household may pick (ADR 0029).
 CLOCKS = ("24h", "12h")
 SETTINGS_HINT = 'expected {"joinable": true|false}, {"group_by_kind": true|false} or {"clock": "24h"|"12h"}'
@@ -191,6 +198,19 @@ class RunnerShell:
 
     def store(self) -> dict:
         return self._runner("GET", "/store", relay_all=True)
+
+    def icon(self, app_id: str) -> tuple[bytes, str]:
+        """An app's icon from the runner's verified store cache (ADR 0030)."""
+        req = urllib.request.Request(self.url + "/store/icon/" + urllib.parse.quote(app_id))
+        try:
+            with urllib.request.urlopen(req, timeout=RUNNER_TIMEOUT) as resp:
+                return (resp.read(MAX_ICON),
+                        resp.headers.get("Content-Type") or "application/octet-stream")
+        except urllib.error.HTTPError as e:
+            e.close()
+            raise ShellError("no icon", e.code if e.code == 404 else None) from None
+        except OSError as e:
+            raise ShellError(f"runner is not reachable ({e.__class__.__name__})") from None
 
     def install(self, app_id: str) -> dict:
         # A build refused for no disk (507) or a recipe that cannot build (400)
@@ -316,6 +336,8 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
+            # An icon's type comes from its file name: mean it.
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             self.wfile.write(data)
 
@@ -342,6 +364,9 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
                 return self.api(shell.home)
             if path == "/api/store":
                 return self.api(shell.store)
+            icon = ICON_PATH.match(path)
+            if icon:
+                return self.send_icon(icon.group(1))
             if path == "/api/household":
                 return self.api(shell.household)
             if path == "/api/devices":
@@ -357,6 +382,13 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
                 return self.send(404, b"not found", "text/plain")
             ctype = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
             self.send(200, file.read_bytes(), ctype)
+
+        def send_icon(self, app_id: str) -> None:
+            try:
+                data, ctype = shell.icon(app_id)
+            except ShellError as e:
+                return self.send(e.code or 502, b"no icon", "text/plain")
+            self.send(200, data, ctype)
 
         def do_POST(self):
             if self.path == "/api/home":  # no body needed
