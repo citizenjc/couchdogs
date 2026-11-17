@@ -24,7 +24,9 @@ what a test or an older server sends.
 Events are injected with XTest into the screen's Xwayland, because device
 screens run Gamescope's headless backend, which has no libinput: a uinput mouse
 or touchscreen never reaches the X apps there. The whole point of touch is
-"tap = click" in Plex, Steam, YouTube, ES-DE and the home screen.
+"tap = click" in Plex, Steam, YouTube, ES-DE and the home screen. An app
+that runs its own compositor (Steam) gets the pointer on its own display
+instead (Router, INPUT_DISPLAY_PROP).
 
 Gamescope draws its own pointer into the capture on both backends, so the
 daemon draws none (an earlier overlay arrow showed as a second cursor); the
@@ -46,6 +48,7 @@ import json
 import math
 import os
 import queue
+import re
 import socket
 import sys
 import threading
@@ -91,6 +94,20 @@ QUEUE_LIMIT = 512
 # a stale one is worse than none. Everything else (button, key, text, touch,
 # release) is state, and dropping it leaves it held in the app.
 MOVE_OPS = frozenset({"rel", "abs", "scroll", "hscroll"})
+
+# An app with its own compositor inside (Steam's nested Gamescope, ADR 0021)
+# names that compositor's X display in this property on its window here. The
+# nested Gamescope reads its pointer from SDL, which goes relative while Steam
+# hides its cursor and then ignores every absolute move: a touch never reached
+# Steam. Into its own display the same XTest events land where they should.
+INPUT_DISPLAY_PROP = "COUCHDOGS_INPUT_DISPLAY"
+DISPLAY_NAME = re.compile(r":[0-9]{1,4}")
+# How often the window in front is asked for that property. A touch's down,
+# moves and up come within this, so one gesture keeps one display.
+FOCUS_CHECK_S = 0.25
+# Apps run as this uid, and the app's Xwayland lets in only its own user, as the
+# screen's does (entry.sh's xhost): the daemon opens an app's display as it.
+APP_UID = 1000
 
 # Moonlight's button numbers are 1 to 5; X's are 1, 2, 3 then 8 and 9 (X1, X2).
 BUTTONS = {1: 1, 2: 2, 3: 3, 4: 8, 5: 9}
@@ -187,9 +204,10 @@ def droppable(datagram: bytes) -> bool:
 
 
 class XTestBackend:
-    """XTest and the keyboard map, through Xlib. Needs DISPLAY."""
+    """XTest and the keyboard map, through Xlib, on `name` (DISPLAY by default),
+    opened as `uid` when given."""
 
-    def __init__(self):
+    def __init__(self, name=None, uid=None):
         import ctypes
 
         self.ctypes = ctypes
@@ -234,11 +252,86 @@ class XTestBackend:
                                                    ctypes.c_ulong]
         self.xtst.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int,
                                                 ctypes.c_ulong]
-        self.display = x11.XOpenDisplay(os.environ.get("DISPLAY", ":0").encode())
+        x11.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+        x11.XInternAtom.restype = ctypes.c_ulong
+        x11.XGetWindowProperty.argtypes = [
+            ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_long, ctypes.c_long,
+            ctypes.c_int, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong),
+            ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_ulong),
+            ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_void_p)]
+        x11.XGetWindowProperty.restype = ctypes.c_int
+        x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+        install_error_handler(x11)
+        self.name = name or os.environ.get("DISPLAY", ":0")
+        self.atoms = {}
+        self.alive = True
+        if uid is None:
+            self.display = x11.XOpenDisplay(self.name.encode())
+        else:
+            # The server checks the connecting process's uid (SO_PEERCRED),
+            # taken at connect, so only the connect needs it.
+            euid = os.geteuid()
+            os.seteuid(uid)
+            try:
+                self.display = x11.XOpenDisplay(self.name.encode())
+            finally:
+                os.seteuid(euid)
         if not self.display:
-            raise RuntimeError("cannot open the X display")
+            raise RuntimeError(f"cannot open the X display {self.name}")
         self.screen = x11.XDefaultScreen(self.display)
         self.root = x11.XDefaultRootWindow(self.display)
+        # An app's display goes away with the app. Xlib's default then exits the
+        # process; this marks the connection dead instead (libX11 1.7+).
+        self._on_exit = None
+        if uid is not None and hasattr(x11, "XSetIOErrorExitHandler"):
+            handler_type = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)
+            self._on_exit = handler_type(lambda _display, _data: self._lost())
+            x11.XSetIOErrorExitHandler.argtypes = [ctypes.c_void_p, handler_type, ctypes.c_void_p]
+            x11.XSetIOErrorExitHandler(self.display, self._on_exit, None)
+
+    def _lost(self) -> None:
+        self.alive = False
+
+    def close(self) -> None:
+        """Safe on a connection Xlib already found dead: it then skips the server."""
+        self.x11.XCloseDisplay(self.display)
+
+    def _atom(self, name: str) -> int:
+        if name not in self.atoms:
+            self.atoms[name] = int(self.x11.XInternAtom(self.display, name.encode(), 0))
+        return self.atoms[name]
+
+    def _property(self, window: int, name: str, length: int):
+        """A window property: a list for 32-bit ones, bytes for strings, None if
+        the window or the property is not there."""
+        ctypes = self.ctypes
+        kind, fmt = ctypes.c_ulong(), ctypes.c_int()
+        count, after, data = ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_void_p()
+        status = self.x11.XGetWindowProperty(
+            self.display, window, self._atom(name), 0, length, 0, 0,  # AnyPropertyType
+            ctypes.byref(kind), ctypes.byref(fmt), ctypes.byref(count),
+            ctypes.byref(after), ctypes.byref(data))
+        if status != 0 or not data.value:
+            return None
+        try:
+            if fmt.value == 32:  # Xlib hands 32-bit items over as longs
+                items = ctypes.cast(data, ctypes.POINTER(ctypes.c_ulong))
+                return [int(items[index]) for index in range(count.value)]
+            if fmt.value == 8:
+                return ctypes.string_at(data, count.value)
+            return None
+        finally:
+            self.x11.XFree(data)
+
+    def focused_input_display(self):
+        """The display the app in front names in INPUT_DISPLAY_PROP, or None."""
+        focused = self._property(self.root, "GAMESCOPE_FOCUSED_WINDOW", 1)
+        if not isinstance(focused, list) or not focused or not focused[0]:
+            return None
+        value = self._property(focused[0], INPUT_DISPLAY_PROP, 16)
+        if not isinstance(value, bytes):
+            return None
+        return value.decode("ascii", "replace").strip("\0 ")
 
     def screen_size(self):
         """The root's size as X reports it now. XDisplayWidth is a macro over the
@@ -314,6 +407,118 @@ class XTestBackend:
         values = (self.ctypes.c_ulong * len(keysyms))(*keysyms)
         self.x11.XChangeKeyboardMapping(self.display, keycode, len(keysyms), values, 1)
         self.x11.XSync(self.display, 0)
+
+
+_error_handlers = None
+
+
+def install_error_handler(x11) -> None:
+    """A failed request (a window that closed between two calls) is an answer,
+    not the end: Xlib's default error handler exits the process. A lost
+    connection goes to the display's exit handler, which still exits for the
+    screen's display and only marks an app's display dead; Xlib's default I/O
+    handler would exit before either runs."""
+    global _error_handlers
+    if _error_handlers is not None:
+        return
+    import ctypes
+    error_type = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+    io_type = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p)
+
+    def lost(_display):
+        log("an X display went away")
+        return 0
+
+    _error_handlers = (error_type(lambda _display, _event: 0), io_type(lost))
+    x11.XSetErrorHandler.argtypes = [error_type]
+    x11.XSetErrorHandler(_error_handlers[0])
+    x11.XSetIOErrorHandler.argtypes = [io_type]
+    x11.XSetIOErrorHandler(_error_handlers[1])
+
+
+def fit(x: int, y: int, outer, inner):
+    """A pixel on the screen to the one under it on an app's own display, which
+    Gamescope fits into the screen, centred (letterboxed when the shapes differ)."""
+    (outer_w, outer_h), (inner_w, inner_h) = outer, inner
+    scale = min(outer_w / inner_w, outer_h / inner_h)
+    nx = (x - (outer_w - inner_w * scale) / 2) / scale
+    ny = (y - (outer_h - inner_h * scale) / 2) / scale
+    return (min(max(round(nx), 0), inner_w - 1), min(max(round(ny), 0), inner_h - 1))
+
+
+class Router:
+    """The screen's backend, with the pointer sent into the app in front when that
+    app names its own display (INPUT_DISPLAY_PROP; Steam's nested Gamescope).
+
+    Keys stay on the screen's display: SDL passes them through to the nested
+    Gamescope as they are, and the spare keycodes are remapped there. A button
+    is let go on the display it went down on, so a drag that outlives a focus
+    change does not leave a button held. `opener(name)` opens an app's display.
+    """
+
+    def __init__(self, screen, opener, clock=None):
+        self.screen = screen
+        self.opener = opener
+        self.clock = clock or time.monotonic
+        self.checked = -math.inf
+        self.target = None  # the app display's backend, or None for the screen
+        self.sizes = None  # (screen size, app display size) at the last check
+        self.inner = {}  # display name -> its backend
+        self.failed = set()  # names that would not open, logged once each
+        self.pressed = {}  # X button -> the backend it went down on
+
+    def __getattr__(self, name):
+        return getattr(self.screen, name)
+
+    def _pointer_target(self):
+        now = self.clock()
+        if now - self.checked < FOCUS_CHECK_S:
+            return self.target
+        self.checked = now
+        for name, backend in list(self.inner.items()):
+            if not backend.alive:
+                del self.inner[name]
+                backend.close()
+        name = self.screen.focused_input_display()
+        target = None
+        if name and DISPLAY_NAME.fullmatch(name) and name != self.screen.name:
+            target = self.inner.get(name)
+            if target is None:
+                try:
+                    target = self.opener(name)
+                except Exception as error:  # noqa: BLE001 - any libX11 failure is the same
+                    if name not in self.failed:
+                        self.failed.add(name)
+                        log(f"cannot open the app's display {name}: {error}")
+                    target = None
+                else:
+                    self.inner[name] = target
+                    self.failed.discard(name)
+        if target is not self.target:
+            log(f"pointer into the app's own display {name}" if target is not None
+                else "pointer on the screen's display")
+            self.target = target
+        if target is not None:
+            self.sizes = (self.screen.screen_size(), target.screen_size())
+        return target
+
+    def move_abs(self, x: int, y: int) -> None:
+        target = self._pointer_target()
+        if target is None:
+            self.screen.move_abs(x, y)
+        else:
+            target.move_abs(*fit(x, y, *self.sizes))
+
+    def move_rel(self, dx: int, dy: int) -> None:
+        (self._pointer_target() or self.screen).move_rel(dx, dy)
+
+    def button(self, xbutton: int, down: bool) -> None:
+        if down:
+            backend = self._pointer_target() or self.screen
+            self.pressed[xbutton] = backend
+        else:
+            backend = self.pressed.pop(xbutton, None) or self._pointer_target() or self.screen
+        backend.button(xbutton, down)
 
 
 class Input:
@@ -926,7 +1131,7 @@ def main() -> int:
         log(f"cannot bind {path}: {error}")
         return 1
     try:
-        backend = XTestBackend()
+        backend = Router(XTestBackend(), lambda name: XTestBackend(name, uid=APP_UID))
     except Exception as error:  # noqa: BLE001 - any libX11 failure is the same to us
         log(f"cannot use the X display: {error}")
         return 1

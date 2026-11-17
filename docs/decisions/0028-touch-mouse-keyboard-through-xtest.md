@@ -21,3 +21,7 @@ No pinch or multi-finger gestures beyond scroll. A tap lands on X apps as a mous
 ## Amendment (2026-11-17): Gamescope's own cursor
 
 The spike's "Gamescope drew no cursor into the capture" no longer holds: on the handheld and on the TV, Gamescope's arrow is in the PipeWire capture and stays after the pointer stops (checked with the daemon's overlay unmapped), so the drawn overlay cursor was a second arrow. The overlay cursor is gone; the screen starts Gamescope with `-C 3000`, which hides its pointer after 3 s still.
+
+## Amendment (2026-11-17): apps with their own compositor
+
+Touch did nothing in Steam. Steam runs in its own nested Gamescope (ADR 0021), which reads the pointer through SDL and switches it to relative mode while Steam hides its cursor, so absolute XTest moves on the screen's display never moved Steam's pointer (it sat in the corner). An app like that names its inner X display in the string property `COUCHDOGS_INPUT_DISPLAY` on its window on the screen's display (Steam's image does it once its window shows); while that window has Gamescope's focus, the daemon sends pointer moves and buttons into the named display, opened as the apps' uid, scaled to fit its size. Keys stay on the screen's display, which SDL passes through. A button is let go where it went down, and a display that goes away with its app is only marked dead. Not chosen: dropping the nested Gamescope (Big Picture would fight the runner for focus again) or `--force-grab-cursor` (always relative, so a touch still could not place the pointer).

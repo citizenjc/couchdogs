@@ -739,3 +739,133 @@ def test_main_reports_a_display_it_cannot_use(tmp_path, monkeypatch, logged):
     monkeypatch.setattr(screen_input, "XTestBackend", no_display)
     assert screen_input.main() == 1
     assert logged == ["cannot use the X display: cannot open the X display"]
+
+
+# --- an app's own display (Steam's nested Gamescope) -------------------------
+
+class FakeScreen(FakeX):
+    """The screen's display: FakeX plus the focused window's display property."""
+
+    name = ":0"
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.focused = None  # what the app in front names, or None
+        self.asked = 0
+
+    def focused_input_display(self):
+        self.asked += 1
+        return self.focused
+
+
+class FakeInner(FakeX):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.alive = True
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.fixture
+def routed(clock, logged):
+    screen = FakeScreen(width=1280, height=720)
+    opened = {}
+
+    def opener(name):
+        if name == ":9":
+            raise RuntimeError("no such display")
+        opened[name] = FakeInner(width=1920, height=1080)
+        return opened[name]
+
+    router = screen_input.Router(screen, opener, clock=clock)
+    return screen_input.Input(router), screen, opened, clock
+
+
+def test_with_nothing_named_the_pointer_stays_on_the_screen(routed):
+    inp, screen, opened, _ = routed
+    feed(inp, op="abs", x=0.5, y=0.5)
+    assert screen.calls == [("move_abs", 640, 360)]
+    assert opened == {}
+
+
+def test_a_touch_on_an_app_with_its_own_display_lands_there(routed):
+    # Steam's nested Gamescope ignores absolute moves on the screen's display
+    # (SDL relative mode): the tap has to go into its own Xwayland, scaled.
+    inp, screen, opened, _ = routed
+    screen.focused = ":1"
+    feed(inp, op="touch", id=1, event="down", x=0.25, y=0.5)
+    feed(inp, op="touch", id=1, event="up", x=0.25, y=0.5)
+    inner = opened[":1"]
+    assert ("move_abs", 480, 540) in inner.calls
+    assert ("button", 1, True) in inner.calls and ("button", 1, False) in inner.calls
+    assert not any(call[0] in ("move_abs", "button") for call in screen.calls)
+
+
+def test_keys_stay_on_the_screen(routed):
+    inp, screen, opened, _ = routed
+    screen.focused = ":1"
+    feed(inp, op="abs", x=0.5, y=0.5)
+    feed(inp, op="key", vk=0x0D, down=True)
+    assert ("key", 36, True) in screen.calls
+    assert not any(call[0] == "key" for call in opened[":1"].calls)
+
+
+def test_a_button_goes_up_where_it_went_down(routed):
+    inp, screen, opened, clock = routed
+    screen.focused = ":1"
+    feed(inp, op="button", button=1, down=True)
+    screen.focused = None
+    clock.now += 1
+    feed(inp, op="button", button=1, down=False)
+    assert opened[":1"].calls == [("button", 1, True), ("button", 1, False)]
+    assert not any(call[0] == "button" for call in screen.calls)
+
+
+def test_the_window_in_front_is_asked_at_most_every_quarter_second(routed):
+    inp, screen, _, clock = routed
+    for _ in range(10):
+        feed(inp, op="abs", x=0.5, y=0.5)
+    assert screen.asked == 1
+    clock.now += screen_input.FOCUS_CHECK_S
+    feed(inp, op="abs", x=0.5, y=0.5)
+    assert screen.asked == 2
+
+
+@pytest.mark.parametrize("name", [":0", "host:1", ":1; rm", "", ":12345"])
+def test_only_another_local_display_is_used(routed, name):
+    inp, screen, opened, _ = routed
+    screen.focused = name
+    feed(inp, op="abs", x=0.5, y=0.5)
+    assert opened == {} and screen.calls == [("move_abs", 640, 360)]
+
+
+def test_a_display_that_will_not_open_is_logged_once(routed, logged):
+    inp, screen, _, clock = routed
+    screen.focused = ":9"
+    for _ in range(3):
+        feed(inp, op="abs", x=0.5, y=0.5)
+        clock.now += 1
+    assert screen.calls.count(("move_abs", 640, 360)) == 3
+    assert sum("cannot open the app's display :9" in line for line in logged) == 1
+
+
+def test_a_dead_app_display_is_closed_and_opened_again(routed):
+    inp, screen, opened, clock = routed
+    screen.focused = ":1"
+    feed(inp, op="abs", x=0.5, y=0.5)
+    first = opened[":1"]
+    first.alive = False
+    clock.now += 1
+    feed(inp, op="abs", x=0.5, y=0.5)
+    assert first.closed
+    assert opened[":1"] is not first and ("move_abs", 960, 540) in opened[":1"].calls
+
+
+def test_fit_letterboxes_a_wider_app_display():
+    # A 4:3 device screen shows the 16:9 nested display with bars above and below.
+    assert screen_input.fit(0, 0, (1024, 768), (1920, 1080)) == (0, 0)
+    assert screen_input.fit(512, 384, (1024, 768), (1920, 1080)) == (960, 540)
+    # In the top bar: clamped to the display's top edge.
+    assert screen_input.fit(512, 10, (1024, 768), (1920, 1080)) == (960, 0)
