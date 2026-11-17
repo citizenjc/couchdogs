@@ -49,6 +49,9 @@ def test_pipeline_scales_to_the_tv_root(bin_dir):
     assert "add-borders=true" in args
     assert "video/x-raw,width=1920,height=1080,pixel-aspect-ratio=1/1" in args
     assert "ximagesink" in args and "sync=false" in args
+    # Gamescope gives every frame the same timestamp: sink QoS would make
+    # videoconvert drop all frames after the second (the frozen TV).
+    assert "qos=false" in args
     # The device's picture and its sound, as in the spike.
     assert args.count("pipewiresrc") == 2
     assert "target-object=gamescope" in args and "target-object=couchdogs" in args

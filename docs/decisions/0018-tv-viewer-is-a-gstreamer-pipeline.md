@@ -15,3 +15,5 @@ The viewer is a GStreamer pipeline in its own image (`couchdogs-viewer:local`, o
 ## Consequences
 
 No code of ours draws or plays anything; the pipeline is one command a test can read. GStreamer stays out of the server (ADR 0015), only the viewer uses it. If the pipeline needs control it cannot give (latency tuning, a picture that changes size mid-stream), we replace it with our own binary behind the same container contract.
+
+2026-11-17: the video sink runs with `qos=false`. Gamescope stamps every PipeWire frame with the same timestamp, so the sink's first QoS report ("late up to T") made videoconvert and videoscale drop every later frame and the TV froze on its second frame while the device kept moving. `sync=false` already draws frames as they come.

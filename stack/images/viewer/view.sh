@@ -41,11 +41,17 @@ echo "view: showing $WATCH_PIPEWIRE at ${width}x${height}" >&2
 export PIPEWIRE_REMOTE=$WATCH_PIPEWIRE
 # Two leaky buffers on the picture: a late frame is dropped, never queued
 # behind (the TV should show now, not a growing backlog).
+#
+# qos=false: Gamescope stamps every frame with the same timestamp. A video sink
+# sends QoS upstream after a frame ("late up to time T"), and videoconvert and
+# videoscale then drop every later frame, since all carry that same T: the TV
+# froze on the second frame while the device moved on. sync=false already
+# draws each frame as it comes, so QoS has nothing to add.
 exec gst-launch-1.0 -q \
     pipewiresrc target-object=gamescope always-copy=true \
     ! queue max-size-buffers=2 leaky=downstream \
     ! videoconvert ! videoscale add-borders=true \
     ! "video/x-raw,width=$width,height=$height,pixel-aspect-ratio=1/1" \
-    ! ximagesink sync=false \
+    ! ximagesink sync=false qos=false \
     pipewiresrc target-object=couchdogs "stream-properties=props,stream.capture.sink=true" \
     ! queue ! audioconvert ! audioresample ! pulsesink
