@@ -794,3 +794,84 @@ def test_one_pad_release_on_switch(rig):
 def test_unknown_pads_mode_is_refused(rig):
     with pytest.raises(ValueError):
         rig.router.set_front("tv", "c", "short", pads="two")
+
+
+# -- Back+Start held = Home on a remote device (no Guide reaches us) --
+
+DEV = "d9c68b515d77b"
+DPAD = "remote:d9c68b515d77b:0"
+BACK_START = 0x0020 | 0x0010
+
+
+def test_device_back_start_held_goes_home(rig):
+    # A handheld on SteamOS keeps its Steam button for itself, and Moonlight
+    # sends Select+Start as two plain buttons: holding both is a device's Home.
+    r = rig.router
+    r.set_front(DEV, f"couchdogs-{DEV}-shell", "short")
+    r.real_added(DPAD, screen=DEV, player=1)
+    r.update(DPAD, PadState(buttons=BACK_START))
+    rig.clock.now += 0.5
+    r.tick()
+    assert rig.home == []
+    rig.clock.now += 0.5
+    r.tick()
+    assert rig.home == [DEV]
+    rig.clock.now += 1.0
+    r.tick()
+    r.update(DPAD, PadState())
+    assert rig.home == [DEV]
+
+
+def test_device_back_start_tap_is_only_buttons(rig):
+    # A quick Back+Start (Dolphin's stop hotkey) stays the app's.
+    r = rig.router
+    r.set_front(DEV, f"couchdogs-{DEV}-dolphin", "short")
+    r.real_added(DPAD, screen=DEV, player=1)
+    r.update(DPAD, PadState(buttons=BACK_START))
+    rig.clock.now += 0.3
+    r.update(DPAD, PadState())
+    r.tick()
+    assert rig.home == []
+    assert rig.pad(f"couchdogs-{DEV}-dolphin").states[-2:] == [PadState(buttons=BACK_START), PadState()]
+
+
+def test_device_back_start_while_joined_leaves_to_its_own_screen(rig):
+    r = rig.router
+    r.set_front(DEV, f"couchdogs-{DEV}-shell", "short")
+    r.set_front("tv", "couchdogs-tv-vacuumtube", "short", pads="one")
+    r.real_added(DPAD, screen=DEV, player=1)
+    r.set_joins({DEV: "tv"})
+    r.update(DPAD, PadState(buttons=BACK_START))
+    rig.clock.now += 1.0
+    r.update(DPAD, PadState(buttons=BACK_START))
+    assert rig.home == [DEV]
+
+
+def test_tv_pad_back_start_held_is_not_home(rig):
+    # The TV's pads have a Guide button; Back+Start stays a game's.
+    r = rig.router
+    r.real_added(PAD1)
+    r.update(PAD1, PadState(buttons=BACK_START))
+    rig.clock.now += 2.0
+    r.tick()
+    assert rig.home == []
+
+
+def test_device_back_start_release_after_home_is_not_a_press(rig):
+    # Letting go of Back first leaves Start down: the shell must not read that
+    # as a Start press (it opens the Options menu).
+    r = rig.router
+    r.set_front(DEV, f"couchdogs-{DEV}-shell", "short")
+    r.real_added(DPAD, screen=DEV, player=1)
+    r.update(DPAD, PadState(buttons=BACK_START))
+    rig.clock.now += 1.0
+    r.tick()
+    assert rig.home == [DEV]
+    r.update(DPAD, PadState(buttons=0x0010))
+    r.update(DPAD, PadState())
+    assert rig.pad(f"couchdogs-{DEV}-shell").states[-2:] == [PadState(), PadState()]
+    # Then a fresh hold goes Home again.
+    r.update(DPAD, PadState(buttons=BACK_START))
+    rig.clock.now += 1.0
+    r.tick()
+    assert rig.home == [DEV, DEV]
