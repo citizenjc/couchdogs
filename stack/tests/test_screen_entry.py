@@ -52,7 +52,15 @@ def test_apps_user_may_use_the_screen(sysfs):
     last = run(sysfs).stdout.splitlines()[-1]
     child = last.split(" -- ", 1)[1]
     assert f"xhost +si:localuser:#{spec.UID}" in child
-    assert child.rstrip("'\"").endswith("exec sleep infinity")
+
+
+def test_the_input_daemon_runs_in_gamescopes_session(sysfs):
+    # couchdogs-input needs Gamescope's DISPLAY (ADR 0028), so it is started in
+    # the child, and its respawn loop is what keeps the session up as
+    # `sleep infinity` used to.
+    child = run(sysfs).stdout.splitlines()[-1].split(" -- ", 1)[1]
+    assert "while true; do couchdogs-input || true;" in child
+    assert child.rstrip("'\"").endswith("sleep 1; done")
 
 
 def test_sound_daemons_before_gamescope(sysfs):

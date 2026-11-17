@@ -160,7 +160,14 @@ fi
 # Gamescope's child (DISPLAY set to its Xwayland) lets the apps' user in:
 # Xwayland admits only its own user (root, the shell), and an app refused
 # there (uid 1000, runner spec.UID) gets an offscreen SDL window instead of
-# failing. Then `sleep infinity` keeps Gamescope up with no app of its own.
+# failing.
+#
+# couchdogs-input (ADR 0028) is that child's other half: a device's touch,
+# mouse and keys become XTest events in this screen's Xwayland, and only a
+# process inside Gamescope's session has that DISPLAY. Its respawn loop keeps
+# the session (and so the screen container) up when the daemon dies, which is
+# also what `sleep infinity` did; a screen without the daemon still draws, it
+# only loses touch, mouse and keys.
 #
 # A headless device screen has no output to select and no window to size to
 # it: Gamescope's headless backend takes the output size from -W/-H (the
@@ -171,6 +178,7 @@ if [ "$backend" = drm ]; then
 else
     gamescope_args=(--backend headless -W "$width" -H "$height" -r "$fps" -e)
 fi
+child="xhost +si:localuser:#1000; while true; do couchdogs-input || true; echo couchdogs-input exited, restarting >&2; sleep 1; done"
 run exec env WLR_LIBINPUT_NO_DEVICES=1 LIBSEAT_BACKEND=noop R600_DEBUG=nodcc XDG_RUNTIME_DIR="$RUN_DIR" \
     gamescope "${gamescope_args[@]}" \
-    -- sh -c 'xhost +si:localuser:#1000; exec sleep infinity'
+    -- sh -c "$child"
