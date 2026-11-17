@@ -155,3 +155,26 @@ def test_no_server(server, capsys):
 def test_too_many_arguments():
     code, _ = run(["a", "b", "c"])
     assert code == 2
+
+
+def test_a_name_travels_with_the_pin(server):
+    # ADR 0029: a host with no TV names the device here, where the TV's PIN card
+    # would ask what it is. The server cleans and numbers it.
+    fake = server([HANDHELD])
+    code, _ = run(["--name", "Handheld", "a1b2c3d4", "1234"])
+    assert code == 0
+    assert fake.requests[-1] == {"op": "pin", "id": "a1b2c3d4", "pin": "1234",
+                                 "name": "Handheld"}
+
+
+def test_a_name_with_the_prompt_on_a_terminal(server):
+    fake = server([PHONE])
+    code, _ = run(["--name", "Phone"], stdin=Tty("5678\n"))
+    assert code == 0
+    assert fake.requests[-1] == {"op": "pin", "id": "0f0f0f0f", "pin": "5678",
+                                 "name": "Phone"}
+
+
+def test_a_name_without_a_value_is_bad_usage():
+    code, _ = run(["a1b2c3d4", "1234", "--name"])
+    assert code == 2

@@ -30,7 +30,8 @@ die() { echo "couchdogs: $*" >&2; exit 1; }
 
 usage() {
     echo "usage: ./couchdogs setup          detect the TV's GPU and write .env" >&2
-    echo "       ./couchdogs pair [ID] [PIN]  list devices waiting to pair, or send one its PIN" >&2
+    echo "       ./couchdogs pair [--name NAME] [ID] [PIN]" >&2
+    echo "                     list devices waiting to pair, or send one its PIN (and a name)" >&2
     echo "       ./couchdogs password         set the household password (for the LAN page)" >&2
     echo "       ./couchdogs import-wolf DIR  copy a Wolf data folder's pairings and app profiles (DRY=0 to act)" >&2
     exit 2

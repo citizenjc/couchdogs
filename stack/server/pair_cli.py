@@ -6,6 +6,10 @@ the server container, where the pair socket is (M6b, pair_socket.hpp).
                              waiting and a terminal, ask for its PIN
     pair_cli.py PIN          send PIN to the one waiting device
     pair_cli.py ID PIN       send PIN to the device waiting under ID
+    pair_cli.py --name NAME ID PIN
+                             the same, and store NAME as the device's name
+                             (ADR 0029: the PIN card on a TV asks what the device
+                             is; a host with no TV names it here instead)
 
 The PIN is never printed or logged. Exit 0 when the device is paired (or the
 list was shown), 1 when the server refused, 2 on bad usage.
@@ -62,8 +66,12 @@ def describe(device: dict) -> str:
     return f"{device.get('id', '?')}  {device.get('name', '?')} ({device.get('address', '?')}), waiting {device.get('waiting_s', 0)} s"
 
 
-def send_pin(socket_path: Path, device_id: str, pin: str) -> None:
-    answer = ask({"op": "pin", "id": device_id, "pin": pin}, socket_path)
+def send_pin(socket_path: Path, device_id: str, pin: str, name: str | None = None) -> None:
+    request = {"op": "pin", "id": device_id, "pin": pin}
+    if name:
+        # The server cleans it (32 characters, unique) like the PIN card's pick.
+        request["name"] = name
+    answer = ask(request, socket_path)
     if answer.get("ok") is not True:
         raise PairError(str(answer.get("error", "the server refused the PIN")))
 
@@ -71,12 +79,21 @@ def send_pin(socket_path: Path, device_id: str, pin: str) -> None:
 def main(argv: list[str], stdin=sys.stdin, out=sys.stdout) -> int:
     socket_path = Path(SOCKET_DIR) / "pair.sock"
     args = argv[1:]
+    name = None
+    # --name may sit anywhere: a shell on the host types it first or last.
+    while "--name" in args:
+        at = args.index("--name")
+        if at + 1 >= len(args):
+            print("usage: pair [--name NAME] [ID] [PIN]", file=sys.stderr)
+            return 2
+        name = args[at + 1]
+        del args[at : at + 2]
     try:
         if len(args) > 2:
-            print("usage: pair [ID] [PIN]", file=sys.stderr)
+            print("usage: pair [--name NAME] [ID] [PIN]", file=sys.stderr)
             return 2
         if len(args) == 2:
-            send_pin(socket_path, args[0], args[1])
+            send_pin(socket_path, args[0], args[1], name)
             print("paired", file=out)
             return 0
 
@@ -87,7 +104,7 @@ def main(argv: list[str], stdin=sys.stdin, out=sys.stdout) -> int:
                     f"{len(devices)} devices are waiting; name one: pair ID PIN"
                     + "".join("\n  " + describe(d) for d in devices)
                 )
-            send_pin(socket_path, devices[0]["id"], args[0])
+            send_pin(socket_path, devices[0]["id"], args[0], name)
             print(f"paired {devices[0].get('name', 'the device')}", file=out)
             return 0
 
@@ -102,7 +119,7 @@ def main(argv: list[str], stdin=sys.stdin, out=sys.stdout) -> int:
             out.flush()
             pin = stdin.readline().strip()
             if pin:
-                send_pin(socket_path, devices[0]["id"], pin)
+                send_pin(socket_path, devices[0]["id"], pin, name)
                 print(f"paired {devices[0].get('name', 'the device')}", file=out)
         elif len(devices) == 1:
             print("send its PIN with: pair PIN", file=out)
