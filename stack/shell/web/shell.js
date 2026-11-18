@@ -425,10 +425,14 @@ function open(next) {
   // The store's own line (no token, not reachable): shown on its cards too.
   if (card.note) parts.push(el("p", "note", card.note));
   if (card.kind === "code") {
-    // The code big enough to read from the couch, where to type it, and the
-    // minute running out.
+    // The code big enough to read from the couch, the QR that signs a browser in
+    // without typing, where to type it, and the minute running out.
     const code = el("p", "code", codeText(card.code));
     code.id = "code";
+    const qr = el("img", "qr");
+    qr.id = "codeqr";
+    qr.alt = "";
+    qr.hidden = true; // shown once an answer carries the page's address
     const line = el("p", "text", codeLine(card));
     line.id = "codetext";
     const bar = el("div", "bar thin");
@@ -436,7 +440,7 @@ function open(next) {
     fill.id = "codebar";
     fill.style.width = codeBarPct(card) + "%";
     bar.append(fill);
-    parts.push(code, line, bar);
+    parts.push(code, qr, line, bar);
   }
   if (card.kind === "start") {
     const bar = el("div", "bar");
@@ -1295,7 +1299,13 @@ let codeToken = 0;
 
 function openCode() {
   open({ kind: "code", title: "Sign-in code", code: null, expiresIn: CODE_MINUTE,
-         address: "", signedOut: false });
+         address: "", signedOut: false,
+         // The last sign-in the card has seen: null until its first answer, so
+         // a sign-in from before it opened is not news (ADR 0031).
+         lastLogin: null,
+         // The URL the QR was drawn for: it is redrawn only when the code or the
+         // address changes, not on every poll.
+         qrUrl: "" });
   codeFetch();
 }
 
@@ -1307,8 +1317,45 @@ function codeText(code) {
 function codeLine(state) {
   if (state.signedOut) return "Every browser must sign in again.";
   return state.address
-    ? "Type it on " + state.address + " from a phone or laptop on this network."
-    : "Type it on the Couchdogs page from a phone or laptop on this network.";
+    ? "Scan it, or type it on " + codeAddress(state) + "."
+    : "Type it on the Couchdogs page on this network.";
+}
+
+// Where the page answers: WEB_URL as the runner sends it, with the household
+// page's port when it has none (webAddress, which About shows too; the router
+// may not be able to reach it, so the port comes from the home poll).
+function codeAddress(state) {
+  if (!state.address) return "";
+  return webAddress({ address: state.address, port: ((shared.about || {}).web || {}).port });
+}
+
+// The page's address with the code in the fragment (never the query, which
+// would reach the web service's logs): a browser that opens it signs in at once.
+function codeUrl(state) {
+  const address = codeAddress(state);
+  if (!address || !state.code) return "";
+  return address.replace(/\/+$/, "") + "/#code=" + state.code;
+}
+
+// A QR code of `text` as an SVG data URL, dark on white, four modules of quiet
+// zone on every side (the standard's minimum) and no bigger than it has to be:
+// shell.css sizes it. null when there is no library (the card then shows the
+// digits alone).
+function qrImage(text) {
+  if (!text || typeof qrcodegen === "undefined") return null;
+  const qr = qrcodegen.QrCode.encodeText(text, qrcodegen.QrCode.Ecc.MEDIUM);
+  const border = 4;
+  const size = qr.size + border * 2;
+  let path = "";
+  for (let y = 0; y < qr.size; y += 1) {
+    for (let x = 0; x < qr.size; x += 1) {
+      if (qr.getModule(x, y)) path += "M" + (x + border) + " " + (y + border) + "h1v1h-1z";
+    }
+  }
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + size + " " + size +
+    '" shape-rendering="crispEdges"><rect width="' + size + '" height="' + size +
+    '" fill="#fff"/><path d="' + path + '" fill="#000"/></svg>';
+  return "data:image/svg+xml," + encodeURIComponent(svg);
 }
 
 function codeBarPct(state) {
@@ -1321,6 +1368,13 @@ function codeBarPct(state) {
 function drawCode() {
   const code = $("code");
   if (code) code.textContent = codeText(card.code);
+  const qr = $("codeqr");
+  const url = codeUrl(card);
+  if (qr && url !== card.qrUrl) {
+    card.qrUrl = url;
+    if (url) qr.src = qrImage(url);
+    qr.hidden = !url;
+  }
   const line = $("codetext");
   if (line) line.textContent = codeLine(card);
   const bar = $("codebar");
@@ -1329,8 +1383,20 @@ function drawCode() {
 
 function codeFetch() {
   const token = (codeToken += 1);
-  api("/api/household/code", {}).then((answer) => {
+  // What this card last saw of the last sign-in: the runner keeps a window shut
+  // for a poll that lands after one, and a null here opens a new one.
+  api("/api/household/code", { last_login: card.lastLogin }).then((answer) => {
     if (!card || card.kind !== "code" || token !== codeToken) return;
+    const login = typeof answer.last_login === "number" ? answer.last_login : 0;
+    // A newer sign-in than the one the card opened with means a browser used
+    // its code, so the code is spent: the card closes and says so instead of
+    // showing digits nothing accepts any more.
+    if (card.lastLogin !== null && login > card.lastLogin) {
+      codeToken += 1; // this card's poll is over
+      message("Signed in", "Signed in from a browser.");
+      return;
+    }
+    card.lastLogin = login;
     card.code = answer.code;
     card.expiresIn = typeof answer.expires_in === "number" ? answer.expires_in : CODE_MINUTE;
     card.address = answer.address || "";

@@ -18,3 +18,7 @@ The LAN page asks for a six-digit sign-in code. Settings on every home has a "Si
 - Any paired home can see the code: pairing already trusts it with the store and devices (ADR 0029 amendment).
 - An old `household.json` password entry is ignored and dropped on the next write; signed-in browsers stay signed in.
 - Supersedes the password part of ADR 0022; its LAN page, lockout and sessions stand.
+
+## Amendment (one sign-in per card, and a QR)
+
+A sign-in spends the code it used: the window closes and the file records when (`last_login`), so every home showing the card closes it and says "Signed in from a browser" instead of leaving digits nothing accepts. A card's next poll says which sign-in it knew of, so it does not reopen the window the login closed; a card opened afterwards shows a fresh code that works. `./couchdogs code` is the same: printed once, used once. The card also draws a QR code of the page's address with the code in the fragment (`<web_url>/#code=123456`), so a scan signs in without typing: a fragment never reaches the web service, and the page takes it out of the address before it posts the code. The card's hint names the page rather than device kinds (all homes are equal).

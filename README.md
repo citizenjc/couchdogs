@@ -112,6 +112,7 @@ Code copied or ported into this repo keeps its licence and says where it came fr
 | Base image entrypoint and device groups (`stack/images/base/`) | Wildlife base image ([gow](https://github.com/games-on-whales/gow) `c6f3f3d`), Games on Whales | MIT |
 | App icons on the home screen (the store repo's `apps/<id>/`, served from the signed index) | Each app's own icon: ES-DE's from its AppImage ([ES-DE](https://es-de.org), MIT), Plex's from the Plex HTPC Flatpak (Plex trademark, shown only to open Plex), VacuumTube's from its app ([VacuumTube](https://github.com/shy1132/VacuumTube), MIT), Jellyfin's from Jellyfin Desktop ([jellyfin-desktop](https://github.com/jellyfin/jellyfin-desktop), GPL-2.0), Steam's from Valve's launcher (Valve trademark, shown only to open Steam) | as the app |
 | The Store icon (`stack/shell/web/icons/store.svg`) | **Couchdogs**' own drawing in the style of the join icons | ours |
+| `stack/shell/web/qrcodegen.js` (the sign-in card's QR code, ADR 0031) | [QR Code generator](https://github.com/nayuki/QR-Code-generator) v1.8.0 `720f62b`, Project Nayuki | MIT |
 | How the ES-DE, emulator, Plex HTPC, Jellyfin and Steam images install their apps (the store repo's `apps/<id>/image/`, moved out of `stack/images/` by ADR 0030) | Wildlife app images ([gow](https://github.com/games-on-whales/gow) `c6f3f3d`), Games on Whales | MIT |
 
 ## Docs

@@ -56,8 +56,10 @@ calls to the runner's internal API at RUNNER_URL:
 
   GET  /api/household                       first-run state (M7c): {wizard, watch,
                                             play, web_port, web_url?}
-  POST /api/household/code {}               {code, expires_in, address}: the code
-                                            a home shows, and the window it works in
+  POST /api/household/code {}               {code, expires_in, address, last_login}:
+                                            the code a home shows, the window it
+                                            works in, and when a browser last
+                                            signed in with one (ADR 0031)
   POST /api/household/signout {}            {}; every browser must sign in again
   POST /api/household/wizard {apps}         {"queued": [ids]}; 409 once done
                                             All four go to the runner as sent, status
@@ -244,9 +246,15 @@ class RunnerShell:
     def household(self) -> dict:
         return self._runner("GET", "/household", relay_all=True)
 
-    def code(self) -> dict:
-        """Show the sign-in code: the runner opens the window it works in."""
-        return self._runner("POST", "/household/code", {}, relay_all=True)
+    def code(self, seen=None) -> dict:
+        """Show the sign-in code: the runner opens the window it works in.
+
+        `seen` is the last sign-in the card knew of, sent so a poll that lands
+        after a browser signed in does not reopen the used code's window (ADR
+        0031).
+        """
+        body = {"last_login": seen} if isinstance(seen, (int, float)) and not isinstance(seen, bool) else {}
+        return self._runner("POST", "/household/code", body, relay_all=True)
 
     def signout(self, page: bool = False) -> dict:
         """Sign out every browser. `page`: asked from the LAN page, not a home,
@@ -427,7 +435,8 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
             except ValueError:
                 body = None
             if self.path == "/api/household/code":
-                return self.api(shell.code)
+                seen = body.get("last_login") if isinstance(body, dict) else None
+                return self.api(lambda: shell.code(seen))
             if self.path == "/api/household/signout":
                 return self.api(shell.signout)
             if self.path == "/api/household/wizard":
