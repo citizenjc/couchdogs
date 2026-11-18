@@ -1313,8 +1313,9 @@ function wizardDone(installing) {
 function openControls() {
   message("Controls",
     "Home is Guide held, on the TV's own pads.\n"
-    + "On a streamed device, it is Select (Back)\n"
-    + "alone held 1 s, or Esc alone on a keyboard.");
+    + "On a streamed device, Guide too, or Select (Back)\n"
+    + "alone held 1 s, or Esc alone on a keyboard.\n"
+    + "On a screen you joined, the same hold leaves it.");
 }
 
 // --- Settings > Sign-in code (ADR 0031) --------------------------------------
