@@ -199,3 +199,52 @@ def test_the_pill_module_is_the_one_art_source():
     # numbers the server repeats are checked against it by test_pill_art.
     assert pill.PILL_H == 72 and pill.MARGIN == overlay.pill.MARGIN
     assert pill.glyph_shapes("ring")[0][0] == "ring"
+
+
+def test_a_badge_keeps_ticking_until_its_fade_in_is_over():
+    # The first tick comes FRAME_MS after the datagram: a badge that called
+    # itself settled then would stay drawn at a fifth of its opacity for ever.
+    now = 10.0
+    badge = overlay.apply(overlay.NONE, overlay.message("badge", glyph="ring"), now)
+    assert overlay.next_frame(badge, now + overlay.FRAME_MS / 1000) == overlay.FRAME_MS / 1000
+    assert not overlay.settled(badge, now + overlay.FRAME_MS / 1000)
+    assert overlay.next_frame(badge, now + overlay.FADE_IN) is None
+
+
+def test_a_still_toast_waits_for_its_fade_out_instead_of_redrawing():
+    # Gamescope redraws, and every stream encodes, each frame the overlay
+    # draws: a toast standing still asks for no frames until it starts to go.
+    now = 100.0
+    notice = overlay.apply(overlay.NONE, overlay.message("toast", text="Hi", seconds=4), now)
+    frame = overlay.FRAME_MS / 1000
+    assert overlay.next_frame(notice, now + 0.05) == frame             # fading in
+    assert overlay.next_frame(notice, now + 1) == pytest.approx(4 - overlay.FADE_OUT - 1)
+    assert overlay.next_frame(notice, now + 3.9) == frame              # fading out
+    assert overlay.next_frame(notice, now + 4.3) is None               # gone
+    progress = overlay.apply(overlay.NONE, overlay.message("progress", label="Home", seconds=1), now)
+    assert overlay.next_frame(progress, now + 0.5) == frame            # the meter fills
+
+
+class _Extents:
+    width, height, y_bearing = 120.0, 30.0, -24.0
+
+
+class _Cairo:
+    """Records nothing, answers what draw_pill asks: enough to run every
+    state's drawing without pycairo."""
+    def text_extents(self, _text):
+        return _Extents()
+
+    def __getattr__(self, _name):
+        return lambda *a, **k: None
+
+
+@pytest.mark.parametrize("msg", [
+    overlay.message("toast", text="Hi", seconds=4),
+    overlay.message("prompt", text="Stop it?", seconds=4, keys=(("A", "Yes"), ("B", "No"))),
+    overlay.message("badge", glyph="ring"),
+    overlay.message("progress", label="Home", seconds=1),
+])
+def test_every_state_draws(msg):
+    notice = overlay.apply(overlay.NONE, msg, 1.0)
+    overlay.draw_pill(_Cairo(), 1920, 1080, notice, 1.5, 1.0)

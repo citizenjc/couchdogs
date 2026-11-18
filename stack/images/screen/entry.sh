@@ -174,9 +174,9 @@ fi
 # couchdogs-overlay (ADR 0033) is the status pill's drawer, started beside it:
 # it needs the same DISPLAY, binds the screen's pill socket (the runner sends
 # notices to it, so no process starts per toast) and unmaps its window when
-# nothing shows, so Gamescope has no idle animation to draw. Its own small
-# respawn loop is enough: a screen without it still draws, it only loses the
-# pill.
+# nothing shows, so Gamescope has no idle animation to draw. It has its own
+# respawn loop with the same doubling wait: a screen without it still draws, it
+# only loses the pill.
 #
 # A headless device screen has no output to select and no window to size to
 # it: Gamescope's headless backend takes the output size from -W/-H (the
@@ -194,7 +194,7 @@ fi
 # Doubling starts at 1 s: a daemon that dies at once is retried ever less often,
 # and a run of 5 s or more starts again at 1 s. Single quotes so the loop's own
 # $ signs and quotes reach the child shell as they are.
-child='xhost +si:localuser:#1000; ( while true; do couchdogs-overlay daemon || true; echo "couchdogs-overlay exited, restarting" >&2; sleep 1; done ) & wait=1; while true; do started=$(date +%s); couchdogs-input || true; ran=$(( $(date +%s) - started )); if [ "$ran" -ge 5 ]; then wait=1; fi; echo "couchdogs-input exited after ${ran}s, restarting in ${wait}s" >&2; sleep "$wait"; if [ "$ran" -lt 5 ]; then wait=$(( wait * 2 )); if [ "$wait" -gt 60 ]; then wait=60; fi; fi; done'
+child='xhost +si:localuser:#1000; ( pwait=1; while true; do started=$(date +%s); couchdogs-overlay daemon || true; ran=$(( $(date +%s) - started )); if [ "$ran" -ge 5 ]; then pwait=1; fi; echo "couchdogs-overlay exited after ${ran}s, restarting in ${pwait}s" >&2; sleep "$pwait"; if [ "$ran" -lt 5 ]; then pwait=$(( pwait * 2 )); if [ "$pwait" -gt 60 ]; then pwait=60; fi; fi; done ) & wait=1; while true; do started=$(date +%s); couchdogs-input || true; ran=$(( $(date +%s) - started )); if [ "$ran" -ge 5 ]; then wait=1; fi; echo "couchdogs-input exited after ${ran}s, restarting in ${wait}s" >&2; sleep "$wait"; if [ "$ran" -lt 5 ]; then wait=$(( wait * 2 )); if [ "$wait" -gt 60 ]; then wait=60; fi; fi; done'
 run exec env WLR_LIBINPUT_NO_DEVICES=1 LIBSEAT_BACKEND=noop R600_DEBUG=nodcc XDG_RUNTIME_DIR="$RUN_DIR" \
     gamescope "${gamescope_args[@]}" \
     -- sh -c "$child"

@@ -223,15 +223,29 @@ def slide(notice: Notice, now: float) -> float:
     return -SLIDE * max(in_at, out)
 
 
+def next_frame(notice: Notice, now: float) -> float | None:
+    """Seconds until the drawer has to draw again: one frame while the pill
+    moves (fading, sliding, a meter filling), the wait until it moves again
+    while it stands still (a toast between its fade in and out), None when
+    nothing will change by itself. Gamescope redraws, and every stream of the
+    screen encodes, each frame the overlay draws, so a still pill asks for
+    none."""
+    frame = FRAME_MS / 1000
+    if not visible(notice, now):
+        return None
+    if now < notice.started + FADE_IN:
+        return frame
+    if notice.kind == "badge" or notice.until is None:
+        return None
+    if notice.kind == "progress":
+        return frame if now < notice.until else None
+    fade_out_at = notice.until - FADE_OUT
+    return fade_out_at - now if now < fade_out_at else frame
+
+
 def settled(notice: Notice, now: float) -> bool:
     """True when nothing will change by itself: no timer is needed then."""
-    if not visible(notice, now):
-        return True
-    if notice.kind == "progress":
-        return now >= (notice.until or 0)
-    if notice.kind == "badge":
-        return True
-    return now >= (notice.until or 0) + FADE_OUT_TAIL
+    return next_frame(notice, now) is None
 
 
 # --- The socket --------------------------------------------------------------
@@ -331,11 +345,11 @@ def draw_pill(cr, w, h, notice, now, scale):
         chip_w = sum(text_width(cr, 26 * scale, f"{k} {v}") + 36 * scale for k, v in notice.keys)
         chip_w += 16 * scale * max(0, len(notice.keys) - 1)
     body_w = max(inner, chip_w)
+    # A prompt needs the key chips under its words: a taller pill, the only one.
+    height = pill_h + (52 * scale if notice.kind == "prompt" else 0)
     # The badge is the round pill the stream shows, not a words pill with
     # nothing in it: it must look the same on the screen and in a stream.
     width = height if notice.kind == "badge" else pad_left + glyph + gap + body_w + pad_right
-    # A prompt needs the key chips under its words: a taller pill, the only one.
-    height = pill_h + (52 * scale if notice.kind == "prompt" else 0)
     text_h = pill_h
     x = margin + slide(notice, now) * scale
     y = margin
@@ -450,29 +464,32 @@ def run(sock: socket.socket | None = None) -> int:
     win.realize()
 
     def tick():
-        """One animation step: redraw, hide when the notice is over, and stop
-        ticking when nothing can change by itself (Gamescope then has no idle
-        animation to draw)."""
+        """One animation step: redraw, hide when the notice is over, and wake
+        again only when the pill next moves (next_frame), so Gamescope has no
+        idle or still frames to draw."""
+        state["timer"] = None
         now = time.monotonic()
         notice = state["notice"]
         if not visible(notice, now):
             if state["shown"]:
                 win.hide()
                 state["shown"] = False
-            state["timer"] = None
             return False
         if not state["shown"]:
             win.show_all()
             state["shown"] = True
         win.queue_draw()
-        if settled(notice, now):
-            state["timer"] = None
-            return False
-        return True
+        wait = next_frame(notice, now)
+        if wait is not None:
+            state["timer"] = GLib.timeout_add(max(1, round(wait * 1000)), tick)
+        return False
 
     def wake():
-        if state["timer"] is None:
-            state["timer"] = GLib.timeout_add(FRAME_MS, tick)
+        # A new notice animates from now: a timer waiting out a still toast
+        # would start it late.
+        if state["timer"] is not None:
+            GLib.source_remove(state["timer"])
+        state["timer"] = GLib.timeout_add(FRAME_MS, tick)
 
     def on_readable(_fd, _condition):
         try:
