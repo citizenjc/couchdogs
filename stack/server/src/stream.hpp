@@ -193,15 +193,24 @@ public:
   /// later. May block while the captures open; not for the ping or control
   /// threads.
   ///
-  /// `on_tv` says whether that screen is the TV, which is what decides the "On
-  /// the TV" marker (marker.hpp). It is set even when the socket did not change
+  /// `joined` says whether that screen is another one (not the device's own) and
+  /// `on_tv` whether it is the TV: together they decide the pill the guest sees
+  /// (marker.hpp, ADR 0033). Both are set even when the socket did not change
   /// (the answer above is only about captures), and only once the captures are
   /// in place, so a failed switch cannot mark a device's own picture.
-  bool switch_source(const std::filesystem::path &pipewire_socket, bool on_tv = false);
+  bool switch_source(const std::filesystem::path &pipewire_socket, bool joined = false,
+                     bool on_tv = false);
 
   /// Whether this stream shows the TV, and so marks its frames. For a test, and
   /// for the log line a join writes.
   bool on_tv() const;
+
+  /// A hold started or ended on the device whose screen this stream shows
+  /// (`down`): the pill grows into "Leave" and its meter fills over `duration`,
+  /// drawn by this stream locally (marker.hpp). Ignored while the stream is not
+  /// joined: nothing fills on a device's own screen, where its own screen's
+  /// overlay draws the Home progress instead.
+  void set_leave_hold(bool down, std::chrono::milliseconds duration);
 
   /// The ping for `channel` arrived from `sender`. The first one decides where
   /// that channel sends; the worker then starts. Called from the ping thread.
@@ -249,8 +258,8 @@ private:
   /// shows the TV.
   Frame marked(const Frame &frame, std::chrono::steady_clock::time_point now);
 
-  /// Records whether the stream shows the TV, dating the switch for the marker.
-  void set_on_tv(bool on_tv);
+  /// Records what the stream shows, dating the switch for the pill's words.
+  void set_shown(bool joined, bool on_tv);
 
   StreamSettings settings_;
   RtpPorts &ports_;
@@ -301,14 +310,19 @@ private:
   std::mutex switch_mutex_;
   std::thread recovery_thread_;
 
-  /// The marker's art, decoded once for the process (marker.hpp).
+  /// The pill's art, decoded once for the process (marker.hpp).
   Marker marker_{marker_art()};
-  /// Whether the stream shows the TV, and when it started to: written by
-  /// switch_source's caller (the session layer's poll) and read by the video
-  /// worker, so under a mutex rather than the atomic a lone flag would need.
+  /// What the stream shows and when it started to, plus the hold the device's
+  /// pads told us about: written by switch_source's caller (the session layer's
+  /// poll) and by the control channel, read by the video worker, so under a
+  /// mutex rather than the atomics lone flags would need.
   mutable std::mutex marker_mutex_;
+  bool joined_ = false;
   bool on_tv_ = false;
-  std::chrono::steady_clock::time_point on_tv_at_{};
+  std::chrono::steady_clock::time_point shown_at_{};
+  bool leave_hold_ = false;
+  std::chrono::steady_clock::time_point leave_at_{};
+  std::chrono::milliseconds leave_duration_{1000};
   /// The last marked frame the video worker built, and what it was built from.
   /// A capture that did not change hands out the same buffer, so a still
   /// picture is marked once rather than copied 60 times a second; the encoder
@@ -319,6 +333,8 @@ private:
   std::shared_ptr<std::vector<std::uint8_t>> marked_frame_;
   std::shared_ptr<std::vector<std::uint8_t>> marked_from_;
   MarkerState marked_state_ = MarkerState::none;
+  /// The progress frame the marked copy was built with, -1 for no hold.
+  int marked_frame_ = -1;
   int marked_height_ = 0;
   int marked_width_ = 0;
   int marked_stride_ = 0;

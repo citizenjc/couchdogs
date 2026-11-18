@@ -12,6 +12,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -22,7 +23,8 @@
 
 namespace couchdogs {
 
-/// Sends Moonlight pad state to padd and receives its rumble callbacks.
+/// Sends Moonlight pad state to padd and receives its rumble callbacks and hold
+/// notices (ADR 0033).
 ///
 /// Called from two places: the control channel sends from its ENet thread, and
 /// on_rumble runs on this object's own reader thread. Sending is one datagram
@@ -32,6 +34,12 @@ public:
   /// One rumble from padd: the device, Moonlight's pad number, and inputtino's
   /// low (strong) and high (weak) frequencies.
   using Rumble = std::function<void(const std::string &device, int pad, std::uint16_t low, std::uint16_t high)>;
+
+  /// A hold on the device's own pads started (`down`) or ended: padd detects it
+  /// for the Home/Leave gesture, and the stream that shows another screen draws
+  /// its progress locally (marker.hpp). `duration` is how long the full hold
+  /// takes, so the fill finishes with the action.
+  using Hold = std::function<void(const std::string &device, bool down, std::chrono::milliseconds duration)>;
 
   /// `directory` is the volume padd shares with us (PADD_SOCKET_DIR).
   explicit PaddClient(std::filesystem::path directory);
@@ -51,6 +59,9 @@ public:
 
   /// The rumble handler, called on the reader thread. Set it before start().
   void on_rumble(Rumble handler);
+
+  /// The hold handler, called on the reader thread. Set it before start().
+  void on_hold(Hold handler);
 
   /// The pad appeared: Moonlight's CONTROLLER_ARRIVAL, or the first state of a
   /// client that sends none.

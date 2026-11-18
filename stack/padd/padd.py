@@ -37,6 +37,7 @@ import functools
 import glob
 import json
 import os
+import queue
 import shutil
 import signal
 import socket
@@ -51,8 +52,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import sdlmap
 from dockerapi import Docker, DockerError
 from hotplug import announce_cmd, clear_cmd, hwdb_remove_cmd, hwdb_write_cmd, plug_cmd, udev_events, unplug_cmd
-from router import (A, B, BACK, DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT, DPAD_UP, HOME, LEFT_BUTTON,
-                    LEFT_STICK, PADS_MODES, RIGHT_BUTTON, RIGHT_STICK, SCREEN_TV, START, X, Y, PadState, Router)
+from router import (A, B, BACK, DEVICE_RE, DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT, DPAD_UP, HOME,
+                    LEFT_BUTTON, LEFT_STICK, LONG_HOLD, PADS_MODES, RIGHT_BUTTON, RIGHT_STICK,
+                    SCREEN_TV, START, X, Y, PadState, Router)
 
 # Linux input event codes (linux/input-event-codes.h). Kept here so the tests
 # need neither the evdev module nor a kernel.
@@ -696,6 +698,73 @@ class Remote:
             log(message)
 
 
+def post_json(url: str, body: dict, timeout: float = 2.0) -> bool:
+    """One JSON POST, for a notice. Never raises: the action the notice belongs
+    to has already happened, and a slow runner must not matter."""
+    data = json.dumps(body).encode()
+    req = urllib.request.Request(url, data=data, method="POST",
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            resp.read()
+        return True
+    except OSError:
+        return False
+
+
+class Notices:
+    """Where a hold's progress goes (ADR 0033).
+
+    One worker thread and a bounded queue, because the router calls hold() under
+    its lock on a pad's reader thread. While the pad's screen is joined to
+    another, the person sees that other screen: the stream that shows it is told
+    directly (one start, one cancel, animated there). Otherwise the screen's own
+    overlay gets it through the runner. A helper screen that has no such route
+    is left out: a notice may be lost, never waited for."""
+
+    def __init__(self, runner_url: str, post=post_json):
+        self.runner = runner_url.rstrip("/")
+        self.post = post
+        self.link = None  # the RemoteLink, once padd bound its socket
+        self._queue: queue.Queue = queue.Queue(maxsize=8)
+        self._failing: str | None = None
+        threading.Thread(target=self._work, name="notices", daemon=True).start()
+
+    def hold(self, player: int, screen: str, label: str, down: bool):
+        """The router's on_hold: queue it, never block the pad."""
+        try:
+            self._queue.put_nowait((screen, label, down))
+        except queue.Full:
+            pass  # a notice is a courtesy; the newest one matters least
+
+    def _work(self):
+        while True:
+            screen, label, down = self._queue.get()
+            try:
+                self._send(screen, label, down)
+            except Exception as e:  # noqa: BLE001  never end the worker
+                self._log_failure(f"hold notice: {e}")
+
+    def _send(self, screen: str, label: str, down: bool):
+        # A joined device sees another screen's picture: its own stream draws
+        # the pill, and the server's drawer animates it from these two messages.
+        if label == "Leave" and DEVICE_RE.fullmatch(screen) and self.link is not None:
+            self.link.send({"op": "hold", "device": screen, "down": down,
+                            "seconds": LONG_HOLD})
+            return
+        notice = ({"op": "progress", "label": label, "seconds": LONG_HOLD} if down
+                  else {"op": "cancel"})
+        path = "/notify" if screen == SCREEN_TV else f"/screens/{screen}/notify"
+        if not self.post(self.runner + path, notice):
+            self._log_failure(f"hold notice to {self.runner + path} failed")
+
+    def _log_failure(self, message: str):
+        """A failing runner during one hold must not write a line per gesture."""
+        if self._failing != message:
+            self._failing = message
+            log(message)
+
+
 def socket_dir(env=os.environ) -> str:
     """Where the server's and padd's sockets live (PADD_SOCKET_DIR, the same
     variable on both sides; the tests point it at a temporary directory)."""
@@ -1007,13 +1076,15 @@ def main():
 
     # Plugs run on their own threads (router.py says why); their errors are
     # logged rate-limited like the readers' own.
+    notices = Notices(env.get("RUNNER_URL") or "http://runner:8980")
     router = Router(make_pad, inject, injector.remove,
                     functools.partial(go_home, url=env.get("RUNNER_URL") or "http://runner:8980"),
                     on_error=lambda message: pads._error(f"pad plug: {message}"),
                     may_plug=backoff.ready,
                     on_plugged=lambda player, container, took:
                         log(f"pad for player {player} plugged into {container} in {took * 1000:.0f} ms"),
-                    on_guide=lambda player, message: log(f"pad player {player}: {message}"))
+                    on_guide=lambda player, message: log(f"pad player {player}: {message}"),
+                    on_hold=notices.hold)
     pads = Pads(router, sdl_db=load_sdl_db(env.get("PADD_SDL_DB") or "/app/gamecontrollerdb.txt"),
                 tv=tv_on(env))
     if not pads.tv:
@@ -1025,6 +1096,7 @@ def main():
     # pads, never the TV's.
     try:
         link = RemoteLink(router)
+        notices.link = link
         link.start()
         log(f"control channel: remote pads on {os.path.join(link.dir, REMOTE_SOCKET)}")
     except OSError as e:

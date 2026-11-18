@@ -119,6 +119,9 @@ X = 0x4000
 Y = 0x8000
 
 LONG_HOLD = 1.0    # s: a Guide hold this long goes Home with either gesture
+HOLD_NOTICE = 0.15  # s: a hold this long shows its progress (ADR 0033). Short
+                    # enough to feel immediate, long enough that a plain tap
+                    # never flashes a pill it was not going to do.
 TAP_HOLD = 0.05    # s: gesture "long", how long a passed-through tap stays down
 
 
@@ -150,6 +153,7 @@ class _Real:
     back_since: float | None = None   # a device's lone Back, held back, went down at
     back_used: bool = False           # this Back press already went Home
     back_open: bool = False           # this Back press goes to the app as it is
+    hold_shown: bool = False          # its hold's progress is on screen (ADR 0033)
     sent: PadState = PadState()       # last state sent to the front app
 
 
@@ -168,7 +172,8 @@ class Router:
                  on_error: Callable[[str], None] = lambda message: None,
                  may_plug: Callable[[str], bool] = lambda container: True,
                  on_plugged: Callable[[int, str, float], None] = lambda player, container, took: None,
-                 on_guide: Callable[[int, str], None] = lambda player, message: None):
+                 on_guide: Callable[[int, str], None] = lambda player, message: None,
+                 on_hold: Callable[[int, str, str, bool], None] = lambda player, screen, label, down: None):
         """spawn runs a plug job (default: a daemon thread). on_error gets a
         failed plug's message. may_plug(container) False skips plugging for
         now (padd's backoff after a failure); a later event or set_front
@@ -177,7 +182,11 @@ class Router:
         so the logs show how long plugging takes under a starting app.
         on_guide(player, message) on every Guide press and release, with how
         long it was held and what it did, to match "Home did nothing" reports
-        against what the pad sent. Called under the lock: keep it cheap."""
+        against what the pad sent. Called under the lock: keep it cheap.
+        on_hold(player, screen, label, down) when a Guide or lone Back hold
+        starts showing its progress and when it ends (ADR 0033): `screen` is the
+        pad's own, `label` "Home", or "Leave" while that screen is joined to
+        another. Called under the lock too: padd queues it for a worker."""
         self.make_pad = make_pad
         self.inject = inject
         self.remove = remove
@@ -188,6 +197,7 @@ class Router:
         self.may_plug = may_plug
         self.on_plugged = on_plugged
         self.on_guide = on_guide
+        self.on_hold = on_hold
         self._lock = threading.Lock()
         self._reals: dict[str, _Real] = {}
         self._pads: dict[tuple[int, str], VirtualPad] = {}
@@ -373,6 +383,7 @@ class Router:
             real = self._reals.pop(path, None)
             if real is None:
                 return
+            self._end_hold(real)  # unplugged mid-hold: the pill goes now
             # A pad still being plugged starts released. Only this screen's pads:
             # player numbers repeat per screen (a remote pad 1 and the TV's pad 1),
             # so a device leaving must not reset a press pending for the TV.
@@ -407,6 +418,9 @@ class Router:
                     held, screen = check(real)
                     if held:
                         homes.append(screen)
+                # No events while a button is still: the pill's progress still
+                # has to start after HOLD_NOTICE (ADR 0033).
+                self._notify_hold(real)
                 if real.tap_until is not None and self.clock() >= real.tap_until:
                     real.tap_until = None
                     real.sent = replace(real.sent, buttons=real.sent.buttons & ~real.tap_bits)
@@ -479,6 +493,7 @@ class Router:
         and the new screen's front gets one at rest. Returns the plug jobs."""
         if real.screen == target:
             return []
+        self._end_hold(real)  # a hold belongs to the screen it started on
         old_front = self._fronts.get(real.screen)
         if old_front is not None:
             key = (self._slot(real.screen, real.player), old_front)
@@ -521,6 +536,7 @@ class Router:
         if home is None:
             return False, None
         real.guide_used = True
+        self._end_hold(real)
         self.on_guide(real.player, f"guide held {self._held_ms(real)} ms: home")
         return True, home
 
@@ -534,6 +550,7 @@ class Router:
         if home is None:
             return False, None
         real.back_used = True
+        self._end_hold(real)
         held = round((self.clock() - real.back_since) * 1000)
         self.on_guide(real.player, f"back held {held} ms: home")
         return True, home
@@ -546,6 +563,7 @@ class Router:
             if real.back_since is not None and not real.back_used:
                 # Let go before LONG_HOLD: the app gets the press as a tap.
                 real.tap_until, real.tap_bits = self.clock() + TAP_HOLD, BACK
+            self._end_hold(real)
             real.back_since, real.back_used, real.back_open = None, False, False
             return 0, None
         if real.back_open:
@@ -555,10 +573,12 @@ class Router:
                 real.back_open = True  # down with other buttons: theirs
                 return 0, None
             real.back_since = self.clock()
+            self._notify_hold(real)
         if real.back_used:
             return BACK, None  # Home went: the rest of this press is not Back
         if others:
             # Another button joined: Back is a modifier, it goes on now.
+            self._end_hold(real)
             real.back_since, real.back_open = None, True
             return 0, None
         held, screen = self._back_held(real)
@@ -566,6 +586,34 @@ class Router:
 
     def _held_ms(self, real: _Real) -> int:
         return round((self.clock() - real.guide_since) * 1000)
+
+    def _hold_label(self, screen: str) -> str:
+        """What the hold's progress says: "Leave" while that screen is joined to
+        another one (its pads go Home to its own screen, so the press leaves the
+        joined screen), "Home" otherwise (ADR 0033)."""
+        return "Leave" if screen in self._joins else "Home"
+
+    def _notify_hold(self, real: _Real):
+        """Shows the hold's progress once it is long enough to be a hold, not a
+        tap. Called under the lock; the callback only queues."""
+        if real.hold_shown or real.guide_used or real.back_used:
+            return
+        since = real.guide_since if real.guide_since is not None else real.back_since
+        if since is None or self.clock() - since < HOLD_NOTICE:
+            return
+        home = self._home_for(real)
+        if home is None:
+            return
+        real.hold_shown = True
+        self.on_hold(real.player, home, self._hold_label(home), True)
+
+    def _end_hold(self, real: _Real):
+        """Takes the hold's progress away (a release, a cancel, the action, an
+        unplug), if it was showing."""
+        if not real.hold_shown:
+            return
+        real.hold_shown = False
+        self.on_hold(real.player, real.home, self._hold_label(real.home), False)
 
     def _route(self, real: _Real, state: PadState) -> tuple[str | None, Callable[[], None] | None]:
         """Sends state to the front app's pad. Returns the screen to send
@@ -581,7 +629,10 @@ class Router:
             held, screen = self._held_long(real)
             if held:
                 home = screen
+            else:
+                self._notify_hold(real)
         elif real.guide_since is not None:
+            self._end_hold(real)
             held = self.clock() - real.guide_since
             outcome = "already went home"
             if not real.guide_used:

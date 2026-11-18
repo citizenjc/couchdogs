@@ -398,7 +398,7 @@ TEST_CASE("a stream on the TV marks its frames and its own screen does not", "[s
 
   // Joined the TV: the pill, at the mockup's margin from the top left corner.
   const auto before = parts.video->calls();
-  CHECK(stream.switch_source("/run/couchdogs-tv/pipewire-0", true));
+  CHECK(stream.switch_source("/run/couchdogs-tv/pipewire-0", true, true));
   CHECK(stream.on_tv());
   REQUIRE(parts.video->wait_for_calls(before + 3, 2s));
   const auto joined = parts.video->picture();
@@ -434,13 +434,14 @@ TEST_CASE("the marker's pill becomes the glyph after its words' time", "[stream]
   stream.start();
   stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
   require_first_idr(client);
-  CHECK(stream.switch_source("/run/couchdogs-tv/pipewire-0", true));
+  CHECK(stream.switch_source("/run/couchdogs-tv/pipewire-0", true, true));
   REQUIRE(parts.video->wait_for_calls(2, 2s));
   const auto fill = std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20};
   // The pill: the words' half is marked, and the glyph's corner too.
   REQUIRE(parts.video->picture().has_value());
   CHECK(parts.video->picture()->pixel(60, 12) != fill);
-  CHECK(parts.video->picture()->pixel(16, 16) != fill);
+  // The ring's stroke, not its hole: the badge is the join ring.
+  CHECK(parts.video->picture()->pixel(12, 16) != fill);
 
   std::this_thread::sleep_for(300ms);
   const auto before = parts.video->calls();
@@ -448,7 +449,47 @@ TEST_CASE("the marker's pill becomes the glyph after its words' time", "[stream]
   // The glyph alone: the words' half is back to the picture, the glyph stays.
   REQUIRE(parts.video->picture().has_value());
   CHECK(parts.video->picture()->pixel(60, 12) == fill);
-  CHECK(parts.video->picture()->pixel(16, 16) != fill);
+  // The ring's stroke, not its hole: the badge is the join ring.
+  CHECK(parts.video->picture()->pixel(12, 16) != fill);
+  CHECK_FALSE(stream.failed());
+  stream.stop();
+}
+
+TEST_CASE("a hold grows the join ring into Leave in the guest's stream", "[stream][marker]") {
+  couchdogs::RtpPorts ports(0, 0);
+  fake::Parts parts;
+  parts.frame_width = 640;
+  parts.frame_height = 360;
+  couchdogs::StreamSettings stream_settings = settings();
+  stream_settings.marker_words = 0ms; // straight to the ring, no words to wait for
+  couchdogs::Stream stream(stream_settings, ports, parts.factory());
+  fake::ClientSocket client;
+
+  stream.start();
+  stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
+  require_first_idr(client);
+  CHECK(stream.switch_source("/run/couchdogs-tv/pipewire-0", true, true));
+  REQUIRE(parts.video->wait_for_calls(3, 2s));
+  const auto fill = std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20};
+  // The ring alone is 24 px wide at 360p: x = 40 is past it, in the picture.
+  REQUIRE(parts.video->picture().has_value());
+  CHECK(parts.video->picture()->pixel(40, 12) == fill);
+
+  // The hold started: the ring grows into the "Leave" pill, drawn locally from
+  // one message (the stream picks a frame by the clock).
+  stream.set_leave_hold(true, 500ms);
+  // Long enough into the hold for the pill to have grown past x = 40 (the
+  // ring alone is only 24 px wide at 360p).
+  const auto before = parts.video->calls();
+  REQUIRE(parts.video->wait_for_calls(before + 15, 2s));
+  CHECK(parts.video->picture()->pixel(40, 12) != fill);
+  CHECK(parts.video->picture()->pixel(2, 2) == fill); // never on the screen itself
+
+  // Let go before the action: the ring is back at once.
+  stream.set_leave_hold(false, 500ms);
+  const auto after = parts.video->calls();
+  REQUIRE(parts.video->wait_for_calls(after + 3, 2s));
+  CHECK(parts.video->picture()->pixel(40, 12) == fill);
   CHECK_FALSE(stream.failed());
   stream.stop();
 }
@@ -464,7 +505,7 @@ TEST_CASE("a still picture is marked once, not again on every repeated frame", "
   stream.start();
   stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
   require_first_idr(client);
-  CHECK(stream.switch_source("/run/couchdogs-tv/pipewire-0", true));
+  CHECK(stream.switch_source("/run/couchdogs-tv/pipewire-0", true, true));
   const auto before = parts.video->calls();
   REQUIRE(parts.video->wait_for_calls(before + 5, 2s));
 

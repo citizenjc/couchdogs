@@ -246,7 +246,7 @@ void Stream::stop() {
 
 void Stream::request_idr() { idr_requested_.store(true, std::memory_order_release); }
 
-bool Stream::switch_source(const std::filesystem::path &pipewire_socket, bool on_tv) {
+bool Stream::switch_source(const std::filesystem::path &pipewire_socket, bool joined, bool on_tv) {
   std::lock_guard serial(switch_mutex_);
   bool moved = false;
   {
@@ -278,7 +278,7 @@ bool Stream::switch_source(const std::filesystem::path &pipewire_socket, bool on
   // way it was (still its own screen). Also when the socket did not change: the
   // runner can answer the same socket with another screen id, and the five
   // seconds of words must still start.
-  set_on_tv(on_tv);
+  set_shown(joined, on_tv);
   return moved;
 }
 
@@ -287,12 +287,27 @@ bool Stream::on_tv() const {
   return on_tv_;
 }
 
-void Stream::set_on_tv(bool on_tv) {
+void Stream::set_shown(bool joined, bool on_tv) {
   std::lock_guard lock(marker_mutex_);
-  if (on_tv && !on_tv_) {
-    on_tv_at_ = std::chrono::steady_clock::now();
+  if (joined != joined_ || on_tv != on_tv_) {
+    // A different screen: the words start again, and a hold that was filling as
+    // the device left has done its job.
+    shown_at_ = std::chrono::steady_clock::now();
+    leave_hold_ = false;
   }
+  joined_ = joined;
   on_tv_ = on_tv;
+}
+
+void Stream::set_leave_hold(bool down, std::chrono::milliseconds duration) {
+  std::lock_guard lock(marker_mutex_);
+  if (down) {
+    leave_hold_ = true;
+    leave_at_ = std::chrono::steady_clock::now();
+    leave_duration_ = duration.count() > 0 ? duration : std::chrono::milliseconds{1000};
+  } else {
+    leave_hold_ = false;
+  }
 }
 
 Frame Stream::marked(const Frame &frame, std::chrono::steady_clock::time_point now) {
@@ -300,10 +315,17 @@ Frame Stream::marked(const Frame &frame, std::chrono::steady_clock::time_point n
     return frame; // a capture that has only a size so far: nothing to blend into
   }
   MarkerState state = MarkerState::none;
+  int progress = -1;
   {
     std::lock_guard lock(marker_mutex_);
-    const auto since = std::chrono::duration_cast<std::chrono::milliseconds>(now - on_tv_at_);
-    state = marker_state(on_tv_, since, settings_.marker_words);
+    const auto since = std::chrono::duration_cast<std::chrono::milliseconds>(now - shown_at_);
+    state = marker_state(joined_, on_tv_, since, settings_.marker_words);
+    if (joined_ && leave_hold_) {
+      // The hold is drawn locally, from one message: the frame follows the
+      // clock, so no per-frame notice travels anywhere.
+      progress = leave_frame(std::chrono::duration_cast<std::chrono::milliseconds>(now - leave_at_),
+                             leave_duration_, kLeaveFrames);
+    }
   }
   if (state == MarkerState::none) {
     // Back on its own screen: the copy is not needed again until the next join,
@@ -312,9 +334,11 @@ Frame Stream::marked(const Frame &frame, std::chrono::steady_clock::time_point n
     marked_frame_.reset();
     marked_from_.reset();
     marked_state_ = MarkerState::none;
+    marked_frame_ = -1;
     return frame;
   }
-  if (marked_frame_ && marked_state_ == state && marked_from_.get() == frame.data.get() &&
+  if (marked_frame_ && marked_state_ == state && marked_frame_ == progress &&
+      marked_from_.get() == frame.data.get() &&
       marked_height_ == frame.height && marked_width_ == frame.width && marked_stride_ == frame.stride) {
     // The same captured picture and the same art as last tick: the copy from then
     // is still what this frame should show (the pacer repeats a still screen's
@@ -329,11 +353,12 @@ Frame Stream::marked(const Frame &frame, std::chrono::steady_clock::time_point n
   // The capture's buffer is shared with the pacer and possibly another stream of
   // the same screen (capture.hpp): never blend into it.
   *marked_frame_ = *frame.data;
-  marker_.draw(*marked_frame_, frame.width, frame.height, frame.stride, state);
+  marker_.draw(*marked_frame_, frame.width, frame.height, frame.stride, state, progress);
   // Held until the next mark: `marked_from_` compares against a live buffer, so a
   // capture that reuses a freed address cannot pass for the picture it replaced.
   marked_from_ = frame.data;
   marked_state_ = state;
+  marked_frame_ = progress;
   marked_height_ = frame.height;
   marked_width_ = frame.width;
   marked_stride_ = frame.stride;

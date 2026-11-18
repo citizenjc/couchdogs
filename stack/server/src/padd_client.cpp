@@ -76,6 +76,7 @@ struct PaddClient::Impl {
   /// thread may be in it while the handler's owner goes away.
   std::mutex handler_mutex;
   Rumble on_rumble;
+  Hold on_hold;
   std::thread reader;
   std::atomic<bool> stopping{false};
   /// Set while a send fails, so a server that starts before padd logs one line
@@ -114,7 +115,29 @@ struct PaddClient::Impl {
       return;
     }
     const auto &object = parsed.as_object();
-    if (object.at("op").as_string() != "rumble") {
+    const auto &op = object.at("op").as_string();
+    if (op == "hold") {
+      const auto &device = object.at("device").as_string();
+      if (!safe_device(std::string(device))) {
+        return;
+      }
+      const auto down = object.at("down").as_bool();
+      // Milliseconds, bounded, so a bad datagram cannot make the fill run for a
+      // day: a hold is about a second.
+      auto seconds = object.contains("seconds") ? object.at("seconds").to_number<double>() : 1.0;
+      seconds = std::clamp(seconds, 0.1, 10.0);
+      Hold handler;
+      {
+        std::lock_guard lock(handler_mutex);
+        handler = on_hold;
+      }
+      if (handler) {
+        handler(std::string(device), down,
+                std::chrono::milliseconds{static_cast<long long>(seconds * 1000)});
+      }
+      return;
+    }
+    if (op != "rumble") {
       return;
     }
     const auto &device = object.at("device").as_string();
@@ -209,6 +232,11 @@ void PaddClient::stop() {
 void PaddClient::on_rumble(Rumble handler) {
   std::lock_guard lock(impl_->handler_mutex);
   impl_->on_rumble = std::move(handler);
+}
+
+void PaddClient::on_hold(Hold handler) {
+  std::lock_guard lock(impl_->handler_mutex);
+  impl_->on_hold = std::move(handler);
 }
 
 void PaddClient::arrive(const std::string &device, int pad) {

@@ -158,6 +158,12 @@ int serve() {
     logs::log(logs::warning, "[control] no input socket ({}): remote devices get no mouse, keys or touch",
               error.what());
   }
+  // A hold padd noticed on a device's own pads (ADR 0033): the stream that shows
+  // another screen grows its ring into "Leave" itself, from the start and the
+  // duration, so no per-frame message travels.
+  padd_sink.on_hold([&sessions](const std::string &device, bool down, std::chrono::milliseconds duration) {
+    sessions.set_hold(device, down, duration);
+  });
   couchdogs::Control control(base_port + couchdogs::Control::kPortOffset, sessions, padd_sink, input_sink);
   control.start();
 

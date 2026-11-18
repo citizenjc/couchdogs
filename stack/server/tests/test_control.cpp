@@ -25,6 +25,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -1065,4 +1066,50 @@ TEST_CASE("a screen without an input daemon costs the event, not the session", "
   client.send(controller_arrival(0));
   REQUIRE(padd_socket.receive(5s).has_value());
   CHECK_FALSE(padd_socket.receive(100ms).has_value());
+}
+
+// --- hold notices (ADR 0033) ------------------------------------------------
+
+TEST_CASE("a hold from padd reaches its handler, and nothing else does", "[control]") {
+  TempDir dir;
+  couchdogs::PaddClient padd(dir.path);
+  std::mutex mutex;
+  std::vector<std::tuple<std::string, bool, std::chrono::milliseconds>> holds;
+  padd.on_hold([&](const std::string &device, bool down, std::chrono::milliseconds duration) {
+    std::lock_guard lock(mutex);
+    holds.emplace_back(device, down, duration);
+  });
+  padd.start();
+
+  boost::asio::io_context io;
+  boost::asio::local::datagram_protocol::socket sender{io};
+  sender.open();
+  const auto server = boost::asio::local::datagram_protocol::endpoint((dir.path / "server.sock").string());
+  for (const auto &datagram : {std::string(R"({"op":"hold","device":"dtest","down":true,"seconds":1})"),
+                               std::string(R"({"op":"hold","device":"dtest","down":false})"),
+                               // A malformed hold, a bad device and an op padd never
+                               // sends are all dropped without a callback.
+                               std::string(R"({"op":"hold","device":"","down":true})"),
+                               std::string(R"({"op":"hold","device":"dtest","down":"yes"})"),
+                               std::string(R"({"op":"rumble","device":"dtest","pad":1,"low":1,"high":2})")}) {
+    sender.send_to(boost::asio::buffer(datagram.data(), datagram.size()), server);
+  }
+
+  const auto deadline = std::chrono::steady_clock::now() + 5s;
+  while (std::chrono::steady_clock::now() < deadline) {
+    {
+      std::lock_guard lock(mutex);
+      if (holds.size() >= 2) {
+        break;
+      }
+    }
+    std::this_thread::sleep_for(5ms);
+  }
+  std::lock_guard lock(mutex);
+  REQUIRE(holds.size() == 2);
+  CHECK(std::get<0>(holds[0]) == "dtest");
+  CHECK(std::get<1>(holds[0]));
+  CHECK(std::get<2>(holds[0]) == 1000ms);
+  CHECK_FALSE(std::get<1>(holds[1]));
+  padd.stop();
 }

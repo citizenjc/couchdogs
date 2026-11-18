@@ -130,6 +130,14 @@ public:
   /// matches.
   std::optional<ControlTarget> control_target(std::uint32_t connect_data) const;
 
+  /// A hold on the device's own pads started (`down`) or ended: the stream that
+  /// shows another screen grows the join ring into "Leave" while it lasts
+  /// (marker.hpp, ADR 0033). Sent by padd over its server.sock, so the stream
+  /// animates it locally; a device on its own screen ignores it, its own screen's
+  /// overlay draws that Home progress instead.
+  void set_hold(const std::string &device, bool down,
+                std::chrono::milliseconds duration = std::chrono::milliseconds{1000});
+
   /// The control channel's client is gone: ENet disconnected it, or it timed out,
   /// or it sent Moonlight's termination packet. A Moonlight client ends a session
   /// with a plain disconnect, so this is the usual way a stream ends.
