@@ -48,6 +48,7 @@ list, no TV picture check, no join to the TV, and the TV's own home answers
 sign-in code) stays here whatever `TV` says: this object holds the household's
 runner (`self.tv`), which with a TV is also the TV's screen.
 """
+import json
 import re
 import socket
 import subprocess
@@ -103,10 +104,21 @@ TV_NAME = "The TV"
 TEST_LABEL = "couchdogs.test"
 # Where the runner keeps its settings (`DATA_DIR/runner` in compose).
 STATE_DIR = "/state"
-# A toast is one short exec (the overlay returns once its window shows);
-# bounded so a stuck screen cannot hold a join or leave for long.
+# A toast is one datagram to the screen's pill daemon (ADR 0033); bounded so a
+# forgotten one goes away by itself.
 TOAST_SECONDS = 4
-TOAST_TIMEOUT = 5
+# Where each screen's pill daemon binds its socket: beside the screen's
+# PipeWire socket, in the run directory the runner already shares for device
+# screens (SCREENS_DIR) and mounts for the TV (tv-run, compose.yml).
+PILL_SOCKET = "couchdogs-overlay.sock"
+TV_RUN_DIR = "/run/couchdogs-tv"
+# The first time an app opens on a screen, its pill says how to get back: once
+# per screen, remembered in settings.json (ADR 0033). Short enough to read and
+# be gone before the app has drawn its first frame.
+HINT_TEXT = "Hold Guide or Back for Home"
+HINT_SECONDS = 6
+# The notice's own bound, as the daemon checks it too.
+NOTICE_SECONDS = 60
 
 
 def clean_name(raw) -> str | None:
@@ -120,6 +132,55 @@ def clean_name(raw) -> str | None:
 
 def _title(device: str, labels: dict) -> str:
     return labels.get(NAME_LABEL) or f"Device {device[-4:]}"
+
+
+def _check_target(screen: str):
+    """A notice goes to the TV or to a device screen: nothing else, ever."""
+    if screen != "tv":
+        _check(screen)
+
+
+def _notice(message) -> dict | None:
+    """A validated pill notice, or None. The same shape the daemon's own
+    validation takes (stack/images/screen/overlay.py): a text of at most 200
+    characters, one of the four states, and its timing in bounds."""
+    if not isinstance(message, dict):
+        return None
+    op = message.get("op")
+    if op in ("cancel", "clear"):
+        return {"op": op}
+    if op == "badge":
+        glyph = message.get("glyph", "ring")
+        return {"op": "badge", "glyph": glyph} if glyph in ("ring", "screen", "handheld") else None
+    seconds = message.get("seconds")
+    if (not isinstance(seconds, (int, float)) or isinstance(seconds, bool)
+            or not 0 < float(seconds) <= NOTICE_SECONDS):
+        return None
+    if op == "toast":
+        text = message.get("text")
+        if isinstance(text, str) and text.strip():
+            return {"op": "toast", "text": text.strip()[:200], "seconds": float(seconds)}
+        return None
+    if op == "prompt":
+        text = message.get("text")
+        keys = message.get("keys", [["A", "Yes"], ["B", "No"]])
+        if not isinstance(text, str) or not text.strip() or not isinstance(keys, (list, tuple)):
+            return None
+        chips = []
+        for pair in keys:
+            if (not isinstance(pair, (list, tuple)) or len(pair) != 2
+                    or not all(isinstance(part, str) and part for part in pair)):
+                return None
+            chips.append([pair[0][:8], pair[1][:24]])
+        return {"op": "prompt", "text": text.strip()[:200], "seconds": float(seconds),
+                "keys": chips[:4]}
+    if op == "progress":
+        label = message.get("label", "Home")
+        if not isinstance(label, str) or not label.strip():
+            return None
+        return {"op": "progress", "label": label.strip()[:40],
+                "seconds": min(float(seconds), 10.0)}
+    return None
 
 
 class ScreenError(Exception):
@@ -197,6 +258,9 @@ class Screens:
         # Settings > About, built once: it costs a Docker inspect (ADR 0029).
         self._about_view: dict | None = None
         self._joins: dict[str, str] = {}  # device -> the screen it joined
+        # device -> the last notice for its own stream (notify_stream, ADR 0033):
+        # the source poll hands it to the server, which draws it.
+        self._stream_notices: dict[str, dict] = {}
         # "tv" or a device -> (checked at, has a picture)
         self._pictures: dict[str, tuple[float, bool]] = {}
         # The household's runner (ADR 0032): with a TV it is also the TV's
@@ -330,20 +394,53 @@ class Screens:
             raise ScreenUnavailable("that screen has no picture now")
 
     def source(self, device: str) -> dict:
-        """The screen the device's stream shows, for the server's poll."""
+        """The screen the device's stream shows, for the server's poll, and any
+        notice the runner has for that stream (`notice`, ADR 0033)."""
         _check(device)
         self._known(device)
         with self._lock:
             joined = self._joins.get(device)
+            notice = self._stream_notices.get(device)
+        answer = {"screen": device, "pipewire": f"{SCREENS_DIR}/{device}/run/pipewire-0"}
         if joined == "tv":
-            return {"screen": "tv", "pipewire": TV_PIPEWIRE}
-        if joined is not None:
-            return {"screen": joined, "pipewire": f"{SCREENS_DIR}/{joined}/run/pipewire-0"}
-        return {"screen": device, "pipewire": f"{SCREENS_DIR}/{device}/run/pipewire-0"}
+            answer = {"screen": "tv", "pipewire": TV_PIPEWIRE}
+        elif joined is not None:
+            answer = {"screen": joined, "pipewire": f"{SCREENS_DIR}/{joined}/run/pipewire-0"}
+        if notice is not None:
+            answer["notice"] = notice
+        return answer
 
     def home(self, device: str) -> dict:
         """The device shell's page: its apps, and the screens it can join."""
         return self._with_joins(device, self.runner(device).state())
+
+    def launch(self, screen: str, app_id: str, confirm_stop: bool = False, own: bool = False) -> dict:
+        """Start an app on `screen` (the TV or a device's), then give that
+        screen its one-time Controls hint if this was its first app (ADR 0033).
+
+        The hint follows the launch's own answer: an app that is only queued
+        behind a stop prompt has not opened yet, and a refusal raises before
+        anything is drawn. The notice is sent after the answer is composed, so
+        a screen with no pill daemon costs nothing.
+        """
+        runner = self._household_runner() if screen == "tv" else self.runner(screen)
+        answer = runner.launch(app_id, confirm_stop=confirm_stop, own=own)
+        if answer.get("started") or answer.get("front"):
+            self.hint(screen)
+        return answer
+
+    def hint(self, screen: str):
+        """The one-time Controls hint on `screen`, once ever (ADR 0033), on its
+        own thread like every notice. Never raises: a hint is a courtesy."""
+        try:
+            if self.settings.hinted(screen):
+                return
+            self.settings.set_hinted(screen)  # before the notice: a failure must not repeat it
+        except OSError as e:
+            log(f"{screen}: cannot remember the controls hint: {e}")
+            return
+        self.spawn(lambda: self.notify(screen, {"op": "toast", "text": HINT_TEXT,
+                                                "seconds": HINT_SECONDS}))
 
     def go_home(self, device: str) -> dict:
         """Home on the device (Guide, from padd): leave any join, shell in front."""
@@ -872,31 +969,71 @@ class Screens:
 
     def toast(self, screen: str, text: str):
         """Show `text` over the app on that screen for a few seconds, on its own
-        thread (as the idle stops): a stuck screen must not hold up a join, a
-        leave or the 1 s pass. Never raises: a toast is a courtesy, and the
-        join or leave it announces has already happened. A toast to the TV on
-        an install with none (ADR 0032) is dropped before it becomes an exec."""
+        thread (as the idle stops): a screen that does not take the datagram must
+        not hold up a join, a leave or the 1 s pass. Never raises: a toast is a
+        courtesy, and the join or leave it announces has already happened. A
+        toast to the TV on an install with none (ADR 0032) is dropped."""
         if screen == "tv" and not self.tv_present:
             return
-        self.spawn(lambda: self._toast(screen, text))
+        self.spawn(lambda: self.notify(screen, {"op": "toast", "text": text,
+                                                "seconds": TOAST_SECONDS}))
 
-    def _toast(self, screen: str, text: str):
-        self._overlay(screen, ["toast", text, str(TOAST_SECONDS)], "toast")
+    # --- The one notify API (ADR 0033) -----------------------------------
 
-    def _overlay(self, screen: str, args: list[str], what: str) -> bool:
-        """Run `couchdogs-overlay <args>` in that screen's container (argv, so
-        no text is ever a shell string). Never raises: the overlay is a
-        courtesy, and what it announces has already happened. True when it
-        exited 0."""
-        name = TV_SCREEN if screen == "tv" else f"couchdogs-screen-{screen}"
+    def pill_socket(self, screen: str) -> Path:
+        """The pill daemon's socket for `screen`: in the run directory the runner
+        shares with that screen's container (SCREENS_DIR for a device screen,
+        tv-run for the TV)."""
+        run_dir = (Path(self.env.get("TV_RUN_DIR") or TV_RUN_DIR) if screen == "tv"
+                   else self.root / screen / "run")
+        return run_dir / PILL_SOCKET
+
+    def notify(self, screen: str, message: dict) -> bool:
+        """Draw one notice on `screen` (everyone looking at it sees it): the one
+        path for every notice a screen shows (ADR 0033). `message` is a pill
+        state - toast, prompt, badge, progress, cancel or clear - and it is
+        checked here, because the daemon is another image and a bad datagram
+        would only be logged there. Never raises: a notice is a courtesy, and
+        what it announces has already happened. True when the daemon took it."""
         try:
-            code, out = self.docker.exec(name, ["couchdogs-overlay", *args], timeout=TOAST_TIMEOUT)
-        except Exception as e:  # noqa: BLE001  nothing may undo a join or an action
-            log(f"{screen}: {what} failed: {e}")
+            _check_target(screen)
+        except ScreenError:
+            log(f"not a screen to notify: {screen!r}")
             return False
-        if code != 0:
-            log(f"{screen}: {what} exited {code}: {out.strip()[:200]}")
+        clean = _notice(message)
+        if clean is None:
+            log(f"{screen}: not a notice, dropped: {message!r}"[:200])
             return False
+        try:
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            try:
+                sock.sendto(json.dumps(clean).encode("utf-8"), str(self.pill_socket(screen)))
+            finally:
+                sock.close()
+            return True
+        except OSError as e:
+            # No daemon (an older image, or it is restarting) is one lost notice,
+            # never an error a caller has to handle.
+            log(f"{screen}: no pill on {self.pill_socket(screen)}: {e}")
+            return False
+
+    def notify_stream(self, device: str, message: dict) -> bool:
+        """Draw one notice in one device's stream, and nobody else's: the pill
+        the server blends into that device's frames (ADR 0033). Only what a
+        stream can draw without text is taken here (`badge` and `clear`); the
+        per-frame hold progress travels padd -> server directly, because the
+        source poll is once a second and a hold is one second. Never raises."""
+        try:
+            _check(device)
+        except ScreenError:
+            log(f"not a device to notify: {device!r}")
+            return False
+        clean = _notice(message)
+        if clean is None or clean["op"] not in ("badge", "clear"):
+            log(f"{device}: not a stream notice, dropped: {message!r}"[:200])
+            return False
+        with self._lock:
+            self._stream_notices[device] = clean
         return True
 
     # --- The 1 s loop ----------------------------------------------------

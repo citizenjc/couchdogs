@@ -10,8 +10,9 @@ FROM couchdogs-base:local
 # pins keep working after updates land. PipeWire is not pinned: its packages
 # must match the base's pipewire-libs exactly. pipewire-utils is pw-cli,
 # which the runner execs here to see that a device screen is streaming.
-# gtk3 and python3-gobject are the overlay (ADR 0019), unpinned: PyGObject
-# must match the distro GTK, and the overlay only uses stable GTK3 calls.
+# gtk3 and python3-gobject are the status pill's drawer (ADR 0019's window,
+# ADR 0033's daemon), unpinned: PyGObject must match the distro GTK, and the
+# drawer only uses stable GTK3 calls.
 RUN dnf -y install \
         gamescope-3.16.29-1.fc45 \
         pipewire wireplumber pipewire-pulseaudio pipewire-alsa pulseaudio-utils \
@@ -36,8 +37,10 @@ WORKDIR /root
 
 # The screen's command (compose `screen-tv`, and the runner's device screens).
 COPY --chmod=755 entry.sh /usr/local/bin/couchdogs-screen
-# Messages over a running app (ADR 0019); the runner execs it.
-COPY --chmod=755 overlay.py /usr/local/bin/couchdogs-overlay
+# The status pill over a running app (ADR 0033): one daemon per screen, started
+# by entry.sh's Gamescope child, fed by datagrams from the runner. The art is
+# pill.py, the one module the server's PNGs and the viewer use too.
+COPY --chmod=755 overlay.py pill.py /usr/local/bin/
 # Touch, mouse and keys into this screen's X apps (ADR 0028); the child
 # Gamescope runs starts it. It needs libXtst (XTest).
 COPY --chmod=755 input.py /usr/local/bin/couchdogs-input

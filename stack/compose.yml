@@ -204,6 +204,10 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - tv-x11:/tmp/.X11-unix
+      # The TV screen's run directory, for its pill socket (ADR 0033): the
+      # runner sends one datagram per notice there instead of a process per
+      # toast. The server mounts the same volume read-only.
+      - tv-run:/run/couchdogs-tv
       # One volume for every remote device's screen; the runner creates a
       # subpath per device and mounts it into that screen's containers.
       - screens:/run/couchdogs-screens

@@ -24,6 +24,10 @@ calls to the runner's internal API at RUNNER_URL:
                                             `screen` ("tv" or a device) watching
                                             it: the runner's home state, now
                                             without it (M6c)
+  POST /api/notify {text}                   one status pill notice on this screen
+                                            (ADR 0033), through the runner's
+                                            /notify: the page's own toasts, so
+                                            they look the same as every other one
   POST /api/settings {joinable}             "Others can join this screen" on this
                                             home's screen; the runner's home state
                                             (ADR 0027)
@@ -177,6 +181,17 @@ class RunnerShell:
         if own:
             body["own"] = True  # a second copy, `copies: many` only (ADR 0027)
         return self._runner("POST", "/launch", body, timeout=RUNNER_ACTION_TIMEOUT)
+
+    def notify(self, text: str, seconds: float = 4.0) -> dict:
+        """POST /api/notify: one toast on this screen's pill (ADR 0033).
+
+        The runner's path is the same on every home: a device shell's RUNNER_URL
+        already ends in /screens/<device>, so this reaches that screen's route,
+        and the TV's reaches the bare /notify. A notice never fails the caller:
+        the runner answers shown true or false.
+        """
+        return self._runner("POST", "/notify", {"op": "toast", "text": text,
+                                                "seconds": seconds})
 
     def settings(self, body: dict) -> dict:
         """POST /api/settings: one screen's own value, or the household's.
@@ -423,6 +438,14 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
         def do_POST(self):
             if self.path == "/api/home":  # no body needed
                 return self.api(shell.go_home)
+            if self.path == "/api/notify":
+                text = body.get("text") if isinstance(body, dict) else None
+                seconds = body.get("seconds", 4) if isinstance(body, dict) else 4
+                if (not isinstance(text, str) or not text.strip()
+                        or not isinstance(seconds, (int, float)) or isinstance(seconds, bool)
+                        or not 0 < seconds <= 60):
+                    return self.reply(400, {"error": 'expected {"text": "...", "seconds": 4}'})
+                return self.api(lambda: shell.notify(text.strip()[:200], float(seconds)))
             if self.path not in ("/api/launch", "/api/stop", "/api/pair", "/api/join",
                              "/api/unshare",
                              "/api/settings", "/api/devices/rename", "/api/devices/forget",

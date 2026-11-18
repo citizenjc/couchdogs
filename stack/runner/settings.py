@@ -8,6 +8,10 @@ For the household (ADR 0029, the TV's Settings page): `group_by_kind` (group
 the home and the Store by Watch and Play, off by default) and `clock` ("24h"
 or "12h", 24h by default, the header clock on every screen).
 
+Per screen too, for the one-time Controls hint (ADR 0033): `hinted`, the screens
+that have already been shown how the gestures work when an app first opened
+there. A screen that was hinted once never gets the pill again.
+
 The file lives in the `DATA_DIR/runner` folder so a restart keeps the choices.
 A missing, unreadable or junk file is never a reason to stop the runner: it
 logs one line and every value falls back to its default. Keys we do not know
@@ -136,6 +140,20 @@ class Settings:
         if clock not in CLOCKS:
             raise ValueError(f"clock must be {CLOCKS[0]!r} or {CLOCKS[1]!r}")
         self._set("clock", clock)
+
+    def hinted(self, screen: str) -> bool:
+        """Whether `screen` has had its one-time Controls hint (ADR 0033)."""
+        raw = self._read().get("hinted")
+        return isinstance(raw, list) and screen in raw
+
+    def set_hinted(self, screen: str) -> None:
+        """Remembers that `screen` had its hint, so no app launch repeats it."""
+        with self._writes:
+            data = self._read()
+            shown = {s for s in data.get("hinted") or [] if isinstance(s, str)}
+            shown.add(screen)
+            data["hinted"] = sorted(shown)
+            self._write(data)
 
     def joinable(self, screen: str) -> bool:
         """Whether others may join `screen` ("tv" or a device id)."""

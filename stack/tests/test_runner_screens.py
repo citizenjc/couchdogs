@@ -6,6 +6,9 @@ script binds it), and `docker exec couchdogs-screen-D` is where focus
 happens, because the runner has no X11 socket of a device screen mounted.
 """
 import json
+import shutil
+import socket
+import tempfile
 import threading
 import time
 import urllib.error
@@ -25,6 +28,9 @@ from test_runner import RECIPES, FakeDocker as BaseDocker, FakePadd, FakeScreen,
 DEVICE = "d0123456789ab"
 GB = 1024**3
 SOCKET = "/run/couchdogs-screens"
+# The TV screen's run directory as the runner sees it (compose mounts tv-run
+# there, ADR 0033); a test points it at a temporary folder.
+TV_RUN = "/run/couchdogs-tv"
 
 
 TV_SCREEN = "couchdogs-screen-tv-1"
@@ -83,14 +89,18 @@ class Docker(BaseDocker):
 
 @pytest.fixture
 def env(tmp_path: Path):
+    # A short root: a screen's pill socket is a Unix socket, and a real path is
+    # limited to about 100 characters, which pytest's tmp_path alone is not.
+    root = Path(tempfile.mkdtemp(prefix="cd-"))
     env = {
         "DATA_DIR": "/data",
         "COUCHDOGS_MEM_BUDGET": "8g",
         "RENDER_NODE": "/dev/dri/renderD128",
         "SHELL_MEM_LIMIT": "2g",
         "SCREEN_IDLE_MINUTES": "30",
-        "SCREENS_DIR": str(tmp_path / "screens"),
-        "STATE_DIR": str(tmp_path / "state"),
+        "SCREENS_DIR": str(root / "screens"),
+        "TV_RUN_DIR": str(root / "tv-run"),
+        "STATE_DIR": str(root / "state"),
         # The compose network a device shell's page reaches the runner on.
         # In compose it is found on the runner's own container (see below).
         "COUCHDOGS_NETWORK": "couchdogs_default",
@@ -98,7 +108,8 @@ def env(tmp_path: Path):
         "IMAGE_TAG": "local",
     }
     write_store(env, RECIPES)
-    return env
+    yield env
+    shutil.rmtree(root, ignore_errors=True)
 
 
 @pytest.fixture
@@ -666,14 +677,14 @@ def test_release_leaves_the_tv(screens, padd):
     assert joins_sent(padd)[-1] == {}
 
 
-def test_release_of_the_device_the_tv_shows_brings_the_tv_home(screens, tv, docker, padd):
+def test_release_of_the_device_the_tv_shows_brings_the_tv_home(screens, tv, docker, padd, pills):
     # Nobody drives a released screen: a TV left on it shows a still picture.
     screens.open(DEVICE, 1280, 720, 60, name="Handheld")
     screens.tv_join(DEVICE)
     screens.release(DEVICE)
     assert tv.watching() is None and tv.front() is None
     assert joins_sent(padd)[-1] == {}
-    assert ("couchdogs-screen-tv-1", "Handheld left", "4") in toasts(docker)
+    assert ("tv", "Handheld left", 4) in toasts(pills)
 
 
 def test_release_with_an_app_open_keeps_the_tv_on_it(screens, tv):
@@ -722,7 +733,7 @@ def test_join_over_http(server, screens):
 THIRD = "d000000000a11"
 
 
-def test_a_device_joins_another_device(screens, docker, padd):
+def test_a_device_joins_another_device(screens, docker, padd, pills):
     screens.open(DEVICE, 1280, 720, 60, name="Handheld")
     screens.open(OTHER, 1280, 720, 60, name="Phone")
     state = screens.join(DEVICE, OTHER)
@@ -732,7 +743,7 @@ def test_a_device_joins_another_device(screens, docker, padd):
                                       "pipewire": f"{SOCKET}/{OTHER}/run/pipewire-0"}
     assert joins_sent(padd)[-1] == {DEVICE: OTHER}
     # The players on that screen are told who came in.
-    assert toasts(docker) == [(f"couchdogs-screen-{OTHER}", "Handheld joined", "4")]
+    assert toasts(pills) == [(OTHER, "Handheld joined", 4)]
 
 
 def test_two_devices_may_join_each_other(screens, padd):
@@ -1271,27 +1282,93 @@ def test_a_pass_during_a_watch_switch_leaves_the_viewer_alone(screens, tv, docke
 
 # --- Toasts and front titles (M6c3) ----------------------------------------
 
-def toasts(docker):
-    return [(n, c[2], c[3]) for n, c in docker.execs if c[:2] == ["couchdogs-overlay", "toast"]]
+class Pills:
+    """The screens' pill sockets (ADR 0033): the runner sends one JSON datagram
+    per notice, and a test reads them instead of a `docker exec` per toast."""
+
+    def __init__(self, env):
+        self.tv = Path(env["TV_RUN_DIR"])
+        self.root = Path(env["SCREENS_DIR"])
+        self.socks = {}
+        self.queues = {}
+
+    def path(self, screen):
+        run = self.tv if screen == "tv" else self.root / screen / "run"
+        return run / screens_mod.PILL_SOCKET
+
+    def open(self, screen):
+        if screen not in self.socks:
+            path = self.path(screen)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path.exists():
+                path.unlink()
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            sock.bind(str(path))
+            sock.settimeout(0.2)
+            self.socks[screen] = sock
+            self.queues[screen] = []
+        return self.socks[screen]
+
+    def drain(self):
+        for screen, sock in self.socks.items():
+            try:
+                while True:
+                    self.queues[screen].append((screen, json.loads(sock.recv(4096))))
+            except (socket.timeout, BlockingIOError):
+                pass
+
+    def wait(self, screen, count=1, timeout=2.0):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            self.drain()
+            if len(self.queues[screen]) >= count:
+                break
+            time.sleep(0.01)
+        return self.queues[screen]
+
+    def all(self):
+        self.drain()
+        return [item for queue in self.queues.values() for item in queue]
+
+    def clear(self):
+        self.queues = {screen: [] for screen in self.socks}
+
+    def toasts(self):
+        return [(screen, notice["text"], notice["seconds"])
+                for screen, notice in self.all() if notice["op"] == "toast"]
 
 
-def test_a_join_and_a_leave_each_toast_the_shared_screen(screens, docker):
+@pytest.fixture
+def pills(env):
+    box = Pills(env)
+    for screen in ("tv", DEVICE, OTHER, NO_TV_OTHER):
+        box.open(screen)
+    yield box
+    for sock in box.socks.values():
+        sock.close()
+
+
+def toasts(pills):
+    return pills.toasts()
+
+
+def test_a_join_and_a_leave_each_toast_the_shared_screen(screens, docker, pills):
     screens.open(DEVICE, 1280, 720, 60, name="Handheld")
     screens.join(DEVICE, "tv")
-    assert toasts(docker) == [("couchdogs-screen-tv-1", "Handheld joined", "4")]
+    assert toasts(pills) == [("tv", "Handheld joined", 4)]
     screens.go_home(DEVICE)
-    assert toasts(docker)[1:] == [("couchdogs-screen-tv-1", "Handheld left", "4")]
+    assert toasts(pills)[1:] == [("tv", "Handheld left", 4)]
 
 
-def test_the_tv_joining_a_device_toasts_that_device(screens, docker):
+def test_the_tv_joining_a_device_toasts_that_device(screens, docker, pills):
     screens.open(DEVICE, 1280, 720, 60)
     screens.tv_join(DEVICE)
     screens.tv_go_home()
-    assert toasts(docker) == [(f"couchdogs-screen-{DEVICE}", "The TV joined", "4"),
-                              (f"couchdogs-screen-{DEVICE}", "The TV left", "4")]
+    assert toasts(pills) == [(DEVICE, "The TV joined", 4),
+                              (DEVICE, "The TV left", 4)]
 
 
-def test_signing_out_every_browser_toasts_every_other_home(server, screens, docker):
+def test_signing_out_every_browser_toasts_every_other_home(server, screens, docker, pills):
     # ADR 0031: a new secret ends every session, so every other live home is
     # told why it has to sign in again (the household's, like ADR 0029's
     # settings changes), and never the screen that asked.
@@ -1301,46 +1378,40 @@ def test_signing_out_every_browser_toasts_every_other_home(server, screens, dock
     assert screens.tv.household.session_ok(token)
     assert request(server + f"/screens/{DEVICE}/household/signout", "POST", {}) == (200, {})
     assert not screens.tv.household.session_ok(token)
-    assert toasts(docker) == [("couchdogs-screen-tv-1", "Handheld signed out every browser", "4")]
-    docker.execs.clear()
+    assert toasts(pills) == [("tv", "Handheld signed out every browser", 4)]
+    pills.clear()
 
     # From the TV's own card (the bare path): named, and the TV is not told.
     assert request(server + "/household/signout", "POST", {}) == (200, {})
-    assert toasts(docker) == [(f"couchdogs-screen-{DEVICE}", "The TV signed out every browser", "4")]
-    docker.execs.clear()
+    assert toasts(pills) == [(DEVICE, "The TV signed out every browser", 4)]
+    pills.clear()
 
     # From the LAN page: no screen, so every live home hears it.
     assert request(server + "/household/signout", "POST", {"page": True}) == (200, {})
-    assert toasts(docker) == [("couchdogs-screen-tv-1", "The Couchdogs page signed out every browser", "4"),
-                              (f"couchdogs-screen-{DEVICE}", "The Couchdogs page signed out every browser", "4")]
+    assert toasts(pills) == [("tv", "The Couchdogs page signed out every browser", 4),
+                              (DEVICE, "The Couchdogs page signed out every browser", 4)]
     # A device id that is not one changes nothing and says nothing.
     assert request(server + "/screens/nope/household/signout", "POST", {})[0] == 400
-    assert len(toasts(docker)) == 2
+    assert len(toasts(pills)) == 2
 
 
-def test_toast_argv_keeps_the_text_as_one_element(screens, docker):
+def test_a_toast_is_one_json_datagram_with_the_text_as_data(screens, pills):
+    # ADR 0033: no process per toast and no shell string, just a JSON object the
+    # screen's pill daemon reads.
     screens.open(DEVICE, 1280, 720, 60, name="Bob's; rm -rf /")
     screens.join(DEVICE, "tv")
-    cmd = [c for n, c in docker.execs if c[0] == "couchdogs-overlay"][0]
-    assert cmd == ["couchdogs-overlay", "toast", "Bob's; rm -rf / joined", "4"]
+    notices = pills.wait("tv")
+    assert notices[-1] == ("tv", {"op": "toast", "text": "Bob's; rm -rf / joined", "seconds": 4})
 
 
-@pytest.mark.parametrize("failure", ["raise", "nonzero"])
-def test_a_failing_toast_is_logged_and_the_join_still_succeeds(screens, docker, capsys, failure):
-    screens.open(DEVICE, 1280, 720, 60)
-    real = docker.exec
-
-    def exec_(name, cmd, user="root", timeout=30):
-        if cmd[0] == "couchdogs-overlay":
-            if failure == "raise":
-                raise screens_mod.DockerError("no such container")
-            return 1, "no display"
-        return real(name, cmd, user, timeout)
-
-    docker.exec = exec_
-    assert screens.join(DEVICE, "tv")["joined"] == "tv"
-    assert screens.source(DEVICE)["screen"] == "tv"
-    assert "toast" in capsys.readouterr().err
+def test_a_failing_toast_is_logged_and_the_join_still_succeeds(env, docker, padd, clock, tv, capsys):
+    # No pill socket at all (an older screen image, or the daemon restarting):
+    # the notice is lost, the join it announces is not.
+    s = screens_mod.Screens(env, docker, padd, clock=clock, tv=tv, spawn=lambda fn: fn())
+    s.open(DEVICE, 1280, 720, 60)
+    assert s.join(DEVICE, "tv")["joined"] == "tv"
+    assert s.source(DEVICE)["screen"] == "tv"
+    assert "no pill" in capsys.readouterr().err
 
 
 def test_front_title_is_the_app_in_front(screens, tv):
@@ -1365,13 +1436,13 @@ def test_join_entries_carry_the_front_title(screens, tv):
     assert screens.tv_home()["join"][0]["front_title"] == "EmulationStation"
 
 
-def test_a_toast_runs_on_its_own_thread(env, docker, padd, clock, tv):
+def test_a_toast_runs_on_its_own_thread(env, docker, padd, clock, tv, pills):
     started = []
     s = screens_mod.Screens(env, docker, padd, clock=clock, tv=tv, spawn=started.append)
     s.toast("tv", "hello")
-    assert len(started) == 1 and toasts(docker) == []  # queued, not run
+    assert len(started) == 1 and toasts(pills) == []  # queued, not run
     started[0]()
-    assert toasts(docker) == [("couchdogs-screen-tv-1", "hello", "4")]
+    assert toasts(pills) == [("tv", "hello", 4)]
 
 
 # --- a busy launch -----------------------------------------------------------
@@ -1658,7 +1729,7 @@ def test_the_household_settings_ride_on_every_home(server, screens, env):
     assert device_home["name"] == "Handheld" and "tv" not in device_home
 
 
-def test_any_home_sets_the_household_settings_and_every_other_home_hears(server, screens, env, docker):
+def test_any_home_sets_the_household_settings_and_every_other_home_hears(server, screens, env, docker, pills):
     screens.open(DEVICE, 1280, 720, 60, name="Handheld")
     code, home = request(server + "/settings", "POST", {"group_by_kind": True, "clock": "12h"})
     assert code == 200 and home["settings"] == {"group_by_kind": True, "clock": "12h"}
@@ -1667,22 +1738,22 @@ def test_any_home_sets_the_household_settings_and_every_other_home_hears(server,
     fresh = screens_mod.Screens(env, docker, screens.padd, clock=screens.clock, tv=screens.tv)
     assert fresh.settings.group_by_kind() is True and fresh.settings.clock() == "12h"
     # All homes are equal: the TV's change is told to the devices, never to itself.
-    assert toasts(docker) == [(f"couchdogs-screen-{DEVICE}",
-                               "The TV grouped apps by kind and set the clock to 12-hour", "4")]
-    docker.execs.clear()
+    assert toasts(pills) == [(DEVICE,
+                               "The TV grouped apps by kind and set the clock to 12-hour", 4)]
+    pills.clear()
 
     # A paired device is the household's too (the owner wanted its Settings
     # page full): it sets them, and the TV says who changed its home.
     code, body = request(server + f"/screens/{DEVICE}/settings", "POST", {"clock": "24h"})
     assert code == 200 and body["settings"]["clock"] == "24h"
     assert screens.settings.clock() == "24h"
-    assert toasts(docker) == [("couchdogs-screen-tv-1", "Handheld set the clock to 24-hour", "4")]
+    assert toasts(pills) == [("tv", "Handheld set the clock to 24-hour", 4)]
     code, _ = request(server + f"/screens/{DEVICE}/settings", "POST", {"group_by_kind": False})
-    assert code == 200 and toasts(docker)[1:] == [
-        ("couchdogs-screen-tv-1", "Handheld stopped grouping apps", "4")]
+    assert code == 200 and toasts(pills)[1:] == [
+        ("tv", "Handheld stopped grouping apps", 4)]
     # The same value again changes nothing, so it says nothing.
     assert request(server + f"/screens/{DEVICE}/settings", "POST", {"group_by_kind": False})[0] == 200
-    assert len(toasts(docker)) == 2
+    assert len(toasts(pills)) == 2
     # Its own setting still works there.
     assert request(server + f"/screens/{DEVICE}/settings", "POST", {"joinable": False})[0] == 200
 
@@ -1751,11 +1822,13 @@ def test_a_test_screen_is_never_listed_as_a_watcher(screens):
     assert screens.tv_home()["watchers"] == []
 
 
-def test_a_device_home_stops_a_device_watching_it(screens, docker, padd):
+def test_a_device_home_stops_a_device_watching_it(screens, docker, padd, pills):
     screens.open(DEVICE, 1280, 720, 60, name="Handheld")
     screens.open(OTHER, 1280, 720, 60, name="Phone")
     screens.join(OTHER, DEVICE)
+    pills.wait(DEVICE)  # the join's own toast, before it is forgotten
     docker.execs.clear()
+    pills.clear()
     home = screens.unshare(DEVICE, OTHER)
     assert home["watchers"] == []
     # Its stream shows its own screen again on the server's next source poll,
@@ -1764,13 +1837,15 @@ def test_a_device_home_stops_a_device_watching_it(screens, docker, padd):
     assert joins_sent(padd)[-1] == {}
     # The watcher is told why (it lost the picture without pressing anything);
     # the screen that stopped it hears nothing, since a person there pressed it.
-    assert toasts(docker) == [(f"couchdogs-screen-{OTHER}", "Handheld stopped sharing", "4")]
+    assert toasts(pills) == [(OTHER, "Handheld stopped sharing", 4)]
 
 
-def test_the_tv_stops_watching_a_device_from_that_devices_home(screens, tv, docker, padd):
+def test_the_tv_stops_watching_a_device_from_that_devices_home(screens, tv, docker, padd, pills):
     screens.open(DEVICE, 1280, 720, 60, name="Handheld")
     screens.tv_join(DEVICE)
+    pills.wait(DEVICE)  # the join's own toast, before it is forgotten
     docker.execs.clear()
+    pills.clear()
     home = screens.unshare(DEVICE, "tv")
     assert home["watchers"] == []
     # The TV goes Home exactly as its own Home would: viewer gone, pads back.
@@ -1778,10 +1853,10 @@ def test_the_tv_stops_watching_a_device_from_that_devices_home(screens, tv, dock
     assert tv.watching() is None and tv.front() is None
     assert joins_sent(padd)[-1] == {}
     # Told on the TV, which lost its picture; not on the device.
-    assert toasts(docker) == [("couchdogs-screen-tv-1", "Handheld stopped sharing", "4")]
+    assert toasts(pills) == [("tv", "Handheld stopped sharing", 4)]
 
 
-def test_stopping_a_watcher_that_left_changes_nothing(screens, docker, padd):
+def test_stopping_a_watcher_that_left_changes_nothing(screens, docker, padd, pills):
     screens.open(DEVICE, 1280, 720, 60, name="Handheld")
     screens.open(OTHER, 1280, 720, 60, name="Phone")
     before = screens.home(DEVICE)
@@ -1791,7 +1866,7 @@ def test_stopping_a_watcher_that_left_changes_nothing(screens, docker, padd):
     # the answer is this home unchanged.
     assert screens.unshare(DEVICE, OTHER)["watchers"] == before["watchers"]
     assert screens.unshare(DEVICE, "tv")["watchers"] == []
-    assert toasts(docker) == [] and joins_sent(padd) == []
+    assert toasts(pills) == [] and joins_sent(padd) == []
     # A device watching another screen is not this one's to stop.
     screens.join(OTHER, "tv")
     assert screens.unshare(DEVICE, OTHER)["watchers"] == []
@@ -1909,14 +1984,14 @@ def test_no_tv_a_device_stops_another_device_watching_it(no_tv_server, no_tv_scr
     assert request(no_tv_server + "/unshare", "POST", {"screen": NO_TV_OTHER})[0] == 404
 
 
-def test_no_tv_settings_reach_every_device_home(no_tv_screens, docker):
+def test_no_tv_settings_reach_every_device_home(no_tv_screens, docker, pills):
     no_tv_screens.open(DEVICE, 1280, 720, 60, name="Handheld")
     no_tv_screens.open(NO_TV_OTHER, 1280, 720, 60)
     docker.execs.clear()
     home = no_tv_screens.set_settings(DEVICE, {"clock": "12h"})
     assert home["settings"]["clock"] == "12h"
-    assert toasts(docker) == [(f"couchdogs-screen-{NO_TV_OTHER}",
-                               "Handheld set the clock to 12-hour", "4")]
+    assert toasts(pills) == [(NO_TV_OTHER,
+                               "Handheld set the clock to 12-hour", 4)]
     assert all(name != TV_SCREEN for name, _cmd in docker.execs)
 
 
@@ -1942,3 +2017,72 @@ def test_no_tv_control_api_is_off(no_tv_tv, docker):
     # Every control route restarts or homes the TV's screen (ADR 0032).
     assert api.make_control(no_tv_tv, docker,
                             {"TV": "off", "TV_CONTROL_TOKEN": "t0ken-for-tests-0123456789"}) is None
+
+
+# --- the notify API and the Controls hint (ADR 0033) ------------------------
+
+def test_a_notice_reaches_the_screen_s_pill_socket(screens, pills):
+    assert screens.notify(DEVICE, {"op": "toast", "text": "Hello", "seconds": 4})
+    assert pills.wait(DEVICE)[-1] == (DEVICE, {"op": "toast", "text": "Hello", "seconds": 4.0})
+    # The pill's own bounds, checked here so a bad datagram is not only the
+    # daemon's line: an empty text or a length nobody waits for is refused.
+    assert not screens.notify(DEVICE, {"op": "toast", "text": " ", "seconds": 4})
+    assert not screens.notify(DEVICE, {"op": "toast", "text": "Hi", "seconds": 61})
+    assert not screens.notify(DEVICE, {"op": "dance"})
+    # A long text is cut, not refused.
+    assert screens.notify(DEVICE, {"op": "toast", "text": "x" * 400, "seconds": 4})
+    assert len(pills.wait(DEVICE)[-1][1]["text"]) == 200
+
+
+def test_a_notice_to_a_missing_pill_is_logged_and_never_raises(env, docker, padd, clock, tv, capsys):
+    s = screens_mod.Screens(env, docker, padd, clock=clock, tv=tv, spawn=lambda fn: fn())
+    assert s.notify("tv", {"op": "toast", "text": "Lost", "seconds": 4}) is False
+    assert "no pill" in capsys.readouterr().err
+
+
+def test_a_stream_notice_rides_the_source_poll(screens, pills):
+    # The one device's stream, not the screen: the runner's answer to the
+    # server's poll carries it.
+    screens.open(DEVICE, 1280, 720, 60)
+    assert screens.notify_stream(DEVICE, {"op": "badge", "glyph": "ring"})
+    assert screens.source(DEVICE)["notice"] == {"op": "badge", "glyph": "ring"}
+    assert screens.notify_stream(DEVICE, {"op": "clear"})
+    assert screens.source(DEVICE)["notice"] == {"op": "clear"}
+    # Only what a stream can draw without text is a stream notice.
+    assert not screens.notify_stream(DEVICE, {"op": "toast", "text": "Hi", "seconds": 4})
+    assert pills.wait(DEVICE, count=0, timeout=0.1) == []
+
+
+def test_the_controls_hint_is_shown_once_per_screen(screens, pills):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.hint(DEVICE)
+    notices = pills.wait(DEVICE)
+    assert notices[-1] == (DEVICE, {"op": "toast", "text": screens_mod.HINT_TEXT,
+                                    "seconds": screens_mod.HINT_SECONDS})
+    assert screens.settings.hinted(DEVICE)
+    screens.hint(DEVICE)
+    assert len([1 for _screen, notice in pills.all() if notice["op"] == "toast"]) == 1
+
+
+def test_an_app_that_opens_gives_the_screen_its_hint(screens, pills):
+    screens.open(DEVICE, 1280, 720, 60)
+    assert screens.launch(DEVICE, "es-de").get("started") == "es-de"
+    notices = pills.wait(DEVICE)
+    assert notices[-1][1]["text"] == screens_mod.HINT_TEXT
+    # Opening it again is not the first time: nothing more to say.
+    screens.go_home(DEVICE)
+    pills.clear()
+    screens.launch(DEVICE, "es-de")
+    screens.toast(DEVICE, "after")  # a later notice must not be the only one wait() sees
+    notices = pills.wait(DEVICE)
+    assert [notice for _screen, notice in notices if notice.get("text") == screens_mod.HINT_TEXT] == []
+
+
+def test_a_launch_that_waits_for_room_does_not_hint_yet(screens, pills, tv):
+    screens.open(DEVICE, 1280, 720, 60)
+    tv.launch("plex")
+    # es-de and plex need more than the budget together: the answer asks for a
+    # stop first, so no app has opened and nothing is shown.
+    answer = screens.launch(DEVICE, "es-de")
+    assert "needs_stop" in answer
+    assert pills.wait(DEVICE, count=0, timeout=0.1) == []

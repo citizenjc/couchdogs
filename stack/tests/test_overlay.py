@@ -1,13 +1,16 @@
-"""stack/images/screen/overlay.py: argument checks and the one-at-a-time pid file.
+"""stack/images/screen/overlay.py: the status pill's daemon (ADR 0033).
 
-GTK is not installed where the tests run and never imported here: drawing sits
-behind overlay.detach / overlay.show, which the tests replace."""
+The notice state machine, the validation and the socket are pure and tested
+here; the GTK drawing is imported only inside run(), so nothing here needs a
+display. One test runs run() with a stub gi to check the daemon comes up and
+goes down without GTK.
+"""
+import json
 import os
-import signal
-import subprocess
+import socket
 import sys
-import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -17,207 +20,182 @@ from conftest import STACK
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(STACK / "images/screen"))
 import overlay  # noqa: E402
+import pill  # noqa: E402
 
 
 @pytest.fixture
 def run_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
-    monkeypatch.setattr(overlay, "is_overlay", lambda pid: True)
     return tmp_path
 
 
 @pytest.fixture
-def spawned(monkeypatch):
-    calls = []
+def bound(run_dir):
+    sock = overlay.bind(run_dir / overlay.SOCKET_NAME)
+    yield sock
+    sock.close()
 
-    def fake_detach(kind, text, seconds):
-        calls.append((kind, text, seconds))
-        return 4242
 
-    monkeypatch.setattr(overlay, "detach", fake_detach)
-    return calls
-
+# --- What the command line accepts ------------------------------------------
 
 @pytest.mark.parametrize("argv", [
-    [], ["toast"], ["toast", "hi"], ["toast", "", "4"], ["toast", "hi", "0"],
+    [], ["dance"], ["toast"], ["toast", "hi"], ["toast", "", "4"], ["toast", "hi", "0"],
     ["toast", "hi", "-3"], ["toast", "hi", "61"], ["toast", "hi", "abc"],
     ["toast", "hi", "nan"], ["toast", "hi", "inf"], ["toast", "hi", "4", "x"],
-    ["prompt", "q"], ["clear", "x"], ["dance", "hi", "4"],
+    ["prompt", "q"], ["badge"], ["badge", "nope"], ["progress", "Home"],
+    ["progress", "", "1"], ["progress", "Home", "11"], ["clear", "x"], ["cancel", "x"],
+    ["daemon", "x"],
 ])
-def test_bad_arguments_exit_2_without_drawing(argv, run_dir, spawned):
+def test_bad_arguments_exit_2_without_sending(argv, run_dir):
     with pytest.raises(SystemExit) as e:
-        overlay.main(argv)
+        overlay.cli_message(argv)
     assert e.value.code == 2
-    assert spawned == []
-    assert not (run_dir / "couchdogs-overlay.pid").exists()
 
 
-def test_toast_and_prompt_start_a_detached_window(run_dir, spawned):
-    overlay.main(["toast", "Handheld joined", "4"])
-    overlay.main(["prompt", "Ask?", "20"])
-    assert spawned == [("toast", "Handheld joined", 4.0), ("prompt", "Ask?", 20.0)]
+def test_the_commands_make_the_daemon_s_messages():
+    assert overlay.cli_message(["toast", "Handheld joined", "4"]) == {
+        "op": "toast", "text": "Handheld joined", "seconds": 4.0}
+    assert overlay.cli_message(["prompt", "Ask?", "20"])["keys"] == [["A", "Yes"], ["B", "No"]]
+    assert overlay.cli_message(["badge", "ring"]) == {"op": "badge", "glyph": "ring"}
+    assert overlay.cli_message(["progress", "Home", "1"]) == {
+        "op": "progress", "label": "Home", "seconds": 1.0}
+    assert overlay.cli_message(["cancel"]) == {"op": "cancel"}
+    assert overlay.cli_message(["clear"]) == {"op": "clear"}
+    assert overlay.cli_message(["daemon"]) == {"op": "daemon"}
 
 
-def test_text_is_never_a_shell_string(run_dir, spawned):
-    overlay.main(["toast", "$(touch /x); `id` \"'", "60"])
-    assert spawned == [("toast", "$(touch /x); `id` \"'", 60.0)]
+def test_a_parsed_datagram_keeps_its_text_as_data():
+    assert overlay.parse(b'{"op":"toast","text":"$(touch /x); `id` \\"\'","seconds":60}') == {
+        "op": "toast", "text": "$(touch /x); `id` \"'", "seconds": 60.0}
 
 
-def test_new_overlay_stops_the_old_and_records_its_pid(run_dir, spawned, monkeypatch):
-    killed = []
-    monkeypatch.setattr(os, "kill", lambda pid, sig: killed.append((pid, sig)))
-    pidfile = run_dir / "couchdogs-overlay.pid"
-    pidfile.write_text("777\n")
-    overlay.main(["toast", "x", "4"])
-    assert killed == [(777, signal.SIGTERM)]
-    assert pidfile.read_text().strip() == "4242"
+@pytest.mark.parametrize("data", [
+    b"not json", b"[]", b'{"op":"dance"}', b'{"op":"toast"}',
+    b'{"op":"toast","text":"hi","seconds":true}', b'{"op":"progress","label":"Home","seconds":-1}',
+])
+def test_a_datagram_that_is_not_a_notice_is_refused(data):
+    with pytest.raises((ValueError, KeyError, TypeError)):
+        overlay.parse(data)
 
 
-def test_clear_stops_and_removes_the_pid_file(run_dir, spawned, monkeypatch):
-    killed = []
-    monkeypatch.setattr(os, "kill", lambda pid, sig: killed.append((pid, sig)))
-    pidfile = run_dir / "couchdogs-overlay.pid"
-    pidfile.write_text("777")
-    overlay.main(["clear"])
-    assert killed == [(777, signal.SIGTERM)]
-    assert not pidfile.exists()
-    assert spawned == []
+# --- The notice state machine -----------------------------------------------
+
+def test_a_toast_fades_in_and_out_and_is_over():
+    now = 100.0
+    notice = overlay.apply(overlay.NONE, overlay.message("toast", text="Hi", seconds=4), now)
+    assert notice.kind == "toast"
+    assert overlay.alpha(notice, now) == 0.0          # the first frame
+    assert overlay.alpha(notice, now + overlay.FADE_IN) == 1.0
+    assert overlay.alpha(notice, now + 2) == 1.0
+    assert 0 < overlay.alpha(notice, now + 3.95) < 1  # fading out before its end
+    assert overlay.alpha(notice, now + 4) == 0.0
+    assert not overlay.visible(notice, now + 4.3)
+    assert overlay.settled(notice, now + 4.3)          # nothing left to animate
+    assert not overlay.settled(notice, now + 2)        # still up: keep ticking
 
 
-def test_stale_pid_file_is_ignored(run_dir, spawned):
-    # A process that has exited: its pid is gone, kill says no such process.
-    p = subprocess.Popen(["true"])
-    p.wait()
-    pidfile = run_dir / "couchdogs-overlay.pid"
-    pidfile.write_text(str(p.pid))
-    overlay.main(["toast", "x", "4"])
-    assert pidfile.read_text().strip() == "4242"
-    overlay.main(["clear"])
-    assert not pidfile.exists()
+def test_a_badge_stays_until_it_is_cleared():
+    now = 10.0
+    badge = overlay.apply(overlay.NONE, overlay.message("badge", glyph="ring"), now)
+    assert badge.kind == "badge" and badge.until is None
+    assert overlay.visible(badge, now + 3600)
+    assert overlay.alpha(badge, now + 1) == 1.0
+    assert overlay.settled(badge, now + 1)             # shown once, no ticking
+    assert overlay.apply(badge, overlay.message("clear"), now + 2) == overlay.NONE
 
 
-def test_junk_pid_file_is_ignored(run_dir, spawned):
-    (run_dir / "couchdogs-overlay.pid").write_text("not a pid")
-    overlay.main(["toast", "x", "4"])
-    assert (run_dir / "couchdogs-overlay.pid").read_text().strip() == "4242"
+def test_progress_fills_from_one_message_and_cancel_takes_it_away():
+    now = 50.0
+    notice = overlay.apply(overlay.NONE, overlay.message("progress", label="Home", seconds=1.0), now)
+    assert overlay.progress(notice, now) == 0.0
+    assert overlay.progress(notice, now + 0.5) == pytest.approx(0.5)
+    assert overlay.progress(notice, now + 1) == 1.0
+    assert overlay.progress(notice, now + 9) == 1.0
+    assert overlay.alpha(notice, now + 0.5) == 1.0     # a meter does not fade while it fills
+    assert overlay.settled(notice, now + 1)            # full: the drawer can stop
+    assert overlay.apply(notice, overlay.message("cancel"), now + 0.4).kind == "none"
 
 
-def test_a_reused_pid_is_not_killed(run_dir, spawned, monkeypatch):
-    # The pid file outlives the overlay; a pid since given to another process
-    # must not get SIGTERM from us (we run as root).
-    monkeypatch.setattr(overlay, "is_overlay", lambda pid: False)
-    killed = []
-    monkeypatch.setattr(os, "kill", lambda pid, sig: killed.append(pid))
-    (run_dir / "couchdogs-overlay.pid").write_text("777")
-    overlay.main(["clear"])
-    assert killed == []
+def test_the_pill_slides_in_and_out():
+    now = 5.0
+    notice = overlay.apply(overlay.NONE, overlay.message("toast", text="Hi", seconds=4), now)
+    assert overlay.slide(notice, now) == -overlay.SLIDE
+    assert overlay.slide(notice, now + overlay.FADE_IN) == 0
+    assert overlay.slide(notice, now + 3.95) < 0        # leaving again
 
 
-def test_run_dir_falls_back_when_xdg_is_unset(monkeypatch):
-    # docker exec does not see the entrypoint's exported XDG_RUNTIME_DIR.
+def test_the_daemon_s_socket_takes_one_datagram(bound, run_dir):
+    assert overlay.send(overlay.message("toast", text="Hi", seconds=4))
+    data = bound.recv(4096)
+    assert json.loads(data) == {"op": "toast", "text": "Hi", "seconds": 4.0}
+    # A socket path with no daemon on it is not an error: the notice is lost.
+    assert not overlay.send({"op": "clear"}, run_dir / "nobody.sock")
+
+
+def test_the_socket_is_open_to_the_runner_container(run_dir):
+    # The runner is another container (uid 1000) and sends the datagrams.
+    path = run_dir / overlay.SOCKET_NAME
+    sock = overlay.bind(path)
+    try:
+        assert (path.stat().st_mode & 0o777) == 0o777
+    finally:
+        sock.close()
+
+
+def test_a_stale_socket_file_does_not_block_the_daemon(run_dir):
+    path = run_dir / overlay.SOCKET_NAME
+    path.write_text("")
+    sock = overlay.bind(path)
+    sock.close()
+
+
+def test_the_socket_path_is_in_the_screen_s_run_dir(monkeypatch):
     monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
-    assert overlay.pid_path().as_posix() == "/run/couchdogs/couchdogs-overlay.pid"
+    assert overlay.socket_path().as_posix() == "/run/couchdogs/couchdogs-overlay.sock"
 
 
 STUB_GI = '''
-import os, time
+import time
 from unittest.mock import MagicMock
 def require_version(*a): pass
 '''
 STUB_REPO = '''
-import os, time
+import time
 from unittest.mock import MagicMock
 GLib = MagicMock()
-GLib.idle_add = lambda f, *a: f(*a)
+GLib.unix_fd_add = lambda *a: 0
+GLib.timeout_add = lambda *a: 0
+GLib.unix_signal_add = lambda *a: 0
 Gtk = MagicMock()
-Gtk.main = lambda: time.sleep(30)
-if os.environ.get("STUB_FAIL"):
-    def boom(**kw):
-        raise RuntimeError("cannot open display")
-    Gtk.Window = boom
+Gtk.main = lambda: None
 '''
 
 
-@pytest.fixture
-def stub_cmd(tmp_path):
-    """overlay.py as `couchdogs-overlay` beside a stub gi (GTK is not installed)."""
-    gi = tmp_path / "stub/gi"
-    gi.mkdir(parents=True)
-    (gi / "__init__.py").write_text(STUB_GI)
-    (gi / "repository.py").write_text(STUB_REPO)
-    exe = tmp_path / "couchdogs-overlay"
-    exe.write_text((STACK / "images/screen/overlay.py").read_text())
-    env = {**os.environ, "PYTHONPATH": str(tmp_path / "stub"), "PYTHONDONTWRITEBYTECODE": "1",
-           "XDG_RUNTIME_DIR": str(tmp_path)}
-    env.pop("DISPLAY", None)
-    return exe, env, tmp_path
-
-
-def test_returns_promptly_while_the_window_is_still_up(stub_cmd):
-    # The runner's docker exec waits for the stdout pipe to close; the child
-    # sleeps 30 s, so capture_output returning proves it let go of the pipes.
-    exe, env, run = stub_cmd
-    t = time.monotonic()
-    try:
-        p = subprocess.run([sys.executable, str(exe), "toast", "hi", "30"],
-                           env=env, capture_output=True, timeout=10)
-        elapsed = time.monotonic() - t
-        pid = int((run / "couchdogs-overlay.pid").read_text())
-        os.kill(pid, 0)  # still alive
-    finally:
-        pf = run / "couchdogs-overlay.pid"
-        if pf.exists():
-            os.kill(int(pf.read_text()), signal.SIGKILL)
-    assert p.returncode == 0, p.stderr
-    assert elapsed < 5
-
-
-def test_a_window_that_fails_exits_1_and_leaves_no_pid_file(stub_cmd):
-    exe, env, run = stub_cmd
-    (run / "couchdogs-overlay.pid").write_text("999999\n")
-    p = subprocess.run([sys.executable, str(exe), "toast", "hi", "30"],
-                       env={**env, "STUB_FAIL": "1"}, capture_output=True, timeout=10)
-    assert p.returncode == 1
-    assert b"failed to start" in p.stderr
-    assert not (run / "couchdogs-overlay.pid").exists()
-
-
-def test_display_defaults_for_docker_exec(run_dir, spawned, monkeypatch):
+def test_the_daemon_comes_up_and_goes_down_without_a_display(tmp_path, monkeypatch, run_dir):
+    # run() is the only place GTK is imported: a stub proves the daemon's own
+    # startup (the socket, the window creation, the main loop) is display-free
+    # until the window itself is drawn.
+    stub = tmp_path / "stub"
+    (stub / "gi").mkdir(parents=True)
+    (stub / "gi/__init__.py").write_text(STUB_GI)
+    (stub / "gi/repository.py").write_text(STUB_REPO)
+    monkeypatch.syspath_prepend(str(stub))
     monkeypatch.delenv("DISPLAY", raising=False)
     monkeypatch.delenv("GDK_BACKEND", raising=False)
-    overlay.main(["toast", "x", "4"])
-    assert os.environ["DISPLAY"] == ":0"
-    assert os.environ["GDK_BACKEND"] == "x11"
+    sock = overlay.bind(run_dir / overlay.SOCKET_NAME)
+    try:
+        assert overlay.run(sock) == 0
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
+    # The `docker exec` fallback still sets the screen's own display.
+    assert os.environ["DISPLAY"] == ":0" and os.environ["GDK_BACKEND"] == "x11"
 
 
-def test_a_set_display_is_kept(run_dir, spawned, monkeypatch):
-    monkeypatch.setenv("DISPLAY", ":7")
-    overlay.main(["clear"])
-    assert os.environ["DISPLAY"] == ":7"
-
-
-def test_a_call_waits_for_the_lock(run_dir, spawned, monkeypatch):
-    # While another call holds the lock (it is between read-old and write-new),
-    # a second one must not start its window.
-    import fcntl
-    held = os.open(run_dir / "couchdogs-overlay.lock", os.O_CREAT | os.O_RDWR)
-    fcntl.flock(held, fcntl.LOCK_EX)
-    t = threading.Thread(target=overlay.main, args=(["toast", "b", "4"],))
-    t.start()
-    time.sleep(0.3)
-    assert spawned == []
-    fcntl.flock(held, fcntl.LOCK_UN)
-    t.join(timeout=5)
-    assert spawned == [("toast", "b", 4.0)]
-    os.close(held)
-
-
-def test_the_child_writes_its_stderr_to_a_log_beside_the_pid_file(run_dir):
-    # A GTK traceback before the window shows used to go to /dev/null; the
-    # host operator reads this file instead (docker exec <screen> cat ...).
-    assert overlay.log_path() == run_dir / "couchdogs-overlay.log"
-    (run_dir / "couchdogs-overlay.log").write_text("old traceback\n")
-    fd = overlay.open_log()
-    os.write(fd, b"new\n")
-    os.close(fd)
-    assert (run_dir / "couchdogs-overlay.log").read_text() == "new\n"  # truncated per call
+def test_the_pill_module_is_the_one_art_source():
+    # The overlay's cairo drawing takes every size and colour from pill.py; the
+    # numbers the server repeats are checked against it by test_pill_art.
+    assert pill.PILL_H == 72 and pill.MARGIN == overlay.pill.MARGIN
+    assert pill.glyph_shapes("ring")[0][0] == "ring"

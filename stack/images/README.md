@@ -5,8 +5,8 @@ Every image Couchdogs runs an app in is built on our own base. An install pulls 
 | Image | Directory | Holds |
 |---|---|---|
 | `couchdogs-base:local` | `base/` | Fedora 45 (pinned by digest), Mesa GL/EGL/Vulkan/VA drivers, the GLVND and Vulkan loaders, PipeWire/PulseAudio client libraries, user `retro` (uid 1000), the entrypoint |
-| `couchdogs-screen:local` | `screen/` | Gamescope, PipeWire with WirePlumber, `pactl`, `xprop`/`xwininfo`, GTK3 and `couchdogs-overlay` (messages over a running app, ADR 0019); runs as root with `HOME=/root` (it drives the TV); `entry.sh` is baked in as `/usr/local/bin/couchdogs-screen`, the command of compose's `screen-tv` and of the runner's device screens |
-| `couchdogs-viewer:local` | `viewer/` (context `stack/`) | GStreamer with PipeWire's plugin and `view.sh`, which shows a device screen on the TV (ADR 0018) with the same "On ..." marker a device on the TV sees (`server/brand/make_marker.py`); the runner starts it |
+| `couchdogs-screen:local` | `screen/` | Gamescope, PipeWire with WirePlumber, `pactl`, `xprop`/`xwininfo`, GTK3 and `couchdogs-overlay` (the status pill over a running app, ADR 0033, drawing from `pill.py`); runs as root with `HOME=/root` (it drives the TV); `entry.sh` is baked in as `/usr/local/bin/couchdogs-screen`, the command of compose's `screen-tv` and of the runner's device screens |
+| `couchdogs-viewer:local` | `viewer/` (context `stack/`) | GStreamer with PipeWire's plugin and `view.sh`, which shows a device screen on the TV (ADR 0018) with the same status pill a device on the TV sees (`server/brand/make_marker.py`, drawing from `images/screen/pill.py`); the runner starts it |
 
 ## Entrypoint
 
@@ -28,7 +28,7 @@ docker buildx build --builder couchdogs-builder -t couchdogs-base:local \
 docker buildx build --builder couchdogs-builder --load -t couchdogs-base:local base
 docker buildx build --builder couchdogs-builder --load -t couchdogs-screen:local \
     --build-context couchdogs-base:local=oci-layout://"$out":local screen
-# The viewer builds from stack/: it copies the server's marker script and the shell's font.
+# The viewer builds from stack/: it copies the server's marker script, the pill's art module and the shell's font.
 docker buildx build --builder couchdogs-builder --load -t couchdogs-viewer:local \
     --build-context couchdogs-base:local=oci-layout://"$out":local -f viewer/Dockerfile ..
 ```

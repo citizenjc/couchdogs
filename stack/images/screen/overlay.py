@@ -1,194 +1,426 @@
 #!/usr/bin/python3
-"""couchdogs-overlay: a message drawn over whatever the screen shows (ADR 0019).
+"""couchdogs-overlay: the status pill over whatever a screen shows (ADR 0033).
 
+    couchdogs-overlay daemon                      the one long-running drawer
     couchdogs-overlay toast  <text> <seconds>
     couchdogs-overlay prompt <text> <seconds>
-    couchdogs-overlay clear
+    couchdogs-overlay badge  ring
+    couchdogs-overlay progress <label> <seconds>
+    couchdogs-overlay cancel | clear
 
-The runner calls this through `docker exec` in the screen container, so the
-call must return at once: toast and prompt start a detached child that draws
-and exits after the seconds. One overlay per screen: a new one replaces the
-old, found through a pid file. The window takes no input. `prompt` has no
-caller since ADR 0027 (kept for later; nothing answers it today).
+The daemon binds `couchdogs-overlay.sock` in the screen's run directory and
+draws one pill at the top left, at the same 12 px margin (1080p) as the marker
+the server blends into a guest's stream. Every notice is one datagram, so there
+is no process per toast: the runner writes a JSON object to the socket (or runs
+this script's command line, which sends the same datagram) and the running GTK
+window updates.
 
-Window recipe (found in the ADR's spike): a normal full-screen window, depth 32
+    {"op": "toast", "text": "...", "seconds": 4}
+    {"op": "prompt", "text": "...", "seconds": 20, "keys": [["A", "Yes"], ["B", "No"]]}
+    {"op": "badge", "glyph": "ring"}
+    {"op": "progress", "label": "Home", "seconds": 1.0}
+    {"op": "cancel"}          the progress is over; nothing left to show
+    {"op": "clear"}           whatever shows goes
+
+The look, the words' font and every size are stack/images/screen/pill.py: the
+same module draws the PNGs the server and the viewer show, so all three look
+alike (the overlay draws with cairo, from the same shapes). Animations are
+short and cheap: the pill fades and slides in, a progress meter fills from the
+one start message (the drawer follows the clock, no per-frame messages), and
+the window is unmapped when nothing shows, so Gamescope is never left drawing
+an idle animation. Never more than one window: a newer notice replaces the old.
+
+Window recipe (found in ADR 0019's spike): a normal full-screen window, depth 32
 RGBA visual, tagged STEAM_OVERLAY = 1 after realize. Gamescope then draws it
 over the app and leaves focus on the app. An override-redirect popup was not
 drawn at all, so do not "simplify" to one.
 
-GTK is imported only inside show(), so the argument and pid-file logic can be
-tested where GTK is not installed.
+GTK is imported only inside run(), so the state machine, the validation and the
+socket can be tested where GTK is not installed.
 """
-import fcntl
+import json
 import math
 import os
-import select
 import signal
-import subprocess
+import socket
 import sys
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pill  # noqa: E402
+
 MAX_SECONDS = 60
-READY_WAIT = 3.0  # seconds to wait for the window to report in
+MAX_PROGRESS = 10
+SOCKET_NAME = "couchdogs-overlay.sock"
+MAX_DATAGRAM = 4096
+# The fallback for `docker exec`, which does not see the XDG_RUNTIME_DIR the
+# screen entrypoint exports.
+RUN_DIR = "/run/couchdogs"
+FADE_IN = 0.15   # s
+FADE_OUT = 0.20  # s
+SLIDE = 10       # px at 1080p: the pill comes in from the left
+FRAME_MS = 33    # the drawer's tick while something shows
+FADE_OUT_TAIL = FADE_OUT + 0.05  # how long a finished notice stays mapped
 
 
-def pid_path() -> Path:
-    # `docker exec` does not see the XDG_RUNTIME_DIR the screen entrypoint
-    # exports for Gamescope, so fall back to the screen's run directory
-    # (the tv-run volume, /run/couchdogs).
-    return Path(os.environ.get("XDG_RUNTIME_DIR") or "/run/couchdogs") / "couchdogs-overlay.pid"
+def run_dir() -> Path:
+    return Path(os.environ.get("XDG_RUNTIME_DIR") or RUN_DIR)
 
 
-def log_path() -> Path:
-    return pid_path().with_name("couchdogs-overlay.log")
+def socket_path() -> Path:
+    return run_dir() / SOCKET_NAME
 
 
-def open_log() -> int:
-    """The child's stderr: a file next to the pid file, truncated per call, so
-    a GTK failure before the window shows (the one place the runner only sees
-    "exited 1") can be read with `docker exec <screen> cat
-    /run/couchdogs/couchdogs-overlay.log` instead of needing a rebuild."""
-    return os.open(log_path(), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+# --- The notice state machine (pure: no GTK, no clock) -----------------------
 
-
-def usage() -> None:
-    print(__doc__.split("\n\n")[1].rstrip(), file=sys.stderr)
-    sys.exit(2)
-
-
-def parse(argv: list[str]):
-    """-> ("clear",) or (kind, text, seconds); exits 2 on anything else."""
-    if argv[:1] == ["clear"] and len(argv) == 1:
-        return ("clear",)
-    if len(argv) == 3 and argv[0] in ("toast", "prompt") and argv[1]:
-        try:
-            seconds = float(argv[2])
-        except ValueError:
-            usage()
-        # `0 < s` is false for nan; inf fails the upper bound.
-        if 0 < seconds <= MAX_SECONDS:
-            return (argv[0], argv[1], seconds)
-    usage()
-
-
-def is_overlay(pid: int) -> bool:
-    # The pid file can outlive the overlay and the pid be given to another
-    # process; we run as root, so only signal what is still one of ours.
+def _seconds(value, most):
+    if isinstance(value, bool):  # JSON true is not a duration
+        return None
     try:
-        cmd = Path(f"/proc/{pid}/cmdline").read_bytes()
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return None
+    # `0 < s` is false for nan; inf fails the upper bound.
+    return seconds if 0 < seconds <= most else None
+
+
+def message(op, text="", seconds=0.0, glyph="ring", keys=(), label=""):
+    """One notice as the datagram's dict, already validated. KeyError or
+    ValueError when it is not one, so a caller (and the tests) hear it."""
+    if op == "toast":
+        if not isinstance(text, str) or not text or _seconds(seconds, MAX_SECONDS) is None:
+            raise ValueError("a toast needs text and seconds")
+        return {"op": "toast", "text": text, "seconds": float(seconds)}
+    if op == "prompt":
+        if not isinstance(text, str) or not text or _seconds(seconds, MAX_SECONDS) is None:
+            raise ValueError("a prompt needs text and seconds")
+        chips = []
+        for key, name in keys:
+            if not isinstance(key, str) or not isinstance(name, str) or not key:
+                raise ValueError("a prompt's keys are pairs of strings")
+            chips.append([key, name])
+        return {"op": "prompt", "text": text, "seconds": float(seconds), "keys": chips}
+    if op == "badge":
+        pill.glyph_shapes(glyph)  # unknown glyphs are refused
+        return {"op": "badge", "glyph": glyph}
+    if op == "progress":
+        if not isinstance(label, str) or not label or _seconds(seconds, MAX_PROGRESS) is None:
+            raise ValueError("progress needs a label and seconds")
+        return {"op": "progress", "label": label, "seconds": float(seconds)}
+    if op in ("cancel", "clear"):
+        return {"op": op}
+    raise ValueError(f"no notice op {op!r}")
+
+
+def parse(data) -> dict:
+    """A datagram (bytes or str) as a message. Raises for anything else."""
+    if isinstance(data, bytes):
+        data = data.decode("utf-8")
+    parsed = json.loads(data)
+    if not isinstance(parsed, dict):
+        raise ValueError("a notice is a JSON object")
+    op = parsed.get("op")
+    keys = parsed.get("keys", ())
+    if not isinstance(keys, (list, tuple)):
+        raise ValueError("keys is a list of pairs")
+    return message(op, text=parsed.get("text", ""), seconds=parsed.get("seconds", 0),
+                   glyph=parsed.get("glyph", "ring"), keys=keys, label=parsed.get("label", ""))
+
+
+class Notice:
+    """What shows, and since when. `until` is when a toast or prompt ends (it
+    fades out just before); a progress notice fills until its start plus its
+    duration and then goes, unless the runner cancels it sooner."""
+
+    __slots__ = ("kind", "text", "glyph", "keys", "label", "started", "duration", "until")
+
+    def __init__(self, kind="none", text="", glyph="ring", keys=(), label="",
+                 started=0.0, duration=0.0, until=None):
+        self.kind = kind
+        self.text = text
+        self.glyph = glyph
+        self.keys = tuple(tuple(k) for k in keys)
+        self.label = label
+        self.started = started
+        self.duration = duration
+        self.until = until
+
+    def __eq__(self, other):
+        return isinstance(other, Notice) and all(
+            getattr(self, name) == getattr(other, name) for name in self.__slots__)
+
+    def __repr__(self):
+        return (f"Notice({self.kind!r}, text={self.text!r}, label={self.label!r}, "
+                f"started={self.started:.3f}, duration={self.duration:.3f}, until={self.until})")
+
+
+NONE = Notice()
+
+
+def apply(notice: Notice, msg: dict, now: float) -> Notice:
+    """The notice after `msg` at `now`. A new notice starts its animation; a
+    cancel or a clear ends whatever showed."""
+    op = msg["op"]
+    if op == "toast":
+        return Notice("toast", text=msg["text"], started=now,
+                      until=now + msg["seconds"])
+    if op == "prompt":
+        return Notice("prompt", text=msg["text"], keys=msg.get("keys", ()), started=now,
+                      until=now + msg["seconds"])
+    if op == "badge":
+        return Notice("badge", glyph=msg.get("glyph", "ring"), started=now)
+    if op == "progress":
+        return Notice("progress", label=msg["label"], started=now,
+                      duration=msg["seconds"], until=now + msg["seconds"])
+    return NONE  # cancel and clear
+
+
+def progress(notice: Notice, now: float) -> float:
+    """How full the meter is, 0 to 1."""
+    if notice.kind != "progress" or notice.duration <= 0:
+        return 0.0
+    return min(1.0, max(0.0, (now - notice.started) / notice.duration))
+
+
+def alpha(notice: Notice, now: float) -> float:
+    """The pill's opacity: fades in, stays, fades out before a toast or prompt
+    ends. A badge and a progress stay fully opaque until they go."""
+    if notice.kind == "none":
+        return 0.0
+    fade_in = min(1.0, (now - notice.started) / FADE_IN) if FADE_IN > 0 else 1.0
+    if notice.until is None:
+        return fade_in
+    left = notice.until - now
+    if left <= 0:
+        return 0.0
+    if notice.kind == "progress":
+        return fade_in
+    return fade_in * min(1.0, left / FADE_OUT)
+
+
+def visible(notice: Notice, now: float) -> bool:
+    """Whether the window has anything to draw (and so must be mapped)."""
+    if notice.kind == "none":
+        return False
+    if notice.until is None:
+        return True
+    return now < notice.until + (FADE_OUT_TAIL if notice.kind != "progress" else 0)
+
+
+def slide(notice: Notice, now: float) -> float:
+    """The pill's horizontal offset at 1080p: slides in from the margin's left
+    and out to it again, on a smooth curve."""
+    if notice.kind == "none":
+        return 0.0
+    t = min(1.0, max(0.0, (now - notice.started) / FADE_IN)) if FADE_IN > 0 else 1.0
+    in_at = 1 - (t * t * (3 - 2 * t))
+    out = 0.0
+    if notice.until is not None:
+        left = notice.until - now
+        if left < FADE_OUT:
+            out = 1 - min(1.0, max(0.0, left / FADE_OUT))
+    return -SLIDE * max(in_at, out)
+
+
+def settled(notice: Notice, now: float) -> bool:
+    """True when nothing will change by itself: no timer is needed then."""
+    if not visible(notice, now):
+        return True
+    if notice.kind == "progress":
+        return now >= (notice.until or 0)
+    if notice.kind == "badge":
+        return True
+    return now >= (notice.until or 0) + FADE_OUT_TAIL
+
+
+# --- The socket --------------------------------------------------------------
+
+def encode(msg: dict) -> bytes:
+    return json.dumps(msg, separators=(",", ":")).encode("utf-8")
+
+
+def bind(path: Path | None = None) -> socket.socket:
+    """The datagram socket the runner sends to: 0777, because the runner is
+    another container (uid 1000), and a stale file would block bind for ever."""
+    path = path or socket_path()
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+    sock.bind(str(path))
+    os.chmod(path, 0o777)
+    return sock
+
+
+def send(msg: dict, path: Path | None = None) -> bool:
+    """Send one notice to the screen's daemon. Never raises: a notice is a
+    courtesy, and the join or action it announces has already happened."""
+    path = path or socket_path()
+    try:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        try:
+            sock.sendto(encode(msg), str(path))
+        finally:
+            sock.close()
+        return True
     except OSError:
         return False
-    return b"couchdogs-overlay" in cmd
 
 
-def stop_current() -> None:
-    path = pid_path()
-    try:
-        pid = int(path.read_text().strip())
-    except (OSError, ValueError):
+# --- Drawing with cairo (inside the daemon) ----------------------------------
+
+def rounded(cr, x, y, w, h, r):
+    r = max(0.0, min(r, w / 2, h / 2))
+    cr.new_sub_path()
+    cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
+    cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
+    cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
+    cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
+    cr.close_path()
+
+
+def _rgba(color, alpha=1.0):
+    return (color[0] / 255.0, color[1] / 255.0, color[2] / 255.0, color[3] / 255.0 * alpha)
+
+
+def draw_glyph(cr, name, x, y, size, scale_alpha=1.0):
+    """One glyph from pill.GLYPH_SHAPES, in the module's 64-unit box."""
+    f = size / 64.0
+    for shape in pill.glyph_shapes(name):
+        color = _rgba(pill.glyph_color(shape), scale_alpha)
+        if shape[0] == "rect":
+            _, x0, y0, x1, y1, radius, _ = shape
+            rounded(cr, x + x0 * f, y + y0 * f, (x1 - x0) * f, (y1 - y0) * f, radius * f)
+            cr.set_source_rgba(*color)
+            cr.fill()
+        elif shape[0] == "ring":
+            _, cx, cy, radius, width, _ = shape
+            cr.set_line_width(max(1.0, width * f))
+            cr.set_source_rgba(*color)
+            cr.arc(x + cx * f, y + cy * f, radius * f, 0, 2 * math.pi)
+            cr.stroke()
+        else:
+            raise ValueError(f"unknown glyph shape {shape[0]!r}")
+
+
+def text_width(cr, size, words):
+    cr.set_font_size(size)
+    return cr.text_extents(words).width
+
+
+def draw_pill(cr, w, h, notice, now, scale):
+    """The pill at (margin, margin), scaled to a screen `h` tall: the same look
+    the server's baked art has, drawn here with cairo."""
+    margin = pill.MARGIN * scale
+    pill_h = pill.PILL_H * scale
+    border = max(1.0, pill.BORDER * scale)
+    glyph = pill.GLYPH * scale
+    pad_left = pill.PAD_LEFT * scale
+    pad_right = pill.PAD_RIGHT * scale
+    gap = pill.GAP * scale
+    text_px = pill.PROGRESS_TEXT_PX * scale if notice.kind == "progress" else pill.TEXT_PX * scale
+    cr.select_font_face(pill.FONT_FAMILY, 0, 1)  # normal slant, bold weight
+    words = notice.label if notice.kind == "progress" else notice.text
+    words_w = text_width(cr, text_px, words)
+    track_min = pill.TRACK_MIN * scale
+    inner = words_w if notice.kind != "progress" else max(words_w, track_min)
+    chip_w = 0.0
+    if notice.kind == "prompt":
+        chip_w = sum(text_width(cr, 26 * scale, f"{k} {v}") + 36 * scale for k, v in notice.keys)
+        chip_w += 16 * scale * max(0, len(notice.keys) - 1)
+    body_w = max(inner, chip_w)
+    # The badge is the round pill the stream shows, not a words pill with
+    # nothing in it: it must look the same on the screen and in a stream.
+    width = height if notice.kind == "badge" else pad_left + glyph + gap + body_w + pad_right
+    # A prompt needs the key chips under its words: a taller pill, the only one.
+    height = pill_h + (52 * scale if notice.kind == "prompt" else 0)
+    text_h = pill_h
+    x = margin + slide(notice, now) * scale
+    y = margin
+    rounded(cr, x, y, width, height, height / 2)
+    cr.set_source_rgba(*_rgba(pill.BG))
+    cr.fill_preserve()
+    cr.set_line_width(border)
+    cr.set_source_rgba(*_rgba(pill.ORANGE))
+    cr.stroke()
+    glyph_name = notice.glyph if notice.kind == "badge" else "screen"
+    glyph_x = x + ((width - glyph) / 2 if notice.kind == "badge" else pad_left)
+    draw_glyph(cr, glyph_name, glyph_x, y + (height - glyph) / 2, glyph)
+    text_x = x + pad_left + glyph + gap
+    cr.set_font_size(text_px)
+    extents = cr.text_extents(words)
+    # The visible ink box centred in the pill, as make_marker does: baseline is
+    # the box's top plus cairo's upward bearing.
+    top = y + (text_h - extents.height) / 2
+    if notice.kind == "progress":
+        top -= 2 * scale
+    if words:
+        cr.set_source_rgba(*_rgba(pill.WHITE))
+        cr.move_to(text_x, top + extents.y_bearing)
+        cr.show_text(words)
+    if notice.kind == "prompt":
+        cx = text_x
+        cy = y + pill_h + 6 * scale
+        for key, label in notice.keys:
+            cr.set_font_size(26 * scale)
+            w_chip = cr.text_extents(f"{key} {label}").width + 36 * scale
+            rounded(cr, cx, cy, w_chip, 40 * scale, 20 * scale)
+            cr.set_source_rgba(*_rgba(pill.WHITE, 0.18))
+            cr.fill()
+            cr.set_source_rgba(*_rgba(pill.WHITE))
+            cr.move_to(cx + 18 * scale, cy + 28 * scale)
+            cr.show_text(f"{key} {label}")
+            cx += w_chip + 16 * scale
+    if notice.kind == "progress":
+        fraction = progress(notice, now)
+        x0 = text_x
+        x1 = x + width - pad_right
+        y1 = y + height - pill.PAD_BOTTOM * scale
+        y0 = y1 - pill.TRACK_H * scale
+        radius = (y1 - y0) / 2
+        rounded(cr, x0, y0, max(0.0, x1 - x0), y1 - y0, radius)
+        cr.set_source_rgba(*_rgba(pill.TRACK))
+        cr.fill()
+        if fraction > 0:
+            rounded(cr, x0, y0, max(0.0, (x1 - x0) * fraction), y1 - y0, radius)
+            cr.set_source_rgba(*_rgba(pill.ORANGE))
+            cr.fill()
+
+
+def paint(cr, w, h, notice, now):
+    """The whole frame: transparent, then the pill with its animation."""
+    import cairo
+    cr.set_operator(cairo.OPERATOR_CLEAR)
+    cr.paint()
+    cr.set_operator(cairo.OPERATOR_OVER)
+    opacity = alpha(notice, now)
+    if opacity <= 0:
         return
-    if is_overlay(pid):
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
+    scale = h / pill.ART_HEIGHT
+    cr.push_group()
+    draw_pill(cr, w, h, notice, now, scale)
+    cr.pop_group_to_source()
+    cr.paint_with_alpha(opacity)
 
 
-def lock_path() -> Path:
-    return pid_path().with_name("couchdogs-overlay.lock")
+# --- The daemon --------------------------------------------------------------
 
-
-_lock_fd = -1
-
-
-def detach(kind: str, text: str, seconds: float) -> int:
-    """Start show() in a child with no parent to wait for; return its pid.
-
-    Double fork plus setsid, and the child's stdin/out point at /dev/null and
-    its stderr at the log file (open_log): the runner's `docker exec` returns
-    only when the process has exited AND every holder of its stdout/stderr
-    streams has closed them, and a file is not one of those streams. The child tells us over
-    a pipe once its window is up; no word within READY_WAIT seconds, or the
-    pipe closing empty (it died), raises RuntimeError."""
-    r, w = os.pipe()
-    try:
-        log_fd = open_log()
-    except OSError:
-        log_fd = os.open(os.devnull, os.O_WRONLY)  # no log is no reason to skip the toast
-    if os.fork() == 0:  # first child
-        os.setsid()
-        if os.fork() == 0:  # the window
-            os.close(r)
-            if _lock_fd >= 0:
-                os.close(_lock_fd)  # the call's lock must not outlive the call
-            devnull = os.open(os.devnull, os.O_RDWR)
-            for fd in (0, 1):
-                os.dup2(devnull, fd)
-            os.dup2(log_fd, 2)
-            os.close(devnull)
-            os.close(log_fd)
-            code = 1
-
-            def ready():
-                os.write(w, f"{os.getpid()}\n".encode())
-                os.close(w)
-
-            try:
-                show(kind, text, seconds, ready)
-                code = 0
-            finally:
-                os._exit(code)
-        os._exit(0)
-    os.close(w)
-    os.close(log_fd)
-    os.wait()  # the first child, gone at once
-    with os.fdopen(r) as f:
-        if not select.select([f], [], [], READY_WAIT)[0]:
-            raise RuntimeError("the overlay window did not come up in time")
-        line = f.readline()
-    if not line.strip():
-        raise RuntimeError("the overlay window failed to start (is DISPLAY right?)")
-    return int(line)
-
-
-def main(argv: list[str]) -> None:
-    global _lock_fd
-    cmd = parse(argv)
-    # `docker exec` brings neither of these; the screen's X server is :0.
+def run(sock: socket.socket | None = None) -> int:
+    """Bind the socket, show the window and answer notices until SIGTERM.
+    Imports GTK here, so everything above is testable without a display."""
     os.environ.setdefault("DISPLAY", ":0")
     os.environ.setdefault("GDK_BACKEND", "x11")
-    path = pid_path()
-    # One call at a time: a toast and a prompt arriving together must not both
-    # read the same old pid and each open a window.
-    _lock_fd = os.open(lock_path(), os.O_CREAT | os.O_RDWR, 0o600)
-    fcntl.flock(_lock_fd, fcntl.LOCK_EX)
-    try:
-        stop_current()
-        if cmd[0] == "clear":
-            path.unlink(missing_ok=True)
-            return
-        try:
-            pid = detach(*cmd)
-        except RuntimeError as e:
-            path.unlink(missing_ok=True)  # it named the window we just stopped
-            print(f"couchdogs-overlay: {e}", file=sys.stderr)
-            sys.exit(1)
-        # Temp file + rename: a second call must never read half a pid.
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(f"{pid}\n")
-        tmp.replace(path)
-    finally:
-        os.close(_lock_fd)
-        _lock_fd = -1
+    import subprocess
+    import time
 
-
-def show(kind: str, text: str, seconds: float, ready=lambda: None) -> None:
-    """Draw the box until the time is up or SIGTERM arrives (runs in the child).
-
-    ready() is called once the main loop runs with the window shown."""
     import gi
     gi.require_version("Gtk", "3.0")
     from gi.repository import GLib, Gtk
+
+    state = {"notice": NONE, "timer": None, "shown": False}
+    sock = sock or bind()
 
     win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
     win.set_title("couchdogs-overlay")
@@ -200,16 +432,12 @@ def show(kind: str, text: str, seconds: float, ready=lambda: None) -> None:
     win.set_app_paintable(True)
     win.fullscreen()
 
-    def draw(widget, cr):
-        import cairo
-        w, h = widget.get_allocated_width(), widget.get_allocated_height()
-        cr.set_operator(cairo.OPERATOR_CLEAR)
-        cr.paint()
-        cr.set_operator(cairo.OPERATOR_OVER)
-        draw_box(cr, w, h, kind, text)
+    def on_draw(widget, cr):
+        paint(cr, widget.get_allocated_width(), widget.get_allocated_height(),
+              state["notice"], time.monotonic())
         return False
 
-    win.connect("draw", draw)
+    win.connect("draw", on_draw)
 
     def tag(_widget):
         # Gamescope draws windows tagged STEAM_OVERLAY above the app. The tag
@@ -219,59 +447,105 @@ def show(kind: str, text: str, seconds: float, ready=lambda: None) -> None:
                         "-set", "STEAM_OVERLAY", "1"], check=False)
 
     win.connect("realize", tag)
-    GLib.timeout_add(int(seconds * 1000), lambda: Gtk.main_quit() or False)
+    win.realize()
+
+    def tick():
+        """One animation step: redraw, hide when the notice is over, and stop
+        ticking when nothing can change by itself (Gamescope then has no idle
+        animation to draw)."""
+        now = time.monotonic()
+        notice = state["notice"]
+        if not visible(notice, now):
+            if state["shown"]:
+                win.hide()
+                state["shown"] = False
+            state["timer"] = None
+            return False
+        if not state["shown"]:
+            win.show_all()
+            state["shown"] = True
+        win.queue_draw()
+        if settled(notice, now):
+            state["timer"] = None
+            return False
+        return True
+
+    def wake():
+        if state["timer"] is None:
+            state["timer"] = GLib.timeout_add(FRAME_MS, tick)
+
+    def on_readable(_fd, _condition):
+        try:
+            data = sock.recv(MAX_DATAGRAM)
+        except OSError:
+            return True
+        try:
+            msg = parse(data)
+        except (ValueError, KeyError, TypeError, json.JSONDecodeError) as e:
+            print(f"couchdogs-overlay: dropped a notice: {e}", file=sys.stderr)
+            return True
+        state["notice"] = apply(state["notice"], msg, time.monotonic())
+        wake()
+        return True
+
+    GLib.unix_fd_add(sock.fileno(), GLib.IO_IN, on_readable)
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: Gtk.main_quit() or False)
-    win.show_all()
-    GLib.idle_add(lambda: ready() or False)
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, lambda: Gtk.main_quit() or False)
     Gtk.main()
-    # Remove our own pid file entry (not a successor's).
+    sock.close()
+    return 0
+
+
+# --- The command line (a client of the daemon, for a person or a test) --------
+
+USAGE = {
+    "daemon": "couchdogs-overlay daemon",
+    "toast": "couchdogs-overlay toast <text> <seconds>",
+    "prompt": "couchdogs-overlay prompt <text> <seconds>",
+    "badge": "couchdogs-overlay badge ring",
+    "progress": "couchdogs-overlay progress <label> <seconds>",
+    "cancel": "couchdogs-overlay cancel",
+    "clear": "couchdogs-overlay clear",
+}
+
+
+def usage() -> None:
+    for line in USAGE.values():
+        print(line, file=sys.stderr)
+    sys.exit(2)
+
+
+def cli_message(argv):
+    """argv after the program name as a validated message, or exit 2."""
+    if not argv or argv[0] not in USAGE:
+        usage()
+    op = argv[0]
+    if op == "daemon" and len(argv) == 1:
+        return {"op": "daemon"}
     try:
-        if int(pid_path().read_text().strip()) == os.getpid():
-            pid_path().unlink()
-    except (OSError, ValueError):
+        if op == "toast" and len(argv) == 3:
+            return message("toast", text=argv[1], seconds=argv[2])
+        if op == "prompt" and len(argv) == 3:
+            return message("prompt", text=argv[1], seconds=argv[2],
+                           keys=(("A", "Yes"), ("B", "No")))
+        if op == "badge" and len(argv) == 2:
+            return message("badge", glyph=argv[1])
+        if op == "progress" and len(argv) == 3:
+            return message("progress", label=argv[1], seconds=argv[2])
+        if op in ("cancel", "clear") and len(argv) == 1:
+            return message(op)
+    except (ValueError, KeyError):
         pass
+    usage()
 
 
-def rounded(cr, x, y, w, h, r):
-    cr.new_sub_path()
-    cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
-    cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
-    cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
-    cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
-    cr.close_path()
-
-
-def draw_box(cr, w, h, kind, text):
-    """Charcoal box at 90% opacity, warm white text, bottom right (the shell's look)."""
-    scale = h / 1080
-    pad, size = 28 * scale, 34 * scale
-    cr.select_font_face("sans")
-    cr.set_font_size(size)
-    text_w = cr.text_extents(text).width
-    chip_h = 40 * scale
-    box_w = max(text_w + 2 * pad, 360 * scale)
-    box_h = size + 2 * pad + (chip_h + 16 * scale if kind == "prompt" else 0)
-    margin = 48 * scale
-    x, y = w - box_w - margin, h - box_h - margin
-    rounded(cr, x, y, box_w, box_h, 18 * scale)
-    cr.set_source_rgba(0.13, 0.13, 0.14, 0.90)  # charcoal
-    cr.fill()
-    cr.set_source_rgb(0.957, 0.937, 0.902)  # #f4efe6
-    cr.move_to(x + pad, y + pad + size * 0.8)
-    cr.show_text(text)
-    if kind == "prompt":
-        cx, cy = x + pad, y + pad + size + 16 * scale
-        cr.set_font_size(26 * scale)
-        for key, label in (("A", "Yes"), ("B", "No")):
-            cr.set_font_size(26 * scale)
-            chip_w = cr.text_extents(f"{key} {label}").width + 36 * scale
-            rounded(cr, cx, cy, chip_w, chip_h, chip_h / 2)
-            cr.set_source_rgba(0.957, 0.937, 0.902, 0.18)
-            cr.fill()
-            cr.set_source_rgb(0.957, 0.937, 0.902)
-            cr.move_to(cx + 18 * scale, cy + chip_h * 0.7)
-            cr.show_text(f"{key} {label}")
-            cx += chip_w + 16 * scale
+def main(argv) -> None:
+    msg = cli_message(argv)
+    if msg["op"] == "daemon":
+        sys.exit(run())
+    if not send(msg):
+        print(f"couchdogs-overlay: no daemon on {socket_path()}", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

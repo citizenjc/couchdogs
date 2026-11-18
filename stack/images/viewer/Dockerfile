@@ -19,7 +19,10 @@ RUN dnf -y install \
         xwininfo-1.1.7-2.fc45 \
     && dnf clean all
 
-COPY server/brand/make_marker.py images/viewer/view.py /usr/local/lib/couchdogs/
+# The pill's one art module (ADR 0033) is beside the screen's overlay, because
+# the screen image is built from stack/images/screen alone; the viewer copies it
+# next to make_marker.py, which imports it.
+COPY server/brand/make_marker.py images/screen/pill.py images/viewer/view.py /usr/local/lib/couchdogs/
 # Quicksand Bold, SIL OFL 1.1 (its licence travels with it).
 COPY shell/web/brand/Quicksand-Bold.ttf shell/web/brand/OFL.txt /usr/local/share/couchdogs/
 COPY images/viewer/view.sh /usr/local/bin/couchdogs-view

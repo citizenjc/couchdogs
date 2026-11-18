@@ -1,12 +1,12 @@
 #!/usr/bin/python3
-"""Runs the viewer's pipeline (view.sh builds it) and times its marker.
+"""Runs the viewer's pipeline (view.sh builds it) and times its status pill.
 
-gst-launch cannot change a running pipeline, and the "On <device>" marker has
-to: the pill with words for MARKER_WORDS seconds, then the glyph alone, as the
-"On the TV" marker a device sees (stack/server/src/marker.hpp). view.sh puts
-both in the pipeline as gdkpixbufoverlay elements named `pill` and `glyph`, the
-glyph at alpha 0; this swaps their alpha once the words have been up long
-enough. Without them (no device name) it only runs the pipeline.
+gst-launch cannot change a running pipeline, and the "On <device>" pill has to:
+the words for MARKER_WORDS seconds, then the join ring alone, as the "On the TV"
+pill a device sees (ADR 0033, stack/server/src/marker.hpp). view.sh puts both
+in the pipeline as gdkpixbufoverlay elements named `pill` and `glyph`, the ring
+at alpha 0; this swaps their alpha once the words have been up long enough.
+Without them (no device name) it only runs the pipeline.
 
     view.py <words-seconds> <gst-launch arguments...>
 """
