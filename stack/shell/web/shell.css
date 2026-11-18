@@ -148,10 +148,16 @@ h1 .dogs { color: var(--dogs); }
 /* Cards: the options menu, the start card, questions and errors. The page
    behind is dimmed with a plain translucent layer; the card centres in the
    space above the bottom bar. */
-#overlay { position: fixed; z-index: 1; top: 0; left: 0; right: 0; bottom: 0; display: none; align-items: center;
+/* The overlay is always in the tree, hidden by opacity and visibility, so a
+   card can also fade out: display: none cannot animate (ADR 0033). Hidden, it
+   takes no touch or click. */
+#overlay { position: fixed; z-index: 1; top: 0; left: 0; right: 0; bottom: 0; display: flex; align-items: center;
            justify-content: center; background: rgba(0, 0, 0, .65);
-           padding: 0 0 var(--bar-h); }
-#overlay.open { display: flex; animation: fade .18s ease-out; }
+           padding: 0 0 var(--bar-h); opacity: 0; visibility: hidden;
+           transition: opacity .16s ease-out, visibility 0s linear .16s; }
+#overlay.open, #overlay.closing { visibility: visible; }
+#overlay.open { opacity: 1; transition: opacity .18s ease-out; }
+#overlay.closing { opacity: 0; transition: opacity .16s ease-out, visibility 0s linear .16s; }
 #card { min-width: 56vh; max-width: 80vw; padding: 5vh 6vh; border-radius: 3vh; background: var(--tile);
         box-shadow: 0 2vh 6vh rgba(0, 0, 0, .5); display: flex; flex-direction: column; align-items: center;
         gap: 2.5vh; animation: pop .2s ease-out; }

@@ -407,14 +407,22 @@ function hints() {
 
 function open(next) {
   if (card && card.timer) clearTimeout(card.timer);
-  card = next;
   const box = $("card");
-  if (!card) {
-    $("overlay").className = "";
-    box.replaceChildren();
+  if (!next) {
+    card = null;
+    // Let the card fade out before its content goes: a node removed in the same
+    // frame cannot animate (ADR 0033: cards in and out, nothing else moves).
+    $("overlay").className = "closing";
+    setTimeout(() => {
+      if (card === null) {
+        $("overlay").className = "";
+        box.replaceChildren();
+      }
+    }, 160);
     hints();
     return;
   }
+  card = next;
   const parts = [];
   if (card.app && card.app.icon) {
     parts.push(appIcon(card.app.icon, "icon" + (card.kind === "start" ? "" : " small")));

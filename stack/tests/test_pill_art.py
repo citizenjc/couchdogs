@@ -71,7 +71,7 @@ def test_the_progress_frames_are_drawn_from_the_badge_to_the_full_pill():
     # Frame 0 is exactly the badge the stream already shows: the ring has
     # nothing to jump to.
     assert first.size == badge.size
-    assert list(first.getdata()) == list(badge.getdata())
+    assert first.tobytes() == badge.tobytes()
     # The last frame is the words pill, wider than the badge.
     assert last.height == pill.PILL_H and last.width > badge.width
     # Frames grow: the drawer can pick one by time and see the ring become the
