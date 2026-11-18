@@ -34,6 +34,7 @@ class FakeRunner:
         self.store_reply = {"apps": [{"id": "plex", "title": "Plex", "state": "install"}]}
         self.install_error = None  # install.InstallError to raise
         self.remove_error = None  # runner.StoreBusy to raise
+        self.tv_present = True  # TV=on (ADR 0032): the bare paths are the TV's
 
     def state(self):
         return {"apps": [{"id": "es-de", "title": "EmulationStation", "icon": "",

@@ -12,7 +12,9 @@ containers that exited (ES-DE "Quit", a crash, an OOM kill at the cap),
 brings the shell back when the app in front is gone, sets the baselayer
 again whenever the screen lost it (a restarted screen starts with none and
 shows nothing), and tells padd the front again (a restarted padd knows none
-and routes the pads nowhere).
+and routes the pads nowhere). An install with no TV (TV=off in .env, ADR
+0032) has no screen to keep up: its runner is the household's (store,
+wizard, settings) and reconcile does nothing.
 
 The TV can show a device's screen (M6c step 2): a viewer container
 (viewer.py) runs on it as app "watch", put in front like an app. Home, any
@@ -86,6 +88,16 @@ BLANK_SCREEN_EVERY = 600
 
 def log(message: str):
     print(f"runner: {message}", file=sys.stderr, flush=True)
+
+
+def tv_on(env: Mapping[str, str]) -> bool:
+    """Whether this install has a TV (ADR 0032).
+
+    `TV=off` in .env means compose left screen-tv and the TV's shell out, so
+    nothing may watch, drive or show anything on a TV screen. A missing key
+    means on: an install made before the setting kept its TV.
+    """
+    return (env.get("TV") or "on").strip().lower() != "off"
 
 
 def _web_port(env) -> int:
@@ -186,6 +198,12 @@ class Runner:
         # The TV is compose's screen-tv. A remote device gets a screen of its
         # own (screens.py); the rest of this class works the same for both.
         self.screen_id = screen_id
+        # Whether the household has a TV, and whether this runner drives a
+        # screen at all (ADR 0032). Without a TV the runner is still the
+        # household's (store, wizard, settings): it just has no screen, so it
+        # watches nothing and puts nothing in front.
+        self.tv_present = tv_on(env)
+        self.has_screen = screen_id != SCREEN or self.tv_present
         # The store's signed index and its cache: the only source of recipes
         # (ADR 0030). One instance for the household, shared with the
         # Installer (main builds it once and screens.py hands both to device
@@ -296,7 +314,13 @@ class Runner:
     def _recover(self):
         """Front app from the screen's baselayer, if it names a running app.
         padd is told the front either way, the shell included: it routes
-        nothing until it knows one."""
+        nothing until it knows one.
+
+        A runner with no TV (ADR 0032) has no screen to read and no front to
+        tell padd: the household's work starts from its home instead.
+        """
+        if not self.has_screen:
+            return
         try:
             self._recover_front()
         finally:
@@ -324,6 +348,8 @@ class Runner:
     def _send_front(self):
         """Tells padd which container gets the pads: the latest front, read
         under the padd lock so sends never overtake each other."""
+        if not self.has_screen:  # no TV: there is no screen whose pads these are
+            return
         with self._padd_lock:
             with self._lock:
                 container, gesture, pads = self._front_pads
@@ -662,10 +688,15 @@ class Runner:
                 self._focused = None
             self._front, self._front_appid = app_id, appid
             self._front_pads = (container, gesture, pads)
-            self._set_baselayer(appid)
+            if self.has_screen:  # no TV (ADR 0032): no screen to put it on
+                self._set_baselayer(appid)
         self._send_front()
 
     def go_home(self) -> dict:
+        if not self.has_screen:
+            # No TV (ADR 0032): nothing to put in front, and no join can point
+            # at a TV screen that is not there, so this is the household home.
+            return self.state()
         self._show(None, self.shell_container, SHELL_APPID, "short")
         self._drop_viewer()
         return self.state()
@@ -933,7 +964,13 @@ class Runner:
 
     def reconcile(self):
         """One pass: drop exited apps, Home if the front app is gone, tag
-        windows, keep the baselayer on the app in front."""
+        windows, keep the baselayer on the app in front.
+
+        A runner with no TV (ADR 0032) has no screen to reconcile and no
+        household work that a pass does: it returns at once, so nothing tries
+        to read an X display that is not there."""
+        if not self.has_screen:
+            return
         # A launch or stop in progress owns the containers (and may hold the
         # lock through a pull): removal waits for the next pass, Home and the
         # screen do not.
@@ -1076,7 +1113,7 @@ class Runner:
 
     def _watch_blank(self, blank: bool):
         """Heals a TV whose home is not shown: the screen, else the kiosk."""
-        if self.screen_id != SCREEN or not blank:
+        if self.screen_id != SCREEN or not self.tv_present or not blank:
             self._blank_since = None
             return
         now = self.clock()

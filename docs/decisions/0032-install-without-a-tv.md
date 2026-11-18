@@ -8,7 +8,7 @@ Every home is equal (ADR 0029 amendment, 0031), but the install still needs a TV
 
 ## Decision
 
-`TV=on|off` in `.env`. Setup writes `TV=off` when no output is connected (asking first, or with `ASSUME_YES`) and still picks the GPU by its render node, because device screens and the encoder need it. With `TV=off`, `screen-tv` and the TV shell are left out through a compose profile, the runner skips everything that watches the TV (its home, the blank-home watchdog, the TV picture check, "Join the TV"), and padd treats a pad plugged into the host like any other unknown pad: ignored. The household (store, wizard, devices, sign-in code) stays in the runner whatever `TV` says. Turning a TV on later is `./couchdogs setup` again with the TV connected.
+`TV=on|off` in `.env`. Setup writes `TV=off` when no output is connected (asking first, or with `ASSUME_YES`) and still picks the GPU by its render node, because device screens and the encoder need it. With `TV=off`, `screen-tv` and the TV shell are left out through a compose profile that only `compose.no-tv.yml` sets (setup adds that file to `COMPOSE_FILE`; a profile in the base file would drop the TV of every install made before `TV` existed), the runner skips everything that watches the TV (its home, the blank-home watchdog, the TV picture check, "Join the TV"), and padd treats a pad plugged into the host like any other unknown pad: ignored. The household (store, wizard, devices, sign-in code) stays in the runner whatever `TV` says. Turning a TV on later is `./couchdogs setup` again with the TV connected.
 
 ## Consequences
 

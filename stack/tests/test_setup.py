@@ -51,6 +51,8 @@ def repo(tmp_path: Path) -> Path:
     r = tmp_path / "repo"
     (r / "stack").mkdir(parents=True)
     shutil.copy(REPO / "couchdogs", r / "couchdogs")
+    # Setup refuses to write TV=off without it: compose would then fail.
+    shutil.copy(REPO / "stack/compose.no-tv.yml", r / "stack/compose.no-tv.yml")
     return r
 
 
@@ -105,11 +107,105 @@ def test_two_connected_gpus_asks(repo, tmp_path):
     assert "several GPUs" in r.stdout + r.stderr
 
 
-def test_no_connected_gpu_fails(repo, tmp_path):
-    sysroot = make_sys(tmp_path / "sys", gpus=(("card1", "renderD129", GPU, "HDMI-A-2", "disconnected"),))
+def no_output_sys(tmp_path, name="sys"):
+    """One GPU with nothing connected: no TV, but a render node."""
+    return make_sys(tmp_path / name, virtual=False,
+                    gpus=(("card1", "renderD129", GPU, "HDMI-A-2", "disconnected"),))
+
+
+def test_no_connected_output_sets_up_without_a_tv(repo, tmp_path):
+    # ADR 0032: a household that only streams to phones and handhelds needs no
+    # TV, but it still needs a GPU: device screens and the encoder use its
+    # render node.
+    r = run(repo, no_output_sys(tmp_path), ASSUME_YES="1")
+    assert r.returncode == 0, r.stderr
+    env = read_env(repo)
+    assert env["TV"] == "off"
+    assert env["DRI_CARD"] == "/dev/dri/card1"
+    assert env["RENDER_NODE"] == "/dev/dri/renderD129"
+    # The override that leaves screen-tv and the TV's shell out.
+    assert env["COMPOSE_FILE"] == "compose.yml:compose.no-tv.yml"
+    assert "COMPOSE_PROFILES" not in env
+    assert "No TV found: setting up without one" in r.stdout
+    # The TV's own settings keep their defaults, so turning a TV on later is
+    # setup again and nothing else.
+    assert env["TV_RESOLUTION"] == "1920x1080"
+    assert env["TV_FPS"] == "60"
+    assert env["TV_KMS_CONNECTOR_NAME"] == ""
+    assert env["SOUND_CARD"] == "0"
+
+
+def test_setting_up_without_a_tv_can_be_refused(repo, tmp_path):
+    r = run(repo, no_output_sys(tmp_path), stdin="n\n")
+    assert r.returncode != 0
+    assert not (repo / "stack/.env").exists()
+
+
+def test_no_output_and_no_render_node_fails(repo, tmp_path):
+    sysroot = no_output_sys(tmp_path)
+    (sysroot / "class/drm/renderD129").rename(sysroot / "class/drm/nothing-here")
     r = run(repo, sysroot, ASSUME_YES="1")
     assert r.returncode == 1
-    assert "no GPU with a connected HDMI or DisplayPort output" in r.stderr
+    assert "no GPU with a render node" in r.stderr
+    assert not (repo / "stack/.env").exists()
+
+
+def test_several_gpus_without_a_tv_asks(repo, tmp_path):
+    # card0 (virtual) and card1, neither with an output: two render nodes to
+    # pick from, and no TV output to tell them apart.
+    sysroot = make_sys(tmp_path / "sys",
+                       gpus=(("card1", "renderD129", GPU, "HDMI-A-2", "disconnected"),))
+    r = run(repo, sysroot, stdin="\n2\n\n\ny\n")
+    assert r.returncode == 0, r.stderr
+    env = read_env(repo)
+    assert env["TV"] == "off"
+    assert env["DRI_CARD"] == "/dev/dri/card1"
+    assert env["RENDER_NODE"] == "/dev/dri/renderD129"
+    (repo / "stack/.env").unlink()
+    r = run(repo, sysroot, ASSUME_YES="1")
+    assert r.returncode != 0
+    assert "several GPUs" in r.stdout + r.stderr
+
+
+def test_a_connected_output_sets_tv_on_and_no_override(repo, tmp_path):
+    r = run(repo, make_sys(tmp_path / "sys"), ASSUME_YES="1")
+    assert r.returncode == 0, r.stderr
+    env = read_env(repo)
+    assert env["TV"] == "on"
+    # The TV's two services have no profile in compose.yml: nothing to add.
+    assert "COMPOSE_FILE" not in env and "COMPOSE_PROFILES" not in env
+    assert "TV output: card1 HDMI-A-2" in r.stdout
+
+
+def test_an_env_from_before_tv_keeps_its_tv(repo, tmp_path):
+    # The owner's install: an .env with no TV key and no COMPOSE_FILE. A
+    # rewrite with the TV on adds TV=on and still no override.
+    (repo / "stack/.env").write_text(f"DATA_DIR={tmp_path}/d\nLIBRARY_DIR={tmp_path}/l\nSOUND_CARD=1\n")
+    assert run(repo, make_sys(tmp_path / "sys"), stdin="rewrite\ny\n").returncode == 0
+    env = read_env(repo)
+    assert env["TV"] == "on" and "COMPOSE_FILE" not in env
+
+
+def test_the_no_tv_file_follows_the_outputs_and_keeps_other_files(repo, tmp_path):
+    (repo / "stack/.env").write_text("COMPOSE_FILE=compose.yml:compose.build.yml\n")
+    sysroot = no_output_sys(tmp_path, "sys-notv")
+    # No TV: "Set up without a TV?", the two folders, "rewrite", "write".
+    assert run(repo, sysroot, stdin="\n\n\nrewrite\ny\n").returncode == 0
+    env = read_env(repo)
+    assert env["COMPOSE_FILE"] == "compose.yml:compose.build.yml:compose.no-tv.yml" and env["TV"] == "off"
+    # A TV connected later: the override goes, the clone's build file stays.
+    assert run(repo, make_sys(tmp_path / "sys"), stdin="rewrite\ny\n").returncode == 0
+    env = read_env(repo)
+    assert env["COMPOSE_FILE"] == "compose.yml:compose.build.yml" and env["TV"] == "on"
+
+
+def test_no_tv_without_the_override_file_fails(repo, tmp_path):
+    # An install folder from before ADR 0032: compose would fail on every
+    # command with COMPOSE_FILE naming a missing file, so setup says what to save.
+    (repo / "stack/compose.no-tv.yml").unlink()
+    r = run(repo, no_output_sys(tmp_path), ASSUME_YES="1")
+    assert r.returncode == 1
+    assert "compose.no-tv.yml" in r.stderr
     assert not (repo / "stack/.env").exists()
 
 

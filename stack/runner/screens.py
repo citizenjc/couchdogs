@@ -35,6 +35,13 @@ ends its join, and so does the target screen stopping. A screen opened as a
 test (label `couchdogs.test`) is never offered and cannot be joined: a test
 screen would otherwise sit on every home in the house. A watched screen is not
 stopped for being idle.
+
+An install with no TV (TV=off in .env, ADR 0032) has no TV screen and no TV
+shell, so every TV-only part here is skipped: no TV entry in a home's join
+list, no TV picture check, no join to the TV, and the TV's own home answers
+"this install has no TV" (404). The household (store, wizard, settings, the
+sign-in code) stays here whatever `TV` says: this object holds the household's
+runner (`self.tv`), which with a TV is also the TV's screen.
 """
 import re
 import socket
@@ -49,7 +56,7 @@ from dockerapi import Docker, DockerError
 from focus import TIMEOUT, Screen
 from install import Installer
 from sizes import ConfigError, parse_size
-from runner import NAME_LABEL, TV_SCREEN, Runner, RunnerError, _web_port, log
+from runner import NAME_LABEL, TV_SCREEN, Runner, RunnerError, _web_port, log, tv_on
 from images import core_image
 from settings import CLOCKS, Settings
 from spec import PAIR_DIR, PAIR_VOLUME, RUN_DIR, SCREENS_VOLUME, gpu_requests, volume_mount
@@ -187,8 +194,11 @@ class Screens:
         self._joins: dict[str, str] = {}  # device -> the screen it joined
         # "tv" or a device -> (checked at, has a picture)
         self._pictures: dict[str, tuple[float, bool]] = {}
-        # The TV's runner: it shows a device's screen (tv_join).
+        # The household's runner (ADR 0032): with a TV it is also the TV's
+        # screen (it shows a device's screen, tv_join); with none it is only
+        # the household's (store, wizard, settings, the installer).
         self.tv = tv
+        self.tv_present = tv_on(env)
         # One installer for the whole household: an image belongs to the house,
         # not to a screen, so a device's store sees the TV's queue. The TV's
         # runner has one; a runner without a TV makes its own here.
@@ -197,7 +207,7 @@ class Screens:
         # cannot make a cycle. Device to device needs no such check (a device
         # screen only ever shows its own apps, ADR 0025).
         self._cycle_lock = threading.Lock()
-        if tv is not None:
+        if tv is not None and self.tv_present:
             tv.join_ok = lambda on: self._join_ok("tv", on)
 
     # --- The API behind /screens -----------------------------------------
@@ -252,8 +262,8 @@ class Screens:
         """
         _check(device)
         self._leave(device)
-        if self._watching() == device and self.runner(device).front() is None:
-            self._tv_runner().go_home()
+        if self.tv_present and self._watching() == device and self.runner(device).front() is None:
+            self._household_runner().go_home()
             self._send_joins()
             log(f"tv: {device} left, back to the TV's home")
             self.toast("tv", f"{self._display(device)} left")
@@ -276,6 +286,7 @@ class Screens:
         self._known(device)
         self._open_to_joins(screen)
         if screen == "tv":
+            self._no_tv()
             # The pad would move to the TV while the stream stays on the
             # device's own screen (the server cannot capture a TV with no
             # picture).
@@ -395,7 +406,9 @@ class Screens:
         A test screen is never offered, and never the device's own screen."""
         offered = []
         # Not while the TV shows this device: it would see itself (join refuses).
-        if self.settings.joinable("tv") and self._tv_has_picture() and self._watching() != device:
+        # No TV at all (ADR 0032): the home offers only other device screens.
+        if (self.tv_present and self.settings.joinable("tv") and self._tv_has_picture()
+                and self._watching() != device):
             offered.append({"screen": "tv", "title": TV_NAME,
                             "front_title": self.tv.front_title() if self.tv else None,
                             "away_minutes": None})
@@ -424,7 +437,11 @@ class Screens:
 
     def _tv_has_picture(self) -> bool:
         """The TV's PipeWire publishes Gamescope's node, checked like a device
-        screen's (_ready)."""
+        screen's (_ready). False without a TV (ADR 0032): there is no container
+        to ask, and nothing may offer a join to it."""
+        if not self.tv_present:
+            return False
+
         def check() -> bool:
             try:
                 code, out = self.docker.exec(TV_SCREEN, TV_NODE, timeout=5)
@@ -449,14 +466,33 @@ class Screens:
 
     # --- The TV joins a device's screen (M6c step 2) ---------------------
 
-    def _tv_runner(self) -> Runner:
+    def _household_runner(self) -> Runner:
+        """The runner holding the household (ADR 0032): the store, the wizard,
+        the sign-in code, the installer. With a TV it is the TV's own runner,
+        so a device's home and the TV's talk to the same object; without one
+        it is still that runner, only with no screen."""
         if self.tv is None:
-            raise RunnerError("this runner has no TV")
+            raise RunnerError("this runner has no household")
         return self.tv
 
+    def _no_tv(self):
+        """The TV's own paths on an install that has none (ADR 0032).
+
+        A 404, the same answer as for any screen that is not there: the page
+        that asks cannot exist, because no TV shell is running.
+        """
+        if not self.tv_present:
+            raise NoSuchScreen("this install has no TV")
+
+    def _homes(self) -> list[str]:
+        """Every live home a courtesy reaches: the TV when the install has
+        one, then every running device screen."""
+        return (["tv"] if self.tv_present else []) + self._live()
+
     def _watching(self) -> str | None:
-        """The device the TV shows, or None (also when Docker does not answer)."""
-        if self.tv is None:
+        """The device the TV shows, or None (also when Docker does not answer,
+        and on an install with no TV)."""
+        if self.tv is None or not self.tv_present:
             return None
         try:
             return self.tv.watching()
@@ -466,7 +502,8 @@ class Screens:
 
     def tv_home(self) -> dict:
         """The TV shell's page: its apps, and the device screens it can show."""
-        tv = self._tv_runner()
+        self._no_tv()
+        tv = self._household_runner()
         state = tv.state()
         with self._lock:
             joined_tv = {d for d, s in self._joins.items() if s == "tv"}
@@ -490,9 +527,10 @@ class Screens:
 
     def tv_join(self, device: str) -> dict:
         """The TV shows the device's screen, its pads play there, until TV Home."""
+        self._no_tv()
         _check(device)
         self._known(device)
-        tv = self._tv_runner()
+        tv = self._household_runner()
         with self._cycle_lock:
             with self._lock:
                 joined = self._joins.get(device)
@@ -511,8 +549,9 @@ class Screens:
 
     def tv_go_home(self) -> dict:
         """Home on the TV (Guide on a TV pad, the page's Back): ends watching."""
+        self._no_tv()
         watched = self._watching()
-        self._tv_runner().go_home()
+        self._household_runner().go_home()
         self._send_joins()
         if watched is not None:
             self.toast(watched, f"{TV_NAME} left")
@@ -555,8 +594,8 @@ class Screens:
         try:
             if frm == on or not self.settings.joinable(on):
                 return False
-            if on == "tv":  # only a device joins the TV
-                return frm != "tv" and self._watching() != frm and self._tv_has_picture()
+            if on == "tv":  # only a device joins the TV, and only with one there
+                return frm != "tv" and self.tv_present and self._watching() != frm and self._tv_has_picture()
             labels = self._live_entries().get(on) if DEVICE_RE.fullmatch(on) else None
             if labels is None or TEST_LABEL in labels:
                 return False
@@ -601,7 +640,7 @@ class Screens:
         the store is the household's, and its apps run on any screen.
         """
         _check(device)
-        return self._tv_runner().store()
+        return self._household_runner().store()
 
     def household(self, device: str) -> Runner:
         """The runner holding the household, asked from `device`'s shell.
@@ -611,7 +650,7 @@ class Screens:
         a household with no TV meets the wizard on the first device that connects.
         """
         _check(device)
-        return self._tv_runner()
+        return self._household_runner()
 
     def signout(self, device: str | None = None) -> dict:
         """Sign out every browser (ADR 0031), from a screen or the LAN page.
@@ -623,10 +662,10 @@ class Screens:
         """
         if device not in (None, "tv"):
             _check(device)
-        self._tv_runner().household_signout()
+        self._household_runner().household_signout()
         text = (f"{self._display(device)} signed out every browser" if device
                 else "The Couchdogs page signed out every browser")
-        for other in ["tv", *self._live()]:
+        for other in self._homes():
             if other != device:
                 self.toast(other, text)
         return {}
@@ -634,12 +673,12 @@ class Screens:
     def install(self, device: str, app_id: str) -> dict:
         _check(device)
         log(f"{device}: installing {app_id}")
-        return self._tv_runner().install(app_id)
+        return self._household_runner().install(app_id)
 
     def remove_app(self, device: str, app_id: str) -> dict:
         _check(device)
         log(f"{device}: removing {app_id}")
-        return self._tv_runner().remove_app(app_id)
+        return self._household_runner().remove_app(app_id)
 
     # --- Who may join, names and toasts ---------------------------------
 
@@ -655,6 +694,8 @@ class Screens:
         screens and the TV, if it shows the screen, to its home."""
         if screen != "tv":
             _check(screen)
+        else:
+            self._no_tv()
         try:
             self.settings.set_joinable(screen, on)
         except ValueError as e:
@@ -670,7 +711,7 @@ class Screens:
             for device in gone:
                 log(f"{device}: {self._display(screen)} closed to joins, back home")
             if screen != "tv" and self._watching() == screen:
-                self._tv_runner().go_home()
+                self._household_runner().go_home()
                 log(f"tv: {screen} closed to joins, back to the TV's home")
                 gone.append("tv")
             if gone:
@@ -688,6 +729,8 @@ class Screens:
         """
         if screen != "tv":
             _check(screen)
+        else:
+            self._no_tv()
         keys = [key for key in ("joinable", "group_by_kind", "clock") if key in body]
         if not keys:
             raise ScreenError('expected {"joinable": true|false}, {"group_by_kind": true|false} '
@@ -726,7 +769,7 @@ class Screens:
                 # Every other home hears of it, not only the TV: all homes are
                 # equal, and a household may have no TV at all.
                 text = f"{self._display(screen)} {' and '.join(said)}"
-                for other in ["tv", *self._live()]:
+                for other in self._homes():
                     if other != screen:
                         self.toast(other, text)
         return self.tv_home() if screen == "tv" else self.home(screen)
@@ -746,7 +789,10 @@ class Screens:
         """Show `text` over the app on that screen for a few seconds, on its own
         thread (as the idle stops): a stuck screen must not hold up a join, a
         leave or the 1 s pass. Never raises: a toast is a courtesy, and the
-        join or leave it announces has already happened."""
+        join or leave it announces has already happened. A toast to the TV on
+        an install with none (ADR 0032) is dropped before it becomes an exec."""
+        if screen == "tv" and not self.tv_present:
+            return
         self.spawn(lambda: self._toast(screen, text))
 
     def _toast(self, screen: str, text: str):
@@ -787,7 +833,7 @@ class Screens:
             # so this is what brings the TV home.
             log(f"tv: {watched}'s screen stopped, back to the TV's home")
             try:
-                self._tv_runner().go_home()
+                self._household_runner().go_home()
             except DockerError as e:
                 log(f"tv: {e}")
             watched = None

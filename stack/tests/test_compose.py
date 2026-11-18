@@ -1,6 +1,10 @@
 import json
+import os
 import re
+import shutil
+import subprocess
 
+import pytest
 import yaml
 
 from conftest import STACK
@@ -64,6 +68,10 @@ def test_build_services_in_build_file():
 SERVICES = {**COMPOSE["services"], **BUILD["services"]}
 # Our own server replaced Wolf (ADR 0012): a plain `up` starts it with the TV.
 RUNTIME_SERVICES = {"screen-tv", "shell", "runner", "padd", "server", "web", "viewer"}
+# The two services that need a display (ADR 0032): compose.no-tv.yml, which
+# setup adds to COMPOSE_FILE when no output is connected, leaves them out.
+TV_SERVICES = {"screen-tv", "shell"}
+NO_TV = yaml.safe_load((STACK / "compose.no-tv.yml").read_text())
 # App images are built and signed by the store repo's CI (ADR 0030); Couchdogs
 # builds its own base, screen, viewer and the stack's services.
 BUILD_SERVICES = {"shell-image", "base-image", "screen-image", "viewer-image",
@@ -74,6 +82,10 @@ def profiles(name: str) -> list[str]:
     return SERVICES[name].get("profiles", [])
 
 
+def depends(name: str) -> list[str]:
+    return [d if isinstance(d, str) else next(iter(d)) for d in SERVICES[name].get("depends_on", [])]
+
+
 def test_services_are_the_runtime_and_the_builds():
     # Owner, 2026-11-14: the old Wolf-driven TV path (Moonlight or direct
     # mode) is gone, not a fallback.
@@ -81,9 +93,27 @@ def test_services_are_the_runtime_and_the_builds():
 
 
 def test_runtime_services_in_no_profile():
-    # `docker compose up -d` starts them all; there is no profile to pick.
+    # `docker compose up -d` starts them all, so an install made before TV
+    # existed (no COMPOSE_FILE, no COMPOSE_PROFILES in .env) keeps its TV on
+    # update (ADR 0032).
     for name in RUNTIME_SERVICES:
         assert profiles(name) == [], name
+
+
+def test_the_no_tv_file_only_puts_the_tv_services_in_a_profile():
+    # ADR 0032: with no TV, `up` leaves Gamescope and the TV's shell out.
+    assert NO_TV["services"] == {name: {"profiles": ["tv"]} for name in TV_SERVICES}
+
+
+def test_nothing_outside_the_tv_services_depends_on_one():
+    # A profile left off must not leave a dangling dependency (compose refuses
+    # to start the dependent service, or errors). Only the TV's own shell may
+    # depend on the TV's screen.
+    for name in SERVICES:
+        if name in TV_SERVICES:
+            continue
+        assert not (set(depends(name)) & TV_SERVICES), name
+    assert depends("shell") == ["screen-tv", "runner"]
 
 
 def test_nothing_uses_the_old_tv_path():
@@ -456,3 +486,55 @@ def test_runner_reads_the_store_index_from_env():
     # so the store says it cannot reach anything instead of inventing a repo.
     assert SERVICES["runner"]["environment"]["STORE_INDEX"] == "${STORE_INDEX:-}"
     assert "RECIPES_DIR" not in SERVICES["runner"]["environment"]
+
+
+# --- An install without a TV (ADR 0032) --------------------------------------
+
+def started(no_tv: bool) -> set[str]:
+    """The runtime services `docker compose up` starts with no profile on, with
+    or without compose.no-tv.yml merged over compose.yml."""
+    merged = {name: dict(svc) for name, svc in COMPOSE["services"].items()}
+    if no_tv:
+        for name, extra in NO_TV["services"].items():
+            merged[name] = {**merged[name], "profiles": merged[name].get("profiles", []) + extra["profiles"]}
+    return {name for name, svc in merged.items() if not svc.get("profiles")}
+
+
+@pytest.mark.parametrize("no_tv,expected", [
+    (False, RUNTIME_SERVICES),
+    (True, RUNTIME_SERVICES - TV_SERVICES),
+])
+def test_the_no_tv_file_only_decides_the_two_tv_services(no_tv, expected):
+    up = started(no_tv)
+    assert up == expected
+    # No dangling dependency either way: everything a started service depends
+    # on is started too (compose refuses or silently skips otherwise).
+    for name in up:
+        assert set(depends(name)) <= up, name
+
+
+def compose_config(tmp_path, compose_file: str) -> dict:
+    """`docker compose config` of a copy of the compose files, as `up` reads
+    them with this COMPOSE_FILE.
+
+    Needs a standalone compose binary; skipped where there is none."""
+    found = os.environ.get("COUCHDOGS_COMPOSE") or shutil.which("docker-compose")
+    if not found:
+        pytest.skip("no standalone docker-compose")
+    folder = tmp_path / "stack"
+    folder.mkdir(parents=True)
+    for name in ("compose.yml", "compose.no-tv.yml"):
+        shutil.copy(STACK / name, folder / name)
+    (folder / ".env").write_text(
+        "DATA_DIR=/srv/d\nLIBRARY_DIR=/srv/l\nDRI_CARD=/dev/dri/card0\nRENDER_NODE=/dev/dri/renderD128\n"
+        f"COMPOSE_FILE={compose_file}\n")
+    out = subprocess.run([found, "config", "--format", "json"], cwd=folder, capture_output=True,
+                         text=True, timeout=60, env={"PATH": "/usr/bin:/bin"})
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)["services"]
+
+
+def test_compose_config_with_and_without_the_no_tv_file(tmp_path):
+    # The real parser: the override leaves both TV services out and still configures.
+    assert set(compose_config(tmp_path / "notv", "compose.yml:compose.no-tv.yml")) == RUNTIME_SERVICES - TV_SERVICES
+    assert set(compose_config(tmp_path / "tv", "compose.yml")) == RUNTIME_SERVICES

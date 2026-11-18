@@ -1,10 +1,12 @@
 #!/bin/bash
 # Couchdogs helper. `./couchdogs setup` detects the GPU wired to the TV, its
 # HDMI sound card and the TV's resolution, asks two folders (data and library),
-# and writes .env beside compose.yml. It works from an install folder
-# (compose.yml next to this script) and from a clone (stack/compose.yml). It
-# only reads /sys; it writes .env and creates the data folders, plus the
-# library subfolders after a yes (ADR 0004).
+# and writes .env beside compose.yml. With no output connected it sets the
+# install up without a TV (TV=off, ADR 0032) and only picks the GPU by its
+# render node. It works from an install folder (compose.yml next to this
+# script) and from a clone (stack/compose.yml). It only reads /sys; it writes
+# .env and creates the data folders, plus the library subfolders after a yes
+# (ADR 0004).
 # `./couchdogs pair` pairs a Moonlight device from a shell, for a host with no
 # TV in front of it (the TV's home screen is the usual way, M6b); `devices`,
 # `rename` and `forget` do what the TV's Settings > Devices page does (ADR 0029).
@@ -33,7 +35,7 @@ DRY=${DRY:-0}
 die() { echo "couchdogs: $*" >&2; exit 1; }
 
 usage() {
-    echo "usage: ./couchdogs setup          detect the TV's GPU and write .env" >&2
+    echo "usage: ./couchdogs setup          detect the GPU (and the TV) and write .env" >&2
     echo "       ./couchdogs pair [--name NAME] [ID] [PIN]" >&2
     echo "                     list devices waiting to pair, or send one its PIN (and a name)" >&2
     echo "       ./couchdogs devices          list the devices that have paired" >&2
@@ -74,6 +76,21 @@ connected_cards() {
         case $conn in HDMI*|DP*|DVI*) ;; *) continue ;; esac
         echo "$card $conn"
     done | sort -u -k1,1
+}
+
+# Cards with a render node, as "card render" lines. Device screens and the
+# encoder need a GPU, never a TV (ADR 0032), so this is what an install with
+# no connected output picks from.
+render_cards() {
+    local c name render
+    for c in "$SYSFS_ROOT"/class/drm/card*; do
+        [[ -d "$c" ]] || continue
+        name=${c##*/}
+        # card0 and card1, not their connectors (card1-DP-1, card1-HDMI-A-1).
+        [[ "$name" =~ ^card[0-9]+$ ]] || continue
+        render=$(render_node_for "$name") || continue
+        echo "$name $render"
+    done
 }
 
 render_node_for() {
@@ -162,27 +179,64 @@ folder_setting() {
 }
 
 setup() {
-    local cards card conn render sound mode choice n
+    local cards card conn="" render sound mode choice n tv=on
     mapfile -t cards < <(connected_cards)
     n=${#cards[@]}
-    ((n > 0)) || die "no GPU with a connected HDMI or DisplayPort output (is the TV on?)"
-    choice=1
-    if ((n > 1)); then
-        ((ASSUME_YES == 0)) || die "several GPUs have a connected output; run without ASSUME_YES to pick one"
-        echo "Several GPUs have a connected output:"
-        for ((i = 0; i < n; i++)); do echo "  $((i + 1))) ${cards[i]}"; done
-        choice=$(ask "Which one is the TV? [1-$n] ")
-        if [[ ! "$choice" =~ ^[0-9]+$ ]] || ((choice < 1 || choice > n)); then
-            die "no such choice: $choice"
+    if ((n == 0)); then
+        # No output connected. A household may only ever stream to its
+        # devices, so a TV is not required (ADR 0032); a GPU is, because every
+        # device screen and the encoder need its render node.
+        echo "No TV found: setting up without one (run setup again with the TV on to add it)."
+        if ((ASSUME_YES == 0)) && [[ "$(ask "Set up without a TV? [Y/n] ")" == [nN]* ]]; then
+            die "nothing set up"
+        fi
+        tv=off
+        mapfile -t cards < <(render_cards)
+        n=${#cards[@]}
+        ((n > 0)) || die "no GPU with a render node (a device screen needs one; is /dev/dri there?)"
+        choice=1
+        if ((n > 1)); then
+            ((ASSUME_YES == 0)) || die "several GPUs have a render node; run without ASSUME_YES to pick one"
+            echo "Several GPUs found (there is no TV output to tell them apart):"
+            for ((i = 0; i < n; i++)); do echo "  $((i + 1))) ${cards[i]}"; done
+            choice=$(ask "Which GPU should Couchdogs use? [1-$n] ")
+            if [[ ! "$choice" =~ ^[0-9]+$ ]] || ((choice < 1 || choice > n)); then
+                die "no such choice: $choice"
+            fi
+        fi
+    else
+        choice=1
+        if ((n > 1)); then
+            ((ASSUME_YES == 0)) || die "several GPUs have a connected output; run without ASSUME_YES to pick one"
+            echo "Several GPUs have a connected output:"
+            for ((i = 0; i < n; i++)); do echo "  $((i + 1))) ${cards[i]}"; done
+            choice=$(ask "Which one is the TV? [1-$n] ")
+            if [[ ! "$choice" =~ ^[0-9]+$ ]] || ((choice < 1 || choice > n)); then
+                die "no such choice: $choice"
+            fi
         fi
     fi
-    read -r card conn <<<"${cards[choice - 1]}"
-    render=$(render_node_for "$card") || die "no render node found for $card"
-    if ! sound=$(sound_card_for "$card"); then
-        # Intel iGPUs put HDMI audio on the chipset's audio device instead.
-        sound=0
-        echo "couchdogs: no sound card on the same device as $card; using card 0." \
-            "Check /proc/asound/cards and set SOUND_CARD in $ENV_NAME if the TV has no sound." >&2
+    if [[ "$tv" == on ]]; then
+        read -r card conn <<<"${cards[choice - 1]}"
+        render=$(render_node_for "$card") || die "no render node found for $card"
+    else
+        read -r card render <<<"${cards[choice - 1]}"
+    fi
+    if [[ "$tv" == on ]]; then
+        if ! sound=$(sound_card_for "$card"); then
+            # Intel iGPUs put HDMI audio on the chipset's audio device instead.
+            sound=0
+            echo "couchdogs: no sound card on the same device as $card; using card 0." \
+                "Check /proc/asound/cards and set SOUND_CARD in $ENV_NAME if the TV has no sound." >&2
+        fi
+        mode=$(head -n 1 "$SYSFS_ROOT/class/drm/$card-$conn/modes" 2>/dev/null || true)
+        [[ -n "$mode" ]] || mode=1920x1080
+    else
+        # The TV's sound card, mode and connector keep their values (or their
+        # defaults) so turning the TV on later is setup again and nothing else.
+        # Nothing is guessed here: there is no output to read a mode from.
+        sound=$(keep SOUND_CARD 0)
+        mode=""
     fi
     local vendor compose="" nvidia=0
     vendor=$(gpu_vendor_for "$card")
@@ -198,20 +252,29 @@ setup() {
         echo "couchdogs: NVIDIA needs the NVIDIA Container Toolkit for Docker" \
             "(see docs/host-setup.md); setup does not check that it is installed." >&2
     fi
-    mode=$(head -n 1 "$SYSFS_ROOT/class/drm/$card-$conn/modes" 2>/dev/null || true)
-    [[ -n "$mode" ]] || mode=1920x1080
 
     local data library key
     data=$(folder_setting DATA_DIR "$COMPOSE_DIR/data" "Couchdogs data folder")
     library=$(folder_setting LIBRARY_DIR "$COMPOSE_DIR/library" "Library folder")
 
     # COMPOSE_FILE: keep what a clone set (compose.build.yml), and add or drop
-    # the NVIDIA file according to the card found now.
+    # the NVIDIA file according to the card found now, and the no-TV file
+    # according to the outputs found now (ADR 0032). The no-TV file is an
+    # override, not a profile in compose.yml, so an install made before TV
+    # existed (no COMPOSE_FILE, no COMPOSE_PROFILES) keeps its TV on update.
     local cf
     cf=$(keep COMPOSE_FILE "")
     cf=${cf//:compose.nvidia.yml/}
-    [[ "$cf" != compose.nvidia.yml ]] || cf=
+    cf=${cf//:compose.no-tv.yml/}
+    [[ "$cf" != compose.nvidia.yml && "$cf" != compose.no-tv.yml ]] || cf=
     if ((nvidia == 1)); then cf=${cf:-compose.yml}:compose.nvidia.yml; fi
+    if [[ "$tv" == off ]]; then
+        # An install folder made before ADR 0032 lacks the file; compose would
+        # then fail on every command, so say what to fetch instead.
+        [[ -f "$COMPOSE_DIR/compose.no-tv.yml" ]] ||
+            die "no TV needs $COMPOSE_DIR/compose.no-tv.yml (stack/compose.no-tv.yml in the repository); save it there and run setup again"
+        cf=${cf:-compose.yml}:compose.no-tv.yml
+    fi
     [[ "$cf" == "" || "$cf" == compose.yml ]] || compose=$'\nCOMPOSE_FILE='$cf
 
     # Optional overrides, written only when set (environment or kept .env).
@@ -237,6 +300,9 @@ setup() {
     values=$(cat <<VALUES
 DATA_DIR=$data
 LIBRARY_DIR=$library
+# on | off: off means no TV (no screen-tv, no TV shell; ADR 0032). Detected
+# every time, never kept: setup writes what the host has now.
+TV=$tv
 DRI_CARD=/dev/dri/$card
 RENDER_NODE=/dev/dri/$render
 # Detected every time, never kept: the card is what decides it.
@@ -244,7 +310,7 @@ GPU_VENDOR=$vendor
 # Empty: the runner uses DRI_CARD (headless Gamescope needs a primary node too).
 CARD_NODE=$(keep CARD_NODE "")
 SOUND_CARD=$sound
-TV_RESOLUTION=$(keep TV_RESOLUTION "$mode")
+TV_RESOLUTION=$(keep TV_RESOLUTION "${mode:-1920x1080}")
 TV_FPS=$(keep TV_FPS 60)
 TV_KMS_CONNECTOR_NAME=$(keep TV_KMS_CONNECTOR_NAME "")
 SCREEN_AUDIO_SINK=$(keep SCREEN_AUDIO_SINK "")
@@ -264,7 +330,12 @@ WEB_URL=$(keep WEB_URL "")
 WEB_HOSTS=$(keep WEB_HOSTS "")$overrides$kept$compose
 VALUES
 )
-    echo "TV output: $card $conn"
+    if [[ "$tv" == on ]]; then
+        echo "TV output: $card $conn"
+    else
+        echo "TV: none (TV=off; run setup again with the TV on to add it)"
+        echo "GPU: $card (render node $render)"
+    fi
     echo "data folder: $data"
     local sub path note okey
     for sub in roms bios media games; do

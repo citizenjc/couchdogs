@@ -100,7 +100,10 @@ A remote device's own screen (M6a, screens.py; the server calls these):
   POST /screens/<device>/store/install|remove
                                       as the bare paths; no open screen needed
 
-The bare paths are the TV's.
+The bare paths are the TV's. An install with no TV (TV=off in .env, ADR 0032)
+has no TV shell, so those answer 404 "this install has no TV": its homes are
+the device ones, with the household, store and wizard calls they already use.
+The control API is off there too: there is no TV screen to restart.
 
 Control API for Home Assistant (ADR 0006 semantics, carried over from the TV
 supervisor as ADR 0013 says): only when TV_CONTROL_TOKEN is set and at least
@@ -134,7 +137,7 @@ from focus import Screen
 import storeindex
 from install import DEFAULT_STATE_DIR, InstallError, Installer
 from runner import (APPS_DIR, HouseholdConflict, PaddClient, Runner, RunnerBusy, RunnerError, StoreBusy,
-                    WrongCode, log)
+                    WrongCode, log, tv_on)
 from screens import (TV_SCREEN, NoSuchScreen, ScreenError, ScreenNotReady, Screens,
                      ScreenUnavailable)
 
@@ -430,6 +433,10 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 if self.path == "/store/install":
                     return self.call(lambda: runner.install(app_id), 202)
                 return self.call(lambda: runner.remove_app(app_id))
+            if not runner.tv_present:
+                # The bare /launch and /stop are the TV shell's (ADR 0032): with
+                # no TV an app started here would have no screen to show on.
+                return self.reply(404, {"error": "this install has no TV"})
             app_id = _app_id(body)
             if app_id is None:
                 return self.reply(400, {"error": 'expected {"app_id": ...}'})
@@ -470,6 +477,10 @@ def _in_background(what: str, fn):
 
 def make_control(runner: Runner, docker: Docker, env) -> ThreadingHTTPServer | None:
     """The Home Assistant API, or None (nothing listening) without a usable token."""
+    if not tv_on(env):
+        # Every route here restarts, homes or stops the TV's screen (ADR 0032).
+        log("control: off (this install has no TV)")
+        return None
     token = env.get("TV_CONTROL_TOKEN", "")
     if not token:
         log("control: off (set TV_CONTROL_TOKEN to enable)")
@@ -571,7 +582,13 @@ def main():
     control = make_control(runner, docker, env)
     if control is not None:
         threading.Thread(target=control.serve_forever, daemon=True).start()
-    threading.Thread(target=reconcile_forever, args=(runner, threading.Event()), daemon=True).start()
+    if runner.has_screen:
+        threading.Thread(target=reconcile_forever, args=(runner, threading.Event()), daemon=True).start()
+    else:
+        # No TV (ADR 0032): there is no screen to keep up, and no page that
+        # would show one. The household, the store and every device home are
+        # served by the same runner (screens_forever below does the devices).
+        log("no TV: the household runs without a screen")
     threading.Thread(target=screens_forever, args=(screens, threading.Event()), daemon=True).start()
     # The first store fetch, on its own thread and after the loops above: a
     # slow or unreachable registry and cosign must never keep the TV's home,

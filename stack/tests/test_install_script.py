@@ -110,6 +110,15 @@ def test_nvidia_compose_file_lands_in_the_folder(tmp_path):
     assert (out / "compose.nvidia.yml").read_text() == (REPO / "stack/compose.nvidia.yml").read_text()
 
 
+def test_no_tv_compose_file_lands_in_the_folder(tmp_path):
+    # Setup writes compose.no-tv.yml into COMPOSE_FILE on a host with no TV
+    # (ADR 0032), so an install folder without the file could not start.
+    out = tmp_path / "install"
+    r = run(out, tmp_path)
+    assert r.returncode == 0, r.stderr
+    assert (out / "compose.no-tv.yml").read_text() == (REPO / "stack/compose.no-tv.yml").read_text()
+
+
 def test_no_terminal_with_a_release_ref_names_the_image_tag(tmp_path):
     out = tmp_path / "install"
     r = run(out, tmp_path, tty=False, COUCHDOGS_REF="v1.2.0")

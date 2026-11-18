@@ -251,6 +251,13 @@ def is_wolfs(device) -> bool:
     return str(getattr(device, "name", "") or "").startswith(WOLF_NAME_PREFIX)
 
 
+def tv_on(env=os.environ) -> bool:
+    """Whether this install has a TV (ADR 0032). `TV=off` in .env means
+    compose left screen-tv out, so a pad plugged into the host has no front to
+    play on; a missing key means on."""
+    return (env.get("TV") or "on").strip().lower() != "off"
+
+
 def _open_device(path: str):
     import evdev  # only in the image: the tests use fakes
     return evdev.InputDevice(path)
@@ -275,12 +282,18 @@ class _RealPad:
 
 
 class Pads:
-    """Finds, grabs and reads the real pads."""
+    """Finds, grabs and reads the real pads.
+
+    `tv=False` (TV=off in .env, ADR 0032) means the install has no TV screen:
+    a pad plugged into the host has nowhere to play (its pads belong to screen
+    "tv", router.py), so it is left alone and logged once per node. Remote
+    devices' pads come from the server, not from here, and are unaffected.
+    """
 
     def __init__(self, router, open_device=_open_device, sysfs: str = "/sys",
                  list_nodes: Callable[[], list[str]] = lambda: sorted(glob.glob("/dev/input/event*")),
                  start_reader: Callable[[str], None] | None = None, clock=time.monotonic,
-                 sdl_db: dict[str, str] | None = None):
+                 sdl_db: dict[str, str] | None = None, tv: bool = True):
         self.router = router
         self.open_device = open_device
         self.sysfs = sysfs
@@ -288,6 +301,7 @@ class Pads:
         self.start_reader = start_reader or self._thread
         self.clock = clock
         self.sdl_db = sdl_db or {}
+        self.tv = tv
         self._lock = threading.Lock()
         self._pads: dict[str, _RealPad] = {}
         self._skip: set[str] = set()  # not a pad: left alone until the node goes away
@@ -327,6 +341,15 @@ class Pads:
         try:
             caps = device.capabilities(absinfo=False)
             if is_wolfs(device) or BTN_SOUTH not in caps.get(EV_KEY, []):
+                device.close()
+                self._skip.add(path)
+                return
+            if not self.tv:
+                # No TV (ADR 0032): a host pad would play on the TV's front,
+                # which does not exist here. Left ungrabbed for the host, and
+                # said once per node (a replug is a new node). Checked after
+                # the pad test, so a keyboard is not logged as a pad.
+                log(f"no TV: host pad {getattr(device, 'name', '?')} ignored")
                 device.close()
                 self._skip.add(path)
                 return
@@ -991,7 +1014,10 @@ def main():
                     on_plugged=lambda player, container, took:
                         log(f"pad for player {player} plugged into {container} in {took * 1000:.0f} ms"),
                     on_guide=lambda player, message: log(f"pad player {player}: {message}"))
-    pads = Pads(router, sdl_db=load_sdl_db(env.get("PADD_SDL_DB") or "/app/gamecontrollerdb.txt"))
+    pads = Pads(router, sdl_db=load_sdl_db(env.get("PADD_SDL_DB") or "/app/gamecontrollerdb.txt"),
+                tv=tv_on(env))
+    if not pads.tv:
+        log("no TV: pads plugged into this host are ignored (remote devices only)")
     # The server's remote pads (M6a Task 9). A screen whose front is not the TV's
     # is a remote device's: its pads come from the control channel, so their
     # rumble goes back to that device instead of to a local pad with the same

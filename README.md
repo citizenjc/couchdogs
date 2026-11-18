@@ -40,7 +40,7 @@ First user: the owner, on a home server with an AMD GPU wired to the TV, shared 
 
 ## Try it
 
-Needs a Linux host with Docker Compose and a GPU wired to the TV over HDMI or DisplayPort: AMD, Intel or NVIDIA (NVIDIA needs the NVIDIA Container Toolkit, see [docs/host-setup.md](docs/host-setup.md)).
+Needs a Linux host with Docker Compose and a GPU. With a TV on that GPU over HDMI or DisplayPort (AMD, Intel or NVIDIA; NVIDIA needs the NVIDIA Container Toolkit, see [docs/host-setup.md](docs/host-setup.md)) it is the box under the TV. With no TV it is a household that every Moonlight client reaches: `./couchdogs setup` finds no output, says so, and sets the install up without one (ADR 0032).
 
 ### Install folder
 
@@ -50,13 +50,13 @@ An install is one folder anywhere, holding `compose.yml`, `.env`, `couchdogs`, `
 curl -fsSL https://raw.githubusercontent.com/citizenjc/couchdogs/main/install.sh | DRY=0 bash -s -- ~/couchdogs
 ```
 
-Without `DRY=0` it only prints the plan. It downloads `compose.yml`, `compose.nvidia.yml`, `.env.example` and `couchdogs` into the folder and runs `./couchdogs setup`. `COUCHDOGS_REF=v1.2.0` takes a release: its images are pinned (`IMAGE_TAG=1.2.0`). By hand: save those four files (`stack/compose.yml`, `stack/compose.nvidia.yml`, `stack/.env.example`, `couchdogs`), `chmod +x couchdogs`, run `./couchdogs setup`. The script and the pulls need the repository and its packages to be public; CI publishes the images when a `v*` tag is pushed. Then `docker compose up -d` in the folder (moving from Wolf? set `WOLF_DIR` and run `import-wolf` first, see [Moving from Wolf](#moving-from-wolf)). Update with `docker compose pull && docker compose up -d --remove-orphans` (it stops containers of services that no longer exist, such as an older install's Wolf).
+Without `DRY=0` it only prints the plan. It downloads `compose.yml`, `compose.nvidia.yml`, `compose.no-tv.yml`, `.env.example` and `couchdogs` into the folder and runs `./couchdogs setup`. `COUCHDOGS_REF=v1.2.0` takes a release: its images are pinned (`IMAGE_TAG=1.2.0`). By hand: save those five files (`stack/compose.yml`, `stack/compose.nvidia.yml`, `stack/compose.no-tv.yml`, `stack/.env.example`, `couchdogs`), `chmod +x couchdogs`, run `./couchdogs setup`. The script and the pulls need the repository and its packages to be public; CI publishes the images when a `v*` tag is pushed. Then `docker compose up -d` in the folder (moving from Wolf? set `WOLF_DIR` and run `import-wolf` first, see [Moving from Wolf](#moving-from-wolf)). Update with `docker compose pull && docker compose up -d --remove-orphans` (it stops containers of services that no longer exist, such as an older install's Wolf). An install made before `TV` existed keeps its TV on update with nothing to do; to set one up without a TV, save `compose.no-tv.yml` beside `compose.yml` first, then run setup.
 
-`./couchdogs setup` finds the GPU, its HDMI sound and the TV's resolution, asks for two folders, writes `.env` and creates the folders:
+`./couchdogs setup` finds the GPU, its HDMI sound and the TV's resolution, asks for two folders, writes `.env` and creates the folders. With no output connected it says "No TV found", asks once, writes `TV=off` and picks the GPU by its render node instead: device screens and the encoder need a GPU, not a TV, and the TV's own settings (`TV_RESOLUTION`, `TV_FPS`, `TV_KMS_CONNECTOR_NAME`, `SOUND_CARD`) keep their defaults so turning a TV on later is setup again.
 
 ```
 <install folder>/
-  compose.yml  compose.nvidia.yml  .env  couchdogs
+  compose.yml  compose.nvidia.yml  compose.no-tv.yml  .env  couchdogs
   data/                  DATA_DIR: everything Couchdogs keeps
     apps/<app id>/       each app's settings and saves (es-de, plex, jellyfin, steam, vacuumtube)
     server/              pairing: certificate, key, paired devices (mode 0700)
@@ -76,7 +76,7 @@ Back up `DATA_DIR` and you have every pairing, setting and save. Move any folder
 
 ### After the first start
 
-1. Gamescope takes the TV and the home screen comes up on it; our server answers remote Moonlight devices ([docs/architecture.md](docs/architecture.md)).
+1. With a TV, Gamescope takes it and the home screen comes up on it; our server answers remote Moonlight devices ([docs/architecture.md](docs/architecture.md)). With no TV (`TV=off`) those two services are not in the stack at all: every home is a remote device's own, and the first device that connects meets the first-run wizard.
 2. Pair a remote Moonlight device (phone, handheld): add the host in Moonlight. The TV's home screen shows a "Pair <name>?" card; type the PIN the device shows with the pad (Up/Down change a digit, Left/Right move, A sends). Without a TV, run `./couchdogs pair` on the host: it lists the devices waiting and asks for the PIN (or `./couchdogs pair 1234`, or `./couchdogs pair ID 1234` when several wait).
 3. Sign in to the LAN page (pairing and the store from a phone or laptop) with a six-digit code: open Settings on any Couchdogs screen and pick Sign-in code, or with no screen at all run `./couchdogs code` on the host. The code changes every minute and only works while a screen (or that command) shows one. The page is at `http://<host address>:8970` (`WEB_PORT` in `.env`) and uses plain HTTP on the LAN (ADR 0022, ADR 0031).
 

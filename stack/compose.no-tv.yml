@@ -1,0 +1,15 @@
+# An install with no TV (ADR 0032). `./couchdogs setup` adds this file to
+# COMPOSE_FILE in .env when no GPU output is connected (TV=off) and drops it
+# when one is. It puts the TV's two services in the `tv` profile, which
+# nothing switches on, so `docker compose up` leaves out Gamescope (it cannot
+# start without a display) and the TV's shell.
+#
+# An override rather than a profile in compose.yml: an install made before
+# TV existed has a .env without COMPOSE_PROFILES, and a profile in the base
+# file would drop its TV on the next update. Without this file both services
+# start, as they always did.
+services:
+  screen-tv:
+    profiles: [tv]
+  shell:
+    profiles: [tv]

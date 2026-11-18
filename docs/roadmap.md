@@ -74,6 +74,8 @@ Anyone can install from a folder with prebuilt images, and all state is plain fo
 
 Status: built on branch `install-folders`, with tests: `install.sh`, `./couchdogs setup` asking a data and a library folder, `DATA_DIR` and `LIBRARY_DIR` with per-folder overrides, images named by prefix and tag, a CI workflow that publishes them, and `./couchdogs import-wolf`. Left: the owner's host move (a one-off outside the repo: volumes into `DATA_DIR`, `import-wolf` for the profiles, a new `.env`); the first release tag, which publishes the images (the repository and packages must be public before `install.sh` and the pulls work); Store apps pulled from the registry instead of built on the host (its own design).
 
+An install with no TV (ADR 0032): setup detects that nothing is connected, asks, writes `TV=off` and still picks the GPU by its render node; `compose.no-tv.yml` leaves `screen-tv` and the TV's shell out, the runner skips the blank-home watchdog, the TV picture check and every join to the TV (its own home answers 404), and padd ignores a pad plugged into the host. The household (store, wizard, devices, sign-in code, settings) works from a device's home; with a TV nothing changes (`TV` defaults to `on`). Built with tests on both paths; not yet run on a real host without a TV.
+
 ## M8: Moonlight fork
 
 No-PIN pairing and "join the TV" before connecting; still reaches plain Sunshine and Wolf hosts.

@@ -1701,3 +1701,114 @@ def test_the_room_card_names_where_each_app_runs(screens, tv):
     assert answer["needs_stop"] == ["es-de"] and answer["stop_on"] == {"es-de": "Handheld"}
     answer = screens.runner(DEVICE).launch("plex")
     assert answer["stop_on"] == {"es-de": "this screen"}
+
+
+# --- An install with no TV (ADR 0032) ----------------------------------------
+#
+# `TV=off` in .env means compose left screen-tv and the TV's shell out. The
+# household (store, wizard, settings, the sign-in code) is still this object's,
+# and every device home still works; everything that watched or drove the TV
+# screen is skipped.
+
+NO_TV_OTHER = "d0123456789ac"
+
+
+@pytest.fixture
+def no_tv_env(env):
+    return {**env, "TV": "off"}
+
+
+@pytest.fixture
+def no_tv_tv(no_tv_env, docker, padd, clock):
+    # The household's runner: no screen, no TV.
+    return runner_mod.Runner(no_tv_env, docker, FakeScreen(), padd, clock=clock)
+
+
+@pytest.fixture
+def no_tv_screens(no_tv_env, docker, padd, clock, no_tv_tv):
+    return screens_mod.Screens(no_tv_env, docker, padd, clock=clock, sleep=clock.sleep,
+                               spawn=lambda fn: fn(), budget_lock=no_tv_tv._budget_lock,
+                               tv=no_tv_tv)
+
+
+@pytest.fixture
+def no_tv_server(no_tv_tv, no_tv_screens):
+    srv = api.make_api(no_tv_tv, "127.0.0.1", 0, screens=no_tv_screens)
+    threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}"
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_no_tv_runner_has_no_screen(no_tv_tv, docker, padd):
+    # Nothing to reconcile and no front to report, so a pass costs nothing:
+    # no X call, no Docker call, and padd is never told a TV front.
+    assert no_tv_tv.has_screen is False
+    no_tv_tv.reconcile()
+    assert docker.calls == [] and padd.calls == []
+    assert no_tv_tv.go_home()["apps"] is not None  # no screen: the household home
+
+
+def test_no_tv_home_is_404(no_tv_server, no_tv_screens, docker):
+    assert request(no_tv_server + "/home") == (404, {"error": "this install has no TV"})
+    assert request(no_tv_server + "/home", "POST", {})[0] == 404
+    assert request(no_tv_server + "/join", "POST", {"screen": DEVICE})[0] == 404
+    assert request(no_tv_server + "/settings", "POST", {"clock": "12h"})[0] == 404
+    # The TV shell's own launch and stop: no screen to start an app on.
+    assert request(no_tv_server + "/launch", "POST", {"app_id": "es-de"}) == (404, {"error": "this install has no TV"})
+    assert request(no_tv_server + "/stop", "POST", {"app_id": "es-de"})[0] == 404
+    with pytest.raises(screens_mod.NoSuchScreen):
+        no_tv_screens.tv_home()
+    # None of those asked Docker about a TV screen that does not exist.
+    assert all(name != TV_SCREEN for name, _cmd in docker.execs)
+
+
+def test_no_tv_device_home_lists_no_tv(no_tv_server, no_tv_screens):
+    assert request(no_tv_server + "/screens", "POST",
+                   {"device": DEVICE, "width": 1280, "height": 720, "fps": 60})[0] == 200
+    code, home = request(no_tv_server + f"/screens/{DEVICE}/home")
+    assert code == 200 and home["join"] == []
+    assert "tv" not in home  # the page's TV-only rows stay away
+    # Another device's screen is still offered, and can be joined.
+    no_tv_screens.open(NO_TV_OTHER, 1280, 720, 60, name="Handheld")
+    assert [j["screen"] for j in no_tv_screens.home(DEVICE)["join"]] == [NO_TV_OTHER]
+    assert no_tv_screens.join(DEVICE, NO_TV_OTHER)["joined"] == NO_TV_OTHER
+    # The TV is not a screen here: joining it says so instead of waiting for
+    # a picture that can never come.
+    with pytest.raises(screens_mod.NoSuchScreen):
+        no_tv_screens.join(DEVICE, "tv")
+
+
+def test_no_tv_settings_reach_every_device_home(no_tv_screens, docker):
+    no_tv_screens.open(DEVICE, 1280, 720, 60, name="Handheld")
+    no_tv_screens.open(NO_TV_OTHER, 1280, 720, 60)
+    docker.execs.clear()
+    home = no_tv_screens.set_settings(DEVICE, {"clock": "12h"})
+    assert home["settings"]["clock"] == "12h"
+    assert toasts(docker) == [(f"couchdogs-screen-{NO_TV_OTHER}",
+                               "Handheld set the clock to 12-hour", "4")]
+    assert all(name != TV_SCREEN for name, _cmd in docker.execs)
+
+
+def test_no_tv_household_store_and_code_work_from_a_device(no_tv_server, docker):
+    assert request(no_tv_server + "/screens", "POST",
+                   {"device": DEVICE, "width": 1280, "height": 720, "fps": 60})[0] == 200
+    # The store is the household's, from a device's shell.
+    code, store = request(no_tv_server + f"/screens/{DEVICE}/store")
+    assert code == 200 and isinstance(store["apps"], list)
+    # The wizard and the sign-in code too: no TV means the wizard opens on the
+    # first device that connects.
+    code, household = request(no_tv_server + f"/screens/{DEVICE}/household")
+    assert code == 200 and "wizard" in household
+    assert request(no_tv_server + f"/screens/{DEVICE}/household/code", "POST", {})[0] == 200
+    # A device's own setting still works, and no toast goes to a TV screen.
+    docker.execs.clear()
+    assert request(no_tv_server + f"/screens/{DEVICE}/settings", "POST",
+                   {"joinable": False})[0] == 200
+    assert all(name != TV_SCREEN for name, _cmd in docker.execs)
+
+
+def test_no_tv_control_api_is_off(no_tv_tv, docker):
+    # Every control route restarts or homes the TV's screen (ADR 0032).
+    assert api.make_control(no_tv_tv, docker,
+                            {"TV": "off", "TV_CONTROL_TOKEN": "t0ken-for-tests-0123456789"}) is None

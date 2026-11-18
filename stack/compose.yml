@@ -81,6 +81,10 @@ services:
   # Gamescope as DRM master of the TV output, plus the PipeWire every app on
   # this screen plays through (images/screen/entry.sh). No container_name: the
   # runner restarts it by compose's name, couchdogs-screen-tv-1.
+  #
+  # An install with no TV (ADR 0032) leaves it out: setup adds
+  # compose.no-tv.yml to COMPOSE_FILE, which puts it and the TV's shell in a
+  # profile nobody switches on. Nothing else depends on either.
   screen-tv:
     image: ${IMAGE_PREFIX-ghcr.io/citizenjc/}couchdogs-screen:${IMAGE_TAG:-latest}
     restart: unless-stopped
@@ -108,7 +112,9 @@ services:
 
   # The home screen: backend plus Servo kiosk, an X11 client of screen-tv.
   # Hostname: the runner finds the shell's windows by it (appid 769); padd
-  # execs into it by name to plug in the shell's own pad.
+  # execs into it by name to plug in the shell's own pad. It goes with the TV
+  # (compose.no-tv.yml, ADR 0032): with no TV every home is a device's own
+  # (started by the runner, screens.py).
   shell:
     image: ${IMAGE_PREFIX-ghcr.io/citizenjc/}couchdogs-shell:${IMAGE_TAG:-latest}
     hostname: couchdogs-tv-shell
@@ -159,6 +165,11 @@ services:
     # Every <NAME>_DIR household folder in .env is a folder recipes can mount.
     env_file: [.env]
     environment:
+      # Whether this install has a TV (ADR 0032): `./couchdogs setup` writes
+      # TV=off when no output is connected, and the runner then watches no TV
+      # screen (no blank-home watchdog, no TV picture check, no join to the
+      # TV) while the household, the store and the devices keep working.
+      TV: ${TV:-on}
       # The host port is TV_CONTROL_PORT; inside it is always 8960.
       TV_CONTROL_PORT: "8960"
       # The runner's read-only views of the library and of a ROMS_DIR override.
@@ -252,6 +263,9 @@ services:
     memswap_limit: 256m
     environment:
       RUNNER_URL: http://runner:8980
+      # With TV=off a pad plugged into the host is ignored: there is no TV
+      # screen to play on (ADR 0032). Remote devices' pads are unaffected.
+      TV: ${TV:-on}
     devices: ["/dev/uinput"]
     device_cgroup_rules: ["c 13:* rmw"]
     volumes:

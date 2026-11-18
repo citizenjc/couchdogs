@@ -205,6 +205,31 @@ class GrabDevice(FakeDevice):
 Event = namedtuple("Event", "type code value")
 
 
+def test_host_pad_is_ignored_without_a_tv(tmp_path, monkeypatch):
+    # ADR 0032: with no TV there is no TV front a host pad could play on, so it
+    # is left to the host and said once per node, not grabbed.
+    said = []
+    monkeypatch.setattr(padd, "log", said.append)
+    make_sysfs(tmp_path, "event1", "devices/pci0/usb/input/input1")
+    dev = GrabDevice("/dev/input/event1", keys=[padd.BTN_SOUTH], axes=xpad())
+    dev.name = "Xbox Wireless Controller"
+    router = FakeRouter()
+    pads = padd.Pads(router, open_device=lambda p: dev, sysfs=str(tmp_path),
+                     list_nodes=lambda: ["/dev/input/event1"], start_reader=lambda *a: None, tv=False)
+    pads.scan()
+    pads.scan()
+    assert router.added == []
+    assert dev.closed and not dev.grabbed
+    assert [m for m in said if "ignored" in m] == ["no TV: host pad Xbox Wireless Controller ignored"]
+
+
+def test_tv_setting_defaults_to_on():
+    # A missing key means on, so an install made before the setting keeps its TV.
+    assert padd.tv_on({"TV": "off"}) is False
+    assert padd.tv_on({"TV": "on"}) is True
+    assert padd.tv_on({}) is True and padd.tv_on({"TV": ""}) is True
+
+
 def test_scan_grabs_pads_and_skips_the_rest(tmp_path):
     for name, where in [("event1", "devices/pci0/usb/input/input1"), ("event2", "devices/pci0/kbd/input/input2"),
                         ("event3", "devices/virtual/input/input3")]:

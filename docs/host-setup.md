@@ -37,6 +37,10 @@ Untested on real NVIDIA hardware so far (ADR 0023). On a host whose TV card is N
 
 The server converts colour on the CPU (a part of a core per 1080p60 stream) and hands NV12 to NVENC.
 
+## A host with no TV
+
+Nothing extra is needed. `./couchdogs setup` finds no connected output and asks once whether to set the install up without a TV (ADR 0032): it then writes `TV=off`, leaves `screen-tv` and the TV's shell out of the stack, and still picks the GPU by its render node, because every device screen and the encoder use it. Nothing is displayed on the host, so a server in a cupboard works; every home is a Moonlight device's own. Two consequences worth knowing: a controller plugged into the host itself does nothing (there is no TV screen to play on), and the Home Assistant button below has no TV screen to restart, so the control API is not started. Turn a TV on later by connecting it and running `./couchdogs setup` again.
+
 ## Container monitors
 
 Wolf starts one container per app session (`Wolf<App>_<id>`) and removes it when the session ends. A monitor that alerts on stopped containers should ignore those and auto-removed containers, or it raises "container down" on every session.
