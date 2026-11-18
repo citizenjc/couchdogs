@@ -43,7 +43,7 @@ Nothing extra is needed. `./couchdogs setup` finds no connected output and asks 
 
 ## Container monitors
 
-Wolf starts one container per app session (`Wolf<App>_<id>`) and removes it when the session ends. A monitor that alerts on stopped containers should ignore those and auto-removed containers, or it raises "container down" on every session.
+The runner starts one container per open app and per device screen (`couchdogs-<screen>-<app id>`, `couchdogs-screen-<device>`) and stops them when the app is closed or the screen idles out (screens are stopped, never removed). A monitor that alerts on stopped containers should ignore those names, or it raises "container down" whenever someone closes an app.
 
 ## A Home Assistant button for the TV
 

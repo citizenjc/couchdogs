@@ -1,6 +1,6 @@
 # Upstream: the Games on Whales ecosystem
 
-Everything here is MIT licensed. Snapshot as of 2026-11-12. Since ADR 0011 these are parts we pick from on merit, not a base we layer on; Wolf leaves the stack when our own server replaces it (ADR 0012), and its protocol code comes with us, credited.
+Everything here is MIT licensed. Snapshot as of 2026-11-12. Since ADR 0011 these are parts we pick from on merit, not a base we layer on; Wolf left the stack on 2026-11-15 when our own server replaced it (ADR 0012); its protocol code came with us, credited.
 
 | Repo | What it is | Notes |
 |---|---|---|
