@@ -58,6 +58,11 @@ Gamescope is never left drawing.
   Quicksand); the geometry, colours and words are the art module's either way.
 - One Controls row in Settings explains the gestures, and the first app that
   opens on a screen shows a short hint through the pill, once per screen.
+- One pill per screen, so two pads holding at once share one bar: the first
+  release takes it away while the other still holds. Accepted (2026-11-19):
+  each pad's Home still goes at its own second, and a bar per pad would need a
+  hold id carried through padd, the runner, the overlay and the stream's baked
+  frames.
 
 ## Amendment (2026-11-19): a keyboard's lone Escape
 
