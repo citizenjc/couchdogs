@@ -595,3 +595,23 @@ def test_a_notice_never_waits_for_a_slow_runner():
     while not posts and time.monotonic() < deadline:
         time.sleep(0.01)
     assert posts == ["http://runner:8980/notify"]
+
+
+def test_a_keyboard_escape_hold_arrives_as_a_hold_without_a_pad(rig):
+    # A laptop has no pad at all, so the server's lone-Escape hold names only the
+    # device (control.cpp), and the router runs the pill and the Home a lone Back
+    # on that device's pad gets. A malformed one is dropped and logged once.
+    remote = Remote(rig.router)
+    holds = []
+    rig.router.on_hold = lambda player, screen, label, down: holds.append((player, screen, label, down))
+
+    remote.remote_message({"op": "hold_start", "device": DEVICE})
+    remote.remote_message({"op": "hold_home", "device": DEVICE})
+    assert holds == [(None, DEVICE, "Home", True), (None, DEVICE, "Home", False)]
+    assert rig.home == [DEVICE]
+
+    remote.remote_message({"op": "hold_start", "device": ""})
+    remote.remote_message({"op": "hold_start", "device": "d:x"})
+    remote.remote_message({"op": "hold_start"})
+    assert len(remote._logged) == 1
+    assert rig.home == [DEVICE]

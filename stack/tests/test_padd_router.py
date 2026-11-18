@@ -1029,3 +1029,72 @@ def test_a_join_ending_mid_hold_cancels_where_the_progress_started(rig):
     r.tick()
     r.set_joins({})  # the join ends while Guide is still down
     assert holds == [(device, "Leave", True), (device, "Leave", False)]
+
+
+# -- a keyboard's lone Escape (ADR 0033, amended) ---------------------------
+
+def test_a_keyboard_hold_shows_the_pill_a_lone_back_shows(rig):
+    # The server holds the key back and says when the hold starts; padd decides
+    # what the pill says and where it goes, as for a pad.
+    r = rig.router
+    holds = []
+    r.on_hold = lambda player, screen, label, down: holds.append((player, screen, label, down))
+    device = "d0123456789ab"
+    r.set_front(device, "couchdogs-app-es-de", "short")
+
+    r.key_hold(device, "hold_start")
+    r.key_hold(device, "hold_start")  # a repeat is no second pill
+    assert holds == [(None, device, "Home", True)]
+
+    r.key_hold(device, "hold_cancel")
+    assert holds == [(None, device, "Home", True), (None, device, "Home", False)]
+
+
+def test_a_keyboard_hold_completes_home_on_the_device_s_own_screen(rig):
+    r = rig.router
+    holds = []
+    r.on_hold = lambda player, screen, label, down: holds.append((screen, label, down))
+    device = "d0123456789ab"
+    r.set_front(device, "couchdogs-app-es-de", "short")
+
+    r.key_hold(device, "hold_start")
+    r.key_hold(device, "hold_home")
+    assert rig.home == [device]
+    # Home takes the progress away itself, once.
+    assert holds == [(device, "Home", True), (device, "Home", False)]
+    r.key_hold(device, "hold_home")
+    assert rig.home == [device, device]
+    assert len(holds) == 2  # nothing was showing, so no second cancel
+
+
+def test_a_keyboard_hold_while_joined_says_leave(rig):
+    # Its pads leave the joined screen, so its Escape does too: the pill says
+    # "Leave" and the stream showing that screen animates it (padd/Notices).
+    r = rig.router
+    holds = []
+    r.on_hold = lambda player, screen, label, down: holds.append((screen, label, down))
+    device = "d0123456789ab"
+    r.set_front(device, "couchdogs-app-es-de", "short")
+    r.set_joins({device: "tv"})
+
+    r.key_hold(device, "hold_start")
+    r.key_hold(device, "hold_home")
+    assert holds == [(device, "Leave", True), (device, "Leave", False)]
+    assert rig.home == [device]
+
+
+def test_a_keyboard_hold_without_a_screen_goes_nowhere(rig):
+    # The runner has not named the screen yet: no Home to go to, and the next
+    # press still can.
+    r = rig.router
+    r.key_hold("d0123456789ab", "hold_home")
+    assert rig.home == []
+
+
+def test_a_keyboard_hold_let_go_early_is_no_home(rig):
+    r = rig.router
+    device = "d0123456789ab"
+    r.set_front(device, "couchdogs-app-es-de", "short")
+    r.key_hold(device, "hold_start")
+    r.key_hold(device, "hold_cancel")
+    assert rig.home == []

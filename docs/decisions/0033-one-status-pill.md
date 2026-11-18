@@ -56,3 +56,31 @@ Gamescope is never left drawing.
   Quicksand); the geometry, colours and words are the art module's either way.
 - One Controls row in Settings explains the gestures, and the first app that
   opens on a screen shows a short hint through the pill, once per screen.
+
+## Amendment (2026-11-19): a keyboard's lone Escape
+
+The owner streams to a Mac with only a keyboard and a trackpad and asked what the
+go home button is there: nothing, since Guide and a lone Back are pad gestures.
+A lone Escape held for 1 s on a streamed device's keyboard now does exactly what
+that device's lone Back held does: Home on its own screen, ending a join if it
+watches another screen, with the same pill (Home, or Leave while joined and the
+150 ms before it shows). The same rules as a lone Back: Escape is held back from
+the app while it is alone; let go before the second, the app gets an Escape tap
+(down at the release, up 50 ms later, so an app polling once a frame still sees
+it); another key while it is held sends Escape on at once and then that key, so
+Escape is an ordinary key and there is no Home; the release after Home is
+swallowed; key repeat neither restarts nor breaks the hold; a key already down
+(Ctrl, Alt, Shift, Cmd) means it is not lone.
+
+Who decides what: the server's control channel owns the key and its timing,
+because it is the one that has to hold the key back and swallow the release
+(`src/key_hold.{hpp,cpp}`), and padd owns what Home means. The server tells padd
+`hold_start`, `hold_cancel` or `hold_home` on the padd socket its pads already
+use, and padd runs the router's existing hold: the same label, the same screen,
+the same progress notice, the same runner Home. So Home or Leave and the pill are
+still decided in one place, and the server has no second copy of them. A padd
+that is down loses that Home, exactly as it loses a pad's lone Back (and a
+device's pads are gone with it).
+
+Not chosen: the server deciding Home itself and drawing its own progress (two
+places deciding Home and two pills).

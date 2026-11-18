@@ -269,6 +269,16 @@ void PaddClient::leave(const std::string &device, int pad) {
   impl_->send(std::format(R"({{"op":"leave","device":"{}","pad":{}}})", device, pad));
 }
 
+void PaddClient::key_hold(const std::string &device, KeyHoldOp op) {
+  if (!safe_device(device)) {
+    return;
+  }
+  const char *name = op == KeyHoldOp::start    ? "hold_start"
+                     : op == KeyHoldOp::cancel ? "hold_cancel"
+                                               : "hold_home";
+  impl_->send(std::format(R"({{"op":"{}","device":"{}"}})", name, device));
+}
+
 std::filesystem::path padd_socket_dir() {
   const char *directory = std::getenv("PADD_SOCKET_DIR");
   return directory != nullptr && *directory != '\0' ? std::filesystem::path(directory)

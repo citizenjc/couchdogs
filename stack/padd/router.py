@@ -31,6 +31,13 @@ TAP_HOLD; another button while it is down sends it on at once (Back as a
 modifier, as RetroArch's hotkeys use it), and a Back that goes down with
 other buttons already held is never held back.
 
+A device's keyboard gets the same hold (ADR 0033, amended): a laptop has no
+pad at all. The server holds a lone Escape back from the app and, because it
+is the one that has to swallow the release after Home, tells padd when the
+hold starts showing, is let go, or completes (key_hold() below). padd does the
+rest exactly as for a lone Back: the pill, "Home" or "Leave", and the device's
+own screen.
+
 Guide is the escape hatch, so it must work exactly when the app in front is
 broken: the Home decision is taken on every event, whether or not the app's
 pad exists yet, and a pad that cannot be injected does not swallow it.
@@ -173,7 +180,7 @@ class Router:
                  may_plug: Callable[[str], bool] = lambda container: True,
                  on_plugged: Callable[[int, str, float], None] = lambda player, container, took: None,
                  on_guide: Callable[[int, str], None] = lambda player, message: None,
-                 on_hold: Callable[[int, str, str, bool], None] = lambda player, screen, label, down: None):
+                 on_hold: Callable[[int | None, str, str, bool], None] = lambda player, screen, label, down: None):
         """spawn runs a plug job (default: a daemon thread). on_error gets a
         failed plug's message. may_plug(container) False skips plugging for
         now (padd's backoff after a failure); a later event or set_front
@@ -183,10 +190,11 @@ class Router:
         on_guide(player, message) on every Guide press and release, with how
         long it was held and what it did, to match "Home did nothing" reports
         against what the pad sent. Called under the lock: keep it cheap.
-        on_hold(player, screen, label, down) when a Guide or lone Back hold
-        starts showing its progress and when it ends (ADR 0033): `screen` is the
-        pad's own, `label` "Home", or "Leave" while that screen is joined to
-        another. Called under the lock too: padd queues it for a worker."""
+        on_hold(player, screen, label, down) when a Guide, lone Back or keyboard
+        Escape hold starts showing its progress and when it ends (ADR 0033):
+        `screen` is the pad's own, `player` is None for a keyboard (it has no
+        pad), `label` "Home", or "Leave" while that screen is joined to another.
+        Called under the lock too: padd queues it for a worker."""
         self.make_pad = make_pad
         self.inject = inject
         self.remove = remove
@@ -220,6 +228,9 @@ class Router:
         # finishes late still knows where its pad belongs (see screen_for).
         self._container_screens: dict[str, str] = {}
         self._joins: dict[str, str] = {}  # device screen -> the screen it joined
+        # A device's keyboard hold, by device: the label its pill shows while it
+        # does (ADR 0033, amended). No pad and no clock: the server has the key.
+        self._key_holds: dict[str, str] = {}
         self._closed = False  # shutdown() ran: no new pads
 
     # -- runner side --
@@ -436,6 +447,27 @@ class Router:
         for screen in homes:
             self.go_home(screen)
 
+    def key_hold(self, device: str, action: str):
+        """A streamed device's lone Escape on its keyboard (ADR 0033, amended).
+
+        The server holds the key back from the app and knows when the hold
+        completes, because it is the one that has to swallow the release, so it
+        says what happened: "hold_start" (the pill shows, as for a lone Back),
+        "hold_cancel" (it was let go early, so the app gets its tap) and
+        "hold_home" (it completed). Home and Leave are decided here, all the
+        same, and Home goes to the device's own screen, which ends a join: a
+        keyboard leaves exactly as a pad does."""
+        home = None
+        with self._lock:
+            if action == "hold_start":
+                self._show_key_hold(device)
+            elif action in ("hold_cancel", "hold_home"):
+                self._end_key_hold(device)
+                if action == "hold_home" and device in self._screens:
+                    home = device
+        if home is not None:
+            self.go_home(home)
+
     # -- under the lock --
 
     def _slot(self, screen: str, player: int) -> int:
@@ -616,6 +648,22 @@ class Router:
             return
         shown, real.hold_shown = real.hold_shown, None
         self.on_hold(real.player, *shown, False)
+
+    def _show_key_hold(self, device: str):
+        """Shows a keyboard hold's progress: the pill a lone Back shows, saying
+        "Leave" while that device is watching another screen."""
+        if device in self._key_holds:
+            return
+        label = self._hold_label(device)
+        self._key_holds[device] = label
+        self.on_hold(None, device, label, True)
+
+    def _end_key_hold(self, device: str):
+        """Takes a keyboard hold's progress away, if it was showing (a lost
+        cancel would also end at the pill's own end)."""
+        label = self._key_holds.pop(device, None)
+        if label is not None:
+            self.on_hold(None, device, label, False)
 
     def _route(self, real: _Real, state: PadState) -> tuple[str | None, Callable[[], None] | None]:
         """Sends state to the front app's pad. Returns the screen to send

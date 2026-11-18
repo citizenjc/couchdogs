@@ -1,7 +1,7 @@
 // Couchdogs' side of the padd link (M6a Task 9): the control channel turns a
 // remote device's Moonlight pads into the same arrive/state/leave datagrams that
-// padd's router uses for the TV's physical pads, and padd's rumble comes back
-// here.
+// padd's router uses for the TV's physical pads, tells padd about a keyboard's
+// lone Escape hold (ADR 0033, amended), and padd's rumble comes back here.
 //
 // Ours, not copied: Wolf built an inputtino pad inside the session process, but
 // in Couchdogs the pads live in padd (ADR 0013), so a remote pad has to be handed
@@ -24,7 +24,8 @@
 namespace couchdogs {
 
 /// Sends Moonlight pad state to padd and receives its rumble callbacks and hold
-/// notices (ADR 0033).
+/// notices (ADR 0033). A keyboard's lone Escape is reported the other way: padd
+/// owns what Home means, so it hears about that hold from here.
 ///
 /// Called from two places: the control channel sends from its ENet thread, and
 /// on_rumble runs on this object's own reader thread. Sending is one datagram
@@ -73,6 +74,15 @@ public:
 
   /// The pad is gone: the launch ended, the peer left, or the client dropped it.
   void leave(const std::string &device, int pad);
+
+  /// What padd does with a streamed device's keyboard hold (ADR 0033, amended):
+  /// show the progress its lone Back shows, take it away, or go Home on the
+  /// device's own screen.
+  enum class KeyHoldOp { start, cancel, home };
+
+  /// The device's lone Escape, held on its keyboard: padd decides Home or Leave
+  /// and calls the runner, so a keyboard goes Home by the one path a pad does.
+  void key_hold(const std::string &device, KeyHoldOp op);
 
 private:
   struct Impl;

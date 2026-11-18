@@ -195,6 +195,7 @@ add_executable(server_tests
         tests/test_encode_process.cpp
         tests/test_encoder.cpp
         tests/test_http.cpp
+        tests/test_key_hold.cpp
         tests/test_marker.cpp
         tests/test_moonlight.cpp
         tests/test_pacer.cpp

@@ -20,11 +20,14 @@ pads of a device streaming to it and forwards them here as JSON datagrams on
 the Unix socket `<PADD_SOCKET_DIR>/remote.sock` (padd binds it): `arrive`,
 `state` and `leave` for one Moonlight pad number. Each becomes a router real
 under `remote:<device>:<pad>` on screen `<device>`, so it is plugged into that
-device's screen only, never into the TV's, and Guide goes Home there. Rumble
-travels the other way: a remote pad's virtual pad rumbles its device, so padd
-sends `{"op":"rumble",...}` to `<PADD_SOCKET_DIR>/server.sock` (the server
-binds that one). A socket the other side has not bound yet is not an error:
-rumble is dropped until it appears, so either side can restart alone.
+device's screen only, never into the TV's, and Guide goes Home there. A device's
+keyboard gets the same hold a lone Back gives it (ADR 0033, amended):
+`hold_start`, `hold_cancel` and `hold_home` say what a lone Escape is doing, and
+the router runs the pill and the Home a pad already gets. Rumble travels the
+other way: a remote pad's virtual pad rumbles its device, so padd sends
+`{"op":"rumble",...}` to `<PADD_SOCKET_DIR>/server.sock` (the server binds that
+one). A socket the other side has not bound yet is not an error: rumble is
+dropped until it appears, so either side can restart alone.
 
 No error may end a thread: the pads are how the person on the couch gets
 Home. Readers and handlers log and carry on.
@@ -101,6 +104,10 @@ REMOTE_SOCKET = "remote.sock"
 SERVER_SOCKET = "server.sock"
 MAX_DATAGRAM = 8192
 MAX_REMOTE_PAD = 3  # Moonlight's controller numbers are 0..3
+# A device's keyboard hold (ADR 0033, amended): a lone Escape, which the server
+# holds back from the app. They carry no pad number, so the router runs them as
+# the hold a lone Back starts.
+KEY_HOLD_OPS = ("hold_start", "hold_cancel", "hold_home")
 
 # Moonlight's controller button flags (moonlight/control.hpp CONTROLLER_BTN at
 # dfbcda0). A pad's flags are 32 bits: button_flags in the low half and
@@ -655,7 +662,9 @@ class Remote:
     on the device's screen, so it is routed exactly like a physical pad: plugged
     into the app in front there, released when the pad leaves, and Guide goes
     Home on that screen. Moonlight pad N is player N + 1, so a client's pads keep
-    the numbers its own Moonlight gave them.
+    the numbers its own Moonlight gave them. A keyboard's lone Escape arrives as
+    `hold_start`, `hold_cancel` and `hold_home`, which the router runs as the hold
+    of a lone Back (ADR 0033, amended): a device with no pad still goes Home.
     """
 
     def __init__(self, router, send: Callable[[dict], bool] | None = None):
@@ -667,10 +676,17 @@ class Remote:
 
     def remote_message(self, msg: dict):
         op, device, pad = msg.get("op"), msg.get("device"), msg.get("pad")
-        if (not isinstance(device, str) or not device or ":" in device
-                or not isinstance(pad, int) or isinstance(pad, bool)
+        if (not isinstance(device, str) or not device or ":" in device):
+            self._ignore(f"dropping a remote pad message without a usable device ({op!r})")
+            return
+        if op in KEY_HOLD_OPS:
+            # A keyboard has no pad: the router shows the same pill and goes Home
+            # the same way a lone Back on this device's pad does.
+            self.router.key_hold(device, op)
+            return
+        if (not isinstance(pad, int) or isinstance(pad, bool)
                 or not 0 <= pad <= MAX_REMOTE_PAD):
-            self._ignore(f"dropping a remote pad message without a usable device and pad ({op!r})")
+            self._ignore(f"dropping a remote pad message without a usable pad ({op!r})")
             return
         key = remote_key(device, pad)
         if op == "arrive":
@@ -730,8 +746,9 @@ class Notices:
         self._failing: str | None = None
         threading.Thread(target=self._work, name="notices", daemon=True).start()
 
-    def hold(self, player: int, screen: str, label: str, down: bool):
-        """The router's on_hold: queue it, never block the pad."""
+    def hold(self, player: int | None, screen: str, label: str, down: bool):
+        """The router's on_hold: queue it, never block the pad. `player` is None
+        for a keyboard's hold, which has no pad."""
         try:
             self._queue.put_nowait((screen, label, down))
         except queue.Full:
