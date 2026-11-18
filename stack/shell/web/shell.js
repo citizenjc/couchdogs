@@ -1032,7 +1032,8 @@ function wizardView() {
                  hints: [["ok", "Next"]] };
   if (page === "welcome") {
     view.title = "Welcome to Couchdogs";
-    view.text = "Pick what this TV is for.";
+    // The first home may be a device's (a household with no TV).
+    view.text = "Pick what Couchdogs is for.";
   } else if (page === "watch" || page === "play") {
     const cards = wizard[page];
     view.title = page === "watch" ? "Watch" : "Play";
@@ -1614,10 +1615,15 @@ async function refresh() {
     } else {
       update(home);
     }
+    // The runner is back (a restart takes a few seconds): its card goes too.
+    if (homeDown && card && card.homeDown) close();
     homeDown = false;
   } catch (e) {
     // One card when the apps stop loading, not one per poll.
-    if (!store && !homeDown && !card) fail("Cannot load the apps", e);
+    if (!store && !homeDown && !card) {
+      fail("Cannot load the apps", e);
+      card.homeDown = true;
+    }
     homeDown = true;
   } finally {
     polling = false;

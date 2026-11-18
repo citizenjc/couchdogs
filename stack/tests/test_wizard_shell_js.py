@@ -40,6 +40,7 @@ const posts = [];
 let household = { status: 404, body: {} }; // the page's own first poll must not decide
 let wordsCall = 0;
 let wizardReply = { status: 200, body: {} };
+let homeReply = null; // null: /api/home never answers
 function reply(status, body) { return Promise.resolve({ ok: status === 200, status, json: async () => body }); }
 function fakeFetch(path, opts) {
   if (opts && opts.body) posts.push([path, JSON.parse(opts.body)]);
@@ -47,6 +48,7 @@ function fakeFetch(path, opts) {
   if (path === "/api/household/words") { wordsCall += 1; return reply(200, { words: ["w" + wordsCall, "x" + wordsCall, "y" + wordsCall] }); }
   if (path === "/api/household/wizard") return reply(wizardReply.status, wizardReply.body);
   if (path === "/api/household/password") return reply(200, {});
+  if (path === "/api/home" && homeReply) return reply(homeReply.status, homeReply.body);
   return new Promise(() => {}); // /api/home never answers: nothing else matters here
 }
 
@@ -193,6 +195,22 @@ const CARDS = {
   out.savedText = run("card.text");
   out.expected = w2;
   out.hintsAfter = run("JSON.parse(hinted)");
+
+  // The runner restarting (a few seconds) raises "Cannot load the apps" once;
+  // the first home that loads again takes that card away, but not another card.
+  run("close(); wizard = null; wizardDecided = true; store = null; polling = false");
+  homeReply = { status: 500, body: { error: "runner is not reachable (URLError)" } };
+  run("refresh()"); await tick(); await tick();
+  out.downCard = run("card && card.title");
+  homeReply = { status: 200, body: { apps: [] } };
+  run("refresh()"); await tick(); await tick();
+  out.backCard = run("card && card.title");
+  homeReply = { status: 500, body: { error: "runner is not reachable (URLError)" } };
+  run("refresh()"); await tick(); await tick();
+  run("message('Other', 'kept')");
+  homeReply = { status: 200, body: { apps: [] } };
+  run("refresh()"); await tick(); await tick();
+  out.otherCard = run("card && card.title");
   process.stdout.write(JSON.stringify(out));
 })();
 """
@@ -222,7 +240,7 @@ def test_five_pages_in_the_specs_order(seen):
 def test_welcome_copy(seen):
     first = seen["pages"][0]
     assert first["title"] == "Welcome to Couchdogs"
-    assert first["text"] == "Pick what this TV is for."
+    assert first["text"] == "Pick what Couchdogs is for."
 
 
 def test_watch_rows_toggle_and_end_with_next(seen):
@@ -313,3 +331,9 @@ def test_an_open_wizard_takes_the_store_list_when_it_comes(seen):
 
 def test_an_open_wizard_closes_when_the_runner_says_apps_are_here(seen):
     assert seen["lateClosed"] == {"wizard": None, "decided": True}
+
+
+def test_the_runner_down_card_goes_when_the_runner_is_back(seen):
+    assert seen["downCard"] == "Cannot load the apps"
+    assert seen["backCard"] is None
+    assert seen["otherCard"] == "Other"
