@@ -1295,6 +1295,7 @@ function wizardDone(installing) {
 const CODE_MS = 5000;
 const CODE_MINUTE = 60; // s a code lives
 const SIGNED_OUT_MS = 4000; // how long "Every browser must sign in again." stays
+const SIGNED_IN_MS = 4000; // how long "Signed in from a browser." stays
 let codeToken = 0;
 
 function openCode() {
@@ -1372,8 +1373,11 @@ function drawCode() {
   const url = codeUrl(card);
   if (qr && url !== card.qrUrl) {
     card.qrUrl = url;
-    if (url) qr.src = qrImage(url);
-    qr.hidden = !url;
+    // No library (or nothing to draw) leaves the digits alone, never a broken
+    // image: an <img> with src "null" draws its broken-image box.
+    const image = url ? qrImage(url) : null;
+    if (image) qr.src = image;
+    qr.hidden = !image;
   }
   const line = $("codetext");
   if (line) line.textContent = codeLine(card);
@@ -1393,7 +1397,11 @@ function codeFetch() {
     // showing digits nothing accepts any more.
     if (card.lastLogin !== null && login > card.lastLogin) {
       codeToken += 1; // this card's poll is over
+      // Like a toast: it says so and goes away by itself, so a home nobody is
+      // looking at is not left holding a card (OK or Back closes it sooner).
       message("Signed in", "Signed in from a browser.");
+      const said = card;
+      said.timer = setTimeout(() => { if (card === said) close(); }, SIGNED_IN_MS);
       return;
     }
     card.lastLogin = login;

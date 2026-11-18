@@ -236,6 +236,12 @@ const CARDS = {
   out.signedInCard = { kind: run("card && card.kind"), title: run("card && card.title"),
                        text: run("card && card.text"),
                        timer: run("card && 'timer' in card") };
+  // Its poll is over (no new ask), and like a toast the card goes away by itself.
+  const asked = posts.filter((p) => p[0] === "/api/household/code").length;
+  timeouts.splice(0).forEach((fn) => fn());
+  await tick(); await tick();
+  out.signedInCard.askedAfter = posts.filter((p) => p[0] === "/api/household/code").length - asked;
+  out.signedInCard.after = run("card && card.kind");
   run("close()");
 
   // No WEB_URL: the card names the page instead of an address.
@@ -384,7 +390,8 @@ def test_a_newer_sign_in_closes_the_card_and_says_so(seen):
     card = seen["signedInCard"]
     assert card["kind"] == "message" and card["title"] == "Signed in"
     assert card["text"] == "Signed in from a browser."
-    assert card["timer"] is False  # its poll is over
+    assert card["askedAfter"] == 0  # its poll is over
+    assert card["timer"] is True and card["after"] is None  # it closes itself
 
 
 def test_the_card_polls_while_it_is_up_so_the_code_stays_typable(seen):
