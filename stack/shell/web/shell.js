@@ -1308,14 +1308,13 @@ function wizardDone(installing) {
 
 // Settings > Controls (ADR 0033): the gestures in plain words, for the person
 // who never had them told. Every home gets it, TV or not, and it lists no
-// device kinds: a pad is a pad.
+// device kinds: a pad is a pad. The TV has to be named, though: its own pads
+// have no Back gesture at all, so a lone Back held is a streamed device's.
 function openControls() {
   message("Controls",
-    "Guide, or the home button, held: Home.\n"
-    + "Back alone, held: Home too.\n"
-    + "Esc alone, held: Home too, from a keyboard.\n"
-    + "A opens or resumes. B or Back closes a card.\n"
-    + "Watching another screen, the same hold leaves it.");
+    "Home is Guide held, on the TV's own pads.\n"
+    + "On a streamed device, it is Select (Back)\n"
+    + "alone held 1 s, or Esc alone on a keyboard.");
 }
 
 // --- Settings > Sign-in code (ADR 0031) --------------------------------------

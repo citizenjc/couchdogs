@@ -210,7 +210,11 @@ def test_the_controls_card_explains_the_gestures(page):
     controls = page["controls"]
     assert controls["title"] == "Controls"
     assert "Guide" in controls["text"] and "held" in controls["text"]
-    assert "Back" in controls["text"] and "leaves it" in controls["text"]
+    # The TV's own pads have no lone Back, so the card says plainly that the TV
+    # differs and what a streamed device's pad and keyboard do instead.
+    assert "TV" in controls["text"]
+    assert "Back" in controls["text"] and "1 s" in controls["text"]
+    assert "Esc" in controls["text"]
     # All homes are equal: no device kind is named (ADR 0029, 0032).
     for word in ("handheld", "phone", "tablet", "laptop", "PC"):
         assert word not in controls["text"]
