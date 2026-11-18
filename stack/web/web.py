@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
 """Couchdogs household LAN page (M7c).
 
-A phone or laptop on the home network pairs a Moonlight device, uses the store,
-runs the first-run wizard and changes the household password here, without the
-TV. It is a thin layer over the same two things the TV's shell uses: the
-runner's internal API and the server's pair socket. RunnerShell and PairSocket
-come from the shell's code (mounted read-only), not a copy.
+A phone or laptop on the home network pairs a Moonlight device, uses the store
+and runs the first-run wizard here, without the TV. It is a thin layer over the
+same two things the TV's shell uses: the runner's internal API and the server's
+pair socket. RunnerShell and PairSocket come from the shell's code (mounted
+read-only), not a copy.
 
   GET  /                          the page (static/)
-  GET  /api/me                    {signed_in, password_set, wizard}; no cookie needed
-  POST /api/login {password}      200 and the session cookie | 401 | 409 none set | 429 locked
+  GET  /api/me                    {signed_in, wizard}; no cookie needed
+  POST /api/login {code}          200 and the session cookie | 401 | 429 locked
   POST /api/logout                clears the cookie
-  Signed in only (401 otherwise, asked of the runner on every request, so a new
-  password ends every session at once):
+  Signed in only (401 otherwise, asked of the runner on every request, so a
+  sign-out ends every session at once):
+  POST /api/signout               ends every browser's session, this one too
   GET  /api/pair                  {"pending": [{id, name, address}]}
   POST /api/pair {id, pin, name?}
                                   {"ok": true} | 409 {"error"}; name is what the
@@ -25,8 +26,7 @@ come from the shell's code (mounted read-only), not a copy.
   GET  /api/store, POST /api/store/install|remove {app_id}   as the runner answers
   GET  /api/store/icon/<id>       that app's icon, from the runner's verified store
                                   cache (ADR 0030)
-  GET  /api/household, POST /api/household/words|wizard      as the runner answers
-  POST /api/password {password}  sets it, then signs this browser in again
+  GET  /api/household, POST /api/household/wizard             as the runner answers
 
 Every POST needs Content-Type: application/json: with SameSite=Strict that
 keeps another site's form from acting. Every request needs a Host that is an
@@ -105,11 +105,12 @@ def host_ok(header: str | None, names: set[str]) -> bool:
 
 
 class Lockout:
-    """Failed logins per client address: five inside a minute lock that address.
+    """Failed sign-ins per client address: five inside a minute lock that address.
 
     A try is reserved before the runner is asked and counted until it answers,
     so tries sent at once cannot slip past the check while the first ones are
-    still being checked.
+    still being checked. A wrong sign-in code counts, so guessing six digits
+    over the LAN gets five tries a minute per address (ADR 0031).
     """
 
     def __init__(self, clock=time.monotonic):
@@ -160,7 +161,7 @@ def session_cookie(token: str | None) -> str:
 
 class Server(ThreadingHTTPServer):
     # The stdlib listens with a backlog of 5: a burst of connects (a page and
-    # its assets from a few phones, or a password guesser) got connection resets
+    # its assets from a few phones, or a code guesser) got connection resets
     # instead of a queue, and the lockout test saw them under load.
     request_queue_size = 64
 
@@ -248,10 +249,10 @@ def make_server(shell: RunnerShell, static: Path, host: str, port: int,
                 return None
             return body
 
-        def login(self, password: str):
+        def login(self, code: str):
             """Ask the runner to sign in; returns (status, body, cookie)."""
             try:
-                answer = shell._runner("POST", "/household/login", {"password": password}, relay_all=True)
+                answer = shell._runner("POST", "/household/login", {"code": code}, relay_all=True)
             except ShellError as e:
                 return e.code or 502, (e.body if e.body is not None else {"error": str(e)}), None
             token = answer.get("token") if isinstance(answer, dict) else None
@@ -273,8 +274,7 @@ def make_server(shell: RunnerShell, static: Path, host: str, port: int,
             if path == "/api/me":
                 def me():
                     house = shell.household()
-                    return {"signed_in": self.signed_in(), "password_set": bool(house.get("password_set")),
-                            "wizard": bool(house.get("wizard"))}
+                    return {"signed_in": self.signed_in(), "wizard": bool(house.get("wizard"))}
                 return self.api(me, error_code=502)
             if path.startswith("/api/"):
                 icon = ICON_PATH.match(path)
@@ -317,8 +317,8 @@ def make_server(shell: RunnerShell, static: Path, host: str, port: int,
                 return
             path = urllib.parse.urlsplit(self.path).path
             open_routes = ("/api/login", "/api/logout")
-            signed_routes = ("/api/pair", "/api/store/install", "/api/store/remove", "/api/password",
-                             "/api/household/wizard", "/api/household/words",
+            signed_routes = ("/api/pair", "/api/store/install", "/api/store/remove", "/api/signout",
+                             "/api/household/wizard",
                              "/api/devices/rename", "/api/devices/forget")
             if path not in open_routes + signed_routes:
                 return self.reply(404, {"error": "not found"})
@@ -334,19 +334,19 @@ def make_server(shell: RunnerShell, static: Path, host: str, port: int,
                     return self.reply(401, {"error": "not signed in"})
             except ShellError as e:
                 return self.reply(502, {"error": str(e)})
-            if path == "/api/household/words":
-                return self.api(shell.words)
+            if path == "/api/signout":
+                # Every session ends, this browser's too: the cookie goes with it
+                # and the page shows the sign-in form again.
+                try:
+                    shell.signout(page=True)
+                except ShellError as e:
+                    return self.reply(e.code or 400, e.body if e.body is not None else {"error": str(e)})
+                return self.reply(200, {}, session_cookie(None))
             if path == "/api/household/wizard":
                 apps = body.get("apps")
                 if not isinstance(apps, list) or not all(isinstance(a, str) for a in apps):
                     return self.reply(400, {"error": 'expected {"apps": [ids]}'})
-                # A password is always set before anyone can sign in here.
-                return self.api(lambda: shell.wizard(apps, None))
-            if path == "/api/password":
-                password = body.get("password")
-                if not isinstance(password, str):
-                    return self.reply(400, {"error": 'expected {"password": "..."}'})
-                return self.do_password(password)
+                return self.api(lambda: shell.wizard(apps))
             if path == "/api/pair":
                 id, pin = body.get("id"), body.get("pin")
                 # The pick from the form (ADR 0029); the server cleans it and a
@@ -378,35 +378,25 @@ def make_server(shell: RunnerShell, static: Path, host: str, port: int,
 
         def do_login(self, body: dict) -> None:
             addr = self.client_address[0]
-            password = body.get("password")
-            if not isinstance(password, str):
-                return self.reply(400, {"error": 'expected {"password": "..."}'})
+            code = body.get("code")
+            if not isinstance(code, str):
+                return self.reply(400, {"error": 'expected {"code": "123456"}'})
             with lock_guard:
                 if not lockout.start(addr):
                     return self.reply(429, {"error": "too many tries, wait a minute"})
             try:
-                code, answer, cookie = self.login(password)
+                code_status, answer, cookie = self.login(code)
             except BaseException:
                 with lock_guard:
                     lockout.done(addr)
                 raise
             with lock_guard:
                 lockout.done(addr)
-                if code == 401:
+                if code_status == 401:
                     lockout.fail(addr)
-                elif code == 200:
+                elif code_status == 200:
                     lockout.clear(addr)
-            self.reply(code, answer, cookie)
-
-        def do_password(self, password: str) -> None:
-            try:
-                shell.set_password(password)
-            except ShellError as e:
-                return self.reply(e.code or 400, e.body if e.body is not None else {"error": str(e)})
-            # The new password ended every session, this browser's too: sign it
-            # in again so the page does not drop the person out mid-task.
-            code, _, cookie = self.login(password)
-            self.reply(200, {}, cookie if code == 200 else session_cookie(None))
+            self.reply(code_status, answer, cookie)
 
         def log_message(self, fmt, *args):
             # Method and path only: no query, header, body or address detail.

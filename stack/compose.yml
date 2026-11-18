@@ -222,9 +222,9 @@ services:
       # before a build and never writes there itself.
       - ${DOCKER_ROOT:-/var/lib/docker}:/couchdogs/docker-root:ro
 
-  # The household LAN page (M7c): pairing, the store, the first-run wizard and
-  # the household password from a phone or laptop. Behind the household
-  # password, which the runner checks on every request. Runs the runner's image
+  # The household LAN page (M7c): pairing, the store and the first-run wizard
+  # from a phone or laptop. Behind the sign-in code (ADR 0031), which the runner
+  # checks on every request. Runs the runner's image
   # (it only needs Python) and mounts the shell's code for RunnerShell. No
   # Docker socket: it reaches the runner's internal API and the pair socket.
   web:

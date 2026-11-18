@@ -18,7 +18,7 @@ for (const kind of ["selectstart", "dragstart", "mousedown"]) {
 // make room (memory budget), it asks first in the same kind of card.
 // Every home's options live on the Settings page (ADR 0029), the last tile on
 // every home: paired devices (rename, forget), "Others can join this screen",
-// the household password, grouping the apps by kind, the clock, and About.
+// the sign-in code, grouping the apps by kind, the clock, and About.
 // Every home has all of them: a household may have no TV.
 // Starting shows a card until the runner says the app's window is really on
 // screen ("shown"), then the app covers the page.
@@ -30,9 +30,9 @@ for (const kind of ["selectstart", "dragstart", "mousedown"]) {
 // card: the PIN is asked on the home screen, and an app in front is not
 // interrupted.
 // First run (M7c): on a box with no apps the page opens a wizard before the
-// home, five pages by pad (A next or toggle, B back, X other words): welcome,
-// Watch, Play, the household password, then Install. The Settings page holds
-// "Household password" to change it later. The wizard opens on whichever home
+// home, five pages by pad (A next or toggle, B back): welcome, Watch, Play,
+// phone or laptop, then Install. The Settings page shows the sign-in code
+// (ADR 0031) on every home. The wizard opens on whichever home
 // is first while it is due, the TV's or a device's (a household may have no
 // TV), and closes on the others' next poll once one finishes it. Any refusal
 // from /api/household (the runner down, an older runner) means no wizard.
@@ -77,7 +77,7 @@ let storePolling = false;
 let wizard = null;
 let wizardDecided = false;
 let wizardChecking = false;
-const WIZARD_PAGES = ["welcome", "watch", "play", "password", "install"];
+const WIZARD_PAGES = ["welcome", "watch", "play", "phone", "install"];
 const GAMES_NOTE = "Games come from the games folder set with ./couchdogs setup.";
 // The last tile on every home; it is not an app, it opens the store page.
 const STORE_TILE = { id: "store", store: true, icon: "icons/store.svg", title: "Store",
@@ -355,8 +355,8 @@ function hints() {
   else if (card && card.kind === "start") list = [["cancel", "Cancel"]];
   else if (card && card.kind === "message") list = [["ok", "OK"]];
   else if (card && card.kind === "pair") list = [["ok", "Send"], ["back", "Close"]];
-  else if (card && card.kind === "password") {
-    list = card.saved ? [["ok", "OK"]] : [["ok", "Use these"], ["alt", "Other words"], ["back", "Close"]];
+  else if (card && card.kind === "code") {
+    list = [["ok", "Close"], ["alt", "Sign out every browser"], ["back", "Close"]];
   }
   else if (wizard) list = wizardView().hints;
   else if (store) {
@@ -415,10 +415,19 @@ function open(next) {
   }
   // The store's own line (no token, not reachable): shown on its cards too.
   if (card.note) parts.push(el("p", "note", card.note));
-  if (card.kind === "password") {
-    const words = el("p", "words", wordsText(card.words));
-    words.id = "words";
-    parts.push(words);
+  if (card.kind === "code") {
+    // The code big enough to read from the couch, where to type it, and the
+    // minute running out.
+    const code = el("p", "code", codeText(card.code));
+    code.id = "code";
+    const line = el("p", "text", codeLine(card));
+    line.id = "codetext";
+    const bar = el("div", "bar thin");
+    const fill = el("span");
+    fill.id = "codebar";
+    fill.style.width = codeBarPct(card) + "%";
+    bar.append(fill);
+    parts.push(code, line, bar);
   }
   if (card.kind === "start") {
     const bar = el("div", "bar");
@@ -486,7 +495,7 @@ function cardInput(action) {
     return;
   }
   if (card.kind === "pair") return pairInput(action);
-  if (card.kind === "password") return passwordInput(action);
+  if (card.kind === "code") return codeInput(action);
   if (action === "up" || action === "down") {
     const sel = card.sel + (action === "up" ? -1 : 1);
     if (sel >= 0 && sel < card.items.length) {
@@ -823,8 +832,8 @@ function joinInput(action) {
 // Every home's options live here, not in an app's Options menu: the last tile on
 // every home opens this page, a column of rows in the wizard's own shape. Every
 // home shows its own row ("Others can join this screen"), the household's
-// grouping and clock (a paired device is the household's too; the runner toasts
-// a device's change on the TV), the paired devices, the password and About. A
+// grouping, clock and sign-in code (a paired device is the household's too; the
+// runner toasts a device's change on the TV), the paired devices and About. A
 // household may have no TV, so none of these wait for one; a device's home also
 // names the device.
 function settingsRows() {
@@ -839,7 +848,7 @@ function settingsRows() {
   if (typeof shared.joinable === "boolean") {
     rows.push({ key: "join", label: "Others can join this screen", value: onOff(shared.joinable) });
   }
-  if (shared.household) rows.push({ key: "password", label: "Household password", value: "" });
+  if (shared.household) rows.push({ key: "code", label: "Sign-in code", value: "" });
   if (shared.household) {
     rows.push({ key: "group", label: "Group apps by kind", value: onOff(prefs.groupByKind) });
     rows.push({ key: "clock", label: "Clock", value: prefs.clock === "12h" ? "12-hour" : "24-hour" });
@@ -908,7 +917,7 @@ function settingsPlay() {
   // yet (a press right after opening Settings showed "Loading..." for ever).
   if (row.key === "devices") return loadDevices(true);
   if (row.key === "join") return setJoinable(!shared.joinable);
-  if (row.key === "password") return openPassword();
+  if (row.key === "code") return openCode();
   if (row.key === "group") return setHousehold({ group_by_kind: !prefs.groupByKind }, "Cannot change it");
   if (row.key === "clock") return setHousehold({ clock: prefs.clock === "12h" ? "24h" : "12h" }, "Cannot change it");
   if (row.key === "about") return openAbout();
@@ -1018,16 +1027,13 @@ function forgetDevice(device) {
     (e) => fail("Cannot forget " + device.name, e));
 }
 
-// --- First run: the wizard and the household password (M7c) -------------------
-
-function wordsText(words) { return words ? words.join(" ") : "Loading the words..."; }
+// --- First run: the wizard (M7c) ---------------------------------------------
 
 // The page's content as data, so what each page says is one thing to read (and
-// to test): title, text, rows (a toggle list), the words and address, a note,
-// and the hints.
+// to test): title, text, rows (a toggle list), a note, and the hints.
 function wizardView() {
   const page = WIZARD_PAGES[wizard.page];
-  const view = { page, title: "", text: "", rows: [], words: null, address: "", note: "",
+  const view = { page, title: "", text: "", rows: [], note: "",
                  hints: [["ok", "Next"]] };
   if (page === "welcome") {
     view.title = "Welcome to Couchdogs";
@@ -1044,18 +1050,13 @@ function wizardView() {
     if (page === "play") view.note = wizard.storeError || GAMES_NOTE;
     const row = view.rows[wizard.row];
     view.hints = [["ok", row && row.next ? "Next" : row && row.on ? "Remove" : "Pick"], ["back", "Back"]];
-  } else if (page === "password") {
-    view.title = "Household password";
-    if (wizard.passwordSet) {
-      view.text = "A household password is set";
-    } else {
-      view.text = "These words sign in a phone or laptop (spaces optional):";
-      view.words = wordsText(wizard.words);
-      view.address = wizard.webUrl ? wizard.webUrl
-        : "On a phone or laptop: this machine's address, port " + wizard.webPort;
-    }
-    view.hints = wizard.passwordSet ? [["ok", "Next"], ["back", "Back"]]
-      : [["ok", "Next"], ["alt", "Other words"], ["back", "Back"]];
+  } else if (page === "phone") {
+    // ADR 0031: the page's address and where the code is. Nothing to write
+    // down and nothing to remember; the code is on every home's Settings.
+    view.title = "Phone or laptop";
+    view.text = "Open " + (wizard.webUrl || "the Couchdogs page")
+      + " on a phone or laptop on this network, then type the sign-in code from Settings on any Couchdogs screen.";
+    view.hints = [["ok", "Next"], ["back", "Back"]];
   } else {
     const picked = wizardPicks();
     view.title = "Ready to install";
@@ -1077,7 +1078,6 @@ function renderWizard() {
     drawn = key;
     $("apps").className = "wizard";
     const kids = [el("h2", "wtitle", view.title), el("p", "wtext", view.text)];
-    if (view.words !== null) kids.push(el("p", "wwords", view.words), el("p", "waddress", view.address));
     view.rows.forEach((row, i) => {
       const line = el("div", "wrow" + (i === wizard.row ? " focus" : "") + (row.on ? " on" : ""));
       if (row.next) {
@@ -1115,9 +1115,9 @@ async function checkWizard() {
     if (store) return;
     if (wizard) return wizardTakeLists(data);
     wizard = {
-      page: 0, row: 0, picks: new Set(), words: null, busy: false, wordsToken: 0,
-      watch: data.watch || [], play: data.play || [], passwordSet: data.password_set === true,
-      webPort: data.web_port, webUrl: data.web_url || "",
+      page: 0, row: 0, picks: new Set(), busy: false,
+      watch: data.watch || [], play: data.play || [],
+      webUrl: data.web_url || "",
       // With an empty store the wizard says why (no token, unreachable).
       storeError: data.store_error || "",
     };
@@ -1150,21 +1150,9 @@ function wizardTakeLists(data) {
   render();
 }
 
-function wizardFetchWords() {
-  const token = (wizard.wordsToken += 1);
-  wizard.words = null;
-  render();
-  api("/api/household/words", {}).then((r) => {
-    if (!wizard || token !== wizard.wordsToken) return;
-    wizard.words = r.words;
-    render();
-  }, (e) => { if (wizard && token === wizard.wordsToken) fail("Cannot get words", e); });
-}
-
 function wizardGo(page) {
   wizard.page = page;
   wizard.row = 0;
-  if (WIZARD_PAGES[page] === "password" && !wizard.passwordSet && !wizard.words) wizardFetchWords();
   render();
 }
 
@@ -1188,12 +1176,8 @@ function wizardInput(action) {
       if (!wizard.picks.delete(id)) wizard.picks.add(id);
       render();
     }
-  } else if (page === "password") {
-    if (action === "alt" && !wizard.passwordSet) wizardFetchWords();
-    else if (action === "ok") {
-      if (wizard.passwordSet || wizard.words) wizardGo(4);
-      else wizardFetchWords(); // the words never came: ask again
-    }
+  } else if (page === "phone") {
+    if (action === "ok") wizardGo(4);
   } else if (action === "ok") {
     wizardStart();
   }
@@ -1205,27 +1189,13 @@ function wizardStart() {
   wizard.busy = true;
   render();
   const apps = wizardPicks().map((c) => c.id);
-  const password = wizard.passwordSet ? null : wizard.words.join(" ");
   const picked = apps.length;
-  api("/api/household/wizard", { apps, password })
+  api("/api/household/wizard", { apps })
     .then(() => wizardDone(picked), (e) => {
       if (wizard) { wizard.busy = false; render(); }
       if (/already done/.test(e.message)) return wizardDone(false);
       fail("Cannot finish", e);
-      wizardRecheckPassword();
     });
-}
-
-// After a refusal the password may have been set meanwhile (./couchdogs
-// password, or another screen): ask again, so the words on screen are never
-// ones the runner did not keep.
-function wizardRecheckPassword() {
-  api("/api/household").then((data) => {
-    if (!wizard || data.password_set !== true || wizard.passwordSet) return;
-    wizard.passwordSet = true;
-    wizard.words = null;
-    render();
-  }, () => {});
 }
 
 // With picks the Store opens, where the installs show their progress.
@@ -1239,46 +1209,87 @@ function wizardDone(installing) {
   refreshSoon();
 }
 
-// Options > Household password: three new words, A saves them, X draws others.
-// The card never shows the current password (only its hash is stored), so it
-// must say these words are new: two homes showing different words looked like
-// two passwords.
-let passwordToken = 0;
-function openPassword() {
-  open({ kind: "password", title: "New household password",
-         text: "A makes these words the password. Until then the current one stays.",
-         words: null, saved: false });
-  passwordFetch();
+// --- Settings > Sign-in code (ADR 0031) --------------------------------------
+
+// The code is six digits made from a key in the household file and the minute:
+// nothing to remember, and a new one every minute. A code only works while a
+// screen shows one, so the card asks again every few seconds while it is up
+// (that is what keeps the window open) and draws the minute running out.
+const CODE_MS = 5000;
+const CODE_MINUTE = 60; // s a code lives
+const SIGNED_OUT_MS = 4000; // how long "Every browser must sign in again." stays
+let codeToken = 0;
+
+function openCode() {
+  open({ kind: "code", title: "Sign-in code", code: null, expiresIn: CODE_MINUTE,
+         address: "", signedOut: false });
+  codeFetch();
 }
 
-function passwordFetch() {
-  const token = (passwordToken += 1);
-  card.words = null;
-  if ($("words")) $("words").textContent = wordsText(null);
-  api("/api/household/words", {}).then((r) => {
-    if (!card || card.kind !== "password" || token !== passwordToken) return;
-    card.words = r.words;
-    $("words").textContent = wordsText(r.words);
-  }, (e) => { if (token === passwordToken) fail("Cannot get words", e); });
+// Read from the couch: "123 456", the way a person says it out loud.
+function codeText(code) {
+  return code ? code.slice(0, 3) + " " + code.slice(3) : "Loading the code...";
 }
 
-function passwordInput(action) {
-  if (card.saved) {
-    if (action === "ok" || action === "back" || action === "menu") close();
-    return;
-  }
-  if (action === "alt") passwordFetch();
-  else if (action === "back" || action === "menu") close();
-  else if (action === "ok" && card.words) {
-    const password = card.words.join(" ");
-    api("/api/household/password", { password }).then(() => {
-      if (!card || card.kind !== "password") return;
-      card.saved = true;
-      card.title = "Saved";
-      card.text = "Saved. Signed-in phones must sign in again.";
-      open(card);
-    }, (e) => fail("Cannot save it", e));
-  }
+function codeLine(state) {
+  if (state.signedOut) return "Every browser must sign in again.";
+  return state.address
+    ? "Type it on " + state.address + " from a phone or laptop on this network."
+    : "Type it on the Couchdogs page from a phone or laptop on this network.";
+}
+
+function codeBarPct(state) {
+  const left = typeof state.expiresIn === "number" ? state.expiresIn : CODE_MINUTE;
+  return Math.max(0, Math.min(100, (100 * left) / CODE_MINUTE));
+}
+
+// In place, like the PIN card's digits: redrawing the card would replay its
+// opening animation every five seconds.
+function drawCode() {
+  const code = $("code");
+  if (code) code.textContent = codeText(card.code);
+  const line = $("codetext");
+  if (line) line.textContent = codeLine(card);
+  const bar = $("codebar");
+  if (bar) bar.style.width = codeBarPct(card) + "%";
+}
+
+function codeFetch() {
+  const token = (codeToken += 1);
+  api("/api/household/code", {}).then((answer) => {
+    if (!card || card.kind !== "code" || token !== codeToken) return;
+    card.code = answer.code;
+    card.expiresIn = typeof answer.expires_in === "number" ? answer.expires_in : CODE_MINUTE;
+    card.address = answer.address || "";
+    drawCode();
+    // Every few seconds, and as the minute ends, so the new code shows at once.
+    clearTimeout(card.timer);
+    card.timer = setTimeout(codeFetch, Math.min(CODE_MS, card.expiresIn * 1000));
+  }, (e) => {
+    // A card closed meanwhile asked for nothing: no message over the home.
+    if (token === codeToken && card && card.kind === "code") fail("Cannot get the code", e);
+  });
+}
+
+function codeInput(action) {
+  if (action === "alt") return signOutEverything();
+  if (action === "ok" || action === "back" || action === "menu") close();
+}
+
+// X: every browser signs in again (the card says so, so nothing more is asked).
+// The runner makes a new signing secret; the card is still a way in, since it
+// keeps showing a code.
+function signOutEverything() {
+  api("/api/household/signout", {}).then(() => {
+    if (!card || card.kind !== "code") return;
+    card.signedOut = true;
+    drawCode();
+    setTimeout(() => {
+      if (!card || card.kind !== "code" || !card.signedOut) return;
+      card.signedOut = false;
+      drawCode();
+    }, SIGNED_OUT_MS);
+  }, (e) => fail("Cannot sign out", e));
 }
 
 // --- The PIN card ----------------------------------------------------------

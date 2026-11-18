@@ -1291,6 +1291,33 @@ def test_the_tv_joining_a_device_toasts_that_device(screens, docker):
                               (f"couchdogs-screen-{DEVICE}", "The TV left", "4")]
 
 
+def test_signing_out_every_browser_toasts_every_other_home(server, screens, docker):
+    # ADR 0031: a new secret ends every session, so every other live home is
+    # told why it has to sign in again (the household's, like ADR 0029's
+    # settings changes), and never the screen that asked.
+    screens.open(DEVICE, 1280, 720, 60, name="Handheld")
+    code = screens.tv.household.show()
+    token = screens.tv.household.login(code)
+    assert screens.tv.household.session_ok(token)
+    assert request(server + f"/screens/{DEVICE}/household/signout", "POST", {}) == (200, {})
+    assert not screens.tv.household.session_ok(token)
+    assert toasts(docker) == [("couchdogs-screen-tv-1", "Handheld signed out every browser", "4")]
+    docker.execs.clear()
+
+    # From the TV's own card (the bare path): named, and the TV is not told.
+    assert request(server + "/household/signout", "POST", {}) == (200, {})
+    assert toasts(docker) == [(f"couchdogs-screen-{DEVICE}", "The TV signed out every browser", "4")]
+    docker.execs.clear()
+
+    # From the LAN page: no screen, so every live home hears it.
+    assert request(server + "/household/signout", "POST", {"page": True}) == (200, {})
+    assert toasts(docker) == [("couchdogs-screen-tv-1", "The Couchdogs page signed out every browser", "4"),
+                              (f"couchdogs-screen-{DEVICE}", "The Couchdogs page signed out every browser", "4")]
+    # A device id that is not one changes nothing and says nothing.
+    assert request(server + "/screens/nope/household/signout", "POST", {})[0] == 400
+    assert len(toasts(docker)) == 2
+
+
 def test_toast_argv_keeps_the_text_as_one_element(screens, docker):
     screens.open(DEVICE, 1280, 720, 60, name="Bob's; rm -rf /")
     screens.join(DEVICE, "tv")

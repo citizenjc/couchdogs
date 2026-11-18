@@ -44,7 +44,7 @@ from typing import Mapping
 import storeindex
 from dockerapi import Docker, DockerError
 from focus import SHELL_APPID, Screen, assign
-from household import MAX_LEN as MAX_PASSWORD, MIN_LEN as MIN_PASSWORD, Household
+from household import Household
 from install import DEFAULT_STATE_DIR, Installer, StoreApp
 from recipes import STORE_KINDS, Recipe, RecipeError, uses
 from sizes import ConfigError, parse_size
@@ -109,8 +109,8 @@ class RunnerBusy(RunnerError):
         self.busy = busy
 
 
-class WrongPassword(RunnerError):
-    """A login or session the household's password does not back (401)."""
+class WrongCode(RunnerError):
+    """A login or session the household's sign-in code does not back (401)."""
 
 
 class HouseholdConflict(RunnerError):
@@ -211,7 +211,7 @@ class Runner:
         # device's store must see the TV's queue. Built here when absent, so a
         # bare Runner still has a store; both read the same token and key.
         self.installer = installer or Installer(env, docker, store=self.storeindex)
-        # The household's password and wizard state, in DATA_DIR/runner
+        # The household's sign-in code and wizard state, in DATA_DIR/runner
         # beside settings.json. The TV runner's is the one the API serves.
         self.household = Household(Path(env.get("STATE_DIR") or DEFAULT_STATE_DIR) / "household.json")
         # The wizard POST checks "still due", queues and finishes as one step,
@@ -531,8 +531,7 @@ class Runner:
         return not any(a["state"] in ("installed", "update") for a in self.store()["apps"])
 
     def household_view(self) -> dict:
-        view = {"password_set": self.household.password_set, "wizard": False,
-                "watch": [], "play": [], "web_port": _web_port(self.env)}
+        view = {"wizard": False, "watch": [], "play": [], "web_port": _web_port(self.env)}
         web_url = self.env.get("WEB_URL") or ""
         if web_url:
             # The shell only knows its devices' addresses, not the host's.
@@ -548,52 +547,63 @@ class Runner:
                               for a in catalogue["apps"] if a["kind"] == kind]
         return view
 
-    def household_wizard(self, apps, password) -> dict:
-        """Finish the wizard: set the password when given, queue the installs.
+    def household_wizard(self, apps) -> dict:
+        """Finish the wizard: queue the installed picks.
 
         Everything that can be refused is refused before anything changes: a
-        bad id or password is a 400, a pick that cannot build or does not fit
-        on the disk (all picks together) is the installer's answer, and a
-        password sent when one is already set (the CLI or another screen set
-        it meanwhile) is a 409, so the TV never shows words that were not
-        stored. The wizard stays due after any refusal.
+        bad id is a 400 and a pick that cannot build or does not fit on the
+        disk (all picks together) is the installer's answer, so the wizard
+        stays due after any refusal. The wizard sets no code: the household has
+        one already, on every home's Settings (ADR 0031).
         """
-        if (not isinstance(apps, list) or not all(isinstance(a, str) for a in apps)
-                or not (password is None or isinstance(password, str))):
-            raise RunnerError('expected {"apps": [ids], "password": text or null}')
+        if not isinstance(apps, list) or not all(isinstance(a, str) for a in apps):
+            raise RunnerError('expected {"apps": [ids]}')
         ids = list(dict.fromkeys(apps))
         with self._wizard_lock:
             if not self._wizard_due():
                 raise HouseholdConflict("the wizard is already done")
             # Checked before anything changes: a bad id is a 400.
             apps = [self._store_app(app_id) for app_id in ids]
-            if password is not None:
-                if self.household.password_set:
-                    raise HouseholdConflict("a household password is already set")
-                if not MIN_PASSWORD <= len(password.strip()) <= MAX_PASSWORD:
-                    raise RunnerError(f"password must be {MIN_PASSWORD} to {MAX_PASSWORD} characters")
             self.installer.check(apps)
-            if password is not None:
-                try:
-                    self.household.set_password(password)
-                except ValueError as e:
-                    raise RunnerError(str(e)) from None
             for app_id in ids:
                 self.install(app_id)
             self.household.finish_wizard()
         return {"queued": ids}
 
-    def household_login(self, password) -> dict:
-        if not self.household.password_set:
-            raise HouseholdConflict("no household password yet: run ./couchdogs password on the host")
-        token = self.household.login(password)
+    def household_code(self) -> dict:
+        """The code a home's card shows: this minute's, and the window it works in.
+
+        Showing it (rather than only reading it) is what makes a typed code
+        count, so the card's poll keeps the window open while it is up.
+        """
+        # One instant for both: a code from one minute with the seconds left of
+        # the next would stay on the card a whole minute after it changed.
+        now = self.household.clock()
+        code = self.household.show(now=now)
+        # The shell draws the address as it is; with no WEB_URL it says where the
+        # page is instead (this runner cannot know the host's LAN address).
+        return {"code": code, "expires_in": self.household.expires_in(now),
+                "address": self.env.get("WEB_URL") or None}
+
+    def household_login(self, code) -> dict:
+        token = self.household.login(code)
         if token is None:
-            raise WrongPassword("wrong password")
+            if not self.household.shown():
+                # A guess with no code on any screen: worth saying in the log,
+                # and never the code itself.
+                log("sign-in code typed while no screen shows one")
+            raise WrongCode("wrong sign-in code")
         return {"token": token}
 
     def household_session(self, token) -> dict:
         if not self.household.session_ok(token):
-            raise WrongPassword("not signed in")
+            raise WrongCode("not signed in")
+        return {}
+
+    def household_signout(self) -> dict:
+        """End every browser's session: the runner's secret is new (ADR 0031)."""
+        self.household.sign_out()
+        log("household: signed out every browser")
         return {}
 
     def remove_app(self, app_id: str) -> dict:

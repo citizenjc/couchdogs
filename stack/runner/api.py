@@ -48,18 +48,22 @@ RUNNER_HOST_PORT, for our own server on the host network):
 
 The household (M7c; the web service and the shells call these):
 
-  GET  /household                     {"password_set", "wizard", "watch": [card],
-                                      "play": [card], "web_port", "web_url"?};
-                                      the lists only while the wizard is due
-  POST /household/words               {"words": [w1, w2, w3]}, nothing stored
-  POST /household/password {password} {}; 400 when too short or long
-  POST /household/login {password}    {"token"}; 401 wrong; 409 none set yet
+  GET  /household                     {"wizard", "watch": [card], "play": [card],
+                                      "web_port", "web_url"?}; the lists only
+                                      while the wizard is due
+  POST /household/code                {"code": "123456", "expires_in": <s left in
+                                      this minute>, "address"}; opens the window
+                                      a typed code works in (ADR 0031)
+  POST /household/login {code}        {"token"}; 401 a wrong code, or one typed
+                                      while no screen shows a code
   POST /household/session {token}     {} or 401
-  POST /household/wizard {apps, password}
-                                      {"queued": [ids]}; 400 before any change,
+  POST /household/signout {page?}     {}; a new secret, so every session ends.
+                                      From the TV's shell, or the LAN page with
+                                      {"page": true}; every other home is told
+  POST /household/wizard {apps}       {"queued": [ids]}; 400 before any change,
                                       409 when no longer due
   GET  /screens/<device>/household    as the bare path, from a device's shell:
-  POST /screens/<device>/household/words|password|wizard
+  POST /screens/<device>/household/code|wizard|signout
                                       the wizard opens on whichever home is
                                       first while it is due, TV or device (a
                                       household may have no TV); no screen
@@ -130,7 +134,7 @@ from focus import Screen
 import storeindex
 from install import DEFAULT_STATE_DIR, InstallError, Installer
 from runner import (APPS_DIR, HouseholdConflict, PaddClient, Runner, RunnerBusy, RunnerError, StoreBusy,
-                    WrongPassword, log)
+                    WrongCode, log)
 from screens import (TV_SCREEN, NoSuchScreen, ScreenError, ScreenNotReady, Screens,
                      ScreenUnavailable)
 
@@ -138,7 +142,7 @@ MIN_TOKEN = 16
 SCREEN_CONTAINER = TV_SCREEN
 RECONCILE_EVERY = 1.0  # s
 MAX_BODY = 64 * 1024
-HOUSEHOLD_POSTS = ("/household/words", "/household/password", "/household/login",
+HOUSEHOLD_POSTS = ("/household/code", "/household/login", "/household/signout",
                    "/household/session", "/household/wizard")
 # A device screen's size and rate: Moonlight's own range, with room to spare.
 # Anything else is a bad request, not a container to start.
@@ -153,7 +157,7 @@ SCREEN_PATH = re.compile(
 # the icons are the household's, so the device part only has to be there.
 SCREEN_ICON_PATH = re.compile(r"^/screens/[^/]+/store/icon/(.+)$")
 # A device shell's household calls (its RUNNER_URL ends in /screens/<device>).
-SCREEN_HOUSEHOLD_PATH = re.compile(r"^/screens/([^/]+)/household(?:/(words|password|wizard))?$")
+SCREEN_HOUSEHOLD_PATH = re.compile(r"^/screens/([^/]+)/household(?:/(code|wizard|signout))?$")
 
 
 def reconcile_forever(runner: Runner, stop: threading.Event, every: float = RECONCILE_EVERY):
@@ -227,7 +231,7 @@ class _Handler(BaseHTTPRequestHandler):
             self.reply(409, {"error": str(e), "busy": e.busy})
         except (StoreBusy, HouseholdConflict) as e:
             self.reply(409, {"error": str(e)})
-        except WrongPassword as e:
+        except WrongCode as e:
             self.reply(401, {"error": str(e)})
         except InstallError as e:
             # The installer picked the status (507 disk, 400 bad build) so the
@@ -264,29 +268,24 @@ class _Handler(BaseHTTPRequestHandler):
         self.call(lambda: registry.open(device, width, height, fps, name=name, test=test))
 
     def household(self, runner: Runner, path: str):
-        """POST /household/words|password|login|session|wizard."""
+        """POST /household/code|login|session|wizard.
+
+        Sign-out is not here: it is the household's, and it tells every other
+        home (screens.Screens.signout), so do_POST sends it there.
+        """
         body = self.body()
         if body is None:
             return
-        if path == "/household/words":
-            return self.call(lambda: {"words": runner.household.suggest()})
+        if path == "/household/code":
+            return self.call(lambda: runner.household_code())
         if path == "/household/wizard":
-            return self.call(lambda: runner.household_wizard(body.get("apps"), body.get("password")))
+            return self.call(lambda: runner.household_wizard(body.get("apps")))
         if path == "/household/session":
             return self.call(lambda: runner.household_session(body.get("token")))
-        password = body.get("password")
-        if not isinstance(password, str):
-            return self.reply(400, {"error": 'expected {"password": text}'})
-        if path == "/household/login":
-            return self.call(lambda: runner.household_login(password))
-
-        def set_password() -> dict:
-            try:
-                runner.household.set_password(password)
-            except ValueError as e:
-                raise RunnerError(str(e)) from None
-            return {}
-        self.call(set_password)
+        code = body.get("code")
+        if not isinstance(code, str):
+            return self.reply(400, {"error": 'expected {"code": "123456"}'})
+        self.call(lambda: runner.household_login(code))
 
     def screen_action(self, registry: Screens, device: str, action: str):
         """POST /screens/<device>/release|home|launch|stop|join|settings."""
@@ -392,14 +391,25 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
             if match and match.group(2) not in (None, "source"):
                 return self.screen_action(registry(), match.group(1), match.group(2))
             if self.path in HOUSEHOLD_POSTS:
+                if self.path == "/household/signout":
+                    # The TV's shell and the LAN page share this path; the page
+                    # says so, so the other homes hear who it was.
+                    body = self.body()
+                    if body is None:
+                        return
+                    by = None if body.get("page") is True else "tv"
+                    return self.call(lambda: registry().signout(by))
                 return self.household(runner, self.path)
             household = SCREEN_HOUSEHOLD_PATH.match(self.path)
             if household and household.group(2) is not None:
+                device, action = household.group(1), household.group(2)
+                if action == "signout":
+                    return self.call(lambda: registry().signout(device))
                 try:
-                    owner = registry().household(household.group(1))
+                    owner = registry().household(device)
                 except (RunnerError, ScreenError) as e:
                     return self.reply(400, {"error": str(e)})
-                return self.household(owner, "/household/" + household.group(2))
+                return self.household(owner, "/household/" + action)
             if self.path not in ("/launch", "/stop", "/join", "/settings",
                                  "/store/install", "/store/remove"):
                 return self.reply(404, {"error": "not found"})
@@ -526,8 +536,8 @@ def missing_mounts(state_dir, apps_dir):
     """A message naming the household folder that is not mounted, or None.
 
     Docker makes a missing bind source as root, and a runner without
-    DATA_DIR/runner would lose the password and settings on the next restart,
-    so it refuses to start instead.
+    DATA_DIR/runner would lose the sign-in code's key and the settings on the
+    next restart, so it refuses to start instead.
     """
     for path, what in ((state_dir, "DATA_DIR/runner"), (apps_dir, "DATA_DIR/apps")):
         if not os.path.isdir(path):

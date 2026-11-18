@@ -3,7 +3,6 @@
 # copy. The other images build from their own folders.
 *
 !runner/*.py
-!runner/words.txt
 !runner/store.pub
 !runner/Dockerfile
 !padd/*.py

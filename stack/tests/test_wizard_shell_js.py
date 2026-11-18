@@ -1,4 +1,4 @@
-"""stack/shell/web/shell.js: the first-run wizard and the password card (M7c).
+"""stack/shell/web/shell.js: the first-run wizard and the sign-in code card (M7c, ADR 0031).
 
 Same method as test_store_shell_js.py: the page runs in Node with a stub
 document, its own functions are asked directly, and `fetch` is a script that
@@ -33,21 +33,24 @@ function stub(id) {
   return stubs.get(id);
 }
 function node() {
-  return { className: "", textContent: "", append() {}, remove() {}, onclick: null };
+  // style: the sign-in code card sets the countdown bar's width in place.
+  return { className: "", textContent: "", style: {}, append() {}, remove() {}, onclick: null };
 }
 
 const posts = [];
 let household = { status: 404, body: {} }; // the page's own first poll must not decide
-let wordsCall = 0;
 let wizardReply = { status: 200, body: {} };
 let homeReply = null; // null: /api/home never answers
+const CODE = "123456";
+let codeAddress = "http://box:8970";
+const timeouts = []; // what setTimeout queued, so a test can let 5 s pass
 function reply(status, body) { return Promise.resolve({ ok: status === 200, status, json: async () => body }); }
 function fakeFetch(path, opts) {
   if (opts && opts.body) posts.push([path, JSON.parse(opts.body)]);
   if (path === "/api/household") return reply(household.status, household.body);
-  if (path === "/api/household/words") { wordsCall += 1; return reply(200, { words: ["w" + wordsCall, "x" + wordsCall, "y" + wordsCall] }); }
+  if (path === "/api/household/code") return reply(200, { code: CODE, expires_in: 45, address: codeAddress });
+  if (path === "/api/household/signout") return reply(200, {});
   if (path === "/api/household/wizard") return reply(wizardReply.status, wizardReply.body);
-  if (path === "/api/household/password") return reply(200, {});
   if (path === "/api/home" && homeReply) return reply(homeReply.status, homeReply.body);
   return new Promise(() => {}); // /api/home never answers: nothing else matters here
 }
@@ -65,7 +68,7 @@ const sandbox = {
   navigator: { getGamepads: () => [] },
   requestAnimationFrame() {},
   setInterval() { return 0; },
-  setTimeout() { return 0; },
+  setTimeout(fn) { timeouts.push(fn); return 0; },
   clearTimeout() {},
   // Each call is a second later, so the page's double-press guard never merges two presses.
   performance: { now: (() => { let t = 100000; return () => (t += 1000); })() },
@@ -90,7 +93,7 @@ const CARDS = {
   out.refusedWizard = run("wizard");
   out.refusedDecided = run("wizardDecided");
 
-  household = { status: 200, body: { password_set: false, wizard: true, web_port: 8970, ...CARDS } };
+  household = { status: 200, body: { wizard: true, web_port: 8970, ...CARDS } };
   run("checkWizard()"); await tick(); await tick();
   const pages = [];
   const view = () => JSON.parse(run("JSON.stringify(wizardView())"));
@@ -100,33 +103,31 @@ const CARDS = {
   await press("ok"); await press("down"); await press("down");
   pages.push(view());                                      // plex on, row on Next
   await press("ok"); pages.push(view());                   // play
-  await press("ok"); await press("down"); await press("ok"); pages.push(view()); // es-de on, to password
-  out.words1 = view().words;
-  await press("alt"); out.words2 = view().words;
-  out.addressNoUrl = view().address;
+  await press("ok"); await press("down"); await press("ok"); pages.push(view()); // es-de on, to phone
+  out.phoneText = view().text;
   await press("ok"); pages.push(view());                   // install
-  await press("back"); out.backToPassword = view().page;
+  await press("back"); out.backToPhone = view().page;
   await press("ok");
   await press("ok");                                       // Start
   out.pages = pages;
-  out.posts = posts.filter((p) => p[0] !== "/api/household/words");
+  out.posts = posts.slice();
   out.afterStart = { wizard: run("wizard"), decided: run("wizardDecided"), store: run("store !== null") };
   run("closeStore()");  // the next scenarios start from Home
 
   // An empty store with no token: the wizard says why instead of nothing.
   run("wizardDecided = false");
-  household = { status: 200, body: { password_set: true, wizard: true, web_port: 8970,
+  household = { status: 200, body: { wizard: true, web_port: 8970,
                                      store_error: "Store needs a token: run ./couchdogs store-token on the host",
                                      watch: [], play: [] } };
   run("checkWizard()"); await tick(); await tick();
   await press("ok"); out.emptyWatch = view();
   await press("ok"); out.emptyPlay = view();
 
-  // Password already set, a web_url, and zero picks.
+  // A web_url on the phone page, and zero picks.
   posts.length = 0;
   run("wizardDecided = false");
   run("wizard = null");
-  household = { status: 200, body: { password_set: true, wizard: true, web_port: 8970,
+  household = { status: 200, body: { wizard: true, web_port: 8970,
                                      web_url: "http://box:8970", watch: [], play: [] } };
   run("checkWizard()"); await tick(); await tick();
   for (let i = 0; i < 3; i += 1) await press("ok");
@@ -134,31 +135,23 @@ const CARDS = {
   await press("ok"); await press("ok");
   out.setPosts = posts.slice();
 
-  // Final review I1: the CLI set a password while the TV showed words. The
-  // runner refuses (409); the page reads the household again and stops
-  // showing words that were never stored.
+  // Another home finished the wizard meanwhile: 409 "already done" is done,
+  // not an error card over the home.
   posts.length = 0;
   run("wizardDecided = false");
-  household = { status: 200, body: { password_set: false, wizard: true, web_port: 8970, watch: [], play: [] } };
+  run("wizard = null");
+  household = { status: 200, body: { wizard: true, web_port: 8970, watch: [], play: [] } };
   run("checkWizard()"); await tick(); await tick();
-  for (let i = 0; i < 3; i += 1) await press("ok");          // to the password page, words shown
-  out.raceWordsShown = view().words;
-  await press("ok");                                       // install page
-  wizardReply = { status: 409, body: { error: "a household password is already set" } };
-  household = { status: 200, body: { password_set: true, wizard: true, web_port: 8970, watch: [], play: [] } };
-  await press("ok"); await tick(); await tick();           // Start: refused
-  out.raceAfter = { open: run("wizard !== null"), passwordSet: run("wizard.passwordSet") };
-  out.raceCard = run("card && [card.kind, card.title]");
-  await press("ok");                                       // closes the error card
-  await press("back");
-  out.raceView = view();
+  for (let i = 0; i < 4; i += 1) await press("ok");         // to the install page
+  wizardReply = { status: 409, body: { error: "the wizard is already done" } };
+  await press("ok"); await tick(); await tick();            // Start
+  out.doneElsewhere = { card: run("card && card.title"), wizard: run("wizard !== null"),
+                        decided: run("wizardDecided") };
   wizardReply = { status: 200, body: {} };
-  await press("ok"); await press("ok");                    // Start again
-  out.racePosts = posts.filter((p) => p[0] === "/api/household/wizard");
 
   // wizard:false decides for good.
   run("wizardDecided = false");
-  household = { status: 200, body: { password_set: true, wizard: false, web_port: 8970, watch: [], play: [] } };
+  household = { status: 200, body: { wizard: false, web_port: 8970, watch: [], play: [] } };
   run("checkWizard()"); await tick(); await tick();
   out.doneDecided = run("wizardDecided");
   out.doneWizard = run("wizard");
@@ -167,34 +160,50 @@ const CARDS = {
   // brings the cards and drops the line, and one that says "no wizard" (apps
   // are here after all) closes it.
   run("wizardDecided = false; wizard = null");
-  household = { status: 200, body: { password_set: true, wizard: true, web_port: 8970,
+  household = { status: 200, body: { wizard: true, web_port: 8970,
                                      store_error: "Store needs a token: run ./couchdogs store-token on the host",
                                      watch: [], play: [] } };
   run("checkWizard()"); await tick(); await tick();
   await press("ok"); out.lateBefore = view();
-  household = { status: 200, body: { password_set: true, wizard: true, web_port: 8970, ...CARDS } };
+  household = { status: 200, body: { wizard: true, web_port: 8970, ...CARDS } };
   run("checkWizard()"); await tick(); await tick();
   out.lateAfter = view();
-  household = { status: 200, body: { password_set: true, wizard: false, web_port: 8970, watch: [], play: [] } };
+  household = { status: 200, body: { wizard: false, web_port: 8970, watch: [], play: [] } };
   run("checkWizard()"); await tick(); await tick();
   out.lateClosed = { wizard: run("wizard"), decided: run("wizardDecided") };
 
-  // The Settings page's Household password row (ADR 0029: the TV's own options
-  // moved there from the app's Options menu).
+  // The Settings page's Sign-in code row (ADR 0031): the code big, where to type
+  // it, the minute running out, and a poll every 5 s that keeps the window a
+  // typed code works in open.
   posts.length = 0;
+  timeouts.length = 0;
   run("shared.tv = true; shared.household = true; shared.joinable = true; settingsPage = { row: 2 }; settingsPlay();");
   out.settingLabels = run("settingsRows().map((r) => r.label)");
   await tick(); await tick();
-  out.cardKind = run("card && card.kind");
-  const w1 = run("card.words.join(' ')");
-  await press("alt"); const w2 = run("card.words.join(' ')");
-  out.changedWords = w1 !== w2;
-  out.hintsBefore = run("JSON.parse(hinted)");
-  await press("ok");
-  out.passwordPosts = posts.filter((p) => p[0] === "/api/household/password");
-  out.savedText = run("card.text");
-  out.expected = w2;
-  out.hintsAfter = run("JSON.parse(hinted)");
+  const at = (id, prop) => run("document.getElementById(" + JSON.stringify(id) + ")." + prop);
+  const textOf = (id) => at(id, "textContent");
+  const widthOf = (id) => at(id, "style.width");
+  out.codeCard = { kind: run("card.kind"), title: run("card.title"),
+                   code: textOf("code"), line: textOf("codetext"), bar: widthOf("codebar"),
+                   hints: run("JSON.parse(hinted)") };
+  out.codePosts = posts.filter((p) => p[0] === "/api/household/code").length;
+  timeouts.splice(0).forEach((fn) => fn());                 // 5 s later: the poll again
+  await tick(); await tick();
+  out.codePostsAfterPoll = posts.filter((p) => p[0] === "/api/household/code").length;
+
+  // No WEB_URL: the card names the page instead of an address.
+  codeAddress = null;
+  run("close(); openCode()");
+  await tick(); await tick();
+  out.codeNoAddress = textOf("codetext");
+
+  // X: every browser signs in again, and the card says so (it asks nothing).
+  posts.length = 0;
+  await press("alt");
+  await tick(); await tick();
+  out.signoutPost = posts.filter((p) => p[0] === "/api/household/signout");
+  out.signedOutLine = textOf("codetext");
+  run("close()");
 
   // The runner restarting (a few seconds) raises "Cannot load the apps" once;
   // the first home that loads again takes that card away, but not another card.
@@ -234,7 +243,7 @@ def test_a_refused_household_poll_means_the_normal_home(seen):
 
 def test_five_pages_in_the_specs_order(seen):
     names = [p["page"] for p in seen["pages"]]
-    assert names == ["welcome", "watch", "watch", "play", "password", "install"]
+    assert names == ["welcome", "watch", "watch", "play", "phone", "install"]
 
 
 def test_welcome_copy(seen):
@@ -256,47 +265,66 @@ def test_play_page_has_the_games_folder_note(seen):
     assert "es-de" == play["rows"][0]["id"]
 
 
-def test_password_page_shows_words_address_and_other_words(seen):
-    assert seen["words1"] != seen["words2"] and len(seen["words2"].split()) == 3
-    assert seen["addressNoUrl"] == "On a phone or laptop: this machine's address, port 8970"
+def test_the_phone_page_says_where_to_type_the_code(seen):
+    # ADR 0031: the page's address and where the code is. No words, no X, and no
+    # device types: any screen shows the same code.
     page = seen["pages"][4]
-    assert ["alt", "Other words"] in page["hints"]
+    assert page["page"] == "phone"
+    assert page["title"] == "Phone or laptop"
+    assert "sign-in code from Settings on any Couchdogs screen" in page["text"]
+    assert page["hints"] == [["ok", "Next"], ["back", "Back"]]
+    assert "words" not in page and "address" not in page
+    assert "words" not in seen["phoneText"]
 
 
-def test_install_lists_the_picks_and_back_returns_to_the_password(seen):
+def test_install_lists_the_picks_and_back_returns_to_the_phone_page(seen):
     assert seen["pages"][5]["text"] == "Installing: Plex, EmulationStation"
-    assert seen["backToPassword"] == "password"
+    assert seen["backToPhone"] == "phone"
 
 
-def test_start_posts_picks_in_order_with_the_words_and_opens_the_store(seen):
-    assert len(seen["posts"]) == 1
-    path, body = seen["posts"][0]
-    assert path == "/api/household/wizard"
-    assert body["apps"] == ["plex", "es-de"]
-    assert body["password"] == seen["words2"]
+def test_start_posts_the_picks_only_and_opens_the_store(seen):
+    assert seen["posts"] == [["/api/household/wizard", {"apps": ["plex", "es-de"]}]]
     # With picks the Store opens, where the installs show their progress.
     assert seen["afterStart"] == {"wizard": None, "decided": True, "store": True}
 
 
-def test_a_password_already_set_sends_null_and_shows_web_url_page(seen):
-    assert seen["setView"]["text"] == "A household password is set"
-    assert seen["setView"]["words"] is None
+def test_zero_picks_finish_and_the_phone_page_names_web_url(seen):
+    assert seen["setView"]["page"] == "phone"
+    assert "http://box:8970" in seen["setView"]["text"]
     # Nothing picked is allowed.
-    assert seen["setPosts"] == [["/api/household/wizard", {"apps": [], "password": None}]]
+    assert seen["setPosts"] == [["/api/household/wizard", {"apps": []}]]
 
 
 def test_no_wizard_is_decided_for_good(seen):
     assert seen["doneDecided"] is True and seen["doneWizard"] is None
 
 
-def test_settings_holds_household_password_and_the_card_saves(seen):
-    assert "Household password" in seen["settingLabels"]
-    assert seen["cardKind"] == "password"
-    assert seen["changedWords"] is True
-    assert ["alt", "Other words"] in seen["hintsBefore"]
-    assert seen["passwordPosts"] == [["/api/household/password", {"password": seen["expected"]}]]
-    assert seen["savedText"] == "Saved. Signed-in phones must sign in again."
-    assert seen["hintsAfter"] == [["ok", "OK"]]
+def test_settings_holds_the_sign_in_code_and_its_card(seen):
+    assert "Sign-in code" in seen["settingLabels"]
+    assert "Household password" not in seen["settingLabels"]
+    card = seen["codeCard"]
+    assert card["kind"] == "code" and card["title"] == "Sign-in code"
+    assert card["code"] == "123 456"  # spaced the way it is said out loud
+    assert card["line"] == "Type it on http://box:8970 from a phone or laptop on this network."
+    assert card["bar"] == "75%"  # 45 s of the minute left
+    assert card["hints"] == [["ok", "Close"], ["alt", "Sign out every browser"], ["back", "Close"]]
+
+
+def test_the_card_polls_while_it_is_up_so_the_code_stays_typable(seen):
+    # Asking for the code is what opens the window a typed one works in; the
+    # card asks again every 5 s while it is open.
+    assert seen["codePosts"] >= 1
+    assert seen["codePostsAfterPoll"] == seen["codePosts"] + 1
+
+
+def test_the_card_says_the_page_when_no_address_is_known(seen):
+    assert seen["codeNoAddress"] == ("Type it on the Couchdogs page from a phone or laptop "
+                                     "on this network.")
+
+
+def test_x_signs_out_every_browser_and_the_card_says_so(seen):
+    assert seen["signoutPost"] == [["/api/household/signout", {}]]
+    assert seen["signedOutLine"] == "Every browser must sign in again."
 
 
 def test_no_em_dashes_in_the_page():
@@ -304,14 +332,8 @@ def test_no_em_dashes_in_the_page():
         assert chr(0x2014) not in (STACK / "shell" / "web" / name).read_text()
 
 
-def test_a_password_set_meanwhile_is_read_again_after_a_refused_start(seen):
-    assert seen["raceWordsShown"]
-    assert seen["raceAfter"] == {"open": True, "passwordSet": True}
-    assert seen["raceCard"] == ["message", "Cannot finish"]
-    assert seen["raceView"]["text"] == "A household password is set" and seen["raceView"]["words"] is None
-    first, second = seen["racePosts"]
-    assert first[1]["password"] == seen["raceWordsShown"]
-    assert second == ["/api/household/wizard", {"apps": [], "password": None}]
+def test_a_wizard_finished_elsewhere_is_done_not_an_error(seen):
+    assert seen["doneElsewhere"] == {"card": None, "wizard": False, "decided": True}
 
 
 def test_an_empty_store_says_it_needs_a_token(seen):

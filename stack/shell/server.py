@@ -49,11 +49,12 @@ calls to the runner's internal API at RUNNER_URL:
   POST /api/store/remove  {app_id}          {"removed"}; 409 while it runs or
                                             installs, other codes as sent
 
-  GET  /api/household                       first-run state (M7c): {password_set, wizard,
-                                            watch, play, web_port, web_url?}
-  POST /api/household/words {}              {"words": [three]}, nothing stored
-  POST /api/household/password {password}   {} ; 400 for a password the runner refuses
-  POST /api/household/wizard {apps, password}  {"queued": [ids]}; 409 once done
+  GET  /api/household                       first-run state (M7c): {wizard, watch,
+                                            play, web_port, web_url?}
+  POST /api/household/code {}               {code, expires_in, address}: the code
+                                            a home shows, and the window it works in
+  POST /api/household/signout {}            {}; every browser must sign in again
+  POST /api/household/wizard {apps}         {"queued": [ids]}; 409 once done
                                             All four go to the runner as sent, status
                                             and body back unchanged. There is no login
                                             here: every home's shell is the TV in the
@@ -223,18 +224,22 @@ class RunnerShell:
         # the runner answers (404, 503) reaches the page the same way.
         return self._runner("POST", "/store/remove", {"app_id": app_id}, relay_all=True)
 
-    # The household (M7c): proxied 1:1. A password only ever travels in a body.
+    # The household (M7c): proxied 1:1. A code only ever travels in a body.
     def household(self) -> dict:
         return self._runner("GET", "/household", relay_all=True)
 
-    def words(self) -> dict:
-        return self._runner("POST", "/household/words", {}, relay_all=True)
+    def code(self) -> dict:
+        """Show the sign-in code: the runner opens the window it works in."""
+        return self._runner("POST", "/household/code", {}, relay_all=True)
 
-    def set_password(self, password) -> dict:
-        return self._runner("POST", "/household/password", {"password": password}, relay_all=True)
+    def signout(self, page: bool = False) -> dict:
+        """Sign out every browser. `page`: asked from the LAN page, not a home,
+        so the runner's toast on the homes does not name the TV."""
+        return self._runner("POST", "/household/signout", {"page": True} if page else {},
+                            relay_all=True)
 
-    def wizard(self, apps, password) -> dict:
-        return self._runner("POST", "/household/wizard", {"apps": apps, "password": password},
+    def wizard(self, apps) -> dict:
+        return self._runner("POST", "/household/wizard", {"apps": apps},
                             relay_all=True, timeout=RUNNER_ACTION_TIMEOUT)
 
 
@@ -397,27 +402,22 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
             if self.path not in ("/api/launch", "/api/stop", "/api/pair", "/api/join",
                              "/api/settings", "/api/devices/rename", "/api/devices/forget",
                              "/api/store/install", "/api/store/remove",
-                             "/api/household/words", "/api/household/password",
+                             "/api/household/code", "/api/household/signout",
                              "/api/household/wizard"):
                 return self.reply(404, {"error": "not found"})
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
             except ValueError:
                 body = None
-            if self.path == "/api/household/words":
-                return self.api(shell.words)
-            if self.path == "/api/household/password":
-                password = body.get("password") if isinstance(body, dict) else None
-                if not isinstance(password, str):
-                    return self.reply(400, {"error": 'expected {"password": "..."}'})
-                return self.api(lambda: shell.set_password(password))
+            if self.path == "/api/household/code":
+                return self.api(shell.code)
+            if self.path == "/api/household/signout":
+                return self.api(shell.signout)
             if self.path == "/api/household/wizard":
                 apps = body.get("apps") if isinstance(body, dict) else None
-                password = body.get("password") if isinstance(body, dict) else None
-                if (not isinstance(apps, list) or not all(isinstance(a, str) for a in apps)
-                        or not (password is None or isinstance(password, str))):
-                    return self.reply(400, {"error": 'expected {"apps": [ids], "password": "..." | null}'})
-                return self.api(lambda: shell.wizard(apps, password))
+                if not isinstance(apps, list) or not all(isinstance(a, str) for a in apps):
+                    return self.reply(400, {"error": 'expected {"apps": [ids]}'})
+                return self.api(lambda: shell.wizard(apps))
             if self.path == "/api/pair":
                 id = body.get("id") if isinstance(body, dict) else None
                 pin = body.get("pin") if isinstance(body, dict) else None

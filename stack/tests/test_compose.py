@@ -239,7 +239,7 @@ def test_runner_and_padd_images_build_from_stack():
     assert rules[0] == "*"
     # Recipes and app icons come from the store's signed index now (ADR
     # 0030), so the context no longer carries them.
-    for rule in ("!rom-aliases", "!runner/*.py", "!runner/words.txt", "!padd/*.py",
+    for rule in ("!rom-aliases", "!runner/*.py", "!padd/*.py",
                  "!images", "!web", "!shell"):
         assert rule in rules, rule
     assert "!recipes" not in rules

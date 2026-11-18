@@ -565,7 +565,7 @@ def test_device_shell_store_uses_its_screen_paths(runner_api, tmp_path):
 
 # --- the household and the wizard (M7c) -----------------------------------------
 
-HOUSEHOLD = {"password_set": False, "wizard": True, "web_port": 8970,
+HOUSEHOLD = {"wizard": True, "web_port": 8970,
              "watch": [{"id": "plex", "title": "Plex", "icon": "i.svg", "about": "a", "size": 1}],
              "play": []}
 
@@ -582,47 +582,52 @@ def test_household_relays_the_runners_refusal(http, runner_api):
     assert status == 404 and json.loads(body) == {"error": "no such screen"}
 
 
-def test_household_words_forwarded(http, runner_api):
-    runner_api["replies"][("POST", "/household/words")] = (200, {"words": ["a", "b", "c"]})
-    assert post(http + "/api/household/words", {}) == (200, {"words": ["a", "b", "c"]})
-    assert runner_api["posts"] == [("/household/words", {})]
+def test_the_code_is_forwarded_and_its_answer_relayed(http, runner_api):
+    code = {"code": "123456", "expires_in": 42, "address": "http://couch.lan:8970"}
+    runner_api["replies"][("POST", "/household/code")] = (200, code)
+    assert post(http + "/api/household/code", {}) == (200, code)
+    assert runner_api["posts"] == [("/household/code", {})]
+    # A refusal keeps the runner's status and words (the card shows them).
+    runner_api["replies"][("POST", "/household/code")] = (400, {"error": "no such screen"})
+    assert post(http + "/api/household/code", {}) == (400, {"error": "no such screen"})
 
 
-def test_household_password_forwarded_and_refusal_relayed(http, runner_api):
-    runner_api["replies"][("POST", "/household/password")] = (200, {})
-    assert post(http + "/api/household/password", {"password": "acid acorn acre"}) == (200, {})
-    assert runner_api["posts"] == [("/household/password", {"password": "acid acorn acre"})]
-    runner_api["replies"][("POST", "/household/password")] = (400, {"error": "too short"})
-    assert post(http + "/api/household/password", {"password": "x"}) == (400, {"error": "too short"})
+def test_sign_out_is_forwarded(http, runner_api):
+    runner_api["replies"][("POST", "/household/signout")] = (200, {})
+    assert post(http + "/api/household/signout", {}) == (200, {})
+    assert runner_api["posts"] == [("/household/signout", {})]
 
 
 def test_household_wizard_forwarded_with_runner_codes(http, runner_api):
     runner_api["replies"][("POST", "/household/wizard")] = (200, {"queued": ["plex"]})
-    body = {"apps": ["plex"], "password": None}
+    body = {"apps": ["plex"]}
     assert post(http + "/api/household/wizard", body) == (200, {"queued": ["plex"]})
     assert runner_api["posts"] == [("/household/wizard", body)]
     runner_api["replies"][("POST", "/household/wizard")] = (409, {"error": "the wizard is already done"})
     assert post(http + "/api/household/wizard", body) == (409, {"error": "the wizard is already done"})
 
 
-@pytest.mark.parametrize("body", [{"apps": "plex", "password": None}, {"apps": [1], "password": None},
-                                  {"apps": [], "password": 5}, {}, "junk"])
+@pytest.mark.parametrize("body", [{"apps": "plex"}, {"apps": [1]}, {}, "junk"])
 def test_household_wizard_bad_bodies_never_reach_the_runner(http, runner_api, body):
     assert post(http + "/api/household/wizard", body)[0] == 400
     assert runner_api["posts"] == []
 
 
-@pytest.mark.parametrize("body", [{}, {"password": 5}, "junk"])
-def test_household_password_bad_bodies_never_reach_the_runner(http, runner_api, body):
-    assert post(http + "/api/household/password", body)[0] == 400
-    assert runner_api["posts"] == []
+def test_the_wizard_sends_the_picks_only(http, runner_api):
+    # ADR 0031: a page from before the sign-in code may still send a password;
+    # it is dropped here, never forwarded and never stored.
+    runner_api["replies"][("POST", "/household/wizard")] = (200, {"queued": []})
+    assert post(http + "/api/household/wizard",
+                {"apps": [], "password": "acid acorn acre"}) == (200, {"queued": []})
+    assert runner_api["posts"] == [("/household/wizard", {"apps": []})]
 
 
-def test_a_password_is_never_logged(http, runner_api, capsys):
-    runner_api["replies"][("POST", "/household/password")] = (200, {})
-    post(http + "/api/household/password", {"password": "zebra quilt marble"})
+def test_a_code_is_never_logged(http, runner_api, capsys):
+    runner_api["replies"][("POST", "/household/code")] = (
+        200, {"code": "864203", "expires_in": 30, "address": None})
+    post(http + "/api/household/code", {})
     err = capsys.readouterr()
-    assert "zebra" not in err.out + err.err
+    assert "864203" not in err.out + err.err
 
 
 # --- devices and the household settings (ADR 0029) ---------------------------

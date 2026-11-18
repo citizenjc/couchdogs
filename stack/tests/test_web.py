@@ -1,4 +1,5 @@
-"""The household LAN page (M7c): sign-in, the routes behind it, the lockout."""
+"""The household LAN page (M7c, ADR 0031): the sign-in code, the routes behind
+it, the lockout, and signing every browser out."""
 import http.client
 import json
 import socket
@@ -16,7 +17,8 @@ sys.path.insert(0, str(STACK / "web"))
 import server  # noqa: E402
 import web  # noqa: E402
 
-PASSWORD = "correct horse battery"
+CODE = "123456"
+WRONG_CODE = "000000"
 TOKEN = "1900000000.abcdef0123456789.deadbeef"
 JSON = {"Content-Type": "application/json"}
 COOKIE = {"Cookie": f"couchdogs_session={TOKEN}"}
@@ -24,8 +26,8 @@ COOKIE = {"Cookie": f"couchdogs_session={TOKEN}"}
 
 @pytest.fixture
 def runner():
-    """A fake runner: records every call, signs in PASSWORD, knows TOKEN."""
-    state = {"calls": [], "password_set": True, "replies": {}}
+    """A fake runner: records every call, signs in with CODE, knows TOKEN."""
+    state = {"calls": [], "shown": True, "replies": {}}
 
     class Handler(BaseHTTPRequestHandler):
         def reply(self, status, body):
@@ -41,23 +43,18 @@ def runner():
             if (method, self.path) in state["replies"]:
                 return self.reply(*state["replies"][(method, self.path)])
             if self.path == "/household" and method == "GET":
-                return self.reply(200, {"password_set": state["password_set"], "wizard": True,
-                                        "watch": [], "play": [], "web_port": 8970})
+                return self.reply(200, {"wizard": True, "watch": [], "play": [], "web_port": 8970})
             if self.path == "/household/login":
                 time.sleep(state.get("login_delay", 0))
-                if not state["password_set"]:
-                    return self.reply(409, {"error": "no household password yet"})
-                if body.get("password") == PASSWORD:
+                if body.get("code") == CODE and state["shown"]:
                     return self.reply(200, {"token": TOKEN})
-                return self.reply(401, {"error": "wrong password"})
+                return self.reply(401, {"error": "wrong sign-in code"})
             if self.path == "/household/session":
                 if body.get("token") == TOKEN:
                     return self.reply(200, {})
                 return self.reply(401, {"error": "not signed in"})
-            if self.path == "/household/password":
+            if self.path == "/household/signout":
                 return self.reply(200, {})
-            if self.path == "/household/words":
-                return self.reply(200, {"words": ["a", "b", "c"]})
             if self.path == "/household/wizard":
                 return self.reply(200, {"queued": body.get("apps")})
             if self.path == "/store":
@@ -169,7 +166,7 @@ def login_calls(runner):
 # --- sign in ------------------------------------------------------------------
 
 def test_login_sets_cookie_with_all_attributes(lan):
-    status, body, resp = lan.json("POST", "/api/login", {"password": PASSWORD})
+    status, body, resp = lan.json("POST", "/api/login", {"code": CODE})
     assert status == 200
     cookie = resp.getheader("Set-Cookie")
     assert cookie.startswith(f"couchdogs_session={TOKEN}")
@@ -178,20 +175,30 @@ def test_login_sets_cookie_with_all_attributes(lan):
     assert TOKEN not in json.dumps(body)
 
 
-def test_wrong_password_is_401_without_cookie(lan):
-    status, body, resp = lan.json("POST", "/api/login", {"password": "nope nope nope"})
+def test_a_wrong_code_is_401_without_cookie(lan):
+    status, body, resp = lan.json("POST", "/api/login", {"code": WRONG_CODE})
     assert status == 401 and body["error"] and resp.getheader("Set-Cookie") is None
 
 
-def test_no_password_set_is_409(lan, runner):
-    runner["password_set"] = False
-    assert lan.json("POST", "/api/login", {"password": "whatever words"})[0] == 409
+def test_a_code_typed_with_its_space_is_the_same_code(lan, runner):
+    # "123 456" is how it is read off a screen; the field allows the space and
+    # the runner ignores spaces and dashes.
+    runner["replies"][("POST", "/household/login")] = (200, {"token": TOKEN})
+    assert lan.json("POST", "/api/login", {"code": "123 456"})[0] == 200
+    assert ("POST", "/household/login", {"code": "123 456"}) in runner["calls"]
+
+
+def test_a_code_while_no_screen_shows_one_is_401(lan, runner):
+    # ADR 0031: the runner refuses it like a wrong code, so the page says the
+    # same and the lockout counts it.
+    runner["shown"] = False
+    assert lan.json("POST", "/api/login", {"code": CODE})[0] == 401
 
 
 def test_sixth_try_is_429_and_runner_saw_five(lan, runner):
     for _ in range(5):
-        assert lan.json("POST", "/api/login", {"password": "wrong wrong"})[0] == 401
-    status, body, _ = lan.json("POST", "/api/login", {"password": PASSWORD})
+        assert lan.json("POST", "/api/login", {"code": WRONG_CODE})[0] == 401
+    status, body, _ = lan.json("POST", "/api/login", {"code": CODE})
     assert status == 429 and body == {"error": "too many tries, wait a minute"}
     assert len(login_calls(runner)) == 5
 
@@ -203,7 +210,7 @@ def test_parallel_tries_from_one_address_reach_the_runner_five_times(lan, runner
     runner["login_delay"] = 0.2
     codes = []
     threads = [threading.Thread(target=lambda: codes.append(
-        lan.json("POST", "/api/login", {"password": "wrong wrong"})[0])) for _ in range(30)]
+        lan.json("POST", "/api/login", {"code": WRONG_CODE})[0])) for _ in range(30)]
     for t in threads:
         t.start()
     for t in threads:
@@ -214,17 +221,17 @@ def test_parallel_tries_from_one_address_reach_the_runner_five_times(lan, runner
 
 def test_lock_ends_after_a_minute(lan, runner):
     for _ in range(5):
-        lan.json("POST", "/api/login", {"password": "wrong wrong"})
+        lan.json("POST", "/api/login", {"code": WRONG_CODE})
     lan.clock["now"] += 61
-    assert lan.json("POST", "/api/login", {"password": PASSWORD})[0] == 200
+    assert lan.json("POST", "/api/login", {"code": CODE})[0] == 200
 
 
 def test_success_clears_the_failures(lan):
     for _ in range(4):
-        lan.json("POST", "/api/login", {"password": "wrong wrong"})
-    assert lan.json("POST", "/api/login", {"password": PASSWORD})[0] == 200
+        lan.json("POST", "/api/login", {"code": WRONG_CODE})
+    assert lan.json("POST", "/api/login", {"code": CODE})[0] == 200
     for _ in range(4):
-        assert lan.json("POST", "/api/login", {"password": "wrong wrong"})[0] == 401
+        assert lan.json("POST", "/api/login", {"code": WRONG_CODE})[0] == 401
 
 
 def test_lockout_table_is_bounded(lan):
@@ -244,16 +251,26 @@ def test_logout_clears_cookie(lan):
     assert status == 200 and "Max-Age=0" in resp.getheader("Set-Cookie")
 
 
+def test_signout_every_browser_clears_this_one_too(lan, runner):
+    # ADR 0031: the runner makes a new secret, so every session ends; this
+    # browser goes back to the sign-in form like the others.
+    status, _, resp = lan.json("POST", "/api/signout", {}, {**JSON, **COOKIE})
+    assert status == 200 and "Max-Age=0" in resp.getheader("Set-Cookie")
+    # It says it is the page, so the homes' toast does not name the TV.
+    assert ("POST", "/household/signout", {"page": True}) in runner["calls"]
+
+
+def test_a_failed_signout_keeps_this_browsers_cookie(lan, runner):
+    runner["replies"][("POST", "/household/signout")] = (503, {"error": "runner is not reachable"})
+    status, body, resp = lan.json("POST", "/api/signout", {}, {**JSON, **COOKIE})
+    assert status == 503 and body == {"error": "runner is not reachable"}
+    assert resp.getheader("Set-Cookie") is None
+
+
 # --- me ------------------------------------------------------------------------
 
 def test_me_without_cookie(lan):
-    assert lan.json("GET", "/api/me")[:2] == (200, {"signed_in": False, "password_set": True, "wizard": True})
-
-
-def test_me_without_password_set(lan, runner):
-    runner["password_set"] = False
-    status, body, _ = lan.json("GET", "/api/me")
-    assert status == 200 and body["password_set"] is False and body["signed_in"] is False
+    assert lan.json("GET", "/api/me")[:2] == (200, {"signed_in": False, "wizard": True})
 
 
 def test_me_signed_in(lan, runner):
@@ -273,8 +290,8 @@ def test_malformed_cookie_is_not_signed_in(lan, cookie):
 
 GETS = ["/api/pair", "/api/store", "/api/household"]
 POSTS = [("/api/pair", {"id": "d1", "pin": "1234"}), ("/api/store/install", {"app_id": "plex"}),
-         ("/api/store/remove", {"app_id": "plex"}), ("/api/password", {"password": "new words here"}),
-         ("/api/household/wizard", {"apps": []}), ("/api/household/words", {})]
+         ("/api/store/remove", {"app_id": "plex"}), ("/api/signout", {}),
+         ("/api/household/wizard", {"apps": []})]
 
 
 @pytest.mark.parametrize("path", GETS)
@@ -290,7 +307,7 @@ def test_post_routes_need_a_valid_cookie(lan, runner, path, body):
     tampered = {**JSON, "Cookie": "couchdogs_session=bad"}
     assert lan.json("POST", path, body, tampered)[0] == 401
     assert not [c for c in runner["calls"] if c[1] in ("/store/install", "/store/remove", "/household/wizard",
-                                                      "/household/password")]
+                                                      "/household/signout")]
     assert lan.json("POST", path, body, {**JSON, **COOKIE})[0] in (200, 202)
 
 
@@ -367,38 +384,31 @@ def test_store_install_passes_status_and_body(lan, runner):
     assert lan.json("GET", "/api/store", headers=COOKIE)[1] == {"apps": [{"id": "plex", "state": "available"}]}
 
 
-def test_wizard_always_sends_null_password(lan, runner):
+def test_the_wizard_sends_the_picks_only(lan, runner):
+    # ADR 0031: a page from before the sign-in code may still send a password;
+    # it is dropped here, never forwarded.
     status, body, _ = lan.json("POST", "/api/household/wizard", {"apps": ["plex"], "password": "sneaky one"},
                                {**JSON, **COOKIE})
     assert status == 200 and body == {"queued": ["plex"]}
-    assert ("POST", "/household/wizard", {"apps": ["plex"], "password": None}) in runner["calls"]
+    assert ("POST", "/household/wizard", {"apps": ["plex"]}) in runner["calls"]
     assert lan.json("POST", "/api/household/wizard", {"apps": "plex"}, {**JSON, **COOKIE})[0] == 400
-
-
-def test_new_password_signs_this_browser_in_again(lan, runner):
-    # A new password ends every session, this one too; the page keeps working
-    # because the new password logs in once more.
-    runner["replies"][("POST", "/household/login")] = (200, {"token": "newtoken"})
-    status, _, resp = lan.json("POST", "/api/password", {"password": "new words here"}, {**JSON, **COOKIE})
-    assert status == 200 and "couchdogs_session=newtoken" in resp.getheader("Set-Cookie")
-    assert lan.json("POST", "/api/password", {"password": 5}, {**JSON, **COOKIE})[0] == 400
 
 
 # --- request hygiene --------------------------------------------------------------
 
 def test_post_needs_json_content_type(lan):
     for ctype in ("text/plain", "application/x-www-form-urlencoded"):
-        assert lan.json("POST", "/api/login", {"password": PASSWORD}, {"Content-Type": ctype})[0] == 415
+        assert lan.json("POST", "/api/login", {"code": CODE}, {"Content-Type": ctype})[0] == 415
     assert lan.call("POST", "/api/login", headers={})[0].status == 415
     ok = {"Content-Type": "application/json; charset=utf-8"}
-    assert lan.json("POST", "/api/login", {"password": PASSWORD}, ok)[0] == 200
+    assert lan.json("POST", "/api/login", {"code": CODE}, ok)[0] == 200
 
 
 def test_body_must_be_a_small_json_object(lan):
     assert lan.call("POST", "/api/login", raw=b"[1]")[0].status == 400
     assert lan.call("POST", "/api/login", raw=b"{nope")[0].status == 400
     assert lan.call("POST", "/api/login", raw=b"")[0].status == 400
-    assert lan.call("POST", "/api/login", raw=b'{"password": "' + b"x" * 20000 + b'"}')[0].status == 413
+    assert lan.call("POST", "/api/login", raw=b'{"code": "' + b"x" * 20000 + b'"}')[0].status == 413
 
 
 def test_api_answers_have_safe_headers(lan):
@@ -431,14 +441,14 @@ def test_static_cannot_escape(lan, path):
 # --- no secrets in logs ---------------------------------------------------------------
 
 def test_no_secret_is_logged(lan, runner, pair_socket, capsys):
-    lan.json("POST", "/api/login", {"password": PASSWORD})
-    lan.json("POST", "/api/login", {"password": "wrong secret words"})
+    lan.json("POST", "/api/login", {"code": CODE})
+    lan.json("POST", "/api/login", {"code": "864203"})
     lan.json("GET", "/api/me", headers=COOKIE)
     lan.json("POST", "/api/pair", {"id": "d1", "pin": "4321"}, {**JSON, **COOKIE})
-    lan.json("POST", "/api/password", {"password": "brand new secret"}, {**JSON, **COOKIE})
+    lan.json("POST", "/api/signout", {}, {**JSON, **COOKIE})
     out = capsys.readouterr()
     text = out.out + out.err
-    for secret in (PASSWORD, "wrong secret words", TOKEN, "4321", "brand new secret"):
+    for secret in (CODE, "864203", TOKEN, "4321"):
         assert secret not in text
 
 
@@ -447,7 +457,7 @@ def test_no_secret_is_logged(lan, runner, pair_socket, capsys):
 @pytest.mark.parametrize("host", ["evil.example", "evil.example:8970", "box.lan:8970", "", "[::1]x"])
 def test_a_foreign_host_name_is_refused(lan, runner, host):
     for method, path in (("GET", "/"), ("GET", "/api/me"), ("POST", "/api/login")):
-        resp, _ = lan.call(method, path, {"password": PASSWORD}, {**JSON, "Host": host})
+        resp, _ = lan.call(method, path, {"code": CODE}, {**JSON, "Host": host})
         assert resp.status == 421, (host, method, path)
     assert login_calls(runner) == []
 

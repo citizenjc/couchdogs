@@ -2,7 +2,7 @@
 
 The TV's own options left the app's Options menu for one Settings tile, the
 last on every home: the paired devices (rename with the five kinds, forget with
-a confirm), the join setting, the household password, grouping, the clock and
+a confirm), the join setting, the sign-in code, grouping, the clock and
 About. The PIN card also asks what the device is. There is no DOM here, so the
 page is run in Node with the harness the Join test uses (the suite already
 needs node for `node --check`).
@@ -153,8 +153,8 @@ const probe = `
     out.namedPost = calls.filter(([path]) => path === "/api/pair").map(([, body]) => body)[1];
 
     // A device's home (the handheld): its name, its own row, the household's
-    // grouping and clock, the devices, the password and About: a household may
-    // have no TV, so nothing waits for one.
+    // grouping and clock, the devices, the sign-in code and About: a household
+    // may have no TV, so nothing waits for one.
     close();
     closeSettings();
     update({ apps: [{ id: "es-de", title: "EmulationStation", running: false }], errors: [], join: [],
@@ -203,7 +203,7 @@ def test_the_page_has_the_rows_the_owner_asked_for(page):
     assert page["page"]["rows"] == [
         ["Devices", ""],  # the count is the server's, and it has not answered yet
         ["Others can join this screen", "On"],
-        ["Household password", ""],
+        ["Sign-in code", ""],
         ["Group apps by kind", "Off"],
         ["Clock", "24-hour"],
         ["About", "v0.3.0"],
@@ -216,7 +216,7 @@ def test_a_device_home_has_the_household_rows_and_its_own_name(page):
         ["This device", "Handheld"],
         ["Devices", ""],
         ["Others can join this screen", "On"],
-        ["Household password", ""],
+        ["Sign-in code", ""],
         ["Group apps by kind", "Off"],
         ["Clock", "24-hour"],
         ["About", "v0.3.0"],

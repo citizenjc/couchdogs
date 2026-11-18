@@ -12,8 +12,10 @@ li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-cont
      padding: 10px 0; border-top: 1px solid #3a3a3e; }
 li small { display: block; color: #aaa; }
 label { display: block; margin: 8px 0 4px; }
-input[type=password], input[type=text] { width: 100%; padding: 10px; font: inherit; border-radius: 6px;
+input[type=text] { width: 100%; padding: 10px; font: inherit; border-radius: 6px;
      border: 1px solid #555; background: #1d1d1f; color: inherit; }
+/* The sign-in code (ADR 0031): six digits, read from a screen, typed here. */
+input#code { letter-spacing: 0.2em; font-size: 20px; }
 input.pin { width: 5.5em; text-align: center; letter-spacing: 0.3em; }
 /* The device's kind on a pairing row (ADR 0029): a short pick, not a field. */
 select.kind { font: inherit; padding: 10px; border-radius: 6px; border: 1px solid #555;
