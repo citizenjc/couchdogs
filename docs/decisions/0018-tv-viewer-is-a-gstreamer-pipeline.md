@@ -20,4 +20,8 @@ No code of ours draws or plays anything; the pipeline is one command a test can 
 
 ## Amendment (2026-11-17): the marker
 
+(Amended again 2026-11-18 by ADR 0033: the same script now draws the one status
+pill from `stack/images/screen/pill.py`, and the TV's "On <device>" pill keeps
+its shape and margin while the glyph alone becomes the join ring.)
+
 The TV shows the same "On ..." marker a device on the TV sees, drawn by the server's marker script, so the two sides of a join look alike. Its pill gives way to the glyph after 5 s, a change `gst-launch` cannot make in a running pipeline, so a small `view.py` (PyGObject) runs the same pipeline and swaps the two overlays. The pipeline itself is still built by `view.sh`, where a test reads it.

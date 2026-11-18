@@ -49,6 +49,8 @@ main { display: grid; grid-template-columns: repeat(var(--cols, 5), 1fr); gap: 3
 .tile img { width: 60%; aspect-ratio: 1; object-fit: contain; transition: opacity .3s; }
 .tile .name { font: 700 2.6vh Quicksand, system-ui, sans-serif; text-align: center; transition: opacity .3s; }
 .tile.focus { outline-color: var(--focus); transform: scale(1.05); }
+/* A press: a small dip back before the card opens, opacity and transform only. */
+.tile.pressed { transform: scale(.97); transition-duration: .06s; opacity: .85; }
 .tile .badge { position: absolute; top: 1.2vh; right: 1.2vh; padding: .3vh 1vh; border-radius: 1vh;
                background: var(--focus); color: var(--bg); font-size: 1.8vh; font-weight: 700; }
 /* Stopping: the tile fades and a ring spins over the icon until the app is gone. */
@@ -98,7 +100,10 @@ main.grouped { display: block; }
 #apps.wizard .wrow, #apps.settings .wrow { display: flex; align-items: center; gap: 2vh; width: 70vw;
                                            padding: 1.4vh 3vh; border-radius: 1.5vh; background: var(--tile);
                                            outline: .6vh solid transparent; }
-#apps.wizard .wrow.focus, #apps.settings .wrow.focus { outline-color: var(--focus); }
+/* Focus moves as a short transform and a colour change (ADR 0033): cheap to
+   draw, nothing runs while the page is still. */
+#apps.wizard .wrow, #apps.settings .wrow { transition: outline-color .12s ease-out, transform .12s ease-out; }
+#apps.wizard .wrow.focus, #apps.settings .wrow.focus { outline-color: var(--focus); transform: scale(1.015); }
 #apps.wizard .wbox { width: 4vh; height: 4vh; border-radius: .8vh; border: .4vh solid var(--dim);
                      display: flex; align-items: center; justify-content: center; font-weight: 700; }
 #apps.wizard .wrow.on .wbox { background: var(--focus); border-color: var(--focus); color: var(--text); }
@@ -166,7 +171,7 @@ h1 .dogs { color: var(--dogs); }
 #card .note { margin: 0; max-width: 60vh; color: var(--focus); font-size: 2.3vh; text-align: center; }
 #card .items { display: flex; flex-direction: column; gap: 1.2vh; align-self: stretch; margin-top: 1vh; }
 #card .item { padding: 1.6vh 3vh; border-radius: 1.5vh; font: 700 3.4vh Quicksand, system-ui, sans-serif;
-              background: rgba(250, 247, 242, .06); }
+              background: rgba(250, 247, 242, .06); transition: background-color .12s ease-out, color .12s; }
 #card .item small { display: block; margin-top: .4vh; font-size: 2vh; color: var(--dim); }
 /* White text on orange: navy on orange read poorly on the TV. */
 #card .item.sel { background: var(--focus); color: var(--text); }
@@ -193,5 +198,6 @@ h1 .dogs { color: var(--dogs); }
                border-radius: 1.4vh; outline: .5vh solid transparent; }
 #card .kinds.focus { outline-color: var(--focus); }
 #card .kind { padding: 1vh 1.8vh; border-radius: 1vh; background: rgba(250, 247, 242, .06);
-              font: 700 2.6vh Quicksand, system-ui, sans-serif; }
+              font: 700 2.6vh Quicksand, system-ui, sans-serif;
+              transition: background-color .12s ease-out, color .12s; }
 #card .kind.on { background: var(--focus); color: var(--text); }
