@@ -27,8 +27,8 @@ container, started beside `couchdogs-input` (ADR 0028). Notices are JSON
 datagrams on `couchdogs-overlay.sock` in the screen's run directory, which the
 runner already reaches (the TV through the `tv-run` volume, a device screen
 through `couchdogs-screens`), so a notice costs one datagram, not a process.
-The runner has one notify API for it (a screen, or one device's stream through
-the server's source poll), and its toasts go through it. The shell's transient
+The runner has one notify API for it (one screen), and its toasts go through
+it. The shell's transient
 news goes through it too; its interactive cards (PIN, sign-in code) stay.
 
 The server's stream drawer keeps the "On the TV" words, adds "On another

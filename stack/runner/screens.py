@@ -266,9 +266,6 @@ class Screens:
         # Settings > About, built once: it costs a Docker inspect (ADR 0029).
         self._about_view: dict | None = None
         self._joins: dict[str, str] = {}  # device -> the screen it joined
-        # device -> the last notice for its own stream (notify_stream, ADR 0033):
-        # the source poll hands it to the server, which draws it.
-        self._stream_notices: dict[str, dict] = {}
         # "tv" or a device -> (checked at, has a picture)
         self._pictures: dict[str, tuple[float, bool]] = {}
         # The household's runner (ADR 0032): with a TV it is also the TV's
@@ -402,20 +399,16 @@ class Screens:
             raise ScreenUnavailable("that screen has no picture now")
 
     def source(self, device: str) -> dict:
-        """The screen the device's stream shows, for the server's poll, and any
-        notice the runner has for that stream (`notice`, ADR 0033)."""
+        """The screen the device's stream shows, for the server's poll."""
         _check(device)
         self._known(device)
         with self._lock:
             joined = self._joins.get(device)
-            notice = self._stream_notices.get(device)
         answer = {"screen": device, "pipewire": f"{SCREENS_DIR}/{device}/run/pipewire-0"}
         if joined == "tv":
             answer = {"screen": "tv", "pipewire": TV_PIPEWIRE}
         elif joined is not None:
             answer = {"screen": joined, "pipewire": f"{SCREENS_DIR}/{joined}/run/pipewire-0"}
-        if notice is not None:
-            answer["notice"] = notice
         return answer
 
     def home(self, device: str) -> dict:
@@ -1031,25 +1024,6 @@ class Screens:
             # never an error a caller has to handle.
             log(f"{screen}: no pill on {self.pill_socket(screen)}: {e}")
             return False
-
-    def notify_stream(self, device: str, message: dict) -> bool:
-        """Draw one notice in one device's stream, and nobody else's: the pill
-        the server blends into that device's frames (ADR 0033). Only what a
-        stream can draw without text is taken here (`badge` and `clear`); the
-        per-frame hold progress travels padd -> server directly, because the
-        source poll is once a second and a hold is one second. Never raises."""
-        try:
-            _check(device)
-        except ScreenError:
-            log(f"not a device to notify: {device!r}")
-            return False
-        clean = _notice(message)
-        if clean is None or clean["op"] not in ("badge", "clear"):
-            log(f"{device}: not a stream notice, dropped: {message!r}"[:200])
-            return False
-        with self._lock:
-            self._stream_notices[device] = clean
-        return True
 
     # --- The 1 s loop ----------------------------------------------------
 

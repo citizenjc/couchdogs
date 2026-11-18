@@ -2040,19 +2040,6 @@ def test_a_notice_to_a_missing_pill_is_logged_and_never_raises(env, docker, padd
     assert "no pill" in capsys.readouterr().err
 
 
-def test_a_stream_notice_rides_the_source_poll(screens, pills):
-    # The one device's stream, not the screen: the runner's answer to the
-    # server's poll carries it.
-    screens.open(DEVICE, 1280, 720, 60)
-    assert screens.notify_stream(DEVICE, {"op": "badge", "glyph": "ring"})
-    assert screens.source(DEVICE)["notice"] == {"op": "badge", "glyph": "ring"}
-    assert screens.notify_stream(DEVICE, {"op": "clear"})
-    assert screens.source(DEVICE)["notice"] == {"op": "clear"}
-    # Only what a stream can draw without text is a stream notice.
-    assert not screens.notify_stream(DEVICE, {"op": "toast", "text": "Hi", "seconds": 4})
-    assert pills.wait(DEVICE, count=0, timeout=0.1) == []
-
-
 def test_the_controls_hint_is_shown_once_per_screen(screens, pills):
     screens.open(DEVICE, 1280, 720, 60)
     screens.hint(DEVICE)
