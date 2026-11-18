@@ -142,6 +142,7 @@ private:
     int height = 0;
     MarkerImage image;
   };
+  const MarkerArt &art_;
   int frame_height_ = 0;
   Scaled on_tv_;
   Scaled on_screen_;

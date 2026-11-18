@@ -147,7 +147,7 @@ make_includable(${BRAND_ICON} ${CMAKE_CURRENT_BINARY_DIR}/brand/icon.include.hpp
 make_includable(${MARKER_ON_TV} ${CMAKE_CURRENT_BINARY_DIR}/brand/marker-on-tv.include.hpp kMarkerOnTvPng)
 make_includable(${MARKER_ON_SCREEN} ${CMAKE_CURRENT_BINARY_DIR}/brand/marker-on-screen.include.hpp kMarkerOnScreenPng)
 make_includable(${MARKER_BADGE} ${CMAKE_CURRENT_BINARY_DIR}/brand/marker-badge.include.hpp kMarkerBadgePng)
-make_frames_includable(${CMAKE_CURRENT_BINARY_DIR}/brand/leave-frames.include.hpp kLeavePng ${MARKER_LEAVE})
+make_frames_includable(${CMAKE_CURRENT_BINARY_DIR}/brand/leave-frames.include.hpp kLeavePng "${MARKER_LEAVE}")
 
 # Everything in src/ except the entry point, so tests can link the parts.
 file(GLOB CORE_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
