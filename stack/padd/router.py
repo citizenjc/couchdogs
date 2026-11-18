@@ -153,7 +153,7 @@ class _Real:
     back_since: float | None = None   # a device's lone Back, held back, went down at
     back_used: bool = False           # this Back press already went Home
     back_open: bool = False           # this Back press goes to the app as it is
-    hold_shown: bool = False          # its hold's progress is on screen (ADR 0033)
+    hold_shown: tuple[str, str] | None = None  # (screen, label) its hold's progress shows on (ADR 0033)
     sent: PadState = PadState()       # last state sent to the front app
 
 
@@ -596,7 +596,7 @@ class Router:
     def _notify_hold(self, real: _Real):
         """Shows the hold's progress once it is long enough to be a hold, not a
         tap. Called under the lock; the callback only queues."""
-        if real.hold_shown or real.guide_used or real.back_used:
+        if real.hold_shown is not None or real.guide_used or real.back_used:
             return
         since = real.guide_since if real.guide_since is not None else real.back_since
         if since is None or self.clock() - since < HOLD_NOTICE:
@@ -604,16 +604,18 @@ class Router:
         home = self._home_for(real)
         if home is None:
             return
-        real.hold_shown = True
-        self.on_hold(real.player, home, self._hold_label(home), True)
+        # Remembered, so the cancel reaches the drawer that shows it even if
+        # the join map changes before the release.
+        real.hold_shown = (home, self._hold_label(home))
+        self.on_hold(real.player, *real.hold_shown, True)
 
     def _end_hold(self, real: _Real):
         """Takes the hold's progress away (a release, a cancel, the action, an
         unplug), if it was showing."""
-        if not real.hold_shown:
+        if real.hold_shown is None:
             return
-        real.hold_shown = False
-        self.on_hold(real.player, real.home, self._hold_label(real.home), False)
+        shown, real.hold_shown = real.hold_shown, None
+        self.on_hold(real.player, *shown, False)
 
     def _route(self, real: _Real, state: PadState) -> tuple[str | None, Callable[[], None] | None]:
         """Sends state to the front app's pad. Returns the screen to send

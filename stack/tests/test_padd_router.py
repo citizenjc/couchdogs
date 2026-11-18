@@ -1011,3 +1011,21 @@ def test_an_unplugged_pad_takes_its_progress_away(rig):
     r.tick()
     r.real_removed(PAD1)
     assert holds == [True, False]
+
+
+def test_a_join_ending_mid_hold_cancels_where_the_progress_started(rig):
+    # The start went to the guest's stream as "Leave"; the cancel must reach
+    # the same drawer, not the device's own screen, or the stream's meter is
+    # left to run out on its own.
+    r = rig.router
+    holds = []
+    r.on_hold = lambda player, screen, label, down: holds.append((screen, label, down))
+    device = "d0123456789ab"
+    r.set_joins({device: "tv"})
+    r.real_added(PAD1, screen=device)
+    r.set_front(device, "couchdogs-app-es-de", "short")
+    r.update(PAD1, PadState(buttons=HOME))
+    rig.clock.now += 0.2
+    r.tick()
+    r.set_joins({})  # the join ends while Guide is still down
+    assert holds == [(device, "Leave", True), (device, "Leave", False)]
