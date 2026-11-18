@@ -255,8 +255,13 @@ def encode(msg: dict) -> bytes:
 
 
 def bind(path: Path | None = None) -> socket.socket:
-    """The datagram socket the runner sends to: 0777, because the runner is
-    another container (uid 1000), and a stale file would block bind for ever."""
+    """The datagram socket the runner sends to, mode 0777, and a stale file
+    unlinked first (a restart would otherwise block bind for ever).
+
+    0777 is not a boundary, and not meant as one: the runner and every app on
+    this screen run as uid 1000, and they already share this run directory and
+    the X display (an app can draw over its own screen). A tighter mode would
+    keep no app out."""
     path = path or socket_path()
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
     try:
