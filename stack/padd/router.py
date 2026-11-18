@@ -11,12 +11,12 @@ all-released PadState to the pads left behind.
 
 Guide (HOME bit) belongs to Couchdogs, per the front app's gesture:
 - "short": Guide never reaches the app; any press goes Home on release, or
-  when a hold reaches 1 s.
+  when a hold reaches 1 s. No progress shows: nothing can be let go early.
 - "long" (apps that use Guide themselves): a hold reaching 1 s goes Home; a
   shorter press is held back and passed through as a tap on release, so the
   app never sees the start of a press that turns out to be Home. The tap
   stays down for TAP_HOLD: apps that poll buttons once per frame miss a
-  press and release sent back to back.
+  press and release sent back to back. This one fills a progress bar.
 A hold is noticed on the next event of that pad or on tick(), whichever
 comes first, and the tap is let go by tick(); padd calls tick() every
 ~20 ms so a still pad works.
@@ -632,6 +632,12 @@ class Router:
             return
         since = real.guide_since if real.guide_since is not None else real.back_since
         if since is None or self.clock() - since < HOLD_NOTICE:
+            return
+        # A "short" Guide goes Home on release however early it is let go, so a
+        # bar could only ever be left half full, which would say the release
+        # cancels Home. A lone Back is held back like a "long" Guide, so it
+        # keeps its bar whatever gesture the front asked for (ADR 0033).
+        if real.guide_since is not None and self._gestures.get(real.screen, "short") == "short":
             return
         home = self._home_for(real)
         if home is None:

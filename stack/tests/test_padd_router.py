@@ -919,12 +919,14 @@ def test_device_back_home_then_fresh_hold_goes_home_again(rig):
 
 # -- a hold's progress (ADR 0033) -------------------------------------------
 
-def test_a_guide_hold_shows_progress_once_and_takes_it_away(rig):
+def test_a_long_guide_hold_shows_progress_once_and_takes_it_away(rig):
+    # A "long" front can be let go early as a tap, so its hold has a bar to
+    # fill; a "short" one has nothing to cancel (see below).
     r = rig.router
     holds = []
     r.on_hold = lambda player, screen, label, down: holds.append((player, screen, label, down))
     r.real_added(PAD1)
-    r.set_front("tv", "couchdogs-app-es-de", "short")
+    r.set_front("tv", "couchdogs-app-es-de", "long")
     r.update(PAD1, PadState(buttons=HOME))
     assert holds == []  # the press itself is not a hold: no flash on a tap
     rig.clock.now += 0.2
@@ -935,6 +937,25 @@ def test_a_guide_hold_shows_progress_once_and_takes_it_away(rig):
     assert len(holds) == 1  # one start message, not one per tick
     r.update(PAD1, PadState())
     assert holds[-1] == (1, "tv", "Home", False)
+    assert rig.home == []  # let go before the second: the app gets its tap
+
+
+def test_a_short_guide_hold_shows_no_progress(rig):
+    # "short" goes Home on release at any length, so a bar could only ever be
+    # left half full, which would say the release cancels Home (ADR 0033).
+    r = rig.router
+    holds = []
+    r.on_hold = lambda player, screen, label, down: holds.append(down)
+    r.real_added(PAD1)
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+    r.update(PAD1, PadState(buttons=HOME))
+    rig.clock.now += 0.2
+    r.tick()
+    assert holds == []
+    rig.clock.now += 0.8
+    r.tick()  # Home goes at the second, still with no bar
+    r.update(PAD1, PadState())
+    assert holds == []
     assert rig.home == ["tv"]
 
 
@@ -943,7 +964,7 @@ def test_a_tap_never_shows_progress(rig):
     holds = []
     r.on_hold = lambda player, screen, label, down: holds.append(label)
     r.real_added(PAD1)
-    r.set_front("tv", "couchdogs-app-es-de", "short")
+    r.set_front("tv", "couchdogs-app-es-de", "long")
     r.update(PAD1, PadState(buttons=HOME))
     rig.clock.now += 0.1  # shorter than HOLD_NOTICE
     r.update(PAD1, PadState())
@@ -955,7 +976,7 @@ def test_the_action_takes_the_progress_away_before_it_happens(rig):
     holds = []
     r.on_hold = lambda player, screen, label, down: holds.append((label, down))
     r.real_added(PAD1)
-    r.set_front("tv", "couchdogs-app-es-de", "short")
+    r.set_front("tv", "couchdogs-app-es-de", "long")
     r.update(PAD1, PadState(buttons=HOME))
     rig.clock.now += 0.2
     r.tick()  # the progress shows
@@ -974,7 +995,9 @@ def test_a_hold_while_joined_says_leave(rig):
     device = "d0123456789ab"
     r.set_joins({device: "tv"})
     r.real_added(PAD1, screen=device)
-    r.set_front(device, "couchdogs-app-es-de", "short")
+    # The pad plays on the TV now, so the TV's front asks for the gesture.
+    r.set_front("tv", "couchdogs-app-es-de", "long")
+    r.set_front(device, "couchdogs-app-es-de", "long")
     r.update(PAD1, PadState(buttons=HOME))
     rig.clock.now += 0.2
     r.tick()
@@ -986,6 +1009,8 @@ def test_a_hold_while_joined_says_leave(rig):
 
 
 def test_a_lone_back_hold_shows_progress_on_a_device(rig):
+    # A lone Back is held back like a "long" Guide, so it keeps its bar even
+    # though this front asked for "short".
     r = rig.router
     holds = []
     r.on_hold = lambda player, screen, label, down: holds.append((screen, label, down))
@@ -1005,7 +1030,7 @@ def test_an_unplugged_pad_takes_its_progress_away(rig):
     holds = []
     r.on_hold = lambda player, screen, label, down: holds.append(down)
     r.real_added(PAD1)
-    r.set_front("tv", "couchdogs-app-es-de", "short")
+    r.set_front("tv", "couchdogs-app-es-de", "long")
     r.update(PAD1, PadState(buttons=HOME))
     rig.clock.now += 0.2
     r.tick()
@@ -1023,7 +1048,8 @@ def test_a_join_ending_mid_hold_cancels_where_the_progress_started(rig):
     device = "d0123456789ab"
     r.set_joins({device: "tv"})
     r.real_added(PAD1, screen=device)
-    r.set_front(device, "couchdogs-app-es-de", "short")
+    r.set_front("tv", "couchdogs-app-es-de", "long")
+    r.set_front(device, "couchdogs-app-es-de", "long")
     r.update(PAD1, PadState(buttons=HOME))
     rig.clock.now += 0.2
     r.tick()
