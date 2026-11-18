@@ -8,7 +8,7 @@ The name says both halves: the **couch** (it is a TV box first) and the **dogs**
 
 Couchdogs is built from good parts, each credited: [Gamescope](https://github.com/ValveSoftware/gamescope) drives the TV, [Servo](https://servo.org/) shows the home screen, and the [Games on Whales](https://games-on-whales.github.io/) project gives the Moonlight protocol code from [Wolf](https://github.com/games-on-whales/wolf), the virtual pads ([inputtino](https://github.com/games-on-whales/inputtino)) and, through its Wildlife images, the recipes for installing each app on our own base image (they live in the [store repo](https://github.com/citizenjc/couchdogs-store), private for now, ADR 0030). Remote devices reach our own Moonlight server, built on Wolf's protocol code (M6, [design](docs/superpowers/specs/2026-11-14-own-core-design.md), ADR 0011, 0012).
 
-> Status: private, early. The owner's TV runs from the Compose stack in `stack/` (M5): Gamescope drives HDMI, our home screen runs in our own Servo browser, and our runner and pad daemon start apps (ES-DE, Plex) and own the pads. Remote devices get a screen of their own from our own Moonlight server (M6, [docs/roadmap.md](docs/roadmap.md)).
+> Status: private, early. The owner's TV runs from the Compose stack in `stack/` (M5): Gamescope drives HDMI, our home screen runs in our own Servo browser, and our runner and pad daemon start apps (ES-DE, Plex) and own the pads. Remote devices get a screen of their own from our own Moonlight server (M6) and can join each other's screens, with touch, mouse and keyboard; apps come from a signed store repo (M7, ADR 0030); an install can run with no TV (ADR 0032). Wolf is gone from the stack. See [docs/roadmap.md](docs/roadmap.md).
 
 ## Who it is for
 
@@ -60,7 +60,7 @@ Without `DRY=0` it only prints the plan. It downloads `compose.yml`, `compose.nv
   data/                  DATA_DIR: everything Couchdogs keeps
     apps/<app id>/       each app's settings and saves (es-de, plex, jellyfin, steam, vacuumtube)
     server/              pairing: certificate, key, paired devices (mode 0700)
-    runner/              the sign-in code's key, shared-screen setting
+    runner/              the sign-in code's key, household settings, the verified store
   library/               LIBRARY_DIR: yours, mostly read-only for the apps
     roms/  bios/  media/  games/
 ```
