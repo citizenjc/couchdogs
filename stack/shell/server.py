@@ -438,16 +438,8 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
         def do_POST(self):
             if self.path == "/api/home":  # no body needed
                 return self.api(shell.go_home)
-            if self.path == "/api/notify":
-                text = body.get("text") if isinstance(body, dict) else None
-                seconds = body.get("seconds", 4) if isinstance(body, dict) else 4
-                if (not isinstance(text, str) or not text.strip()
-                        or not isinstance(seconds, (int, float)) or isinstance(seconds, bool)
-                        or not 0 < seconds <= 60):
-                    return self.reply(400, {"error": 'expected {"text": "...", "seconds": 4}'})
-                return self.api(lambda: shell.notify(text.strip()[:200], float(seconds)))
             if self.path not in ("/api/launch", "/api/stop", "/api/pair", "/api/join",
-                             "/api/unshare",
+                             "/api/unshare", "/api/notify",
                              "/api/settings", "/api/devices/rename", "/api/devices/forget",
                              "/api/store/install", "/api/store/remove",
                              "/api/household/code", "/api/household/signout",
@@ -457,6 +449,14 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
             except ValueError:
                 body = None
+            if self.path == "/api/notify":
+                text = body.get("text") if isinstance(body, dict) else None
+                seconds = body.get("seconds", 4) if isinstance(body, dict) else 4
+                if (not isinstance(text, str) or not text.strip()
+                        or not isinstance(seconds, (int, float)) or isinstance(seconds, bool)
+                        or not 0 < seconds <= 60):
+                    return self.reply(400, {"error": 'expected {"text": "...", "seconds": 4}'})
+                return self.api(lambda: shell.notify(text.strip()[:200], float(seconds)))
             if self.path == "/api/household/code":
                 seen = body.get("last_login") if isinstance(body, dict) else None
                 return self.api(lambda: shell.code(seen))
