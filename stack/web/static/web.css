@@ -1,33 +1,112 @@
 :root { color-scheme: dark; }
 * { box-sizing: border-box; }
+/* Every section starts hidden until the page has an answer: a flex or grid
+   display on the element would otherwise beat its own [hidden]. */
+[hidden] { display: none !important; }
 body { margin: 0; font: 17px/1.4 system-ui, sans-serif; background: #1d1d1f; color: #eee; }
-header { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; background: #2a2a2d; }
-h1 { margin: 0; font-size: 20px; }
+
+header { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+         padding: 12px 16px; background: #2a2a2d; }
+header h1 { margin: 0; font-size: 20px; }
+
+/* One column on a phone; the wide layout below is the same page rearranged. */
+main { max-width: 640px; margin: 0 auto; padding: 16px 16px 64px; }
 h2 { margin: 0 0 8px; font-size: 18px; }
-h3 { margin: 12px 0 4px; font-size: 15px; color: #aaa; }
-main { max-width: 640px; margin: 0 auto; padding: 12px 16px 48px; }
-section { background: #2a2a2d; border-radius: 10px; padding: 14px; margin: 14px 0; }
+h3 { margin: 16px 0 8px; font-size: 15px; color: #aaa; }
+section { background: #2a2a2d; border-radius: 10px; padding: 14px; }
+#app > * { margin: 0 0 14px; }
+.columns > * { margin: 0 0 14px; }
+
+#message { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
+           max-width: min(92vw, 620px); margin: 0; padding: 10px 16px; border-radius: 8px;
+           background: #3a3a3e; box-shadow: 0 6px 18px rgba(0, 0, 0, .45);
+           color: #f0c674; opacity: 0; transition: opacity .15s; pointer-events: none;
+           z-index: 5; }
+#message.show { opacity: 1; }
+#message.ok { color: #8fd18f; }
+
+/* The sign-in card: one thing to do, centred, the code field big enough to type
+   six digits into without reading them twice. */
+#signin { display: flex; justify-content: center; padding: 0; background: none; }
+#signin .panel { width: 100%; max-width: 400px; margin-top: 8vh; padding: 24px;
+                 border-radius: 12px; background: #2a2a2d; text-align: center; }
+#signin h2 { font-size: 24px; }
+#signin .note { text-align: center; }
+#signin button[type=submit] { width: 100%; margin: 12px 0 0; }
+
+/* A waiting device: the first card on the page, marked in the sign-in blue. */
+#pairing { border-left: 4px solid #4a7bd0; }
+
 ul { list-style: none; margin: 0; padding: 0; }
 li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;
      padding: 10px 0; border-top: 1px solid #3a3a3e; }
-li small { display: block; color: #aaa; }
-label { display: block; margin: 8px 0 4px; }
+#devices-list li:first-child, #pair-list li:first-child { border-top: 0; }
+li small { display: block; color: #aaa; font-size: 13px; }
+/* A device's name owns its line on a phone; what can be done with it sits
+   below, together. On a wide screen the whole row is one line (below). */
+li .who { flex: 1 1 100%; }
+li .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+label { display: block; margin: 8px 0 4px; text-align: left; }
 input[type=text] { width: 100%; padding: 10px; font: inherit; border-radius: 6px;
      border: 1px solid #555; background: #1d1d1f; color: inherit; }
 /* The sign-in code (ADR 0031): six digits, read from a screen, typed here. */
-input#code { letter-spacing: 0.2em; font-size: 20px; }
-input.pin { width: 5.5em; text-align: center; letter-spacing: 0.3em; }
+input#code { text-align: center; letter-spacing: .3em; font-size: 28px; }
+input.pin { width: 6em; text-align: center; letter-spacing: .3em; }
 /* The device's kind on a pairing row (ADR 0029): a short pick, not a field. */
 select.kind { font: inherit; padding: 10px; border-radius: 6px; border: 1px solid #555;
               background: #1d1d1f; color: inherit; }
-button { font: inherit; padding: 10px 16px; margin: 8px 8px 0 0; border: 0; border-radius: 6px;
+button { font: inherit; padding: 10px 16px; border: 0; border-radius: 6px;
      background: #4a7bd0; color: #fff; }
 button.quiet { background: #48484d; }
 button:disabled { opacity: 0.5; }
-#message { min-height: 1.4em; color: #f0c674; }
-#message.ok { color: #8fd18f; }
-/* The store's own line on the page and in the wizard: no token, not
-   reachable, signature refused. */
-.note { color: #f0c674; }
+p { margin: 8px 0; }
+/* A quiet line: the store's own words (no token, not reachable), the pairing
+   hint when nothing waits. */
+.note { color: #f0c674; font-size: 15px; }
+#pair-hint { color: #aaa; font-size: 15px; }
+#devices-empty { color: #aaa; }
+code { font-size: 15px; }
+
+/* The store: tiles with the app's icon, what it is, its state and what can be
+   done with it. One tile per app, so the same page reads on a phone and across
+   a desk. */
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.tile { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 10px;
+        background: #232326; border: 1px solid #3a3a3e; }
+.tile .icon { width: 48px; height: 48px; object-fit: contain; border-radius: 8px; }
+.tile .title { font-weight: 600; }
+.tile small { display: block; color: #aaa; font-size: 13px; }
+.chip { align-self: flex-start; padding: 2px 10px; border-radius: 999px; font-size: 13px;
+        background: #3a3a3e; color: #ccc; }
+.chip.on { background: #2f5d3a; color: #cfe9d3; }
+.chip.busy { background: #3a4a63; color: #cddcf5; }
+.chip.bad { background: #63303a; color: #f3cfd3; }
+.actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; }
+.actions button { padding: 8px 12px; }
+
+/* Everybody out: rare, destructive, and not one of the everyday cards. */
+#danger { background: none; border-top: 1px solid #3a3a3e; border-radius: 0; padding: 16px 0 0; }
+#danger h2 { font-size: 15px; color: #aaa; }
+#danger .note { color: #888; font-size: 15px; }
+
+/* Wide screens: the store takes the wide column and Devices sits beside it,
+   instead of one narrow column of cards floating in the middle of the page. */
+@media (min-width: 900px) {
+  main { max-width: 1100px; }
+  .columns { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+             gap: 14px; align-items: start; }
+  .columns > * { margin: 0; }
+  /* A device's line on a wide screen: name, what it is, then what can be done
+     with it, in one row; a long name wraps them rather than being cut short.
+     The controls are a size smaller: a mouse and a trackpad are precise, and
+     this column is the narrow one. */
+  #devices-list li, #pair-list li { gap: 6px; }
+  #devices-list li select, #pair-list li select,
+  #devices-list li button, #pair-list li button { padding: 8px; font-size: 15px; }
+  #devices-list li .controls, #pair-list li .controls { gap: 6px; flex-wrap: nowrap; }
+  #devices-list li .who, #pair-list li .who { flex: 1 1 auto; min-width: 0; }
+}
+
 .card { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; }
 .card input { margin-top: 6px; width: 1.2em; height: 1.2em; }

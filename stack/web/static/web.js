@@ -1,18 +1,24 @@
 "use strict";
 // The household page. Plain DOM, no framework. The sign-in code goes only in a
 // request body; the session lives in an HttpOnly cookie this script cannot
-// read, so nothing secret is kept in the page, its URL or localStorage.
+// read, so nothing secret is kept in the page, its URL or the browser's storage.
 
 const $ = (id) => document.getElementById(id);
 let signedIn = false;
 let timer = null;
 let wizardDue = false;
 let wizardBuilt = false;
+let saidTimer = null;
 
+// One line over the page, like a toast: it never moves what is below it. A good
+// word goes away by itself; a problem stays until the next one replaces it.
 function say(text, ok) {
   const m = $("message");
   m.textContent = text || "";
-  m.className = ok ? "ok" : "";
+  m.className = (ok ? "ok " : "") + (text ? "show" : "");
+  clearTimeout(saidTimer);
+  saidTimer = null;
+  if (text && ok) saidTimer = setTimeout(() => { m.className = ""; }, 4000);
 }
 
 async function api(method, path, body) {
@@ -39,10 +45,35 @@ function el(tag, text, cls) {
   return e;
 }
 
+function button(label, run, cls) {
+  const b = el("button", label, cls);
+  b.onclick = run;
+  return b;
+}
+
 function show(state) {
   $("signin").hidden = state !== "signin";
   $("app").hidden = state !== "app";
   $("logout").hidden = state !== "app";
+}
+
+// A screen's card carries the code in its QR's fragment (#code=123456), so
+// scanning it signs in without typing. The fragment is taken out of the address
+// before the request (the web service never sees it in a URL) and kept
+// nowhere; a code that fails shows the form with the reason.
+async function signInFromHash() {
+  const params = new URLSearchParams((location.hash || "").slice(1));
+  const code = params.get("code") || "";
+  if (!/^\d{1,9}$/.test(code)) return false;
+  history.replaceState(null, "", location.pathname + location.search);
+  try {
+    await api("POST", "/api/login", { code });
+    say("Signed in.", true);
+    return true;
+  } catch (e) {
+    say(e.message);
+    return false;
+  }
 }
 
 async function start() {
@@ -58,6 +89,7 @@ async function start() {
   signedIn = me.signed_in;
   wizardDue = me.wizard;
   if (!me.signed_in) {
+    if (await signInFromHash()) return start();
     show("signin");
     $("code").focus();
     return;
@@ -88,15 +120,18 @@ const DEVICE_KINDS = ["Handheld", "Phone", "Tablet", "Laptop", "PC"];
 
 function drawPair(pending) {
   const list = $("pair-list");
+  // A waiting device is the urgent thing: its card is the first on the page
+  // while one waits, and the quiet hint in Devices steps aside meanwhile.
+  $("pairing").hidden = pending.length === 0;
+  $("pair-hint").hidden = pending.length > 0;
   // Keep a half-typed PIN: rebuild only when the set of devices changed.
   const key = pending.map((p) => p.id + ":" + (p.name || "")).join("|");
-  $("pair-empty").hidden = pending.length > 0;
   if (list.dataset.key === key) return;
   list.dataset.key = key;
   list.replaceChildren();
   for (const p of pending) {
     const li = el("li");
-    const who = el("span", p.name || "A device");
+    const who = el("span", p.name || "A device", "who");
     who.appendChild(el("small", p.address));
     const pin = el("input", undefined, "pin");
     pin.type = "text";
@@ -121,7 +156,9 @@ function drawPair(pending) {
       } catch (e) { say(e.message); }
       send.disabled = false;
     };
-    li.append(who, pick, pin, send);
+    const controls = el("div", undefined, "controls");
+    controls.append(pick, pin, send);
+    li.append(who, controls);
     list.appendChild(li);
   }
 }
@@ -153,7 +190,7 @@ function drawDevices(devices) {
       } catch (e) { say(e.message); }
       rename.disabled = false;
     };
-    const forget = el("button", "Forget");
+    const forget = el("button", "Forget", "quiet");
     forget.onclick = async () => {
       if (!confirm("Forget " + d.name + "? It must pair again.")) return;
       forget.disabled = true;
@@ -164,14 +201,30 @@ function drawDevices(devices) {
       } catch (e) { say(e.message); }
       forget.disabled = false;
     };
-    li.append(el("span", d.name), pick, rename, forget);
+    const controls = el("div", undefined, "controls");
+    controls.append(pick, rename, forget);
+    li.append(el("span", d.name, "who"), controls);
     list.appendChild(li);
   }
 }
 
-const STATE_WORDS = { install: "Install", installed: "Installed", update: "Update", waiting: "Waiting",
-                      installing: "Installing", failed: "Failed" };
+const STATE_WORDS = { install: "Not installed", installed: "Installed", update: "Update available",
+                      waiting: "Waiting", installing: "Installing", failed: "Failed" };
+// The chip's colour: what is here is good, what is working is busy, what broke
+// is bad, and anything else is plain.
+const CHIP_CLASS = { installed: " on", installing: " busy", waiting: " busy", failed: " bad" };
 
+function chipText(app) {
+  let word = STATE_WORDS[app.state] || app.state;
+  if (app.state === "installing" && typeof app.progress === "number") {
+    word += " " + Math.round(app.progress * 100) + "%";
+  }
+  return word;
+}
+
+// The store as tiles: the app's icon, its name, what it can reach, its state as
+// a chip and, when there is something to do, the buttons on the tile. One tile
+// per app keeps the same page readable at desk width and on a phone.
 function drawStore(apps, storeError) {
   // "Store needs a token", "Store signature check failed", "Store not
   // reachable, showing the last list" or "Store not set up": the runner's own
@@ -180,30 +233,35 @@ function drawStore(apps, storeError) {
   note.textContent = storeError || "";
   note.hidden = !storeError;
   for (const kind of ["watch", "play"]) {
-    const list = $("store-" + kind);
-    list.replaceChildren();
+    const box = $("store-" + kind);
+    box.replaceChildren();
     for (const app of apps.filter((a) => a.kind === kind)) {
-      const li = el("li");
-      const what = el("span", app.title);
-      let detail = STATE_WORDS[app.state] || app.state;
-      if (app.state === "installing" && typeof app.progress === "number") detail += " " + Math.round(app.progress * 100) + "%";
-      if (app.state === "failed" && app.error) detail += ": " + app.error;
-      what.appendChild(el("small", detail));
+      const tile = el("article", undefined, "tile");
+      const icon = el("img", undefined, "icon");
+      icon.src = "/api/store/icon/" + encodeURIComponent(app.id);
+      icon.alt = "";
+      icon.loading = "lazy";
+      // No icon in the store cache is no reason to lose the app: the name stays.
+      icon.onerror = () => icon.remove();
+      tile.appendChild(icon);
+      const text = el("div", undefined, "app-text");
+      text.appendChild(el("span", app.title, "title"));
       // What the app can reach, from the recipe (ADR 0030).
-      if (app.uses && app.uses.length) what.appendChild(el("small", app.uses.join(" \u00b7 ")));
-      li.appendChild(what);
-      const act = (label, fn, cls) => {
-        const b = el("button", label, cls);
-        b.onclick = fn;
-        li.appendChild(b);
-      };
+      if (app.uses && app.uses.length) text.appendChild(el("small", app.uses.join(" \u00b7 ")));
+      if (app.state === "failed" && app.error) text.appendChild(el("small", app.error));
+      tile.appendChild(text);
+      tile.appendChild(el("span", chipText(app), "chip" + (CHIP_CLASS[app.state] || "")));
+      const actions = el("div", undefined, "actions");
       if (["install", "update", "failed"].includes(app.state)) {
-        act(app.state === "update" ? "Update" : app.state === "failed" ? "Retry" : "Install", () => install(app));
+        actions.appendChild(button(
+          app.state === "update" ? "Update" : app.state === "failed" ? "Retry" : "Install",
+          () => install(app)));
       }
       if (["installed", "update", "failed"].includes(app.state)) {
-        act("Remove", () => remove(app), "quiet");
+        actions.appendChild(button("Remove", () => remove(app), "quiet"));
       }
-      list.appendChild(li);
+      if (actions.childNodes.length) tile.appendChild(actions);
+      box.appendChild(tile);
     }
   }
 }
@@ -260,7 +318,7 @@ $("login").onsubmit = async (ev) => {
   try {
     await api("POST", "/api/login", { code: $("code").value });
     $("code").value = "";
-    say("");
+    say("Signed in.", true);
     await start();
   } catch (e) { say(e.message); }
 };

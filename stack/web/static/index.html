@@ -7,20 +7,23 @@
 <link rel="stylesheet" href="web.css">
 </head>
 <body>
-<header><h1>Couchdogs</h1><button id="logout" hidden>Sign out</button></header>
+<header><h1>Couchdogs</h1><button id="logout" class="quiet" hidden>Sign out</button></header>
 <main>
+  <!-- One line, over the page like a toast: it never moves what is below it. -->
   <p id="message" role="status"></p>
 
   <section id="signin" hidden>
-    <h2>Sign in</h2>
-    <form id="login">
-      <label for="code">Sign-in code</label>
-      <input id="code" type="text" inputmode="numeric" autocomplete="one-time-code"
-             maxlength="9" required>
-      <button type="submit">Sign in</button>
-      <p class="note">Open Settings on any Couchdogs screen and pick Sign-in code. No screen? Run
-        <code>./couchdogs code</code> on the host.</p>
-    </form>
+    <div class="panel">
+      <h2>Couchdogs</h2>
+      <p class="note">Scan the sign-in code on a screen, or type it here.</p>
+      <form id="login">
+        <label for="code">Sign-in code</label>
+        <input id="code" type="text" inputmode="numeric" autocomplete="one-time-code"
+               maxlength="9" required>
+        <button type="submit">Sign in</button>
+      </form>
+      <p class="note">No screen? Run <code>./couchdogs code</code> on the host.</p>
+    </div>
   </section>
 
   <div id="app" hidden>
@@ -32,29 +35,38 @@
       <button id="wizard-start" type="button">Start</button>
     </section>
 
-    <section>
+    <!-- A device waiting for its PIN is the urgent thing: this card is the first
+         on the page while one waits, and the hint line in Devices is quiet. -->
+    <section id="pairing" hidden>
       <h2>Pair a device</h2>
-      <p id="pair-empty">No device is waiting. In Moonlight on the device, add this machine and tap it.</p>
+      <p class="note">Type the PIN the device shows. It pairs for the whole household.</p>
       <ul id="pair-list"></ul>
     </section>
 
-    <section>
-      <h2>Devices</h2>
-      <p id="devices-empty">No device has paired yet.</p>
-      <ul id="devices-list"></ul>
-    </section>
+    <div class="columns">
+      <section id="store">
+        <h2>Store</h2>
+        <p id="store-note" class="note" hidden></p>
+        <h3>Watch</h3>
+        <div id="store-watch" class="tiles"></div>
+        <h3>Play</h3>
+        <div id="store-play" class="tiles"></div>
+      </section>
 
-    <section>
-      <h2>Store</h2>
-      <p id="store-note" class="note" hidden></p>
-      <h3>Watch</h3><ul id="store-watch"></ul>
-      <h3>Play</h3><ul id="store-play"></ul>
-    </section>
+      <section id="devices">
+        <h2>Devices</h2>
+        <p id="devices-empty">No device has paired yet.</p>
+        <p id="pair-hint">To add one, add this machine in Moonlight on the device and tap it.</p>
+        <ul id="devices-list"></ul>
+      </section>
+    </div>
 
-    <section>
-      <h2>Everybody out</h2>
-      <p>Every phone and laptop has to sign in again, with a code from a screen.</p>
-      <button id="signout" type="button">Sign out every browser</button>
+    <!-- Rare and destructive: every browser, this one too. Kept quiet and at the
+         bottom, away from the everyday cards. -->
+    <section id="danger">
+      <h2>Sign out every browser</h2>
+      <p class="note">Every browser must sign in again, with a code from a screen.</p>
+      <button id="signout" type="button" class="quiet">Sign out every browser</button>
     </section>
   </div>
 </main>
