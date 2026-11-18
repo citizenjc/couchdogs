@@ -1313,6 +1313,7 @@ function openControls() {
   message("Controls",
     "Guide, or the home button, held: Home.\n"
     + "Back alone, held: Home too.\n"
+    + "Esc alone, held: Home too, from a keyboard.\n"
     + "A opens or resumes. B or Back closes a card.\n"
     + "Watching another screen, the same hold leaves it.");
 }
