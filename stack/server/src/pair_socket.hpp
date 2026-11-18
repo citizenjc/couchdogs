@@ -43,7 +43,7 @@ std::filesystem::path pair_socket_dir();
 /// device a name"}`. Rename and forget name a paired device by its id from
 /// `devices`; an id nobody is paired under answers `{"error":"no such device"}`,
 /// and a clients.json that cannot be written answers `{"error":"could not save
-/// it"}` (and changes nothing). The error texts are shown on the TV, so they
+/// it"}` (and changes nothing). The error texts are shown on a home screen, so they
 /// are sentences.
 ///
 /// Runs on its own thread. Constructing it binds the socket (creating the

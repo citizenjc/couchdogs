@@ -305,10 +305,10 @@ def test_the_household_values_arrive_on_any_home(page):
 
 
 def test_a_device_shell_gets_its_own_row_and_the_households(page):
-    # A paired device is the household's too (ADR 0029 as amended); the devices
-    # and the password stay on the TV.
+    # A paired device is the household's too (ADR 0029 as amended), and a
+    # household may have no TV: the devices and the password are on every home.
     assert [row[0] for row in page["deviceSettings"]["rows"]] == [
-        "Others can join this screen", "Group apps by kind", "Clock", "About"]
+        "Devices", "Others can join this screen", "Household password", "Group apps by kind", "Clock", "About"]
 
 
 def test_an_older_runner_leaves_the_page_with_no_rows(page):

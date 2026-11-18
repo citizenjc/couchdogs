@@ -74,6 +74,7 @@ async function start() {
 async function refresh() {
   if (!signedIn) return;
   try { drawPair((await api("GET", "/api/pair")).pending); } catch (e) { drawPair([]); }
+  try { drawDevices((await api("GET", "/api/devices")).devices); } catch (e) { drawDevices([]); }
   try {
     const store = await api("GET", "/api/store");
     drawStore(store.apps, store.store_error);
@@ -123,6 +124,49 @@ function drawPair(pending) {
       send.disabled = false;
     };
     li.append(who, pick, pin, send);
+    list.appendChild(li);
+  }
+}
+
+// The paired devices (ADR 0029): rename to one of the five kinds, or forget.
+// A household may have no TV, so this page has to do what the TV's Settings do.
+function drawDevices(devices) {
+  const list = $("devices-list");
+  // Keep an open pick: rebuild only when the list changed.
+  const key = devices.map((d) => d.id + ":" + d.name).join("|");
+  $("devices-empty").hidden = devices.length > 0;
+  if (list.dataset.key === key) return;
+  list.dataset.key = key;
+  list.replaceChildren();
+  for (const d of devices) {
+    const li = el("li");
+    const pick = el("select", undefined, "kind");
+    for (const kind of DEVICE_KINDS.includes(d.name) ? DEVICE_KINDS : [d.name, ...DEVICE_KINDS]) {
+      pick.appendChild(el("option", kind));
+    }
+    pick.value = d.name;
+    const rename = el("button", "Rename");
+    rename.onclick = async () => {
+      rename.disabled = true;
+      try {
+        await api("POST", "/api/devices/rename", { id: d.id, name: pick.value });
+        say("Renamed. It shows at the device's next connect.", true);
+        refresh();
+      } catch (e) { say(e.message); }
+      rename.disabled = false;
+    };
+    const forget = el("button", "Forget");
+    forget.onclick = async () => {
+      if (!confirm("Forget " + d.name + "? It must pair again.")) return;
+      forget.disabled = true;
+      try {
+        await api("POST", "/api/devices/forget", { id: d.id });
+        say("Forgotten.", true);
+        refresh();
+      } catch (e) { say(e.message); }
+      forget.disabled = false;
+    };
+    li.append(el("span", d.name), pick, rename, forget);
     list.appendChild(li);
   }
 }

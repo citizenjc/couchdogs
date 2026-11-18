@@ -225,7 +225,10 @@ def test_open_screen_starts_screen_and_shell(screens, docker, env):
         (spec.SCREENS_VOLUME, f"{DEVICE}/x11", "/tmp/.X11-unix"),
         (spec.SCREENS_VOLUME, f"{DEVICE}/run", "/run/couchdogs"),
         ("couchdogs-tools", None, "/opt/couchdogs-tools"),
+        # Any home pairs and forgets devices: a household may have no TV.
+        ("couchdogs-pair", None, "/run/couchdogs-pair"),
     }
+    assert ("couchdogs-pair", None, "/run/couchdogs-pair") not in subpaths(screen)
     assert shell["Labels"]["couchdogs.screen"] == DEVICE
 
 
@@ -406,6 +409,7 @@ def test_screen_paths_route_to_their_screen(server, screens, docker, env):
         (spec.SCREENS_VOLUME, f"{DEVICE}/run", "/run/couchdogs"),
         ("couchdogs-tools", None, "/opt/couchdogs-tools"),
     }
+    assert ("couchdogs-pair", None, "/run/couchdogs-pair") not in subpaths(body)  # apps never pair
     assert body["Labels"]["couchdogs.screen"] == DEVICE
     # The app's windows go to the device screen's Gamescope, not the TV's.
     assert any(e[0] == f"couchdogs-screen-{DEVICE}" and "GAMESCOPECTRL_BASELAYER_APPID" in e[1]
@@ -1627,7 +1631,7 @@ def test_the_household_settings_ride_on_every_home(server, screens, env):
     assert device_home["name"] == "Handheld" and "tv" not in device_home
 
 
-def test_any_home_sets_the_household_settings_and_the_tv_hears_of_a_device(server, screens, env, docker):
+def test_any_home_sets_the_household_settings_and_every_other_home_hears(server, screens, env, docker):
     screens.open(DEVICE, 1280, 720, 60, name="Handheld")
     code, home = request(server + "/settings", "POST", {"group_by_kind": True, "clock": "12h"})
     assert code == 200 and home["settings"] == {"group_by_kind": True, "clock": "12h"}
@@ -1635,8 +1639,10 @@ def test_any_home_sets_the_household_settings_and_the_tv_hears_of_a_device(serve
     assert screens.settings.group_by_kind() is True and screens.settings.clock() == "12h"
     fresh = screens_mod.Screens(env, docker, screens.padd, clock=screens.clock, tv=screens.tv)
     assert fresh.settings.group_by_kind() is True and fresh.settings.clock() == "12h"
-    # The TV changing its own household values toasts nobody.
-    assert toasts(docker) == []
+    # All homes are equal: the TV's change is told to the devices, never to itself.
+    assert toasts(docker) == [(f"couchdogs-screen-{DEVICE}",
+                               "The TV grouped apps by kind and set the clock to 12-hour", "4")]
+    docker.execs.clear()
 
     # A paired device is the household's too (the owner wanted its Settings
     # page full): it sets them, and the TV says who changed its home.

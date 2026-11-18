@@ -18,6 +18,10 @@ come from the shell's code (mounted read-only), not a copy.
                                   {"ok": true} | 409 {"error"}; name is what the
                                   device is (ADR 0029), the TV's PIN card asks
                                   the same and the server cleans it
+  GET  /api/devices               {"devices": [{id, name}]}, the paired devices
+  POST /api/devices/rename {id, name}, POST /api/devices/forget {id}
+                                  {"ok": true} | 409 {"error"} (ADR 0029): with no
+                                  TV this page is where a lost device is forgotten
   GET  /api/store, POST /api/store/install|remove {app_id}   as the runner answers
   GET  /api/store/icon/<id>       that app's icon, from the runner's verified store
                                   cache (ADR 0030)
@@ -286,6 +290,7 @@ def make_server(shell: RunnerShell, static: Path, host: str, port: int,
                         return self.send(e.code or 502, b"no icon", "text/plain")
                     return self.send(200, data, ctype)
                 routes = {"/api/pair": lambda: {"pending": shell.pair.pending()},
+                          "/api/devices": shell.devices,
                           "/api/store": shell.store, "/api/household": shell.household}
                 if path not in routes:
                     return self.reply(404, {"error": "not found"})
@@ -313,7 +318,8 @@ def make_server(shell: RunnerShell, static: Path, host: str, port: int,
             path = urllib.parse.urlsplit(self.path).path
             open_routes = ("/api/login", "/api/logout")
             signed_routes = ("/api/pair", "/api/store/install", "/api/store/remove", "/api/password",
-                             "/api/household/wizard", "/api/household/words")
+                             "/api/household/wizard", "/api/household/words",
+                             "/api/devices/rename", "/api/devices/forget")
             if path not in open_routes + signed_routes:
                 return self.reply(404, {"error": "not found"})
             body = self.body()
@@ -352,6 +358,16 @@ def make_server(shell: RunnerShell, static: Path, host: str, port: int,
                 if not isinstance(id, str) or not id or not isinstance(pin, str) or not PIN.fullmatch(pin):
                     return self.reply(400, {"error": 'expected {"id": "<id>", "pin": "1234"}'})
                 return self.api(lambda: shell.pair.pin(id, pin, name), error_code=409)
+            if path in ("/api/devices/rename", "/api/devices/forget"):
+                # Checked as the shell checks them; the server cleans the name.
+                id, name = body.get("id"), body.get("name")
+                if not isinstance(id, str) or not id:
+                    return self.reply(400, {"error": 'expected {"id": "<device id>"}'})
+                if path == "/api/devices/forget":
+                    return self.api(lambda: shell.forget_device(id), error_code=409)
+                if not isinstance(name, str) or not name.strip():
+                    return self.reply(400, {"error": 'expected {"id": "<device id>", "name": "Phone"}'})
+                return self.api(lambda: shell.rename_device(id, name), error_code=409)
             app_id = body.get("app_id")
             if not isinstance(app_id, (str, int)) or isinstance(app_id, bool) or app_id == "":
                 return self.reply(400, {"error": 'expected {"app_id": ...}'})

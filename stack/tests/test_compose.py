@@ -312,6 +312,9 @@ def test_pair_socket_only_in_server_and_shell():
     for name in mounted:
         assert volume_name(volume_targets(name)["/run/couchdogs-pair"]) == "couchdogs-pair"
     assert volume_name("pair-sock") == "couchdogs-pair"
+    # Device shells get it from the runner by that name (a household may have no
+    # TV, so every home pairs, ADR 0029); the name must stay in step.
+    assert "PAIR_VOLUME = \"couchdogs-pair\"" in (STACK / "runner" / "spec.py").read_text()
 
 
 def test_runner_internal_api_on_loopback_only():

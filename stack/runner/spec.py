@@ -22,6 +22,10 @@ TV = "tv"
 RUN_DIR = "/run/couchdogs"
 # One volume for every device screen, one subpath per screen (screens.py).
 SCREENS_VOLUME = "couchdogs-screens"
+# The server's pair socket (compose's pair-sock): every home's shell lists the
+# devices waiting for a PIN and the paired ones through it (ADR 0029).
+PAIR_VOLUME = "couchdogs-pair"
+PAIR_DIR = "/run/couchdogs-pair"
 SOUND = "/dev/snd"
 # The runner's read-only view of LIBRARY_DIR (compose.yml).
 LIBRARY_LIST_DIR = "/library"

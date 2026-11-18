@@ -1294,7 +1294,7 @@ TEST_CASE("POST /pin without an id needs exactly one waiting device", "[HTTP]") 
 
   REQUIRE(both_waiting);
   REQUIRE(ambiguous.status == 400);
-  REQUIRE(ambiguous.body.find("several devices are waiting: type the PIN on the TV") != std::string::npos);
+  REQUIRE(ambiguous.body.find("several devices are waiting: type the PIN on a home screen or the LAN page") != std::string::npos);
   REQUIRE(named.status == 200);
   REQUIRE(named_again.status == 200);
   REQUIRE(second_answer.has_value());

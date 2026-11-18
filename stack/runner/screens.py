@@ -52,7 +52,7 @@ from sizes import ConfigError, parse_size
 from runner import NAME_LABEL, TV_SCREEN, Runner, RunnerError, _web_port, log
 from images import core_image
 from settings import CLOCKS, Settings
-from spec import RUN_DIR, SCREENS_VOLUME, gpu_requests, volume_mount
+from spec import PAIR_DIR, PAIR_VOLUME, RUN_DIR, SCREENS_VOLUME, gpu_requests, volume_mount
 
 # d + the first 12 hex chars of sha256 of the client certificate's DER
 # (global constraints). Never build a container name, path or URL from
@@ -664,8 +664,8 @@ class Screens:
 
         "joinable" is that screen's own (ADR 0027). "group_by_kind" and "clock"
         are the household's and any home sets them (ADR 0029 as amended): a
-        paired device is the household's too. A change from a device is toasted
-        on the TV, so the couch sees why its home changed. Answers that screen's
+        paired device is the household's too. A change is toasted on every
+        other home, so each sees why it changed. Answers that screen's
         home, so the page redraws from the runner.
         """
         if screen != "tv":
@@ -699,14 +699,18 @@ class Screens:
                 raise ScreenNotReady(f"cannot save the setting: {e}") from None
             log(f"settings: group by kind {'on' if self.settings.group_by_kind() else 'off'}, "
                 f"clock {self.settings.clock()}")
-            if screen != "tv":
-                said = []
-                if self.settings.group_by_kind() != before[0]:
-                    said.append("grouped apps by kind" if before[0] is False else "stopped grouping apps")
-                if self.settings.clock() != before[1]:
-                    said.append("set the clock to " + ("12-hour" if self.settings.clock() == "12h" else "24-hour"))
-                if said:
-                    self.toast("tv", f"{self._display(screen)} {' and '.join(said)}")
+            said = []
+            if self.settings.group_by_kind() != before[0]:
+                said.append("grouped apps by kind" if before[0] is False else "stopped grouping apps")
+            if self.settings.clock() != before[1]:
+                said.append("set the clock to " + ("12-hour" if self.settings.clock() == "12h" else "24-hour"))
+            if said:
+                # Every other home hears of it, not only the TV: all homes are
+                # equal, and a household may have no TV at all.
+                text = f"{self._display(screen)} {' and '.join(said)}"
+                for other in ["tv", *self._live()]:
+                    if other != screen:
+                        self.toast(other, text)
         return self.tv_home() if screen == "tv" else self.home(screen)
 
     def _display(self, screen: str) -> str:
@@ -947,7 +951,10 @@ class Screens:
                 # netlink socket (compose's `shell` gets this too).
                 "CapAdd": ["NET_ADMIN"],
                 "Tmpfs": {"/run/udev": "mode=755"},
-                "Mounts": self._mounts(device, tools=True),
+                # The pair socket too, like compose's TV shell: a household may
+                # have no TV, so any home can enter a PIN or forget a device.
+                "Mounts": self._mounts(device, tools=True)
+                + [volume_mount(PAIR_VOLUME, PAIR_DIR)],
                 "Init": True,
                 # The shell's page calls the runner: it must be on the compose
                 # network, where `runner` resolves (not the default bridge).

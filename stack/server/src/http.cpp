@@ -1121,7 +1121,7 @@ void Http::start() {
       if (waiting.size() > 1) {
         send<SimpleWeb::HTTP>(*response,
                               Status::bad_request,
-                              "several devices are waiting: type the PIN on the TV",
+                              "several devices are waiting: type the PIN on a home screen or the LAN page",
                               "text/plain");
         return;
       }

@@ -336,6 +336,30 @@ def test_pair_error_from_the_socket_is_409(lan, pair_socket):
     assert status == 409 and body["error"] == "wrong PIN"
 
 
+def test_the_page_lists_renames_and_forgets_devices(lan, pair_socket):
+    # A household may have no TV: this page must do what the TV's Settings,
+    # Devices do (ADR 0029), signed in only.
+    state, _ = pair_socket
+    state["reply"] = lambda r: {"devices": [{"id": "c1", "name": "Handheld"}]} if r["op"] == "devices" else {}
+    assert lan.json("GET", "/api/devices")[0] == 401
+    status, body, _ = lan.json("GET", "/api/devices", headers=COOKIE)
+    assert status == 200 and body == {"devices": [{"id": "c1", "name": "Handheld"}]}
+    assert lan.json("POST", "/api/devices/rename", {"id": "c1", "name": "Phone"}, JSON)[0] == 401
+    assert lan.json("POST", "/api/devices/rename", {"id": "c1", "name": "Phone"},
+                    {**JSON, **COOKIE})[:2] == (200, {"ok": True})
+    assert lan.json("POST", "/api/devices/forget", {"id": "c1"}, {**JSON, **COOKIE})[:2] == (200, {"ok": True})
+    assert state["requests"][-2:] == [{"op": "rename", "id": "c1", "name": "Phone"},
+                                      {"op": "forget", "id": "c1"}]
+    # Junk never reaches the socket.
+    before = len(state["requests"])
+    assert lan.json("POST", "/api/devices/rename", {"id": "c1", "name": " "}, {**JSON, **COOKIE})[0] == 400
+    assert lan.json("POST", "/api/devices/forget", {"id": 3}, {**JSON, **COOKIE})[0] == 400
+    assert len(state["requests"]) == before
+    state["reply"] = lambda r: {"error": "no such device"}
+    status, body, _ = lan.json("POST", "/api/devices/forget", {"id": "c9"}, {**JSON, **COOKIE})
+    assert status == 409 and body["error"] == "no such device"
+
+
 def test_store_install_passes_status_and_body(lan, runner):
     runner["replies"][("POST", "/store/install")] = (507, {"error": "no space"})
     status, body, _ = lan.json("POST", "/api/store/install", {"app_id": "plex"}, {**JSON, **COOKIE})

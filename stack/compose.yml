@@ -59,7 +59,7 @@ services:
       # padd's remote pad sockets, one bound by each side, so either can
       # restart alone.
       - padd-sock:/run/couchdogs-padd
-      # The pair socket the TV shell reads and writes (M6b): the PIN path, kept
+      # The pair socket the TV shell reads and writes (M6b; device shells get it from the runner): the PIN path, kept
       # off the LAN by this volume being the only way in.
       - pair-sock:/run/couchdogs-pair
       # A former Wolf install's config dir (WOLF_DIR), read-only: entry.sh
@@ -281,7 +281,8 @@ volumes:
   # The remote pad sockets padd and the server share.
   padd-sock:
     name: couchdogs-padd
-  # The pair socket the server binds and the TV shell asks for a PIN on (M6b).
-  # Mounted in those two containers only: the PIN never needs the network.
+  # The pair socket the server binds and every home's shell asks for a PIN on
+  # (M6b; the runner mounts it into device shells by this name, ADR 0029). Never
+  # in an app: the PIN never needs the network.
   pair-sock:
     name: couchdogs-pair

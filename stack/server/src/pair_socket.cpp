@@ -36,7 +36,7 @@ constexpr std::size_t kMaxLine = 4096;
 /// and writes nothing is closed instead of holding the socket.
 constexpr std::chrono::seconds kReadTimeout{2};
 
-// The error texts the shell puts on the TV: sentences, not codes.
+// The error texts a home screen shows: sentences, not codes.
 constexpr std::string_view kUnknownOp = "unknown op";
 constexpr std::string_view kLineTooLong = "line too long";
 constexpr std::string_view kNoLongerWaiting = "no longer waiting";

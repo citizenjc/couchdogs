@@ -182,7 +182,7 @@ const CARDS = {
   // The Settings page's Household password row (ADR 0029: the TV's own options
   // moved there from the app's Options menu).
   posts.length = 0;
-  run("shared.tv = true; shared.joinable = true; settingsPage = { row: 2 }; settingsPlay();");
+  run("shared.tv = true; shared.household = true; shared.joinable = true; settingsPage = { row: 2 }; settingsPlay();");
   out.settingLabels = run("settingsRows().map((r) => r.label)");
   await tick(); await tick();
   out.cardKind = run("card && card.kind");

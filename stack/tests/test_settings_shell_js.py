@@ -153,7 +153,8 @@ const probe = `
     out.namedPost = calls.filter(([path]) => path === "/api/pair").map(([, body]) => body)[1];
 
     // A device's home (the handheld): its name, its own row, the household's
-    // grouping and clock and About; no Devices or password (TV only).
+    // grouping and clock, the devices, the password and About: a household may
+    // have no TV, so nothing waits for one.
     close();
     closeSettings();
     update({ apps: [{ id: "es-de", title: "EmulationStation", running: false }], errors: [], join: [],
@@ -165,6 +166,8 @@ const probe = `
     settingsPage.row = rowOf("clock");
     settingsPlay();
     out.devicePosts = calls.filter(([path]) => path === "/api/settings").map(([, body]) => body);
+    settingsPage.row = rowOf("devices");
+    settingsPlay();
     out.deviceDevicesCalls = calls.filter(([path]) => path === "/api/devices").length;
     settingsPage.row = rowOf("name");
     settingsPlay();
@@ -211,15 +214,17 @@ def test_a_device_home_has_the_household_rows_and_its_own_name(page):
     # The owner: "handheld settings on couchdogs home is still nearly empty!?"
     assert page["deviceRows"] == [
         ["This device", "Handheld"],
+        ["Devices", ""],
         ["Others can join this screen", "On"],
+        ["Household password", ""],
         ["Group apps by kind", "Off"],
         ["Clock", "24-hour"],
         ["About", "v0.3.0"],
     ]
     assert page["devicePosts"] == [{"clock": "12h"}]
-    # No pair socket in a device's shell: the device list is never asked for.
-    assert page["deviceDevicesCalls"] == 0
-    assert page["deviceName"] == {"title": "Handheld", "text": "Rename it on the TV: Settings, Devices."}
+    # Every home's shell has the pair socket: Devices asks for the list.
+    assert page["deviceDevicesCalls"] == 1
+    assert page["deviceName"] == {"title": "Handheld", "text": "Rename it in Devices, just below."}
 
 
 def test_the_devices_row_says_how_many_have_paired(page):

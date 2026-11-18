@@ -173,7 +173,7 @@ int serve() {
   try {
     pair_socket.emplace(http.pairing(), couchdogs::pair_socket_dir());
   } catch (const std::exception &error) {
-    logs::log(logs::warning, "[http] no pair socket ({}): the TV cannot enter a PIN", error.what());
+    logs::log(logs::warning, "[http] no pair socket ({}): no home screen can enter a PIN", error.what());
   }
 
   std::atomic<bool> handled{false};

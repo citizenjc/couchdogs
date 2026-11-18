@@ -16,10 +16,10 @@ for (const kind of ["selectstart", "dragstart", "mousedown"]) {
 // when it runs or Uninstall when it does not. A stop is two deliberate steps (Options, then Stop), so it
 // needs no second confirmation. When the runner must close other apps to
 // make room (memory budget), it asks first in the same kind of card.
-// The TV's own options live on the Settings page (ADR 0029), the last tile on
+// Every home's options live on the Settings page (ADR 0029), the last tile on
 // every home: paired devices (rename, forget), "Others can join this screen",
 // the household password, grouping the apps by kind, the clock, and About.
-// Every home has it; the devices and the password are the TV's alone.
+// Every home has all of them: a household may have no TV.
 // Starting shows a card until the runner says the app's window is really on
 // screen ("shown"), then the app covers the page.
 // A device that asks the server to pair gets a PIN card: the four digits are
@@ -83,7 +83,7 @@ const GAMES_NOTE = "Games come from the games folder set with ./couchdogs setup.
 const STORE_TILE = { id: "store", store: true, icon: "icons/store.svg", title: "Store",
                      running: false, front: false, shown: false };
 // The very last tile on every home (ADR 0029): it is not an app, it opens the
-// Settings page, where the TV's own options live.
+// Settings page, where every home's options live.
 const SETTINGS_TILE = { id: "settings", settingsPage: true, icon: "icons/settings.svg",
                         title: "Settings", running: false, front: false, shown: false };
 // What a device may be, picked on the PIN card and when renaming one (ADR 0029).
@@ -820,26 +820,26 @@ function joinInput(action) {
 
 // --- The Settings page (ADR 0029) --------------------------------------------
 
-// The TV's own options live here, not in an app's Options menu: the last tile on
+// Every home's options live here, not in an app's Options menu: the last tile on
 // every home opens this page, a column of rows in the wizard's own shape. Every
 // home shows its own row ("Others can join this screen"), the household's
 // grouping and clock (a paired device is the household's too; the runner toasts
-// a device's change on the TV) and About. A device's home also names the device.
-// The paired devices and the password stay on the TV: a device's shell has no
-// pair socket, and the password guards the LAN page from the room.
+// a device's change on the TV), the paired devices, the password and About. A
+// household may have no TV, so none of these wait for one; a device's home also
+// names the device.
 function settingsRows() {
   const onOff = (on) => (on ? "On" : "Off");
   const rows = [];
-  if (shared.tv) {
+  if (!shared.tv && shared.name) rows.push({ key: "name", label: "This device", value: shared.name });
+  // A runner from before ADR 0029 has no household rows, so none of these.
+  if (shared.household) {
     const paired = pairedDevices === null ? "" : pairedDevices.length + " paired";
     rows.push({ key: "devices", label: "Devices", value: paired });
-  } else if (shared.name) {
-    rows.push({ key: "name", label: "This device", value: shared.name });
   }
   if (typeof shared.joinable === "boolean") {
     rows.push({ key: "join", label: "Others can join this screen", value: onOff(shared.joinable) });
   }
-  if (shared.tv) rows.push({ key: "password", label: "Household password", value: "" });
+  if (shared.household) rows.push({ key: "password", label: "Household password", value: "" });
   if (shared.household) {
     rows.push({ key: "group", label: "Group apps by kind", value: onOff(prefs.groupByKind) });
     rows.push({ key: "clock", label: "Clock", value: prefs.clock === "12h" ? "12-hour" : "24-hour" });
@@ -912,7 +912,7 @@ function settingsPlay() {
   if (row.key === "group") return setHousehold({ group_by_kind: !prefs.groupByKind }, "Cannot change it");
   if (row.key === "clock") return setHousehold({ clock: prefs.clock === "12h" ? "24h" : "12h" }, "Cannot change it");
   if (row.key === "about") return openAbout();
-  if (row.key === "name") return message(shared.name, "Rename it on the TV: Settings, Devices.");
+  if (row.key === "name") return message(shared.name, "Rename it in Devices, just below.");
 }
 
 // "Others can join this screen" (ADR 0027): off ends the joins there (the runner).
@@ -951,7 +951,6 @@ function openAbout() {
 // device that paired (or was renamed elsewhere) always shows as it is now.
 // `reopen` opens the card from this answer; a reload replaces a stale list.
 function loadDevices(reopen = false) {
-  if (!shared.tv) return;
   api("/api/devices").then((answer) => {
     pairedDevices = Array.isArray(answer.devices) ? answer.devices : [];
     if (settingsPage) render();
