@@ -1703,6 +1703,124 @@ def test_the_room_card_names_where_each_app_runs(screens, tv):
     assert answer["stop_on"] == {"es-de": "this screen"}
 
 
+# --- Who watches a screen, and stopping one (M6c's last item) ----------------
+#
+# The watcher could always go Home on its own screen; now the screen being
+# watched can end it, from its own Join page, so nobody walks to the other
+# device. Every home gets this, the TV's home too.
+
+
+def test_a_device_home_lists_the_tv_and_the_devices_watching_it(screens):
+    screens.open(DEVICE, 1280, 720, 60, name="Handheld")
+    screens.open(OTHER, 1280, 720, 60, name="Phone")
+    screens.open(THIRD, 1280, 720, 60, name="Alarm clock")
+    assert screens.home(DEVICE)["watchers"] == []
+    screens.join(THIRD, DEVICE)
+    screens.join(OTHER, DEVICE)
+    screens.tv_join(DEVICE)
+    # The TV first, then by title; a screen never lists itself.
+    assert screens.home(DEVICE)["watchers"] == [
+        {"screen": "tv", "title": "The TV"},
+        {"screen": THIRD, "title": "Alarm clock"},
+        {"screen": OTHER, "title": "Phone"},
+    ]
+    # Which screens it can join is a different list, unchanged by watching.
+    assert [j["screen"] for j in screens.home(DEVICE)["join"]] == [THIRD, OTHER]
+
+
+def test_the_tv_home_lists_the_devices_joined_to_it(screens):
+    screens.open(DEVICE, 1280, 720, 60, name="Handheld")
+    screens.open(OTHER, 1280, 720, 60, name="Phone")
+    assert screens.tv_home()["watchers"] == []
+    screens.join(OTHER, "tv")
+    screens.join(DEVICE, "tv")
+    assert screens.tv_home()["watchers"] == [{"screen": DEVICE, "title": "Handheld"},
+                                              {"screen": OTHER, "title": "Phone"}]
+    # The TV never watches itself.
+    assert screens.tv_home()["watchers"][0]["screen"] != "tv"
+
+
+def test_a_test_screen_is_never_listed_as_a_watcher(screens):
+    screens.open(DEVICE, 1280, 720, 60, name="Handheld")
+    screens.open(OTHER, 1280, 720, 60, name="Test rig", test=True)
+    # Only the server could ask this: a test screen is never offered a join,
+    # but the list it would appear on must never show it either.
+    screens.join(OTHER, DEVICE)
+    assert screens.home(DEVICE)["watchers"] == []
+    screens.join(OTHER, "tv")
+    assert screens.tv_home()["watchers"] == []
+
+
+def test_a_device_home_stops_a_device_watching_it(screens, docker, padd):
+    screens.open(DEVICE, 1280, 720, 60, name="Handheld")
+    screens.open(OTHER, 1280, 720, 60, name="Phone")
+    screens.join(OTHER, DEVICE)
+    docker.execs.clear()
+    home = screens.unshare(DEVICE, OTHER)
+    assert home["watchers"] == []
+    # Its stream shows its own screen again on the server's next source poll,
+    # and padd's map has no join, so its pads go back to it.
+    assert screens.source(OTHER)["screen"] == OTHER
+    assert joins_sent(padd)[-1] == {}
+    # The watcher is told why (it lost the picture without pressing anything);
+    # the screen that stopped it hears nothing, since a person there pressed it.
+    assert toasts(docker) == [(f"couchdogs-screen-{OTHER}", "Handheld stopped sharing", "4")]
+
+
+def test_the_tv_stops_watching_a_device_from_that_devices_home(screens, tv, docker, padd):
+    screens.open(DEVICE, 1280, 720, 60, name="Handheld")
+    screens.tv_join(DEVICE)
+    docker.execs.clear()
+    home = screens.unshare(DEVICE, "tv")
+    assert home["watchers"] == []
+    # The TV goes Home exactly as its own Home would: viewer gone, pads back.
+    assert VIEWER not in docker.containers
+    assert tv.watching() is None and tv.front() is None
+    assert joins_sent(padd)[-1] == {}
+    # Told on the TV, which lost its picture; not on the device.
+    assert toasts(docker) == [("couchdogs-screen-tv-1", "Handheld stopped sharing", "4")]
+
+
+def test_stopping_a_watcher_that_left_changes_nothing(screens, docker, padd):
+    screens.open(DEVICE, 1280, 720, 60, name="Handheld")
+    screens.open(OTHER, 1280, 720, 60, name="Phone")
+    before = screens.home(DEVICE)
+    docker.execs.clear()
+    padd.calls.clear()
+    # A double press, and a "tv" that is not watching: harmless, no error, and
+    # the answer is this home unchanged.
+    assert screens.unshare(DEVICE, OTHER)["watchers"] == before["watchers"]
+    assert screens.unshare(DEVICE, "tv")["watchers"] == []
+    assert toasts(docker) == [] and joins_sent(padd) == []
+    # A device watching another screen is not this one's to stop.
+    screens.join(OTHER, "tv")
+    assert screens.unshare(DEVICE, OTHER)["watchers"] == []
+    assert screens.source(OTHER)["screen"] == "tv"
+
+
+def test_unshare_over_http(server, screens):
+    for device, name in ((DEVICE, "Handheld"), (OTHER, "Phone")):
+        assert request(server + "/screens", "POST", {"device": device, "width": 1280,
+                                                     "height": 720, "fps": 60,
+                                                     "name": name})[0] == 200
+    screens.join(DEVICE, OTHER)
+    code, home = request(server + f"/screens/{OTHER}/unshare", "POST", {"screen": DEVICE})
+    assert code == 200 and home["watchers"] == []
+    # A double press answers the same, with no error.
+    assert request(server + f"/screens/{OTHER}/unshare", "POST", {"screen": DEVICE})[0] == 200
+    # Unknown or malformed screens are bad requests, like /join's.
+    assert request(server + f"/screens/{OTHER}/unshare", "POST", {"screen": "kitchen"}) == (
+        400, {"error": "unknown screen: 'kitchen'"})
+    assert request(server + f"/screens/{OTHER}/unshare", "POST", {})[0] == 400
+    assert request(server + "/screens/kitchen/unshare", "POST", {"screen": DEVICE})[0] == 400
+    # The TV's own home, bare: it stops a device watching it, and knows a
+    # watcher that is not one.
+    code, home = request(server + "/unshare", "POST", {"screen": DEVICE})
+    assert code == 200 and home["watchers"] == []
+    assert request(server + "/unshare", "POST", {"screen": 7})[0] == 400
+    assert request(server + f"/screens/{DEVICE}/unshare", "POST", {"screen": OTHER})[0] == 200
+
+
 # --- An install with no TV (ADR 0032) ----------------------------------------
 #
 # `TV=off` in .env means compose left screen-tv and the TV's shell out. The
@@ -1777,6 +1895,18 @@ def test_no_tv_device_home_lists_no_tv(no_tv_server, no_tv_screens):
     # a picture that can never come.
     with pytest.raises(screens_mod.NoSuchScreen):
         no_tv_screens.join(DEVICE, "tv")
+
+
+def test_no_tv_a_device_stops_another_device_watching_it(no_tv_server, no_tv_screens):
+    no_tv_screens.open(DEVICE, 1280, 720, 60, name="Handheld")
+    no_tv_screens.open(NO_TV_OTHER, 1280, 720, 60, name="Phone")
+    no_tv_screens.join(NO_TV_OTHER, DEVICE)
+    assert no_tv_screens.home(DEVICE)["watchers"] == [{"screen": NO_TV_OTHER, "title": "Phone"}]
+    assert request(no_tv_server + f"/screens/{DEVICE}/unshare", "POST",
+                   {"screen": NO_TV_OTHER})[0] == 200
+    assert no_tv_screens.home(DEVICE)["watchers"] == []
+    # With no TV there is no TV home to stop anything from.
+    assert request(no_tv_server + "/unshare", "POST", {"screen": NO_TV_OTHER})[0] == 404
 
 
 def test_no_tv_settings_reach_every_device_home(no_tv_screens, docker):

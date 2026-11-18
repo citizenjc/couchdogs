@@ -280,6 +280,33 @@ def test_join_needs_a_screen(http, runner_api, body):
     assert runner_api["posts"] == []
 
 
+# --- who watches this screen (M6c) -------------------------------------------
+
+WATCHED_HOME = {**DEVICE_HOME, "watchers": [{"screen": "tv", "title": "The TV"}]}
+
+
+def test_unshare_forwards_to_the_runner(http, runner_api):
+    # The same path on every home: a device shell's RUNNER_URL already ends in
+    # /screens/<device>, so the runner reads it as that screen's own home.
+    watched = {**DEVICE_HOME, "watchers": []}
+    runner_api["replies"][("POST", "/unshare")] = (200, watched)
+    assert post(http + "/api/unshare", {"screen": "tv"}) == (200, watched)
+    assert runner_api["posts"] == [("/unshare", {"screen": "tv"})]
+
+
+def test_unshare_shows_the_runners_refusal(http, runner_api):
+    runner_api["replies"][("POST", "/unshare")] = (400, {"error": "unknown screen: 'kitchen'"})
+    assert post(http + "/api/unshare", {"screen": "kitchen"}) == (
+        400, {"error": "unknown screen: 'kitchen'"})
+
+
+@pytest.mark.parametrize("body", [{}, {"screen": 7}, {"screen": ""}, "tv"])
+def test_unshare_needs_a_screen(http, runner_api, body):
+    status, reply = post(http + "/api/unshare", body)
+    assert status == 400 and "screen" in reply["error"]
+    assert runner_api["posts"] == []
+
+
 # --- the pair socket behind the shell ----------------------------------------
 
 @pytest.fixture

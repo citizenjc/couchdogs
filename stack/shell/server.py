@@ -9,7 +9,8 @@ calls to the runner's internal API at RUNNER_URL:
                                             "pairing"?: [{id, name, address}],
                                             "join"?: [{screen, title, front_title,
                                                        away_minutes}],
-                                            "joined"?: screen|null}
+                                            "joined"?: screen|null,
+                                            "watchers"?: [{screen, title}]}
   POST /api/launch {app_id, confirm_stop?}  {"started"} | {"front"} | {"needs_stop": [ids]}
                                             (ask, then send again with confirm_stop: true)
   POST /api/stop   {app_id}                 the runner's answer
@@ -19,6 +20,10 @@ calls to the runner's internal API at RUNNER_URL:
                                             name is the PIN card's pick
                                             (Handheld, Phone, ...), ADR 0029
   POST /api/join   {screen}                 the runner's home state, now joined
+  POST /api/unshare {screen}                this screen stops the watcher in
+                                            `screen` ("tv" or a device) watching
+                                            it: the runner's home state, now
+                                            without it (M6c)
   POST /api/settings {joinable}             "Others can join this screen" on this
                                             home's screen; the runner's home state
                                             (ADR 0027)
@@ -65,6 +70,8 @@ A remote device's shell (M6c, ADR 0025) gets `join` and `joined` in its home:
 the screens it can join (the TV and the other devices) and the one it has
 joined. Joining shows the device that screen and makes its pad a player there;
 Home on the pad brings it back. A screen opened as a test is never listed.
+Every home also gets `watchers`: the screens watching it (the TV while it shows
+it, and the devices joined to it), which A turns into "Stop sharing" (M6c).
 
 A device that asks the server to pair waits there for a PIN; the server lists it
 on a Unix socket it shares with this container (M6b), because the shell cannot
@@ -197,6 +204,15 @@ class RunnerShell:
     def join(self, screen: str) -> dict:
         """Join `screen` ("tv" or another device's): the runner's home, joined."""
         return self._runner("POST", "/join", {"screen": screen})
+
+    def unshare(self, screen: str) -> dict:
+        """Stop `screen` ("tv" or a device) watching this one; the runner's home.
+
+        The path is the same on every home: a device shell's RUNNER_URL already
+        ends in /screens/<device>, so this reaches that screen's own route, and
+        the TV's reaches the bare /unshare (M6c).
+        """
+        return self._runner("POST", "/unshare", {"screen": screen})
 
     def store(self) -> dict:
         return self._runner("GET", "/store", relay_all=True)
@@ -400,6 +416,7 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
             if self.path == "/api/home":  # no body needed
                 return self.api(shell.go_home)
             if self.path not in ("/api/launch", "/api/stop", "/api/pair", "/api/join",
+                             "/api/unshare",
                              "/api/settings", "/api/devices/rename", "/api/devices/forget",
                              "/api/store/install", "/api/store/remove",
                              "/api/household/code", "/api/household/signout",
@@ -447,6 +464,13 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
                 if not isinstance(screen, str) or not screen:
                     return self.reply(400, {"error": 'expected {"screen": "tv"}'})
                 return self.api(lambda: shell.join(screen))
+            if self.path == "/api/unshare":
+                # M6c: this screen stops a watcher. Either screen answers 400
+                # for a malformed "tv" or device id, as /api/join does.
+                screen = body.get("screen") if isinstance(body, dict) else None
+                if not isinstance(screen, str) or not screen:
+                    return self.reply(400, {"error": 'expected {"screen": "tv"}'})
+                return self.api(lambda: shell.unshare(screen))
             if self.path == "/api/settings":
                 # ADR 0027's per-screen value and ADR 0029's household ones, as the
                 # page sent them; the runner decides who may set which.

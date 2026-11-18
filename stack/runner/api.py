@@ -8,9 +8,11 @@ RUNNER_HOST_PORT, for our own server on the host network):
   GET  /home                          the apps for the page (Runner.state),
                                       plus "join": the screens the TV can show
                                       [{screen, title, front_title,
-                                      away_minutes}], and "joined": the device
-                                      the TV shows, or null; "joinable":
-                                      whether others may join the TV; "tv": true;
+                                      away_minutes}], "joined": the device
+                                      the TV shows, or null; "watchers": the
+                                      devices joined to the TV, [{screen,
+                                      title}]; "joinable": whether others may
+                                      join the TV; "tv": true;
                                       "settings" ({group_by_kind, clock}) and
                                       "about" ({version, web: {port, address}})
                                       on the TV, for the Settings page (ADR 0029)
@@ -18,6 +20,9 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       showing a device
   POST /join {screen}                 the TV shows that device's screen and
                                       its pads play there (M6c step 2)
+  POST /unshare {screen}              that device stops watching the TV: the
+                                      TV goes Home as POST /home does, and the
+                                      device is told (M6c)
   POST /settings {joinable}           true | false: "Others can join this screen"
                                       (ADR 0027); off ends the joins there.
                                       {group_by_kind} and {clock: "24h"|"12h"}
@@ -81,8 +86,9 @@ A remote device's own screen (M6a, screens.py; the server calls these):
                                       list shows and nothing may join
   POST /screens/<device>/release      stop it after SCREEN_IDLE_MINUTES unused
   GET  /screens/<device>/home         that screen's apps, with "settings",
-                                      "about" and "name" (this device's, for
-                                      its Settings page, ADR 0029)
+                                      "about", "watchers" (the screens watching
+                                      it) and "name" (this device's, for its
+                                      Settings page, ADR 0029)
   POST /screens/<device>/home|launch|stop
                                       as above, on that screen; home also
                                       ends the device's join
@@ -90,6 +96,12 @@ A remote device's own screen (M6a, screens.py; the server calls these):
                                       the device sees and plays on that screen:
                                       "tv" or another device's (M6c step 1,
                                       ADR 0025); 409 when it does not take joins
+  POST /screens/<device>/unshare {screen}
+                                      that screen stops the watcher in `screen`
+                                      ("tv" or a device): it goes back to its
+                                      own screen as its own Home would, and is
+                                      told "<name> stopped sharing"; a watcher
+                                      that already left changes nothing (M6c)
   POST /screens/<device>/settings {joinable|group_by_kind|clock}
                                       as the bare path, for that screen; a
                                       household change also toasts the TV
@@ -154,7 +166,7 @@ MAX_FPS = 240
 # /screens/<device>/<action>; the bare paths are the TV's. The store's two
 # steps carry a second segment (store/install, store/remove).
 SCREEN_PATH = re.compile(
-    r"^/screens/([^/]+)(?:/(release|home|launch|stop|join|source|settings|store)"
+    r"^/screens/([^/]+)(?:/(release|home|launch|stop|join|unshare|source|settings|store)"
     r"(?:/(install|remove))?)?$")
 # A device shell's icon request: its RUNNER_URL ends in /screens/<device>, and
 # the icons are the household's, so the device part only has to be there.
@@ -291,7 +303,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.call(lambda: runner.household_login(code))
 
     def screen_action(self, registry: Screens, device: str, action: str):
-        """POST /screens/<device>/release|home|launch|stop|join|settings."""
+        """POST /screens/<device>/release|home|launch|stop|join|unshare|settings."""
         if action == "release":
             return self.call(lambda: registry.release(device))
         if action == "home":
@@ -301,11 +313,13 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if action == "settings":
             return self.call(lambda: registry.set_settings(device, body))
-        if action == "join":
+        if action in ("join", "unshare"):
             screen = body.get("screen")
             if not isinstance(screen, str):
                 return self.reply(400, {"error": 'expected {"screen": ...}'})
-            return self.call(lambda: registry.join(device, screen))
+            if action == "join":
+                return self.call(lambda: registry.join(device, screen))
+            return self.call(lambda: registry.unshare(device, screen))
         app_id = _app_id(body)
         if app_id is None:
             return self.reply(400, {"error": 'expected {"app_id": ...}'})
@@ -413,7 +427,7 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 except (RunnerError, ScreenError) as e:
                     return self.reply(400, {"error": str(e)})
                 return self.household(owner, "/household/" + action)
-            if self.path not in ("/launch", "/stop", "/join", "/settings",
+            if self.path not in ("/launch", "/stop", "/join", "/unshare", "/settings",
                                  "/store/install", "/store/remove"):
                 return self.reply(404, {"error": "not found"})
             body = self.body()
@@ -426,6 +440,12 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 if not isinstance(screen, str):
                     return self.reply(400, {"error": 'expected {"screen": ...}'})
                 return self.call(lambda: registry().tv_join(screen))
+            if self.path == "/unshare":
+                # The TV's home stops a device watching it (M6c).
+                screen = body.get("screen")
+                if not isinstance(screen, str):
+                    return self.reply(400, {"error": 'expected {"screen": ...}'})
+                return self.call(lambda: registry().unshare("tv", screen))
             if self.path in ("/store/install", "/store/remove"):
                 app_id = _app_id(body)
                 if app_id is None:

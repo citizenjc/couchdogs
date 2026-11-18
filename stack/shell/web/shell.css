@@ -68,7 +68,7 @@ main.grouped { display: block; }
 #apps .ggrid { display: grid; grid-template-columns: repeat(var(--cols, 5), 1fr); gap: 3vh; margin: 0 0 3vh; }
 #apps .srow { grid-column: 1 / -1; margin: 1vh 0 0; color: var(--dim);
               font: 700 3vh Quicksand, system-ui, sans-serif; }
-#apps.grouped .srow { margin: 1vh 0 2vh; }
+#apps.grouped .srow, #apps.joinpage .srow { margin: 1vh 0 2vh; }
 /* The store page: the home's tiles. An installed app has an "Installed" chip
    in the Running colour, one that is not has nothing; other chips (Update,
    Waiting, N%, Failed) need a look; a bar on the bottom edge while it installs. */
@@ -79,9 +79,11 @@ main.grouped { display: block; }
 .tile .progress { position: absolute; left: 0; bottom: 0; height: .8vh; width: var(--done, 0%);
                   background: var(--focus); transition: width .5s; }
 
-/* The Join page (ADR 0025): the Store's tiles in one row under "Screens".
+/* The Join page (ADR 0025): the Store's tiles in two sections (M6c), the
+   screens to join and then who watches this screen, each a grid of its own.
    A device that disconnected keeps its screen running, so its row says for how
    long (".away", under the name). */
+#apps.joinpage { display: block; }
 #apps.store .tile .away { position: absolute; left: 0; right: 0; bottom: 1.2vh; color: var(--dim);
                           font-size: 1.8vh; font-weight: 700; text-align: center; }
 

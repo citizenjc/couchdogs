@@ -50,7 +50,7 @@ Status: M6a is built and verified on the owner's host (2026-11-15): encode selft
 
 Found 2026-11-17: no device was ever offered "Join the TV" on the owner's host. The runner's check that the TV has a picture ran `pw-cli` in the TV screen's container without `XDG_RUNTIME_DIR` (the container has none; only its entry process exports it), so PipeWire answered "Host is down" and the TV always looked off. Fixed in the runner.
 
-Next for M6c: a device cannot yet stop the TV watching it; only the TV's own Home ends it. Idea (owner, 2026-11-17): the device's Join page gets a "Watching your screen" section listing who watches, and A on an entry opens a card with "Stop sharing" and "Close".
+The last M6c item (a screen can stop a watcher) is built, not yet checked on the TV: a screen's own Join page now lists who watches it ("Watching your screen", below the screens), and A on an entry offers "Stop sharing", so the watched screen ends a watch without anyone walking to the other screen (the stopped watcher goes back to its own screen and is told "<name> stopped sharing"). Every home gets it, the TV's too (the devices joined to it), and an install with no TV has only the device-to-device case.
 
 ## M7: Store and first-run wizard
 

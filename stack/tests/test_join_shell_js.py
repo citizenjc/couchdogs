@@ -81,6 +81,11 @@ const probe = `
     const view = (tile) => ({ icon: (tile.kids[0] || {}).src, badge: at(tile, "badge"),
                               name: at(tile, "name"), away: at(tile, "away") });
     const kids = () => document.getElementById("apps").kids;
+    // The Join page draws each section as its own grid under its heading (M6c),
+    // so its tiles are one level down.
+    const grids = () => kids().filter((k) => k.className === "ggrid");
+    const tiles = () => grids().flatMap((g) => g.kids);
+    const headings = () => kids().filter((k) => k.className === "srow").map((h) => h.textContent);
     const hintList = () => { hinted = ""; hints(); return JSON.parse(hinted).map(([k, l]) => k + ":" + l); };
 
     const home = (join) => ({ apps: [{ id: "es-de", title: "EmulationStation", running: false }],
@@ -101,7 +106,7 @@ const probe = `
     out.home.joinTile = { badge: jt.badge, icon: jt.icon, title: jt.title };
 
     openJoin();
-    out.page = { heading: kids()[0].textContent, tiles: kids().slice(1).map(view), hints: hintList(),
+    out.page = { heading: headings()[0], tiles: tiles().map(view), hints: hintList(),
                  name: pageView().title };
 
     joinPlay();

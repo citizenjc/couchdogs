@@ -38,10 +38,13 @@ for (const kind of ["selectstart", "dragstart", "mousedown"]) {
 // from /api/household (the runner down, an older runner) means no wizard.
 // An app runs once per household: a launch refused because it
 // runs on another screen opens a card offering only to join it.
-// Joining (ADR 0025): every home has one "Join" tile beside the Store, only
-// while there is a screen to join, and A opens a page in the Store's tiles:
-// the TV first, then the other devices, each with what runs there and, for a
-// device that disconnected, how long ago. A on a screen opens its card.
+// Joining (ADR 0025): every home has one "Join" tile beside the Store, shown
+// while there is a screen to join or someone watching this screen, and A opens
+// a page in the Store's tiles: the TV first, then the other devices, each with
+// what runs there and, for a device that disconnected, how long ago. A second
+// section, "Watching your screen", lists who watches this screen (M6c); A on
+// one of them offers "Stop sharing", so nobody walks to the other screen to
+// end a watch. A on a screen opens its card.
 
 const COLS = 6;
 // Household values from the runner (ADR 0029), read from every home: whether
@@ -89,14 +92,20 @@ const SETTINGS_TILE = { id: "settings", settingsPage: true, icon: "icons/setting
 // What a device may be, picked on the PIN card and when renaming one (ADR 0029).
 const DEVICE_KINDS = ["Handheld", "Phone", "Tablet", "Laptop", "PC"];
 // The one Join tile on every home (ADR 0025), just before the Store and only
-// while there is a screen to join; it is not an app, it opens the Join page.
+// while there is a screen to join or someone watching this screen; it is not
+// an app, it opens the Join page.
 const JOIN_TILE = { id: "join", joinPage: true, icon: "icons/join.svg", title: "Join",
                     running: false, front: false, shown: false };
 // The screens this home can join, from the last GET /api/home. One tile for
 // all of them: a tile per screen filled the home once two screens were up.
 let joinList = [];
-// The open Join page (ADR 0025): {col}. A page of its own, like the Store's,
-// and it is drawn from the home poll: no endpoint of its own.
+// Who watches this screen (M6c), from the last GET /api/home: the TV while it
+// shows this screen, and every device that joined it. The same one tile and
+// page, a section below the screens.
+let watchers = [];
+// The open Join page (ADR 0025): {row, col}, row 0 the screens to join and row
+// 1 who watches this screen. A page of its own, like the Store's, and it is
+// drawn from the home poll: no endpoint of its own.
 let joinPage = null;
 // The open Settings page (ADR 0029): {row}. Like the Store and Join pages, it
 // is drawn from the home poll; the devices are its own GET /api/devices.
@@ -753,30 +762,55 @@ function awayText(minutes) {
   return minutes >= 1 ? "Left " + minutes + " min ago" : "Left just now";
 }
 
-// The Store's own look, in one row: the TV first, then the devices, each with
-// what runs there. It is drawn from the home poll, so a screen that stops or a
-// device that leaves is gone from it on the next one.
+// The Store's own look: the TV first, then the devices, each with what runs
+// there. It is drawn from the home poll, so a screen that stops or a device
+// that leaves is gone from it on the next one.
+// The page's two sections (M6c): the screens this home can join, and who
+// watches this screen. Each is a grid of its own under its heading, as a
+// grouped home is: two full-width headings in one shared grid drew tiles over
+// each other on Servo. An empty section is left out; the page closes when both
+// are empty.
+function joinGroups() {
+  const groups = [];
+  if (joinList.length) groups.push({ title: "Screens", kind: "screens", items: joinList });
+  if (watchers.length) groups.push({ title: "Watching your screen", kind: "watchers", items: watchers });
+  return groups;
+}
+
+// One tile of either section: a screen's icon (the TV's or a device's), its
+// name as text (never markup) and, for a screen to join, what plays there.
+function joinTile(j, group, r, i) {
+  const tile = el("div", "tile" + (r === joinPage.row && i === joinPage.col ? " focus" : ""));
+  const img = el("img");
+  img.src = j.screen === "tv" ? "icons/join-tv.svg" : "icons/join-device.svg";
+  img.alt = "";
+  img.onerror = () => img.remove(); // the name still shows
+  tile.append(img);
+  if (group.kind === "screens") {
+    tile.append(el("span", "badge", j.front_title || "Home"));
+    tile.append(el("span", "name", j.title));
+    if (j.away_minutes !== null && j.away_minutes !== undefined) {
+      tile.append(el("span", "away", awayText(j.away_minutes)));
+    }
+  } else {
+    tile.append(el("span", "name", j.title));
+  }
+  // A click is the page's own testing path (the TV has no mouse).
+  tile.onclick = () => { joinPage.row = r; joinPage.col = i; render(); joinPlay(); };
+  return tile;
+}
+
 function renderJoin() {
-  const key = JSON.stringify([joinList, joinPage.col]);
+  const key = JSON.stringify([joinList, watchers, joinPage.row, joinPage.col]);
   if (key !== drawn) {
     drawn = key;
-    $("apps").className = "store";
-    const kids = [el("h2", "srow", "Screens")];
-    joinList.forEach((j, i) => {
-      const tile = el("div", "tile" + (i === joinPage.col ? " focus" : ""));
-      const img = el("img");
-      img.src = j.screen === "tv" ? "icons/join-tv.svg" : "icons/join-device.svg";
-      img.alt = "";
-      img.onerror = () => img.remove(); // the name still shows
-      tile.append(img);
-      tile.append(el("span", "badge", j.front_title || "Home"));
-      tile.append(el("span", "name", j.title)); // a name as text, never markup
-      if (j.away_minutes !== null && j.away_minutes !== undefined) {
-        tile.append(el("span", "away", awayText(j.away_minutes)));
-      }
-      // A click is the page's own testing path (the TV has no mouse).
-      tile.onclick = () => { joinPage.col = i; render(); joinPlay(); };
-      kids.push(tile);
+    $("apps").className = "store joinpage";
+    const kids = [];
+    joinGroups().forEach((group, r) => {
+      kids.push(el("h2", "srow", group.title));
+      const grid = el("div", "ggrid");
+      grid.append(...group.items.map((j, i) => joinTile(j, group, r, i)));
+      kids.push(grid);
     });
     $("apps").replaceChildren(...kids);
   }
@@ -785,7 +819,7 @@ function renderJoin() {
 
 function openJoin() {
   if (joinPage) return;
-  joinPage = { col: 0 };
+  joinPage = { row: 0, col: 0 };
   drawn = "";
   hinted = "";
   render();
@@ -801,12 +835,20 @@ function closeJoin() {
   refreshSoon();
 }
 
+// The entry the focus is on, and its section, or null.
+function joinFocused() {
+  const group = joinPage && joinGroups()[joinPage.row];
+  return group ? { group, entry: group.items[joinPage.col] } : null;
+}
+
 // A on a screen opens its card, in the same shape as the Store's: the screen's
 // name, what runs there, then what may be done (joining is the first item, so
 // a stray A never joins by accident).
 function joinPlay() {
-  const j = joinList[joinPage.col];
-  if (!j) return;
+  const focused = joinFocused();
+  if (!focused || !focused.entry) return;
+  if (focused.group.kind === "watchers") return watcherCard(focused.entry);
+  const j = focused.entry;
   let meta = j.front_title ? "Playing " + j.front_title : "On its home";
   if (j.away_minutes !== null && j.away_minutes !== undefined) meta += " · " + awayText(j.away_minutes);
   const items = [{ label: "Join " + j.title, run: () => join(j.screen) }];
@@ -814,15 +856,46 @@ function joinPlay() {
   open({ kind: "menu", title: j.title, meta, items, sel: 0 });
 }
 
+// A on a watcher: stop sharing is the first item, so a stray A after the one
+// that opened the card would stop a watch without reading it. `watcher` is
+// what the next home poll checks: a watcher that left closes the card.
+function watcherCard(w) {
+  open({
+    kind: "menu", watcher: w.screen, title: w.title,
+    text: w.title + " is watching this screen.",
+    items: [{ label: "Stop sharing", run: () => unshare(w.screen) },
+            { label: "Close", run: () => {} }],
+    sel: 0,
+  });
+}
+
+// The runner switches that watcher back to its own screen (its pads too): this
+// page redraws from its answer, so nothing here guesses what happened. The
+// card closed on the pick: a card open by the time the answer comes is another
+// one (a broken recipe, a pairing) and stays.
+let unsharing = false;
+function unshare(screen) {
+  if (unsharing) return;
+  unsharing = true;
+  api("/api/unshare", { screen }).then((home) => {
+    unsharing = false;
+    update(home);
+  }, (e) => {
+    unsharing = false;
+    fail("Cannot stop sharing", e);
+  });
+}
+
 function joinInput(action) {
   if (action === "back") return closeJoin();
-  if (!joinList.length) return;
+  const groups = joinGroups();
+  if (!groups.length) return;
   if (action === "ok") return joinPlay();
-  const steps = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] };
-  if (!steps[action]) return;
-  const next = gridStep([{ title: "", items: joinList }], 0, joinPage.col, ...steps[action]);
+  const step = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] }[action];
+  if (!step) return;
+  const next = gridStep(groups, joinPage.row, joinPage.col, ...step);
   if (next) {
-    joinPage.col = next[1];
+    [joinPage.row, joinPage.col] = next;
     render();
   }
 }
@@ -1561,28 +1634,46 @@ function input(action) {
 function update(home) {
   // Keep focus on the same app when the list changes.
   const current = apps[focus] && apps[focus].id;
-  // The Join page keeps its focus on the same screen, not the same column.
-  const onScreen = joinPage && joinList[joinPage.col] && joinList[joinPage.col].screen;
-  // Only /api/home GET carries the join list; the runner's other answers keep
+  // The Join page keeps its focus on the same screen (or watcher), not on the
+  // same row and column.
+  const focusedAt = joinPage && joinFocused();
+  const onScreen = focusedAt && focusedAt.entry ? focusedAt.entry.screen : null;
+  const onKind = focusedAt ? focusedAt.group.kind : null;
+  // Only /api/home GET carries the join lists; the runner's other answers keep
   // the tile that is already there.
   if (Array.isArray(home.join)) {
     joinList = home.join;
+    watchers = Array.isArray(home.watchers) ? home.watchers : [];
     noteShared(home);
   }
   noteHousehold(home);
-  const joinTile = joinList.length ? [{ ...JOIN_TILE, badge: joinList.length }] : [];
+  // The one tile counts both: screens to join and screens watching this one.
+  const joinBadge = joinList.length + watchers.length;
+  const joinTile = joinBadge ? [{ ...JOIN_TILE, badge: joinBadge }] : [];
   apps = home.apps.concat(joinTile, [STORE_TILE, SETTINGS_TILE]);
   const again = apps.findIndex((a) => a.id === current);
   focus = again >= 0 ? again : Math.min(focus, Math.max(apps.length - 1, 0));
   for (const id of stopping) if (!(byId(id) || {}).running) stopping.delete(id);
-  // A screen that left takes its column with it: keep the focus in the row.
-  if (joinPage && joinList.length) {
-    const same = joinList.findIndex((j) => j.screen === onScreen);
-    joinPage.col = same >= 0 ? same : Math.min(joinPage.col, joinList.length - 1);
+  // An entry that left takes its place with it: keep the focus in the section
+  // and on the same entry while it is still there (A must never act on the
+  // tile that took its place).
+  const groups = joinPage ? joinGroups() : [];
+  if (groups.length) {
+    const row = groups.findIndex((g) => g.kind === onKind);
+    if (row < 0) {
+      joinPage.row = 0;
+      joinPage.col = Math.min(joinPage.col, groups[0].items.length - 1);
+    } else {
+      const same = groups[row].items.findIndex((j) => j.screen === onScreen);
+      joinPage.row = row;
+      joinPage.col = same >= 0 ? same : Math.min(joinPage.col, groups[row].items.length - 1);
+    }
   }
-  // A page whose list emptied (the screen stopped, or the device left) has
-  // nothing left to show.
-  if (joinPage && !joinList.length) closeJoin();
+  // A watcher that left while its card was open: the card has nothing to offer.
+  if (card && card.watcher && !watchers.some((w) => w.screen === card.watcher)) close();
+  // A page whose lists emptied (the screen stopped, the device left, the last
+  // watcher stopped) has nothing left to show.
+  if (joinPage && !groups.length) closeJoin();
   else render();
   // Broken recipes and similar: each one a card once, when no other card is
   // open; other apps still work.

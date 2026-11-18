@@ -36,6 +36,11 @@ test (label `couchdogs.test`) is never offered and cannot be joined: a test
 screen would otherwise sit on every home in the house. A watched screen is not
 stopped for being idle.
 
+A home also answers who watches it (`watchers`), so a person there can stop one
+without walking to the other screen (`unshare`): the stopped watcher goes back
+to its own screen exactly as its own Home would, and is told why, since it lost
+the picture without pressing anything.
+
 An install with no TV (TV=off in .env, ADR 0032) has no TV screen and no TV
 shell, so every TV-only part here is skipped: no TV entry in a home's join
 list, no TV picture check, no join to the TV, and the TV's own home answers
@@ -352,6 +357,7 @@ class Screens:
         # "name": this device as the household sees it, for its Settings page
         # (renamed on the TV, ADR 0029).
         return {**state, "join": self._device_joins(device), "joined": joined,
+                "watchers": self._watchers(device),
                 "joinable": self.settings.joinable(device), "settings": self._household(),
                 "about": self._about(), "name": self._display(device)}
 
@@ -522,6 +528,7 @@ class Screens:
                                 "away_minutes": self._away_minutes(device)})
         # "tv": the page's TV-only Settings rows key on it.
         return {**state, "join": offered, "joined": self._watching(),
+                "watchers": self._watchers("tv"),
                 "joinable": self.settings.joinable("tv"), "tv": True,
                 "settings": self._household(), "about": self._about()}
 
@@ -550,20 +557,37 @@ class Screens:
     def tv_go_home(self) -> dict:
         """Home on the TV (Guide on a TV pad, the page's Back): ends watching."""
         self._no_tv()
+        self._tv_back_home(toast=True)
+        return self.tv_home()
+
+    def _tv_back_home(self, toast: bool):
+        """The TV back to its own home: the viewer gone, its pads back, and the
+        device it showed told it left when `toast` (a TV Home press). A device
+        that stopped sharing says so on the TV itself instead: the person who
+        did it pressed the button, and the TV is the one that lost its picture."""
         watched = self._watching()
         self._household_runner().go_home()
         self._send_joins()
-        if watched is not None:
+        if watched is not None and toast:
             self.toast(watched, f"{TV_NAME} left")
-        return self.tv_home()
 
     def _leave(self, device: str):
-        with self._lock:
-            left = self._joins.pop(device, None)
+        left = self._drop_join(device)
         if left is not None:
-            log(f"{device}: left {self._display(left)}")
-            self._send_joins()
             self.toast(left, f"{self._display(device)} left")
+
+    def _drop_join(self, device: str, only: str | None = None) -> str | None:
+        """End the device's join and tell padd (its pads go back). Returns the
+        screen it left, or None. `only`: end it only while it is still that
+        screen's, so a stop sharing cannot end a join made since."""
+        with self._lock:
+            left = self._joins.get(device)
+            if left is None or (only is not None and left != only):
+                return None
+            del self._joins[device]
+        log(f"{device}: left {self._display(left)}")
+        self._send_joins()
+        return left
 
     def _drop_stopped_joins(self, live: list[str]):
         """A join to a device screen that stopped is over: there is no picture
@@ -773,6 +797,67 @@ class Screens:
                     if other != screen:
                         self.toast(other, text)
         return self.tv_home() if screen == "tv" else self.home(screen)
+
+    def unshare(self, screen: str, who) -> dict:
+        """Stop `who` watching `screen`, from that screen's own home (M6c).
+
+        A watcher can always go Home on its own screen, but nobody wants to walk
+        to the other device to stop it. The watcher leaves exactly as its own
+        Home would leave: its pads go back (padd's map) and the server's next
+        source poll turns its stream back to its own screen. It is told, because
+        it lost the picture without pressing anything. A watcher that already
+        left is not an error: a double press must be harmless, and answers this
+        screen's home unchanged.
+        """
+        if screen == "tv":
+            self._no_tv()
+        else:
+            _check(screen)
+            self._known(screen)
+        if not isinstance(who, str) or (who != "tv" and not DEVICE_RE.fullmatch(who)):
+            raise ScreenError(f"unknown screen: {who!r}")
+        if who == "tv":
+            # Only while it really shows this screen: the TV may be on its home
+            # or on another device, and then nothing here may move it. The
+            # check and the Home under the cycle lock, as tv_join holds it
+            # across its watch: a TV Join between them would be undone.
+            with self._cycle_lock:
+                stopped = screen != "tv" and self._watching() == screen
+                if stopped:
+                    self._tv_back_home(toast=False)
+        else:
+            stopped = self._drop_join(who, only=screen) is not None
+        if stopped:
+            log(f"{screen}: stopped sharing with {who}")
+            self.toast(who, f"{self._display(screen)} stopped sharing")
+        return self.tv_home() if screen == "tv" else self.home(screen)
+
+    def _watchers(self, screen: str) -> list[dict]:
+        """Who watches `screen`: every device joined to it, and the TV while it
+        shows it, the TV first and then by title.
+
+        A test screen is never listed, as it is never offered: a screen opened
+        for a test must not sit on any home in the house (ADR 0025). A device
+        whose own screen stopped cannot be streaming anywhere, so it is left
+        out until the next pass drops its join.
+        """
+        with self._lock:
+            joined = [device for device, target in self._joins.items() if target == screen]
+        tv_watches = screen != "tv" and self._watching() == screen
+        if not joined and not tv_watches:
+            return []  # nobody watches: no Docker call, and nothing on the page
+        live = self._live_entries()
+        watched = []
+        for device in joined:
+            labels = live.get(device)
+            if labels is None or TEST_LABEL in labels:
+                continue
+            watched.append({"screen": device, "title": _title(device, labels)})
+        watched.sort(key=lambda entry: (entry["title"].lower(), entry["screen"]))
+        if tv_watches:
+            # The TV is the household's; a device watching is one person's.
+            watched.insert(0, {"screen": "tv", "title": TV_NAME})
+        return watched
 
     def _display(self, screen: str) -> str:
         """The name shown for a screen: the TV's, or the device's label."""
