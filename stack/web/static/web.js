@@ -59,13 +59,19 @@ function show(state) {
 
 // A screen's card carries the code in its QR's fragment (#code=123456), so
 // scanning it signs in without typing. The fragment is taken out of the address
-// before the request (the web service never sees it in a URL) and kept
-// nowhere; a code that fails shows the form with the reason.
-async function signInFromHash() {
+// whenever it is there, signed in or not (a browser already signed in must not
+// keep a code in its address bar or history), before any request, and kept
+// nowhere. "" when the address holds no usable code.
+function takeScannedCode() {
   const params = new URLSearchParams((location.hash || "").slice(1));
-  const code = params.get("code") || "";
-  if (!/^\d{1,9}$/.test(code)) return false;
+  if (!params.has("code")) return "";
   history.replaceState(null, "", location.pathname + location.search);
+  const code = params.get("code") || "";
+  return /^\d{1,9}$/.test(code) ? code : "";
+}
+
+// A code that fails shows the form with the reason.
+async function signInWith(code) {
   try {
     await api("POST", "/api/login", { code });
     say("Signed in.", true);
@@ -88,8 +94,11 @@ async function start() {
   }
   signedIn = me.signed_in;
   wizardDue = me.wizard;
+  const scanned = takeScannedCode();
+  // Signed in already: the code is not spent, so the screen keeps its card.
+  if (scanned && me.signed_in) say("Already signed in.", true);
   if (!me.signed_in) {
-    if (await signInFromHash()) return start();
+    if (scanned && await signInWith(scanned)) return start();
     show("signin");
     $("code").focus();
     return;
@@ -234,8 +243,15 @@ function drawStore(apps, storeError) {
   note.hidden = !storeError;
   for (const kind of ["watch", "play"]) {
     const box = $("store-" + kind);
+    const shown = apps.filter((a) => a.kind === kind);
+    // Rebuild only when something changed: the poll runs every 2 s, and a new
+    // <img> fetches its icon again (they are served no-store) and blinks, and a
+    // new button loses the pointer and the keyboard focus.
+    const key = JSON.stringify(shown);
+    if (box.dataset.key === key) continue;
+    box.dataset.key = key;
     box.replaceChildren();
-    for (const app of apps.filter((a) => a.kind === kind)) {
+    for (const app of shown) {
       const tile = el("article", undefined, "tile");
       const icon = el("img", undefined, "icon");
       icon.src = "/api/store/icon/" + encodeURIComponent(app.id);
@@ -342,3 +358,9 @@ $("signout").onclick = async () => {
 };
 
 start();
+
+// A scan while this page is already open in the tab changes only the fragment,
+// which reloads nothing: take the code from there too.
+if (typeof window !== "undefined") {
+  window.addEventListener("hashchange", () => { if (location.hash.includes("code=")) start(); });
+}

@@ -39,6 +39,7 @@ function elm(id) {
 }
 function node() {
   return { className: "", textContent: "", kids: [], dataset: {}, style: {},
+           get childNodes() { return this.kids; },
            append(...kids) { this.kids.push(...kids); },
            appendChild(kid) { this.kids.push(kid); },
            replaceChildren(...kids) { this.kids = kids; }, remove() {}, onclick: null };
@@ -47,8 +48,11 @@ function node() {
 const events = [];
 let me = false;
 let loginOk = true;
+let storeApps = [];
 const location = { hash: "", pathname: "/", search: "" };
-const history = { replaceState(state, title, url) { events.push(["url", url]); } };
+// As a browser does: the new address has no fragment, so a second start() of
+// the page finds none.
+const history = { replaceState(state, title, url) { events.push(["url", url]); location.hash = ""; } };
 function reply(status, body) { return Promise.resolve({ ok: status === 200, status, json: async () => body }); }
 function fakeFetch(path, opts) {
   if (opts && opts.method === "POST") {
@@ -63,7 +67,7 @@ function fakeFetch(path, opts) {
   if (path === "/api/me") return reply(200, { signed_in: me, wizard: false });
   if (path === "/api/pair") return reply(200, { pending: [] });
   if (path === "/api/devices") return reply(200, { devices: [] });
-  if (path === "/api/store") return reply(200, { apps: [] });
+  if (path === "/api/store") return reply(200, { apps: storeApps });
   return reply(404, {});
 }
 
@@ -114,6 +118,30 @@ const out = {};
   run("start()");
   await tick(); await tick(); await tick();
   out.noCode = { events: events.slice(), signin: elm("signin").hidden };
+
+  // Already signed in, a scan again: nothing to post, but the code still
+  // leaves the address.
+  events.length = 0;
+  me = true;
+  location.hash = "#code=111222";
+  run("start()");
+  await tick(); await tick(); await tick();
+  out.again = { events: events.slice(), message: elm("message").textContent };
+
+  // The store poll every 2 s: the same apps keep the same tiles (their icons
+  // are not fetched again), a change redraws them.
+  storeApps = [{ id: "es-de", title: "ES-DE", kind: "play", state: "installed" }];
+  run("refresh()");
+  await tick(); await tick(); await tick();
+  const first = elm("store-play").kids[0];
+  run("refresh()");
+  await tick(); await tick(); await tick();
+  const same = elm("store-play").kids[0] === first;
+  storeApps = [{ id: "es-de", title: "ES-DE", kind: "play", state: "update" }];
+  run("refresh()");
+  await tick(); await tick(); await tick();
+  out.store = { same, redrawn: elm("store-play").kids[0] !== first,
+                tiles: elm("store-play").kids.length };
 
   process.stdout.write(JSON.stringify(out));
 })();
@@ -172,3 +200,15 @@ def test_the_page_keeps_no_secret_anywhere():
     script = WEB_JS.read_text()
     assert "localStorage" not in script
     assert "sessionStorage" not in script
+
+
+def test_a_scan_when_signed_in_still_cleans_the_address(seen):
+    again = seen["again"]
+    assert [e for e in again["events"] if e[0] == "post"] == []
+    assert [e[1] for e in again["events"] if e[0] == "url"] == ["/"]
+    assert again["message"] == "Already signed in."
+
+
+def test_the_store_poll_keeps_tiles_that_did_not_change(seen):
+    # A rebuilt tile fetches its icon again (no-store) and loses the focus.
+    assert seen["store"] == {"same": True, "redrawn": True, "tiles": 1}
