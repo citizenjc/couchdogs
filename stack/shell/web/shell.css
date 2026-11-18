@@ -91,9 +91,8 @@ main.grouped { display: block; }
 #apps.wizard, #apps.settings { display: flex; flex-direction: column; align-items: center; gap: 1.6vh;
                                 padding-top: 3vh; }
 #apps.wizard .wtitle, #apps.settings .wtitle { margin: 0; font: 700 5vh Quicksand, system-ui, sans-serif; }
-#apps.wizard .wtext, #apps.wizard .waddress, #apps.wizard .wnote { margin: 0; color: var(--dim); font-size: 2.8vh;
-                                                                    text-align: center; max-width: 80vw; }
-#apps.wizard .wwords { margin: 1vh 0; font: 700 7vh Quicksand, system-ui, sans-serif; color: var(--text); }
+#apps.wizard .wtext, #apps.wizard .wnote { margin: 0; color: var(--dim); font-size: 2.8vh;
+                                           text-align: center; max-width: 80vw; }
 #apps.wizard .wrow, #apps.settings .wrow { display: flex; align-items: center; gap: 2vh; width: 70vw;
                                            padding: 1.4vh 3vh; border-radius: 1.5vh; background: var(--tile);
                                            outline: .6vh solid transparent; }
@@ -106,8 +105,13 @@ main.grouped { display: block; }
 /* The Settings page's own room: six rows and a heading fit above the bar. */
 #apps.settings { padding-top: 1vh; gap: 1.2vh; }
 #apps.settings .wtitle { font-size: 4vh; }
-/* The password card's words, read from the couch. */
-#card .words { margin: 0; font: 700 6vh Quicksand, system-ui, sans-serif; text-align: center; }
+/* The sign-in code (ADR 0031): six digits, read from the couch, spaced the way
+   it is said out loud. */
+#card .code { margin: 0; font: 700 9vh Quicksand, system-ui, sans-serif; letter-spacing: .6vh;
+              text-align: center; font-variant-numeric: tabular-nums; }
+/* its minute running out: a thin bar that empties as the code changes */
+#card .bar.thin { width: 44vh; height: .8vh; margin-top: .5vh; }
+#card .bar.thin span { width: 100%; animation: none; transition: width .4s linear; }
 
 /* Button hints: one chip per action, the pad's button and the remote's key
    together, so the same line works for both. */
@@ -161,7 +165,8 @@ h1 .dogs { color: var(--dogs); }
 #card .item.sel { background: var(--focus); color: var(--text); }
 #card .item.sel small { color: var(--text); opacity: .85; }
 /* The start card's bar: a segment sliding along a track, not a real
-   progress figure (the runner cannot know how far an app is). */
+   progress figure (the runner cannot know how far an app is). The sign-in
+   code's bar above overrides the span: a track that empties instead. */
 #card .bar { position: relative; width: 40vh; height: 1vh; border-radius: .5vh; overflow: hidden;
              background: rgba(250, 247, 242, .15); margin-top: 1vh; }
 #card .bar span { position: absolute; top: 0; bottom: 0; left: 0; width: 40%; border-radius: .5vh;

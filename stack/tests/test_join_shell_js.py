@@ -40,8 +40,8 @@ function stub(id) {
   return stubs.get(id);
 }
 function node() {
-  return { className: "", textContent: "", kids: [], append(...kids) { this.kids.push(...kids); },
-           remove() {}, onclick: null };
+  return { className: "", textContent: "", kids: [], style: {},
+           append(...kids) { this.kids.push(...kids); }, remove() {}, onclick: null };
 }
 
 const sandbox = {
@@ -277,8 +277,8 @@ def test_join_posts_the_screen_to_the_runner(page):
 
 
 def test_options_hold_only_the_apps_own_items(page):
-    # ADR 0029: the join setting and the household password moved to Settings, so
-    # with no app focused there is nothing to offer, and no empty menu.
+    # ADR 0029: the join setting and the sign-in code moved to Settings, so with
+    # no app focused there is nothing to offer, and no empty menu.
     assert page["appOptions"] is None
 
 
@@ -288,7 +288,7 @@ def test_the_settings_page_holds_the_households_options(page):
     assert page["settings"]["rows"] == [
         ["Devices", ""],  # no answer yet: the count is the server's
         ["Others can join this screen", "On"],
-        ["Household password", ""],
+        ["Sign-in code", ""],
         ["Group apps by kind", "Off"],
         ["Clock", "24-hour"],
         ["About", "v0.3.0"],
@@ -306,9 +306,9 @@ def test_the_household_values_arrive_on_any_home(page):
 
 def test_a_device_shell_gets_its_own_row_and_the_households(page):
     # A paired device is the household's too (ADR 0029 as amended), and a
-    # household may have no TV: the devices and the password are on every home.
+    # household may have no TV: the devices and the sign-in code are on every home.
     assert [row[0] for row in page["deviceSettings"]["rows"]] == [
-        "Devices", "Others can join this screen", "Household password", "Group apps by kind", "Clock", "About"]
+        "Devices", "Others can join this screen", "Sign-in code", "Group apps by kind", "Clock", "About"]
 
 
 def test_an_older_runner_leaves_the_page_with_no_rows(page):

@@ -60,7 +60,7 @@ Without `DRY=0` it only prints the plan. It downloads `compose.yml`, `compose.nv
   data/                  DATA_DIR: everything Couchdogs keeps
     apps/<app id>/       each app's settings and saves (es-de, plex, jellyfin, steam, vacuumtube)
     server/              pairing: certificate, key, paired devices (mode 0700)
-    runner/              household password, shared-screen setting
+    runner/              the sign-in code's key, shared-screen setting
   library/               LIBRARY_DIR: yours, mostly read-only for the apps
     roms/  bios/  media/  games/
 ```
@@ -78,7 +78,7 @@ Back up `DATA_DIR` and you have every pairing, setting and save. Move any folder
 
 1. Gamescope takes the TV and the home screen comes up on it; our server answers remote Moonlight devices ([docs/architecture.md](docs/architecture.md)).
 2. Pair a remote Moonlight device (phone, handheld): add the host in Moonlight. The TV's home screen shows a "Pair <name>?" card; type the PIN the device shows with the pad (Up/Down change a digit, Left/Right move, A sends). Without a TV, run `./couchdogs pair` on the host: it lists the devices waiting and asks for the PIN (or `./couchdogs pair 1234`, or `./couchdogs pair ID 1234` when several wait).
-3. Set the household password (for the LAN page: pairing and the store from a phone or laptop). The first-run wizard (on the TV, or on the first paired device's home when there is no TV) shows three words as the password; from a host shell, run `./couchdogs password` (type one, or leave it empty to get three words). The page is at `http://<host address>:8970` (`WEB_PORT` in `.env`) and uses plain HTTP on the LAN (ADR 0022).
+3. Sign in to the LAN page (pairing and the store from a phone or laptop) with a six-digit code: open Settings on any Couchdogs screen and pick Sign-in code, or with no screen at all run `./couchdogs code` on the host. The code changes every minute and only works while a screen (or that command) shows one. The page is at `http://<host address>:8970` (`WEB_PORT` in `.env`) and uses plain HTTP on the LAN (ADR 0022, ADR 0031).
 
 ### Moving from Wolf
 
@@ -106,7 +106,6 @@ Code copied or ported into this repo keeps its licence and says where it came fr
 | `stack/server/src/stream.{hpp,cpp}` (Wolf's RTP ping socket and its paced video send, on our capture and packetizer) | [Wolf](https://github.com/games-on-whales/wolf) `src/moonlight-server/rtp`, `src/moonlight-server/streaming` `dfbcda0`, Games on Whales | MIT |
 | `stack/server/src/control.{hpp,cpp}` (Wolf's ENet control channel: the encrypted input stream, IDR requests and the termination packet, with the pads handed to padd) | [Wolf](https://github.com/games-on-whales/wolf) `src/moonlight-server/control` `dfbcda0`, Games on Whales | MIT |
 | Virtual pads in `padd` (Python bindings built from source) | [inputtino](https://github.com/games-on-whales/inputtino) `d28ec79`, Games on Whales | MIT |
-| `stack/runner/words.txt` (the household password word list) | [EFF short wordlist 1](https://www.eff.org/dice), Electronic Frontier Foundation | CC BY 3.0 |
 | Quicksand Bold, the home screen's font and the letters of the server's "On the TV" marker (the marker's PNG is drawn from it, `stack/server/brand/`) | [Quicksand](https://github.com/andrew-paglinawan/QuicksandFamily), The Quicksand Project Authors (`stack/shell/web/brand/OFL.txt`) | SIL OFL 1.1 |
 | Reading real pads in `padd` | [python-evdev](https://github.com/gvalkov/python-evdev) | BSD |
 | Which button is which on each pad, in `padd` (`stack/padd/sdlmap.py` reads it, ADR 0014) | [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) `9d63598`, SDL community | zlib |

@@ -11,16 +11,15 @@
 <main>
   <p id="message" role="status"></p>
 
-  <section id="nopassword" hidden>
-    <p>Run <code>./couchdogs password</code> on the host to set the household password.</p>
-  </section>
-
   <section id="signin" hidden>
     <h2>Sign in</h2>
     <form id="login">
-      <label for="password">Household password</label>
-      <input id="password" type="password" autocomplete="current-password" required>
+      <label for="code">Sign-in code</label>
+      <input id="code" type="text" inputmode="numeric" autocomplete="one-time-code"
+             maxlength="9" required>
       <button type="submit">Sign in</button>
+      <p class="note">Open Settings on any Couchdogs screen and pick Sign-in code. No screen? Run
+        <code>./couchdogs code</code> on the host.</p>
     </form>
   </section>
 
@@ -53,16 +52,9 @@
     </section>
 
     <section>
-      <h2>Household password</h2>
-      <form id="change">
-        <label for="new1">New password</label>
-        <input id="new1" type="password" autocomplete="new-password" minlength="8" maxlength="128">
-        <label for="new2">Again</label>
-        <input id="new2" type="password" autocomplete="new-password" minlength="8" maxlength="128">
-        <button type="submit">Change password</button>
-        <button id="words" type="button">Make three words</button>
-      </form>
-      <p>Changing it signs out every other phone and laptop.</p>
+      <h2>Everybody out</h2>
+      <p>Every phone and laptop has to sign in again, with a code from a screen.</p>
+      <button id="signout" type="button">Sign out every browser</button>
     </section>
   </div>
 </main>

@@ -1,22 +1,35 @@
-"""The household's password and first-run wizard state (M7c).
+"""The household's sign-in code and first-run wizard state (M7c, ADR 0031).
 
 The runner holds this because it is the one place both the TV shell and the LAN
 web page can ask: one source of truth for "has the wizard been finished" and
-"what is the household password", reachable only on the bridge and loopback,
-never published to the LAN itself (the web service is the LAN face).
+"what is the code a phone or laptop types", reachable only on the bridge and
+loopback, never published to the LAN itself (the web service is the LAN face).
 
 The file is JSON in the `DATA_DIR/runner` folder, mode 0600:
-`{"password": {"salt", "hash", "n", "r", "p", "norm"}, "secret", "wizard_done"}`.
-The password is stored only as an scrypt hash. `secret` signs session tokens;
-a new password makes a new secret, so every session of the old one ends.
+`{"code_key", "shown_until", "secret", "wizard_done"}`. There is nothing to
+memorise and nothing to choose: the code is six digits made from `code_key`
+and the current minute (TOTP style), the code of the minute before works too,
+and a code only works while a screen shows one (`shown_until`, a unix time) or
+`./couchdogs code` on the host printed it. `secret` signs session tokens; a
+sign-out writes a new one, so every session ends.
+
+`shown_until` is in the file rather than in the runner's memory because
+`./couchdogs code` runs as its own process in the runner container: it opens
+the window the runner's own process then checks. Two processes write the file,
+so every read-change-write holds a lock on `household.json.lock` (flock), not
+only a thread lock: without it the command could write back the secret a
+sign-out had just replaced, and every browser would be signed in again.
 
 A missing, unreadable or junk file is never a reason to stop the runner or the
-TV home: it logs one line per distinct bad content and acts as "no password,
-wizard not done".
+TV home: it logs one line per distinct bad content and acts as "wizard not
+done, nothing shown".
 """
+import contextlib
+import fcntl
 import hashlib
 import hmac
 import json
+import math
 import os
 import secrets
 import sys
@@ -25,55 +38,90 @@ import threading
 import time
 from pathlib import Path
 
-MIN_LEN, MAX_LEN = 8, 128
 SESSION_SECONDS = 30 * 86400
-# scrypt cost kept in the file so a later change does not lock out old hashes.
-SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1}
-WORDS_PATH = Path(__file__).resolve().parent / "words.txt"
-# Each scrypt run holds 16 MiB and hashlib lets them run in parallel. Logins
-# come from the LAN, so without a bound a burst of them would push the runner
-# past its memory cap and Docker would kill it (and the TV's home with it).
-SCRYPT_SLOTS = threading.BoundedSemaphore(2)
+# Six digits from the key and the minute: the code a person types.
+CODE_DIGITS = 6
+CODE_PERIOD = 60  # s: the code changes on the minute
+# A home showing the card asks for the code every few seconds, so its window
+# stays open while someone walks to the phone with it.
+CODE_SHOWN_SECONDS = 90
+# `./couchdogs code` on the host, for a household with no screen at all: the ADR
+# promises about two minutes.
+CODE_HOST_SECONDS = 120
+# The key and the session signing secret are 32 bytes, as hex in the file.
+KEY_BYTES = 32
 
 
 def _log(message: str):
     # Own copy of runner.log's format: this module imports nothing from the runner.
-    # Never pass a password, hash, salt, secret or token here.
+    # Never pass a code, key, secret or token here.
     print(f"runner: household: {message}", file=sys.stderr, flush=True)
 
 
-# How a typed password is made comparable. "nospace" (every password set from
-# now on): case and every space ignored, so "acid acorn acre", "acidacornacre"
-# and a phone keyboard's double space or capital all match. An entry without
-# "norm" was hashed before that and keeps its old rule (ends trimmed, case
-# ignored), or it would never match again.
-NORM = "nospace"
+def _hex(value, size: int):
+    """The bytes of a hex string from the file, or None when it is missing or
+    the wrong size."""
+    if not isinstance(value, str):
+        return None
+    try:
+        data = bytes.fromhex(value)
+    except ValueError:
+        return None
+    return data if len(data) == size else None
 
 
-def _normal(password: str, norm=None) -> str:
-    if norm == NORM:
-        return "".join(password.split()).lower()
-    return password.strip().lower()
+def _typed(code):
+    """What was typed as just its digits, or None when it is not six digits.
+
+    Spaces and dashes are ignored: a person reading "123 456" off the TV types
+    it with the space, and a phone's keyboard may insert one.
+    """
+    if not isinstance(code, str):
+        return None
+    typed = "".join(code.split()).replace("-", "")
+    if not typed or not set(typed) <= set("0123456789"):
+        return None
+    return typed
 
 
-def _scrypt(password: str, salt: bytes, n: int, r: int, p: int, norm=None) -> bytes:
-    # maxmem: OpenSSL's default limit (32 MB) is just under n=2**14, r=8 plus overhead
-    # on some builds, so say what we need (16 MiB for the table, with headroom).
-    with SCRYPT_SLOTS:
-        return hashlib.scrypt(_normal(password, norm).encode(), salt=salt, n=n, r=r, p=p,
-                              dklen=32, maxmem=64 * 1024 * 1024)
+def _code(key: bytes, counter: int) -> str:
+    """The code for one minute counter: HMAC-SHA256 over the counter, cut down
+    the way RFC 4226 says (the same recipe TOTP uses).
+
+    Six digits, zero padded: "012345", not "12345".
+    """
+    mac = hmac.new(key, counter.to_bytes(8, "big"), hashlib.sha256).digest()
+    offset = mac[-1] & 0x0F
+    value = int.from_bytes(mac[offset:offset + 4], "big") & 0x7FFFFFFF
+    return f"{value % 10 ** CODE_DIGITS:0{CODE_DIGITS}d}"
 
 
 class Household:
-    def __init__(self, path, words_path=WORDS_PATH):
+    def __init__(self, path, clock=time.time):
         self.path = Path(path)
-        self.words_path = Path(words_path)
         # The last bad content logged: state is read on every home poll, so one
         # bad file must cost one log line, not one per second.
         self._logged = None
         # The API server is threaded: two writes that each read the file, change
-        # one key and write it back would lose one of the changes.
+        # one key and write it back would lose one of the changes. _locked()
+        # adds a file lock for the other process (./couchdogs code).
         self._lock = threading.Lock()
+        # Epoch seconds, not monotonic: shown_until is kept in the file where
+        # another process (./couchdogs code) writes it too.
+        self.clock = clock
+
+    @contextlib.contextmanager
+    def _locked(self):
+        """Hold the file for one read-change-write, against this process's
+        threads and against ./couchdogs code in its own process."""
+        with self._lock:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(self.path.with_name(self.path.name + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                yield
+            finally:
+                os.close(fd)  # also lets go of the flock
 
     # -- reading ----------------------------------------------------------
 
@@ -102,81 +150,102 @@ class Household:
             self._logged = key
             _log(f"{message}; acting as empty")
 
-    def _password(self):
-        """(salt, hash, n, r, p, norm) from the file, or None when none is set or the
-        entry is malformed."""
-        entry = self._read().get("password")
-        if not isinstance(entry, dict):
-            if entry is not None:  # null is "none set yet"; anything else is junk
-                self._bad(("entry", repr(entry)), "password entry is malformed")
-            return None
-        try:
-            salt = bytes.fromhex(entry["salt"])
-            digest = bytes.fromhex(entry["hash"])
-            n, r, p = (entry[k] for k in ("n", "r", "p"))
-            if not all(type(v) is int and v > 0 for v in (n, r, p)):
-                raise ValueError("bad scrypt cost")
-            norm = entry.get("norm")
-            if norm not in (None, NORM):
-                raise ValueError("unknown norm")
-        except (KeyError, TypeError, ValueError):
-            self._bad(("entry", repr(sorted(entry))), "password entry is malformed")
-            return None
-        self._logged = None  # a good entry again: a later bad one is news
-        return salt, digest, n, r, p, norm
-
     def _secret(self):
-        try:
-            secret = bytes.fromhex(self._read().get("secret"))
-        except (TypeError, ValueError):
-            return None
-        return secret or None
+        return _hex(self._read().get("secret"), KEY_BYTES)
 
-    @property
-    def password_set(self) -> bool:
-        return self._password() is not None
+    def _code_key(self) -> bytes:
+        """The key the code is made from: made and kept on first need."""
+        key = _hex(self._read().get("code_key"), KEY_BYTES)
+        if key is not None:
+            return key
+        with self._locked():
+            data = self._read()
+            key = _hex(data.get("code_key"), KEY_BYTES)
+            if key is None:
+                key = secrets.token_bytes(KEY_BYTES)
+                data["code_key"] = key.hex()
+                self._write(data)
+            return key
 
     @property
     def wizard_done(self) -> bool:
         return self._read().get("wizard_done") is True
 
-    # -- words ------------------------------------------------------------
+    def _shown_until(self) -> float:
+        until = self._read().get("shown_until")
+        if isinstance(until, bool) or not isinstance(until, (int, float)):
+            return 0.0
+        return float(until)
 
-    def suggest(self) -> list:
-        """Three different words from the list, for the password we offer."""
-        words = self.words_path.read_text().split()
-        chosen = []
-        while len(chosen) < 3:
-            w = secrets.choice(words)
-            if w not in chosen:
-                chosen.append(w)
-        return chosen
+    # -- the code ---------------------------------------------------------
 
-    # -- passwords and sessions ------------------------------------------
+    def code(self, now=None) -> str:
+        """This minute's code."""
+        now = self.clock() if now is None else now
+        return _code(self._code_key(), int(now // CODE_PERIOD))
 
-    def check(self, password) -> bool:
-        if not isinstance(password, str):
+    def expires_in(self, now=None) -> int:
+        """Whole seconds left in this minute, rounded up, so a card that asks
+        again after that long gets the next minute's code."""
+        now = self.clock() if now is None else now
+        return max(1, math.ceil(CODE_PERIOD - now % CODE_PERIOD))
+
+    def shown(self) -> bool:
+        """Whether a screen (or ./couchdogs code) is showing a code right now.
+
+        A window further ahead than any show() opens means the clock went
+        back since it was written: closed, not open for that long.
+        """
+        left = self._shown_until() - self.clock()
+        return 0 < left <= CODE_HOST_SECONDS
+
+    def show(self, seconds: float = CODE_SHOWN_SECONDS, now=None) -> str:
+        """Open the window a typed code works in, and answer this minute's code.
+
+        Called when a home asks for the code (its card is up) and by the host
+        command: the same window, a different length. A window already open
+        for longer (the host command's) is not cut short.
+        """
+        now = self.clock() if now is None else now
+        with self._locked():
+            data = self._read()
+            until = now + seconds
+            old = data.get("shown_until")
+            if (isinstance(old, (int, float)) and not isinstance(old, bool)
+                    and until < old <= now + CODE_HOST_SECONDS):
+                until = old
+            data["shown_until"] = until
+            self._write(data)  # also makes the key on the first need
+        return _code(_hex(data["code_key"], KEY_BYTES), int(now // CODE_PERIOD))
+
+    def check(self, code, now=None) -> bool:
+        """Whether a typed code is right now.
+
+        The current minute's code or the one before it (a code typed as the
+        minute turns is not refused), and only while one is being shown: with
+        no screen showing a code there is nothing to guess.
+        """
+        typed = _typed(code)
+        if typed is None or not self.shown():
             return False
-        stored = self._password()
-        if stored is None:
-            return False
-        salt, digest, n, r, p, norm = stored
-        try:
-            got = _scrypt(password, salt, n, r, p, norm)
-        except (ValueError, MemoryError):
-            return False
-        return hmac.compare_digest(got, digest)
+        now = self.clock() if now is None else now
+        key = self._code_key()
+        minute = int(now // CODE_PERIOD)
+        return any(hmac.compare_digest(typed, _code(key, m)) for m in (minute, minute - 1))
+
+    # -- sessions ---------------------------------------------------------
 
     def _sign(self, secret: bytes, expiry: str, rnd: str) -> str:
         return hmac.new(secret, f"{expiry}.{rnd}".encode(), hashlib.sha256).hexdigest()
 
-    def login(self, password):
-        if not self.check(password):
+    def login(self, code):
+        """A session token for a right code, or None."""
+        if not self.check(code):
             return None
         secret = self._secret()
         if secret is None:
             return None
-        expiry = str(int(time.time()) + SESSION_SECONDS)
+        expiry = str(int(self.clock()) + SESSION_SECONDS)
         rnd = secrets.token_hex(8)
         return f"{expiry}.{rnd}.{self._sign(secret, expiry, rnd)}"
 
@@ -188,38 +257,39 @@ class Household:
             return False
         expiry, rnd, mac = parts
         secret = self._secret()
-        if secret is None or not self.password_set:
+        if secret is None:
             return False
         if not hmac.compare_digest(mac, self._sign(secret, expiry, rnd)):
             return False
         try:
-            return int(expiry) > time.time()
+            return int(expiry) > self.clock()
         except ValueError:
             return False
 
-    # -- writing ----------------------------------------------------------
-
-    def set_password(self, password) -> None:
-        if not isinstance(password, str) or not MIN_LEN <= len(_normal(password, NORM)) <= MAX_LEN:
-            raise ValueError(f"password must be {MIN_LEN} to {MAX_LEN} characters")
-        salt = secrets.token_bytes(16)
-        digest = _scrypt(password, salt, **SCRYPT, norm=NORM).hex()  # slow: before the lock
-        with self._lock:
+    def sign_out(self) -> None:
+        """End every session: a new signing secret, so every old token fails."""
+        with self._locked():
             data = self._read()
-            data["password"] = {"salt": salt.hex(), "hash": digest, **SCRYPT, "norm": NORM}
-            data["secret"] = secrets.token_hex(32)  # ends every old session
+            data["secret"] = secrets.token_hex(KEY_BYTES)
             self._write(data)
 
+    # -- writing ----------------------------------------------------------
+
     def finish_wizard(self) -> None:
-        with self._lock:
+        with self._locked():
             data = self._read()
             data["wizard_done"] = True
             self._write(data)
 
     def _write(self, data: dict) -> None:
         self._logged = None
-        data.setdefault("password", None)
-        data.setdefault("secret", secrets.token_hex(32))
+        # A password from a file written before ADR 0031 is never read and never
+        # written again: every change to the file passes here.
+        data.pop("password", None)
+        if _hex(data.get("code_key"), KEY_BYTES) is None:
+            data["code_key"] = secrets.token_bytes(KEY_BYTES).hex()
+        if _hex(data.get("secret"), KEY_BYTES) is None:
+            data["secret"] = secrets.token_hex(KEY_BYTES)
         data.setdefault("wizard_done", False)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         # Temp file in the same folder, then rename: a crash leaves the old file
@@ -239,44 +309,24 @@ class Household:
             raise
 
 
-def _fail(message: str):
-    print(f"couchdogs: {message}", file=sys.stderr)
-    sys.exit(1)
+def _cli_code(state_dir: str) -> int:
+    """`./couchdogs code`: the way in for a household with no screen at all.
 
-
-def _cli_set(state_dir: str) -> int:
-    """`./couchdogs password`: set the password from a host shell, into the very
-    file the runner reads (STATE_DIR/household.json)."""
+    Runs in the runner container, into the very file the runner reads, and
+    opens the same window a screen's card opens (longer: two minutes, as the
+    ADR says, so it can be read out and typed).
+    """
     household = Household(Path(state_dir) / "household.json")
-    had_one = household.password_set
-    if sys.stdin.isatty():
-        import getpass
-        typed = getpass.getpass("New household password (empty: make three words): ")
-        if typed and getpass.getpass("Again: ") != typed:
-            _fail("the two passwords differ; nothing changed")
-    else:
-        typed = sys.stdin.readline().rstrip("\r\n")
-    words = None
-    if not typed.strip():
-        words = " ".join(household.suggest())
-        typed = words
-    try:
-        household.set_password(typed)
-    except ValueError as e:
-        _fail(f"{e}; nothing changed")
-    if words:
-        print(f"Household password: {words}")
-    else:
-        print("Household password set.")
-    if had_one:
-        print("Signed-in phones must sign in again.")
+    code = household.show(CODE_HOST_SECONDS)
+    print(f"Sign-in code: {code}")
+    print("Valid for about 2 minutes.")
     return 0
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] != ["set"]:
-        print("usage: household.py set", file=sys.stderr)
+    if sys.argv[1:] != ["code"]:
+        print("usage: household.py code", file=sys.stderr)
         sys.exit(2)
     # The runner's own default (install.DEFAULT_STATE_DIR); this module imports
     # nothing from the runner.
-    sys.exit(_cli_set(os.environ.get("STATE_DIR") or "/state"))
+    sys.exit(_cli_code(os.environ.get("STATE_DIR") or "/state"))

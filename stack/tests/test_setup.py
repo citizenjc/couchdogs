@@ -257,26 +257,29 @@ def test_usage_names_pair(repo):
     assert "pair" in r.stderr
 
 
-def test_password_runs_household_set_in_the_runner_container(repo, tmp_path):
+def test_code_prints_the_sign_in_code_from_the_runner_container(repo, tmp_path):
+    # ADR 0031: the code's key lives in the runner's file, so the host command
+    # runs there, the way the password command did, and needs no terminal.
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     log = tmp_path / "docker.args"
     (bin_dir / "docker").write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" > {log}\n')
     (bin_dir / "docker").chmod(0o755)
     r = subprocess.run(
-        [str(repo / "couchdogs"), "password"], capture_output=True, text=True,
+        [str(repo / "couchdogs"), "code"], capture_output=True, text=True,
         stdin=subprocess.DEVNULL, env={"PATH": f"{bin_dir}:{os.environ['PATH']}"}, timeout=20,
     )
     assert r.returncode == 0, r.stderr
     assert log.read_text().splitlines() == [
         "compose", "-f", str(repo / "stack/compose.yml"), "exec", "-T", "runner",
-        "python", "/app/household.py", "set",
+        "python", "/app/household.py", "code",
     ]
 
 
-def test_usage_names_password(repo):
+def test_usage_names_code_and_no_password(repo):
     r = subprocess.run([str(repo / "couchdogs")], capture_output=True, text=True)
-    assert "password" in r.stderr
+    assert "./couchdogs code" in r.stderr
+    assert "password" not in r.stderr
 
 
 # --- GPU vendor (ADR 0023) ---------------------------------------------------------

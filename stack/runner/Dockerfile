@@ -27,7 +27,7 @@ RUN curl -fsSLo /usr/local/bin/cosign \
     && chmod 0755 /usr/local/bin/cosign
 ENV STORE_PUBKEY=/app/store.pub
 RUN pip install --no-cache-dir PyYAML==6.0.3
-COPY runner/*.py runner/words.txt runner/store.pub /app/
+COPY runner/*.py runner/store.pub /app/
 COPY rom-aliases /couchdogs/rom-aliases
 # The store builds a redistribute: false app from the index's cached folder
 # (ADR 0030); the base it builds on is still this images folder.

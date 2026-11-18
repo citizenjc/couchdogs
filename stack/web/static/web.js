@@ -1,5 +1,5 @@
 "use strict";
-// The household page. Plain DOM, no framework. The password goes only in a
+// The household page. Plain DOM, no framework. The sign-in code goes only in a
 // request body; the session lives in an HttpOnly cookie this script cannot
 // read, so nothing secret is kept in the page, its URL or localStorage.
 
@@ -24,7 +24,7 @@ async function api(method, path, body) {
   let data = {};
   try { data = await res.json(); } catch (e) { /* no body */ }
   if (res.status === 401 && path !== "/api/login" && signedIn) {
-    // The password changed elsewhere, or the session ended.
+    // Signed out elsewhere, or the session ended.
     await start();
     throw new Error("Please sign in again.");
   }
@@ -40,7 +40,6 @@ function el(tag, text, cls) {
 }
 
 function show(state) {
-  $("nopassword").hidden = state !== "nopassword";
   $("signin").hidden = state !== "signin";
   $("app").hidden = state !== "app";
   $("logout").hidden = state !== "app";
@@ -58,10 +57,9 @@ async function start() {
   }
   signedIn = me.signed_in;
   wizardDue = me.wizard;
-  if (!me.password_set) return show("nopassword");
   if (!me.signed_in) {
     show("signin");
-    $("password").focus();
+    $("code").focus();
     return;
   }
   show("app");
@@ -260,8 +258,8 @@ $("wizard-start").onclick = async () => {
 $("login").onsubmit = async (ev) => {
   ev.preventDefault();
   try {
-    await api("POST", "/api/login", { password: $("password").value });
-    $("password").value = "";
+    await api("POST", "/api/login", { code: $("code").value });
+    $("code").value = "";
     say("");
     await start();
   } catch (e) { say(e.message); }
@@ -273,25 +271,15 @@ $("logout").onclick = async () => {
   await start();
 };
 
-$("change").onsubmit = async (ev) => {
-  ev.preventDefault();
-  const a = $("new1").value;
-  if (a !== $("new2").value) return say("The two passwords differ.");
+// Every browser, not only this one: the runner makes a new signing secret, so
+// every session token stops working and this page shows the sign-in form again.
+$("signout").onclick = async () => {
+  if (!confirm("Sign out every browser? Everyone must sign in again with a code from a screen.")) return;
   try {
-    await api("POST", "/api/password", { password: a });
-    $("new1").value = "";
-    $("new2").value = "";
-    say("Password changed. Other devices must sign in again.", true);
-  } catch (e) { say(e.message); }
-};
-
-$("words").onclick = async () => {
-  try {
-    const words = (await api("POST", "/api/household/words", {})).words;
-    // Shown in the boxes so the person sees what they would set.
-    $("new1").type = $("new2").type = "text";
-    $("new1").value = $("new2").value = words.join(" ");
-    say("Write these down, then press Change password.", true);
+    await api("POST", "/api/signout", {});
+    signedIn = false;
+    say("Every browser is signed out.", true);
+    await start();
   } catch (e) { say(e.message); }
 };
 

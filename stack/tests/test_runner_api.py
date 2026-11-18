@@ -159,6 +159,14 @@ class FakeScreens:
         screens_mod._check(device)
         return self.tv
 
+    # Signing out every browser is the household's, and the screens tell the
+    # other homes (None: the LAN page, which is no screen).
+    def signout(self, device=None):
+        if device not in (None, "tv"):
+            screens_mod._check(device)
+        self.tv.household_signout()
+        return {}
+
 
 @pytest.fixture
 def internal(fake):
@@ -540,7 +548,8 @@ def test_household_on_a_fresh_host_offers_the_wizard(hh):
     run, url = hh
     status, view = request(url + "/household")
     assert status == 200
-    assert view["password_set"] is False and view["wizard"] is True
+    assert view["wizard"] is True
+    assert "password_set" not in view  # ADR 0031: there is no password any more
     assert view["web_port"] == 8970 and "web_url" not in view
     assert [a["id"] for a in view["watch"]] == ["plex"]
     assert [a["id"] for a in view["play"]] == ["es-de"]
@@ -564,87 +573,124 @@ def test_household_with_an_app_installed_has_no_wizard(tmp_path):
     try:
         assert request(url + "/household")[1]["wizard"] is False
         assert request(url + "/household")[1]["watch"] == []
-        assert request(url + "/household/wizard", "POST", {"apps": [], "password": None})[0] == 409
+        assert request(url + "/household/wizard", "POST", {"apps": []})[0] == 409
     finally:
         srv.shutdown()
         srv.server_close()
 
 
-def test_words_are_three_and_nothing_is_stored(hh):
+def test_the_code_route_shows_the_code_and_opens_its_window(hh):
     run, url = hh
-    status, reply = request(url + "/household/words", "POST", {})
-    assert status == 200 and len(reply["words"]) == 3
-    assert run.household.password_set is False
+    status, reply = request(url + "/household/code", "POST", {})
+    assert status == 200
+    assert set(reply) == {"code", "expires_in", "address"}
+    assert len(reply["code"]) == 6 and set(reply["code"]) <= set("0123456789")
+    assert 0 < reply["expires_in"] <= 60
+    assert reply["address"] is None  # no WEB_URL on this runner
+    assert run.household.shown() is True
+    assert run.household.check(reply["code"]) is True
+    # Every ask pushes the window on: that is what a card's poll does while it
+    # is up, so a code stays typable.
+    until = run.household._shown_until()
+    time.sleep(0.01)
+    request(url + "/household/code", "POST", {})
+    assert run.household._shown_until() > until
 
 
-def test_password_login_and_session(hh):
+def test_the_code_address_is_web_url(tmp_path):
+    # The card says where the page is; with no WEB_URL it says "the Couchdogs
+    # page" instead (the runner cannot know the host's LAN address).
+    run = household_runner(tmp_path, env_extra={"WEB_URL": "http://couch.lan:8970"})
+    assert run.household_code()["address"] == "http://couch.lan:8970"
+
+
+def test_a_code_signs_in_only_while_a_screen_shows_one(hh, capsys):
     run, url = hh
-    assert request(url + "/household/login", "POST", {"password": "whatever"}) == (
-        409, {"error": "no household password yet: run ./couchdogs password on the host"})
-    status, reply = request(url + "/household/password", "POST", {"password": "short"})
-    assert status == 400 and "8 to 128" in reply["error"]
-    assert request(url + "/household/password", "POST", {"password": "acid acorn acre"}) == (200, {})
-    assert request(url + "/household/login", "POST", {"password": "nope nope nope"}) == (
-        401, {"error": "wrong password"})
-    status, reply = request(url + "/household/login", "POST", {"password": "Acid Acorn Acre"})
+    # Nothing shown: even the right code is refused like a wrong one, and the
+    # runner says so in its log (never the code).
+    code = run.household.code()
+    assert request(url + "/household/login", "POST", {"code": code}) == (
+        401, {"error": "wrong sign-in code"})
+    assert request(url + "/household/login", "POST", {"code": "000000"})[0] == 401
+    assert "sign-in code typed while no screen shows one" in capsys.readouterr().err
+    shown = request(url + "/household/code", "POST", {})[1]["code"]
+    status, reply = request(url + "/household/login", "POST", {"code": shown})
     assert status == 200 and set(reply) == {"token"}
     assert request(url + "/household/session", "POST", {"token": reply["token"]}) == (200, {})
     assert request(url + "/household/session", "POST", {"token": "1.2.3"})[0] == 401
     assert request(url + "/household/session", "POST", {"token": 5})[0] == 401
-    assert request(url + "/household")[1]["password_set"] is True
+    # Typed the way it is read out: the space is ignored.
+    now = run.household.code()
+    assert request(url + "/household/login", "POST", {"code": now[:3] + " " + now[3:]})[0] == 200
 
 
-def test_household_bad_bodies_are_400(hh):
+def test_sign_out_ends_every_session(hh):
     run, url = hh
-    for path in ("/household/password", "/household/login"):
-        for body in ({}, {"password": 12345678}, {"password": None}, "nope"):
-            assert request(url + path, "POST", body)[0] == 400, (path, body)
-    for body in ("nope", {"apps": "plex"}, {"apps": [1]}, {"apps": [], "password": 5},
-                 {"apps": ["nope"], "password": None}, {"apps": [], "password": "short"}):
+    code = request(url + "/household/code", "POST", {})[1]["code"]
+    token = request(url + "/household/login", "POST", {"code": code})[1]["token"]
+    assert request(url + "/household/session", "POST", {"token": token}) == (200, {})
+    # From the TV, the LAN page (no screen to name) and a device: the same end.
+    assert request(url + "/household/signout", "POST", {}) == (200, {})
+    assert request(url + "/household/session", "POST", {"token": token})[0] == 401
+    token = request(url + "/household/login", "POST", {"code": run.household.code()})[1]["token"]
+    assert request(url + "/household/signout", "POST", {"page": True}) == (200, {})
+    assert request(url + "/household/session", "POST", {"token": token})[0] == 401
+    token = request(url + "/household/login", "POST", {"code": run.household.code()})[1]["token"]
+    assert request(url + "/screens/d0123456789ab/household/signout", "POST", {}) == (200, {})
+    assert request(url + "/household/session", "POST", {"token": token})[0] == 401
+
+
+@pytest.mark.parametrize("body", [{}, {"code": 123456}, {"code": None}, "nope"])
+def test_household_login_bad_bodies_are_400(hh, body):
+    run, url = hh
+    assert request(url + "/household/login", "POST", body)[0] == 400
+    assert run.household.shown() is False
+
+
+def test_household_wizard_bad_bodies_are_400(hh):
+    run, url = hh
+    for body in ({}, "nope", {"apps": "plex"}, {"apps": [1]}, {"apps": ["nope"]}):
         assert request(url + "/household/wizard", "POST", body)[0] == 400, body
     # Nothing happened: the wizard is still due and nothing is queued.
-    assert run.household.wizard_done is False and run.household.password_set is False
+    assert run.household.wizard_done is False
     assert [a["state"] for a in run.store()["apps"]] == ["install", "install"]
 
 
-def test_wizard_sets_password_queues_in_order_and_runs_once(hh):
+def test_wizard_queues_in_order_and_runs_once(hh):
     run, url = hh
-    body = {"apps": ["es-de", "plex"], "password": "acid acorn acre"}
+    body = {"apps": ["es-de", "plex"]}
     assert request(url + "/household/wizard", "POST", body) == (200, {"queued": ["es-de", "plex"]})
-    assert run.household.check("acid acorn acre") and run.household.wizard_done
+    assert run.household.wizard_done
     assert [app.recipe.id for app in run.installer._queue] == ["es-de", "plex"]
     assert request(url + "/household/wizard", "POST", body)[0] == 409
     view = request(url + "/household")[1]
     assert view["wizard"] is False and view["watch"] == [] and view["play"] == []
 
 
-def test_wizard_with_a_password_when_one_is_set_is_409(hh):
-    # Final review I1: the TV showed words that were silently not stored.
+def test_a_stray_password_key_is_ignored(hh):
+    # ADR 0031: the wizard takes the picks and nothing else, so a page from
+    # before it that still sends a password is not refused for it, and nothing
+    # of it is stored.
     run, url = hh
-    run.household.set_password("first long password")
-    status, reply = request(url + "/household/wizard", "POST",
-                            {"apps": ["plex"], "password": "second long password"})
-    assert status == 409 and reply == {"error": "a household password is already set"}
-    assert run.household.check("first long password")
-    assert run.installer._queue == [] and run.household.wizard_done is False
-    # Without a password it goes through.
-    assert request(url + "/household/wizard", "POST", {"apps": [], "password": None}) == (
-        200, {"queued": []})
+    assert request(url + "/household/wizard", "POST",
+                   {"apps": [], "password": "acid acorn acre"}) == (200, {"queued": []})
+    assert run.household.wizard_done is True
+    assert "password" not in run.household.path.read_text()
 
 
 def test_wizard_refuses_everything_when_the_picks_do_not_fit_on_disk(tmp_path):
-    # Final review I1: the password was stored before a later pick hit the
-    # disk check. 12 GB free: Plex alone fits (2 x 2 + 5), both do not (2 x 6 + 5).
+    # Final review I1: nothing is queued when a later pick hits the disk check.
+    # 12 GB free: Plex alone fits (2 x 2 + 5), both do not (2 x 6 + 5).
     run = household_runner(tmp_path)
     run.installer.statvfs = lambda path: SimpleNamespace(f_bavail=12 * 1024**2, f_frsize=1024)
     with pytest.raises(install.InstallError) as e:
-        run.household_wizard(["plex", "es-de"], "acid acorn acre")
+        run.household_wizard(["plex", "es-de"])
     assert e.value.code == install.DISK_CODE
-    assert run.household.password_set is False and run.household.wizard_done is False
+    assert run.household.wizard_done is False
     assert run.installer._queue == []
-    # A retry with fewer picks and other words stores the new words.
-    assert run.household_wizard(["plex"], "other long words") == {"queued": ["plex"]}
-    assert run.household.check("other long words") and run.household.wizard_done
+    # A retry with fewer picks goes through.
+    assert run.household_wizard(["plex"]) == {"queued": ["plex"]}
+    assert run.household.wizard_done is True
 
 
 def test_two_wizard_posts_at_once_queue_installs_once(hh):
@@ -653,7 +699,7 @@ def test_two_wizard_posts_at_once_queue_installs_once(hh):
     real = run.install
     run.install = lambda app_id: (calls.append(app_id), real(app_id))[1]
     codes = []
-    body = {"apps": ["plex"], "password": None}
+    body = {"apps": ["plex"]}
     threads = [threading.Thread(target=lambda: codes.append(request(url + "/household/wizard", "POST", body)[0]))
                for _ in range(4)]
     for t in threads:
@@ -663,7 +709,7 @@ def test_two_wizard_posts_at_once_queue_installs_once(hh):
     assert sorted(codes) == [200, 409, 409, 409] and calls == ["plex"]
 
 
-def test_a_device_home_meets_the_wizard_too(hh):
+def test_a_device_home_meets_the_wizard_and_the_code_too(hh):
     # A household may have no TV: the first device's home must get the wizard,
     # through its shell's RUNNER_URL (/screens/<device>).
     run, url = hh
@@ -671,32 +717,32 @@ def test_a_device_home_meets_the_wizard_too(hh):
     status, view = request(dev + "/household")
     assert status == 200 and view["wizard"] is True
     assert [a["id"] for a in view["play"]] == ["es-de"]
-    status, reply = request(dev + "/household/words", "POST", {})
-    assert status == 200 and len(reply["words"]) == 3
-    body = {"apps": ["plex"], "password": "acid acorn acre"}
-    assert request(dev + "/household/wizard", "POST", body) == (200, {"queued": ["plex"]})
+    status, reply = request(dev + "/household/code", "POST", {})
+    assert status == 200 and len(reply["code"]) == 6
+    assert request(dev + "/household/wizard", "POST", {"apps": ["plex"]}) == (200, {"queued": ["plex"]})
     # Done once for the household: the TV's poll drops it too.
     assert request(url + "/household")[1]["wizard"] is False
-    assert request(dev + "/household/password", "POST", {"password": "other long words"}) == (200, {})
-    assert run.household.check("other long words")
     # Not a device id, or the web service's own calls: refused.
     assert request(url + "/screens/nope/household")[0] == 400
-    assert request(url + "/screens/nope/household/words", "POST", {})[0] == 400
+    assert request(url + "/screens/nope/household/code", "POST", {})[0] == 400
+    assert request(url + "/screens/nope/household/signout", "POST", {})[0] == 400
     for path in ("/household/login", "/household/session"):
-        assert request(dev + path, "POST", {"password": "x", "token": "x"})[0] == 404
+        assert request(dev + path, "POST", {"code": "123456", "token": "x"})[0] == 404
 
 
-def test_household_never_logs_a_password_or_token(hh, capsys):
+def test_household_never_logs_a_code_a_key_or_a_token(hh, capsys):
     run, url = hh
-    request(url + "/household/password", "POST", {"password": "acid acorn acre"})
-    request(url + "/household/login", "POST", {"password": "wrong wrong wrong"})
-    token = request(url + "/household/login", "POST", {"password": "acid acorn acre"})[1]["token"]
+    code = request(url + "/household/code", "POST", {})[1]["code"]
+    wrong = "000000" if code != "000000" else "111111"
+    request(url + "/household/login", "POST", {"code": wrong})
+    token = request(url + "/household/login", "POST", {"code": code})[1]["token"]
     request(url + "/household/session", "POST", {"token": token})
-    request(url + "/household/wizard", "POST", {"apps": [], "password": "other long password"})
+    request(url + "/household/wizard", "POST", {"apps": []})
     out = capsys.readouterr()
     text = out.out + out.err
     assert "household" in text  # the request lines are there
-    for secret in ("acid", "acorn", "wrong wrong", "other long", token, run.household._read()["secret"]):
+    stored = run.household._read()
+    for secret in (code, wrong, token, stored["code_key"], stored["secret"]):
         assert secret not in text
 
 

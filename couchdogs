@@ -8,7 +8,8 @@
 # `./couchdogs pair` pairs a Moonlight device from a shell, for a host with no
 # TV in front of it (the TV's home screen is the usual way, M6b); `devices`,
 # `rename` and `forget` do what the TV's Settings > Devices page does (ADR 0029).
-# `./couchdogs password` sets the household password for the LAN page (M7c).
+# `./couchdogs code` prints the sign-in code for the LAN page (ADR 0031), for a
+# household with no screen in front of it.
 # `./couchdogs store-token` saves the store's read-only registry token, typed at
 # the prompt (ADR 0030): never an argument, so it stays out of history.
 # `./couchdogs import-wolf DIR` copies a Wolf install's pairings and shared app
@@ -38,7 +39,7 @@ usage() {
     echo "       ./couchdogs devices          list the devices that have paired" >&2
     echo "       ./couchdogs rename ID NAME   rename a paired device (Phone, Handheld, ... or any text)" >&2
     echo "       ./couchdogs forget ID [--yes] forget a paired device, so it must pair again" >&2
-    echo "       ./couchdogs password         set the household password (for the LAN page)" >&2
+    echo "       ./couchdogs code             print the sign-in code for the LAN page" >&2
     echo "       ./couchdogs store-token      save the store's registry token (typed, never on the command line)" >&2
     echo "       ./couchdogs import-wolf DIR  copy a Wolf data folder's pairings and app profiles (DRY=0 to act)" >&2
     exit 2
@@ -348,14 +349,13 @@ pair() {
         python3 /usr/local/lib/couchdogs/pair_cli.py "$@"
 }
 
-# The runner holds the household's password (one file, one source of truth), so
-# the client runs in the runner container and writes the file the runner reads.
-password() {
-    local tty=()
-    # With a terminal the client asks without echo; without one it reads a line.
-    [ -t 0 ] && [ -t 1 ] || tty=(-T)
-    exec docker compose -f "$COMPOSE_DIR/compose.yml" exec "${tty[@]}" runner \
-        python /app/household.py set
+# The runner holds the sign-in code's key (one file, one source of truth), so
+# the client runs in the runner container: it opens the same window a screen's
+# card opens (two minutes) and prints the code. Nothing is typed, so no
+# terminal is needed (-T).
+code() {
+    exec docker compose -f "$COMPOSE_DIR/compose.yml" exec -T runner \
+        python /app/household.py code
 }
 
 # The store's registry token (ADR 0030): it is read from stdin inside the
@@ -402,7 +402,7 @@ case ${1:-} in
     devices) shift; pair devices "$@" ;;
     rename) shift; pair rename "$@" ;;
     forget) shift; pair forget "$@" ;;
-    password) password ;;
+    code) code ;;
     store-token) store_token ;;
     import-wolf) shift; import_wolf "$@" ;;
     *) usage ;;

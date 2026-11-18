@@ -607,11 +607,29 @@ class Screens:
         """The runner holding the household, asked from `device`'s shell.
 
         Like the store, the device is checked but needs no open screen: the
-        household (password, first-run wizard) is one for every home, so a
-        household with no TV meets the wizard on the first device that connects.
+        household (the sign-in code, first-run wizard) is one for every home, so
+        a household with no TV meets the wizard on the first device that connects.
         """
         _check(device)
         return self._tv_runner()
+
+    def signout(self, device: str | None = None) -> dict:
+        """Sign out every browser (ADR 0031), from a screen or the LAN page.
+
+        A new signing secret ends every session at once, so every other live
+        home is told why it has to sign in again, the way a household setting's
+        change is (ADR 0029). `device` is "tv" for the TV's own shell and None
+        for the LAN page, which is no screen.
+        """
+        if device not in (None, "tv"):
+            _check(device)
+        self._tv_runner().household_signout()
+        text = (f"{self._display(device)} signed out every browser" if device
+                else "The Couchdogs page signed out every browser")
+        for other in ["tv", *self._live()]:
+            if other != device:
+                self.toast(other, text)
+        return {}
 
     def install(self, device: str, app_id: str) -> dict:
         _check(device)

@@ -1,6 +1,8 @@
 # 0022: A household password and a LAN page, held by the runner
 
-Status: Proposed (my call, 2026-11-16)
+Status: Superseded in part by 0031 (the password). Proposed (my call, 2026-11-16).
+The LAN page, its lockout, its sessions and the wizard's first-run purpose stand;
+the password and its words went.
 
 ## Context
 
