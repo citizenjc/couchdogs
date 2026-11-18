@@ -39,9 +39,9 @@ animated by whichever drawer the person is looking at: the screen's overlay for
 Home on a device's own screen, the server's stream for Leave while it watches
 another (padd tells each directly; the source poll is once a second and a hold
 is one second). A lost cancel never sticks: the overlay drops a progress at its
-end, the stream a second after it. A "short" front (Guide goes Home on release
-however early) shows no progress at all: a bar left half full would say the
-release cancels Home. Animation is opacity and transform only, the
+end, the stream a second after it. Guide on a "short" front (Home on release
+however early) shows no progress: a bar left half full would say the release
+cancels Home. A lone Back is held back there too, so it keeps its bar. Animation is opacity and transform only, the
 overlay draws only while the pill moves and unmaps its window when idle, so
 Gamescope is never left drawing.
 
