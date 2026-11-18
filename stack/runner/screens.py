@@ -114,10 +114,12 @@ PILL_SOCKET = "couchdogs-overlay.sock"
 TV_RUN_DIR = "/run/couchdogs-tv"
 # The first time an app opens on a screen, its pill says how to get back: once
 # per screen, remembered in settings.json (ADR 0033). Short enough to read and
-# be gone before the app has drawn its first frame.
-HINT_TEXT = "Hold Guide or Back for Home"
+# be gone before the app has drawn its first frame. A streamed device may have
+# no pad at all (a laptop), so its hint names the keyboard's Esc too.
+HINT_TEXT = "Hold Guide, Back or Esc for Home"
 # The TV's own pads go Home with Guide only: a lone Back held is a device pad's
-# gesture (padd/router.py), so the TV's hint does not promise it.
+# gesture (padd/router.py), and a lone Esc a streamed keyboard's (the server's
+# key_hold), so the TV's hint promises neither.
 TV_HINT_TEXT = "Hold Guide for Home"
 HINT_SECONDS = 6
 # The notice's own bound, as the daemon checks it too.
@@ -138,7 +140,7 @@ def _title(device: str, labels: dict) -> str:
 
 
 def hint_text(screen: str) -> str:
-    """The one-time Controls hint for `screen`: only what its pads do."""
+    """The one-time Controls hint for `screen`: only what its pads and keys do."""
     return TV_HINT_TEXT if screen == "tv" else HINT_TEXT
 
 

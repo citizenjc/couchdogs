@@ -2103,4 +2103,6 @@ def test_the_tv_hint_names_only_what_its_pads_do():
     # A pad on the TV's own screen goes Home with Guide only; a lone Back held
     # goes Home only for a device's pads (padd/router.py).
     assert "Back" not in screens_mod.hint_text("tv")
+    assert "Esc" not in screens_mod.hint_text("tv")
     assert "Back" in screens_mod.hint_text(DEVICE)
+    assert "Esc" in screens_mod.hint_text(DEVICE)
