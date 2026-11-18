@@ -116,6 +116,9 @@ TV_RUN_DIR = "/run/couchdogs-tv"
 # per screen, remembered in settings.json (ADR 0033). Short enough to read and
 # be gone before the app has drawn its first frame.
 HINT_TEXT = "Hold Guide or Back for Home"
+# The TV's own pads go Home with Guide only: a lone Back held is a device pad's
+# gesture (padd/router.py), so the TV's hint does not promise it.
+TV_HINT_TEXT = "Hold Guide for Home"
 HINT_SECONDS = 6
 # The notice's own bound, as the daemon checks it too.
 NOTICE_SECONDS = 60
@@ -132,6 +135,11 @@ def clean_name(raw) -> str | None:
 
 def _title(device: str, labels: dict) -> str:
     return labels.get(NAME_LABEL) or f"Device {device[-4:]}"
+
+
+def hint_text(screen: str) -> str:
+    """The one-time Controls hint for `screen`: only what its pads do."""
+    return TV_HINT_TEXT if screen == "tv" else HINT_TEXT
 
 
 def _check_target(screen: str):
@@ -432,6 +440,8 @@ class Screens:
     def hint(self, screen: str):
         """The one-time Controls hint on `screen`, once ever (ADR 0033), on its
         own thread like every notice. Never raises: a hint is a courtesy."""
+        if screen == "tv" and not self.tv_present:
+            return
         try:
             if self.settings.hinted(screen):
                 return
@@ -439,7 +449,7 @@ class Screens:
         except OSError as e:
             log(f"{screen}: cannot remember the controls hint: {e}")
             return
-        self.spawn(lambda: self.notify(screen, {"op": "toast", "text": HINT_TEXT,
+        self.spawn(lambda: self.notify(screen, {"op": "toast", "text": hint_text(screen),
                                                 "seconds": HINT_SECONDS}))
 
     def go_home(self, device: str) -> dict:
@@ -1000,12 +1010,17 @@ class Screens:
         except ScreenError:
             log(f"not a screen to notify: {screen!r}")
             return False
+        if screen == "tv" and not self.tv_present:
+            return False  # no TV (ADR 0032): nothing to draw on, not a failure
         clean = _notice(message)
         if clean is None:
             log(f"{screen}: not a notice, dropped: {message!r}"[:200])
             return False
         try:
             sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            # Never wait: a hung daemon's full queue is a lost notice, not a
+            # runner thread (or padd's hold worker) stuck behind it.
+            sock.setblocking(False)
             try:
                 sock.sendto(json.dumps(clean).encode("utf-8"), str(self.pill_socket(screen)))
             finally:

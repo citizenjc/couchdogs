@@ -2086,3 +2086,34 @@ def test_a_launch_that_waits_for_room_does_not_hint_yet(screens, pills, tv):
     answer = screens.launch(DEVICE, "es-de")
     assert "needs_stop" in answer
     assert pills.wait(DEVICE, count=0, timeout=0.1) == []
+
+
+def test_a_full_pill_socket_never_blocks_a_notice(screens, tmp_path, monkeypatch):
+    # A hung daemon stops reading: its queue fills, and a blocking sendto would
+    # hold the runner's thread (and padd's hold worker behind it) for ever.
+    import socket as socket_mod
+    path = tmp_path / "pill.sock"
+    hung = socket_mod.socket(socket_mod.AF_UNIX, socket_mod.SOCK_DGRAM)
+    hung.bind(str(path))
+    monkeypatch.setattr(screens, "pill_socket", lambda screen: path)
+    try:
+        results = [screens.notify(DEVICE, {"op": "toast", "text": "x" * 200, "seconds": 4})
+                   for _ in range(2000)]
+        assert results[0] is True and results[-1] is False
+    finally:
+        hung.close()
+
+
+def test_no_tv_drops_tv_notices_and_its_hint(no_tv_screens, capsys):
+    s = no_tv_screens
+    assert s.notify("tv", {"op": "toast", "text": "Hi", "seconds": 4}) is False
+    s.hint("tv")
+    assert not s.settings.hinted("tv")
+    assert "no pill" not in capsys.readouterr().err  # dropped, not a failure
+
+
+def test_the_tv_hint_names_only_what_its_pads_do():
+    # A pad on the TV's own screen goes Home with Guide only; a lone Back held
+    # goes Home only for a device's pads (padd/router.py).
+    assert "Back" not in screens_mod.hint_text("tv")
+    assert "Back" in screens_mod.hint_text(DEVICE)

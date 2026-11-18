@@ -274,6 +274,7 @@ def send(msg: dict, path: Path | None = None) -> bool:
     path = path or socket_path()
     try:
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        sock.setblocking(False)  # a hung daemon loses the notice, never the caller
         try:
             sock.sendto(encode(msg), str(path))
         finally:
