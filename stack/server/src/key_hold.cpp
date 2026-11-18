@@ -104,4 +104,11 @@ KeyHold::Actions KeyHold::tick(TimePoint now) {
   return actions;
 }
 
+KeyHold::Actions KeyHold::drop() {
+  Actions actions;
+  actions.hold_cancel = shown_;
+  *this = KeyHold{};
+  return actions;
+}
+
 } // namespace couchdogs

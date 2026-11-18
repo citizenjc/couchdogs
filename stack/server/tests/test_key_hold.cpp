@@ -154,3 +154,17 @@ TEST_CASE("a press before the passed-on tap's release ends the tap first", "[con
   REQUIRE_FALSE(keys.tick(at(140)).any()); // the old tap's up already went
   REQUIRE(keys.tick(at(1120)).home);
 }
+
+TEST_CASE("a client gone mid hold takes its progress away, and a new press holds again",
+          "[control][key]") {
+  KeyHold keys;
+  press(keys, 0);
+  REQUIRE(keys.tick(at(200)).hold_start);
+  const auto gone = keys.drop();
+  REQUIRE(gone.hold_cancel);
+  REQUIRE_FALSE(gone.escape_down); // the app never had this Escape
+  REQUIRE_FALSE(keys.tick(at(1500)).any()); // and no Home for a client that left
+  REQUIRE_FALSE(keys.drop().any()); // nothing showing, nothing to cancel
+  REQUIRE_FALSE(press(keys, 2000).any());
+  REQUIRE(keys.tick(at(3000)).home);
+}

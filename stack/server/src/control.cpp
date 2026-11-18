@@ -345,6 +345,8 @@ struct Control::Impl {
     }
     release_pads(it->second);
     release_input(it->second);
+    // A client that leaves mid hold never sends the release that ends it.
+    apply_keys(it->second, KeyHold::kEscape, it->second.keys.drop());
     const auto device = it->second.device;
     peers.erase(it);
     const auto at = by_device.find(device);

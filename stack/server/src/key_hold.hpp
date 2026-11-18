@@ -53,6 +53,12 @@ public:
   /// Home, and a passed-on tap's release.
   Actions tick(TimePoint now);
 
+  /// The client is gone: forget every key and any press of ours. Only padd has to
+  /// hear (a `hold_cancel` if this press's progress shows), because the input
+  /// daemon is told to let go of the device's keys on its own; without it padd
+  /// keeps the device's hold and shows no pill for its next one.
+  Actions drop();
+
 private:
   /// Which press this is.
   enum class State {
