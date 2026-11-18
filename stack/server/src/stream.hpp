@@ -323,6 +323,8 @@ private:
   bool leave_hold_ = false;
   std::chrono::steady_clock::time_point leave_at_{};
   std::chrono::milliseconds leave_duration_{1000};
+  /// How long past its duration a hold with no cancel still shows (marked()).
+  static constexpr std::chrono::milliseconds kLeaveHoldGrace{1000};
   /// The last marked frame the video worker built, and what it was built from.
   /// A capture that did not change hands out the same buffer, so a still
   /// picture is marked once rather than copied 60 times a second; the encoder
@@ -334,7 +336,7 @@ private:
   std::shared_ptr<std::vector<std::uint8_t>> marked_from_;
   MarkerState marked_state_ = MarkerState::none;
   /// The progress frame the marked copy was built with, -1 for no hold.
-  int marked_frame_ = -1;
+  int marked_progress_ = -1;
   int marked_height_ = 0;
   int marked_width_ = 0;
   int marked_stride_ = 0;

@@ -320,11 +320,17 @@ Frame Stream::marked(const Frame &frame, std::chrono::steady_clock::time_point n
     std::lock_guard lock(marker_mutex_);
     const auto since = std::chrono::duration_cast<std::chrono::milliseconds>(now - shown_at_);
     state = marker_state(joined_, on_tv_, since, settings_.marker_words);
+    const auto held = std::chrono::duration_cast<std::chrono::milliseconds>(now - leave_at_);
+    if (leave_hold_ && held > leave_duration_ + kLeaveHoldGrace) {
+      // The action fires at the hold's end and padd cancels just before it; a
+      // hold still "down" well after that lost its cancel (padd restarted, a
+      // datagram dropped), and must not leave a full "Leave" on the picture.
+      leave_hold_ = false;
+    }
     if (joined_ && leave_hold_) {
       // The hold is drawn locally, from one message: the frame follows the
       // clock, so no per-frame notice travels anywhere.
-      progress = leave_frame(std::chrono::duration_cast<std::chrono::milliseconds>(now - leave_at_),
-                             leave_duration_, kLeaveFrames);
+      progress = leave_frame(held, leave_duration_, kLeaveFrames);
     }
   }
   if (state == MarkerState::none) {
@@ -334,10 +340,10 @@ Frame Stream::marked(const Frame &frame, std::chrono::steady_clock::time_point n
     marked_frame_.reset();
     marked_from_.reset();
     marked_state_ = MarkerState::none;
-    marked_frame_ = -1;
+    marked_progress_ = -1;
     return frame;
   }
-  if (marked_frame_ && marked_state_ == state && marked_frame_ == progress &&
+  if (marked_frame_ && marked_state_ == state && marked_progress_ == progress &&
       marked_from_.get() == frame.data.get() &&
       marked_height_ == frame.height && marked_width_ == frame.width && marked_stride_ == frame.stride) {
     // The same captured picture and the same art as last tick: the copy from then
@@ -358,7 +364,7 @@ Frame Stream::marked(const Frame &frame, std::chrono::steady_clock::time_point n
   // capture that reuses a freed address cannot pass for the picture it replaced.
   marked_from_ = frame.data;
   marked_state_ = state;
-  marked_frame_ = progress;
+  marked_progress_ = progress;
   marked_height_ = frame.height;
   marked_width_ = frame.width;
   marked_stride_ = frame.stride;

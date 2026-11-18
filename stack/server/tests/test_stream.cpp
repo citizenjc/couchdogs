@@ -490,6 +490,14 @@ TEST_CASE("a hold grows the join ring into Leave in the guest's stream", "[strea
   const auto after = parts.video->calls();
   REQUIRE(parts.video->wait_for_calls(after + 3, 2s));
   CHECK(parts.video->picture()->pixel(40, 12) == fill);
+
+  // A hold whose cancel never comes (padd restarted mid-hold) ends by itself
+  // a second past its duration, instead of leaving "Leave" on the picture.
+  stream.set_leave_hold(true, 100ms);
+  std::this_thread::sleep_for(1300ms);
+  const auto lost = parts.video->calls();
+  REQUIRE(parts.video->wait_for_calls(lost + 3, 2s));
+  CHECK(parts.video->picture()->pixel(40, 12) == fill);
   CHECK_FALSE(stream.failed());
   stream.stop();
 }

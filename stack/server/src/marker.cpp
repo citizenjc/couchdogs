@@ -261,7 +261,7 @@ const MarkerArt &marker_art() {
         decode_png_bgra(std::span<const std::uint8_t>(kMarkerOnScreenPng, kMarkerOnScreenPngSize));
     made.badge = decode_png_bgra(std::span<const std::uint8_t>(kMarkerBadgePng, kMarkerBadgePngSize));
     made.leave.reserve(kLeaveFrames);
-    for (const auto &[bytes, size] : kLeavePngs) {
+    for (const auto &[bytes, size] : kLeavePngFrames) {
       made.leave.push_back(decode_png_bgra(std::span<const std::uint8_t>(bytes, size)));
     }
     return made;

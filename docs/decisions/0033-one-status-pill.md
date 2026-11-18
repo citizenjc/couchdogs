@@ -38,8 +38,10 @@ frames the art module generates. A hold is one start message and one cancel,
 animated by whichever drawer the person is looking at: the screen's overlay for
 Home on a device's own screen, the server's stream for Leave while it watches
 another (padd tells each directly; the source poll is once a second and a hold
-is one second). Animation is opacity and transform only, and the overlay
-unmaps its window when idle, so Gamescope is never left drawing.
+is one second). A lost cancel never sticks: the overlay drops a progress at its
+end, the stream a second after it. Animation is opacity and transform only, the
+overlay draws only while the pill moves and unmaps its window when idle, so
+Gamescope is never left drawing.
 
 ## Consequences
 
