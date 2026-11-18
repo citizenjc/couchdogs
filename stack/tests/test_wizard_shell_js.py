@@ -13,6 +13,7 @@ import pytest
 from conftest import STACK
 
 SHELL_JS = STACK / "shell" / "web" / "shell.js"
+QR_JS = STACK / "shell" / "web" / "qrcodegen.js"
 
 HARNESS = r"""
 const fs = require("fs");
@@ -36,19 +37,24 @@ function node() {
   // style: the sign-in code card sets the countdown bar's width in place.
   return { className: "", textContent: "", style: {}, append() {}, remove() {}, onclick: null };
 }
+// Every element the page makes, so a test can see how one was built (the code
+// card's QR needs its own class: that is what sizes it).
+let created = [];
 
 const posts = [];
 let household = { status: 404, body: {} }; // the page's own first poll must not decide
 let wizardReply = { status: 200, body: {} };
 let homeReply = null; // null: /api/home never answers
-const CODE = "123456";
+let CODE = "123456";
 let codeAddress = "http://box:8970";
+let lastLogin = 1700000000; // when a browser last signed in, as the runner says
 const timeouts = []; // what setTimeout queued, so a test can let 5 s pass
 function reply(status, body) { return Promise.resolve({ ok: status === 200, status, json: async () => body }); }
 function fakeFetch(path, opts) {
   if (opts && opts.body) posts.push([path, JSON.parse(opts.body)]);
   if (path === "/api/household") return reply(household.status, household.body);
-  if (path === "/api/household/code") return reply(200, { code: CODE, expires_in: 45, address: codeAddress });
+  if (path === "/api/household/code") return reply(200, { code: CODE, expires_in: 45, address: codeAddress,
+                                                          last_login: lastLogin });
   if (path === "/api/household/signout") return reply(200, {});
   if (path === "/api/household/wizard") return reply(wizardReply.status, wizardReply.body);
   if (path === "/api/home" && homeReply) return reply(homeReply.status, homeReply.body);
@@ -61,7 +67,7 @@ const sandbox = {
     getElementById: stub,
     documentElement: { style: { setProperty() {} } },
     addEventListener() {},
-    createElement: node,
+    createElement: (tag) => { const n = node(); n.tag = tag; created.push(n); return n; },
     createTextNode: (text) => ({ text }),
     querySelectorAll: () => [],
   },
@@ -75,6 +81,9 @@ const sandbox = {
   fetch: fakeFetch,
 };
 vm.createContext(sandbox);
+// qrcodegen.js is a plain script the page loads before shell.js (a QR code of
+// the sign-in code's address, ADR 0031); the page must work with it there.
+vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), sandbox);
 vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), sandbox);
 const run = (code) => vm.runInContext(code, sandbox);
 const tick = () => new Promise((r) => setImmediate(r));
@@ -177,6 +186,7 @@ const CARDS = {
   // typed code works in open.
   posts.length = 0;
   timeouts.length = 0;
+  created = [];
   run("shared.tv = true; shared.household = true; shared.joinable = true; settingsPage = { row: 2 }; settingsPlay();");
   out.settingLabels = run("settingsRows().map((r) => r.label)");
   await tick(); await tick();
@@ -185,11 +195,54 @@ const CARDS = {
   const widthOf = (id) => at(id, "style.width");
   out.codeCard = { kind: run("card.kind"), title: run("card.title"),
                    code: textOf("code"), line: textOf("codetext"), bar: widthOf("codebar"),
+                   qr: at("codeqr", "src"), qrHidden: at("codeqr", "hidden"),
+                   qrClass: created.filter((e) => e.id === "codeqr").map((e) => e.className).join(),
                    hints: run("JSON.parse(hinted)") };
   out.codePosts = posts.filter((p) => p[0] === "/api/household/code").length;
+  // The QR itself: one dark module per module of the code's symbol, on a white
+  // quiet zone of four modules, as an SVG data URL an <img> can draw.
+  const url = run("codeUrl({ address: 'http://box:8970/', code: '123456' })");
+  const svg = decodeURIComponent(run("qrImage(" + JSON.stringify(url) + ")")
+                                 .replace("data:image/svg+xml,", ""));
+  const symbol = run("qrcodegen.QrCode.encodeText(" + JSON.stringify(url) +
+                     ", qrcodegen.QrCode.Ecc.MEDIUM)");
+  let dark = 0;
+  for (let y = 0; y < symbol.size; y += 1) {
+    for (let x = 0; x < symbol.size; x += 1) if (symbol.getModule(x, y)) dark += 1;
+  }
+  out.qr = { url: url, size: symbol.size, dark: dark,
+             viewBox: (svg.match(/viewBox="0 0 (\d+) (\d+)"/) || []).slice(1).join("x"),
+             painted: (svg.match(/d="[^"]*"/)[0].match(/M/g) || []).length,
+             white: svg.includes('fill="#fff"'),
+             none: run("qrImage('')") };
   timeouts.splice(0).forEach((fn) => fn());                 // 5 s later: the poll again
   await tick(); await tick();
   out.codePostsAfterPoll = posts.filter((p) => p[0] === "/api/household/code").length;
+  // The same code keeps the QR as it is; a new minute redraws it.
+  const qrBefore = at("codeqr", "src");
+  CODE = "654321";
+  timeouts.splice(0).forEach((fn) => fn());
+  await tick(); await tick();
+  out.qrRedrawn = { same: at("codeqr", "src") === qrBefore, code: textOf("code") };
+  // WEB_URL without a port: the page's port comes from the home poll's About.
+  out.qrPort = run("shared.about = { web: { port: 8970 } }; " +
+                   "codeUrl({ address: 'http://box', code: '123456' })");
+
+  // A browser signed in with the code while the card was up (ADR 0031): the
+  // code is spent, so the card closes itself and says so.
+  lastLogin += 30;
+  timeouts.splice(0).forEach((fn) => fn());
+  await tick(); await tick();
+  out.signedInCard = { kind: run("card && card.kind"), title: run("card && card.title"),
+                       text: run("card && card.text"),
+                       timer: run("card && 'timer' in card") };
+  // Its poll is over (no new ask), and like a toast the card goes away by itself.
+  const asked = posts.filter((p) => p[0] === "/api/household/code").length;
+  timeouts.splice(0).forEach((fn) => fn());
+  await tick(); await tick();
+  out.signedInCard.askedAfter = posts.filter((p) => p[0] === "/api/household/code").length - asked;
+  out.signedInCard.after = run("card && card.kind");
+  run("close()");
 
   // No WEB_URL: the card names the page instead of an address.
   codeAddress = null;
@@ -230,7 +283,7 @@ def seen():
     node = shutil.which("node")
     if node is None:
         pytest.skip("node is not installed")
-    run = subprocess.run([node, "-e", HARNESS, str(SHELL_JS)],
+    run = subprocess.run([node, "-e", HARNESS, str(SHELL_JS), str(QR_JS)],
                          capture_output=True, text=True, timeout=120)
     assert run.returncode == 0, run.stderr
     return json.loads(run.stdout)
@@ -305,9 +358,40 @@ def test_settings_holds_the_sign_in_code_and_its_card(seen):
     card = seen["codeCard"]
     assert card["kind"] == "code" and card["title"] == "Sign-in code"
     assert card["code"] == "123 456"  # spaced the way it is said out loud
-    assert card["line"] == "Type it on http://box:8970 from a phone or laptop on this network."
+    assert card["line"] == "Scan it, or type it on http://box:8970."
     assert card["bar"] == "75%"  # 45 s of the minute left
+    assert card["qr"].startswith("data:image/svg+xml,") and card["qrHidden"] is False
+    assert card["qrClass"] == "qr"  # shell.css sizes it: no class, no size
     assert card["hints"] == [["ok", "Close"], ["alt", "Sign out every browser"], ["back", "Close"]]
+
+
+def test_the_card_draws_a_quiet_zoned_qr_of_the_address_with_the_code(seen):
+    # ADR 0031: scanning it signs a browser in without typing. The fragment
+    # keeps the code out of the server's logs, and the quiet zone is the
+    # standard's four modules on every side.
+    qr = seen["qr"]
+    assert qr["url"] == "http://box:8970/#code=123456"  # no doubled slash
+    assert qr["viewBox"] == f"{qr['size'] + 8}x{qr['size'] + 8}"
+    assert qr["painted"] == qr["dark"]  # one dark square per dark module
+    assert qr["white"]
+    assert qr["none"] is None  # nothing to encode, no image
+
+
+def test_the_qr_is_redrawn_only_when_the_code_changes(seen):
+    assert seen["qrRedrawn"]["same"] is False
+    assert seen["qrRedrawn"]["code"] == "654 321"
+    # A WEB_URL with no port is the page's address on the household page's port.
+    assert seen["qrPort"] == "http://box:8970/#code=123456"
+
+
+def test_a_newer_sign_in_closes_the_card_and_says_so(seen):
+    # A card that stays up shows digits nothing accepts any more: one sign-in
+    # per card opening, and the home says who did it.
+    card = seen["signedInCard"]
+    assert card["kind"] == "message" and card["title"] == "Signed in"
+    assert card["text"] == "Signed in from a browser."
+    assert card["askedAfter"] == 0  # its poll is over
+    assert card["timer"] is True and card["after"] is None  # it closes itself
 
 
 def test_the_card_polls_while_it_is_up_so_the_code_stays_typable(seen):
@@ -318,8 +402,7 @@ def test_the_card_polls_while_it_is_up_so_the_code_stays_typable(seen):
 
 
 def test_the_card_says_the_page_when_no_address_is_known(seen):
-    assert seen["codeNoAddress"] == ("Type it on the Couchdogs page from a phone or laptop "
-                                     "on this network.")
+    assert seen["codeNoAddress"] == "Type it on the Couchdogs page on this network."
 
 
 def test_x_signs_out_every_browser_and_the_card_says_so(seen):
@@ -328,7 +411,7 @@ def test_x_signs_out_every_browser_and_the_card_says_so(seen):
 
 
 def test_no_em_dashes_in_the_page():
-    for name in ("shell.js", "shell.css"):
+    for name in ("shell.js", "shell.css", "qrcodegen.js"):
         assert chr(0x2014) not in (STACK / "shell" / "web" / name).read_text()
 
 

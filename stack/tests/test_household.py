@@ -226,12 +226,61 @@ def test_login_gives_a_token_and_sign_out_ends_every_session(tmp_path):
     assert h.session_ok(token) is True
     assert h.session_ok(None) is False
     assert h.session_ok("") is False
+    # One sign-in per card opening: the code that signed in is spent, so the
+    # same digits in a second browser are refused.
+    assert h.shown() is False
+    assert h.login(code) is None
     # X on the card: a new secret, so every browser's token stops. The card is
-    # still a way in, since it keeps showing a code.
+    # still a way in, since it asks again and shows the next code.
     h.sign_out()
     assert h.session_ok(token) is False
+    assert h.session_ok(h.login(h.show())) is True
+
+
+def test_a_login_spends_the_code_and_records_when(tmp_path):
+    # The card reads last_login: a newer value than the one it opened with
+    # closes it, since the code it shows no longer signs anyone in.
+    h = make(tmp_path)
+    assert h.last_login() == 0.0  # nothing has signed in yet
+    code = h.show()
+    assert h.last_login() == 0.0
+    assert h.login(code) is not None
+    assert h.last_login() == NOW
+    assert h.shown() is False
+    # A second card opening shows a code that works, and a second sign-in moves
+    # the time again, so every home's card closes.
+    h.clock.now += 60
+    code = h.show()
+    assert h.login(code) is not None
+    assert h.last_login() == NOW + 60
+    # A wrong code changes nothing.
+    h.show()
+    assert h.login("000000" if h.code() != "000000" else "111111") is None
+    assert h.last_login() == NOW + 60
+
+
+def test_a_junk_last_login_reads_as_never(tmp_path):
+    h = make(tmp_path)
+    h.path.parent.mkdir(parents=True)
+    for junk in ("soon", None, True, [1]):
+        h.path.write_text(json.dumps({"code_key": KEY.hex(), "secret": "ab" * 32,
+                                     "last_login": junk}))
+        assert h.last_login() == 0.0
+
+
+def test_a_poll_after_a_login_does_not_reopen_its_window(tmp_path):
+    # The card asks every few seconds and one ask lands after a browser signed
+    # in: it sends the sign-in it knew of, so the runner leaves the window shut
+    # rather than re-arming digits the card is about to stop showing.
+    h = make(tmp_path)
+    code = h.show()
+    assert h.login(code) is not None
+    assert h.show(seen=0) == code  # the card's last ask
+    assert h.shown() is False
+    assert h.check(code) is False
+    # A card opened after the sign-in knows that login and opens a window again.
+    assert h.show(seen=h.last_login())
     assert h.shown() is True
-    assert h.session_ok(h.login(h.code())) is True
 
 
 def test_tampered_and_expired_tokens_refused(tmp_path):

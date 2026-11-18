@@ -584,10 +584,11 @@ def test_the_code_route_shows_the_code_and_opens_its_window(hh):
     run, url = hh
     status, reply = request(url + "/household/code", "POST", {})
     assert status == 200
-    assert set(reply) == {"code", "expires_in", "address"}
+    assert set(reply) == {"code", "expires_in", "address", "last_login"}
     assert len(reply["code"]) == 6 and set(reply["code"]) <= set("0123456789")
     assert 0 < reply["expires_in"] <= 60
     assert reply["address"] is None  # no WEB_URL on this runner
+    assert reply["last_login"] == 0  # nobody has signed in yet
     assert run.household.shown() is True
     assert run.household.check(reply["code"]) is True
     # Every ask pushes the window on: that is what a card's poll does while it
@@ -620,23 +621,49 @@ def test_a_code_signs_in_only_while_a_screen_shows_one(hh, capsys):
     assert request(url + "/household/session", "POST", {"token": reply["token"]}) == (200, {})
     assert request(url + "/household/session", "POST", {"token": "1.2.3"})[0] == 401
     assert request(url + "/household/session", "POST", {"token": 5})[0] == 401
-    # Typed the way it is read out: the space is ignored.
-    now = run.household.code()
+    # Typed the way it is read out: the space is ignored. The card asks again,
+    # since the code above was spent by the sign-in that used it.
+    now = request(url + "/household/code", "POST", {})[1]["code"]
     assert request(url + "/household/login", "POST", {"code": now[:3] + " " + now[3:]})[0] == 200
+
+
+def test_a_sign_in_spends_the_code_and_moves_last_login(hh):
+    # ADR 0031: one sign-in per card opening. The card reads last_login and
+    # closes itself, instead of leaving digits on the screen that no longer work.
+    run, url = hh
+    shown = request(url + "/household/code", "POST", {})[1]
+    assert shown["last_login"] == 0
+    assert request(url + "/household/login", "POST", {"code": shown["code"]})[0] == 200
+    # The card's last poll lands after the sign-in: it says what it had seen, so
+    # the runner does not reopen the window the login closed.
+    after = request(url + "/household/code", "POST", {"last_login": shown["last_login"]})[1]
+    assert after["last_login"] > shown["last_login"]
+    assert run.household.shown() is False
+    assert request(url + "/household/login", "POST", {"code": shown["code"]})[0] == 401
+    # A card opened after the sign-in (nothing seen yet) shows a code that works.
+    fresh = request(url + "/household/code", "POST", {})[1]
+    assert run.household.shown() is True
+    assert request(url + "/household/login", "POST", {"code": fresh["code"]})[0] == 200
 
 
 def test_sign_out_ends_every_session(hh):
     run, url = hh
-    code = request(url + "/household/code", "POST", {})[1]["code"]
-    token = request(url + "/household/login", "POST", {"code": code})[1]["token"]
+
+    # A code is spent by the sign-in that used it, so each one asks the card
+    # again (ADR 0031).
+    def sign_in():
+        code = request(url + "/household/code", "POST", {})[1]["code"]
+        return request(url + "/household/login", "POST", {"code": code})[1]["token"]
+
+    token = sign_in()
     assert request(url + "/household/session", "POST", {"token": token}) == (200, {})
     # From the TV, the LAN page (no screen to name) and a device: the same end.
     assert request(url + "/household/signout", "POST", {}) == (200, {})
     assert request(url + "/household/session", "POST", {"token": token})[0] == 401
-    token = request(url + "/household/login", "POST", {"code": run.household.code()})[1]["token"]
+    token = sign_in()
     assert request(url + "/household/signout", "POST", {"page": True}) == (200, {})
     assert request(url + "/household/session", "POST", {"token": token})[0] == 401
-    token = request(url + "/household/login", "POST", {"code": run.household.code()})[1]["token"]
+    token = sign_in()
     assert request(url + "/screens/d0123456789ab/household/signout", "POST", {}) == (200, {})
     assert request(url + "/household/session", "POST", {"token": token})[0] == 401
 

@@ -111,6 +111,11 @@ main.grouped { display: block; }
    it is said out loud. */
 #card .code { margin: 0; font: 700 9vh Quicksand, system-ui, sans-serif; letter-spacing: .6vh;
               text-align: center; font-variant-numeric: tabular-nums; }
+/* The sign-in code's QR (ADR 0031): the page's address with the code in its
+   fragment, so a browser signs in without typing. Dark on the white quiet zone
+   the standard asks for; 24vh is about 260 px on a 1080p screen, enough to scan
+   across a room. */
+#card .qr { width: 24vh; height: 24vh; }
 /* its minute running out: a thin bar that empties as the code changes */
 #card .bar.thin { width: 44vh; height: .8vh; margin-top: .5vh; }
 #card .bar.thin span { width: 100%; animation: none; transition: width .4s linear; }

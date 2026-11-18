@@ -610,13 +610,27 @@ def test_household_relays_the_runners_refusal(http, runner_api):
 
 
 def test_the_code_is_forwarded_and_its_answer_relayed(http, runner_api):
-    code = {"code": "123456", "expires_in": 42, "address": "http://couch.lan:8970"}
+    code = {"code": "123456", "expires_in": 42, "address": "http://couch.lan:8970",
+            "last_login": 0}
     runner_api["replies"][("POST", "/household/code")] = (200, code)
     assert post(http + "/api/household/code", {}) == (200, code)
     assert runner_api["posts"] == [("/household/code", {})]
     # A refusal keeps the runner's status and words (the card shows them).
     runner_api["replies"][("POST", "/household/code")] = (400, {"error": "no such screen"})
     assert post(http + "/api/household/code", {}) == (400, {"error": "no such screen"})
+
+
+def test_the_cards_last_poll_says_what_it_had_seen(http, runner_api):
+    # A poll after a sign-in must not reopen the used code's window (ADR 0031):
+    # the card sends the last sign-in it knew of, and only that travels on.
+    runner_api["replies"][("POST", "/household/code")] = (
+        200, {"code": "123456", "expires_in": 30, "address": None, "last_login": 1700000000})
+    assert post(http + "/api/household/code", {"last_login": 1699999990})[0] == 200
+    assert runner_api["posts"] == [("/household/code", {"last_login": 1699999990})]
+    # Anything that is not a number is not sent; a fresh card opens a window.
+    for junk in (None, True, "soon"):
+        assert post(http + "/api/household/code", {"last_login": junk})[0] == 200
+    assert runner_api["posts"][1:] == [("/household/code", {})] * 3
 
 
 def test_sign_out_is_forwarded(http, runner_api):

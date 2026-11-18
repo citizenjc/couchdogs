@@ -54,6 +54,17 @@ def test_the_key_is_kept_between_runs(tmp_path):
     assert json.loads((tmp_path / "household.json").read_text())["code_key"] == key
 
 
+def test_the_host_command_code_works_once(tmp_path):
+    # ./couchdogs code opens the same window a card does, and a sign-in spends it
+    # (ADR 0031): printed once, used once.
+    r = run(tmp_path)
+    code = code_of(r.stdout)
+    h = Household(tmp_path / "household.json")
+    assert h.login(code) is not None
+    assert h.shown() is False
+    assert h.login(code) is None
+
+
 def test_it_works_with_no_household_file_yet(tmp_path):
     # A household with no screen may never have opened the wizard.
     r = run(tmp_path / "state")

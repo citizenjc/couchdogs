@@ -54,6 +54,21 @@ Games on Whales (Wolf)
   names Wolf's copied sources include from its own core (`helpers/logger.hpp`,
   `helpers/utils.hpp`, `core/input.hpp`), without boost-log, range-v3 or inputtino.
 
+Project Nayuki's QR Code generator
+----------------------------------
+
+  stack/shell/web/qrcodegen.js            MIT
+
+  Copyright (c) Project Nayuki
+
+  The QR Code generator library (TypeScript version), released v1.8.0 at
+  https://github.com/nayuki/QR-Code-generator, commit
+  720f62bddb7226106071d4728c292cb1df519ceb. Copied unmodified except for a
+  header above it, compiled from typescript-javascript/qrcodegen.ts with
+  `tsc --strict --lib DOM,DOM.Iterable,ES6 --target ES6` (TypeScript 5.9.3);
+  that file carries the full MIT text. It draws the sign-in code's QR on the
+  home screens (ADR 0031).
+
 Stack Overflow
 --------------
 
