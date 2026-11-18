@@ -46,7 +46,7 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       screen or is installing. The image
                                       only: never volumes or household folders
 
-The household (M7c; the web service and the shell call these, TV paths only):
+The household (M7c; the web service and the shells call these):
 
   GET  /household                     {"password_set", "wizard", "watch": [card],
                                       "play": [card], "web_port", "web_url"?};
@@ -58,6 +58,13 @@ The household (M7c; the web service and the shell call these, TV paths only):
   POST /household/wizard {apps, password}
                                       {"queued": [ids]}; 400 before any change,
                                       409 when no longer due
+  GET  /screens/<device>/household    as the bare path, from a device's shell:
+  POST /screens/<device>/household/words|password|wizard
+                                      the wizard opens on whichever home is
+                                      first while it is due, TV or device (a
+                                      household may have no TV); no screen
+                                      needed. Login and session stay bare (the
+                                      web service's)
 
 A remote device's own screen (M6a, screens.py; the server calls these):
 
@@ -145,6 +152,8 @@ SCREEN_PATH = re.compile(
 # A device shell's icon request: its RUNNER_URL ends in /screens/<device>, and
 # the icons are the household's, so the device part only has to be there.
 SCREEN_ICON_PATH = re.compile(r"^/screens/[^/]+/store/icon/(.+)$")
+# A device shell's household calls (its RUNNER_URL ends in /screens/<device>).
+SCREEN_HOUSEHOLD_PATH = re.compile(r"^/screens/([^/]+)/household(?:/(words|password|wizard))?$")
 
 
 def reconcile_forever(runner: Runner, stop: threading.Event, every: float = RECONCILE_EVERY):
@@ -348,6 +357,10 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 return self.store_icon(icon.group(1))
             if self.path == "/household":
                 return self.call(runner.household_view)
+            household = SCREEN_HOUSEHOLD_PATH.match(self.path)
+            if household and household.group(2) is None:
+                device = household.group(1)
+                return self.call(lambda: registry().household(device).household_view())
             match = SCREEN_PATH.match(self.path)
             if match and match.group(2) in (None, "home"):
                 device = match.group(1)
@@ -380,6 +393,13 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 return self.screen_action(registry(), match.group(1), match.group(2))
             if self.path in HOUSEHOLD_POSTS:
                 return self.household(runner, self.path)
+            household = SCREEN_HOUSEHOLD_PATH.match(self.path)
+            if household and household.group(2) is not None:
+                try:
+                    owner = registry().household(household.group(1))
+                except (RunnerError, ScreenError) as e:
+                    return self.reply(400, {"error": str(e)})
+                return self.household(owner, "/household/" + household.group(2))
             if self.path not in ("/launch", "/stop", "/join", "/settings",
                                  "/store/install", "/store/remove"):
                 return self.reply(404, {"error": "not found"})

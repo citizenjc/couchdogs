@@ -78,7 +78,7 @@ Back up `DATA_DIR` and you have every pairing, setting and save. Move any folder
 
 1. Gamescope takes the TV and the home screen comes up on it; our server answers remote Moonlight devices ([docs/architecture.md](docs/architecture.md)).
 2. Pair a remote Moonlight device (phone, handheld): add the host in Moonlight. The TV's home screen shows a "Pair <name>?" card; type the PIN the device shows with the pad (Up/Down change a digit, Left/Right move, A sends). Without a TV, run `./couchdogs pair` on the host: it lists the devices waiting and asks for the PIN (or `./couchdogs pair 1234`, or `./couchdogs pair ID 1234` when several wait).
-3. Set the household password (for the LAN page: pairing and the store from a phone or laptop). The TV's first-run wizard shows three words as the password; on a host with no TV, run `./couchdogs password` (type one, or leave it empty to get three words). The page is at `http://<host address>:8970` (`WEB_PORT` in `.env`) and uses plain HTTP on the LAN (ADR 0022).
+3. Set the household password (for the LAN page: pairing and the store from a phone or laptop). The first-run wizard (on the TV, or on the first paired device's home when there is no TV) shows three words as the password; from a host shell, run `./couchdogs password` (type one, or leave it empty to get three words). The page is at `http://<host address>:8970` (`WEB_PORT` in `.env`) and uses plain HTTP on the LAN (ADR 0022).
 
 ### Moving from Wolf
 

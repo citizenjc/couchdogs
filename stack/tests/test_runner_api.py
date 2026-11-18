@@ -154,6 +154,11 @@ class FakeScreens:
         self.tv.calls.append(("device_remove", device, app_id))
         return self.tv.remove_app(app_id)
 
+    # The household's device paths: the same household, from any home.
+    def household(self, device):
+        screens_mod._check(device)
+        return self.tv
+
 
 @pytest.fixture
 def internal(fake):
@@ -656,6 +661,29 @@ def test_two_wizard_posts_at_once_queue_installs_once(hh):
     for t in threads:
         t.join()
     assert sorted(codes) == [200, 409, 409, 409] and calls == ["plex"]
+
+
+def test_a_device_home_meets_the_wizard_too(hh):
+    # A household may have no TV: the first device's home must get the wizard,
+    # through its shell's RUNNER_URL (/screens/<device>).
+    run, url = hh
+    dev = url + "/screens/d0123456789ab"
+    status, view = request(dev + "/household")
+    assert status == 200 and view["wizard"] is True
+    assert [a["id"] for a in view["play"]] == ["es-de"]
+    status, reply = request(dev + "/household/words", "POST", {})
+    assert status == 200 and len(reply["words"]) == 3
+    body = {"apps": ["plex"], "password": "acid acorn acre"}
+    assert request(dev + "/household/wizard", "POST", body) == (200, {"queued": ["plex"]})
+    # Done once for the household: the TV's poll drops it too.
+    assert request(url + "/household")[1]["wizard"] is False
+    assert request(dev + "/household/password", "POST", {"password": "other long words"}) == (200, {})
+    assert run.household.check("other long words")
+    # Not a device id, or the web service's own calls: refused.
+    assert request(url + "/screens/nope/household")[0] == 400
+    assert request(url + "/screens/nope/household/words", "POST", {})[0] == 400
+    for path in ("/household/login", "/household/session"):
+        assert request(dev + path, "POST", {"password": "x", "token": "x"})[0] == 404
 
 
 def test_household_never_logs_a_password_or_token(hh, capsys):

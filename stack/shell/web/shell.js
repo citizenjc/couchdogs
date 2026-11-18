@@ -32,8 +32,10 @@ for (const kind of ["selectstart", "dragstart", "mousedown"]) {
 // First run (M7c): on a box with no apps the page opens a wizard before the
 // home, five pages by pad (A next or toggle, B back, X other words): welcome,
 // Watch, Play, the household password, then Install. The Settings page holds
-// "Household password" to change it later. Any refusal from /api/household
-// (a device's shell, the runner down, an older runner) means no wizard.
+// "Household password" to change it later. The wizard opens on whichever home
+// is first while it is due, the TV's or a device's (a household may have no
+// TV), and closes on the others' next poll once one finishes it. Any refusal
+// from /api/household (the runner down, an older runner) means no wizard.
 // An app runs once per household: a launch refused because it
 // runs on another screen opens a card offering only to join it.
 // Joining (ADR 0025): every home has one "Join" tile beside the Store, only

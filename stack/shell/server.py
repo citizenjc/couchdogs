@@ -56,7 +56,8 @@ calls to the runner's internal API at RUNNER_URL:
   POST /api/household/wizard {apps, password}  {"queued": [ids]}; 409 once done
                                             All four go to the runner as sent, status
                                             and body back unchanged. There is no login
-                                            here: the TV is in the room. The page treats
+                                            here: the TV is in the room, and a device's
+                                            shell was paired. The page treats
                                             any non-200 from GET as "no wizard".
 
 A remote device's shell (M6c, ADR 0025) gets `join` and `joined` in its home:

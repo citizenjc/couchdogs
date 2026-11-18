@@ -603,6 +603,16 @@ class Screens:
         _check(device)
         return self._tv_runner().store()
 
+    def household(self, device: str) -> Runner:
+        """The runner holding the household, asked from `device`'s shell.
+
+        Like the store, the device is checked but needs no open screen: the
+        household (password, first-run wizard) is one for every home, so a
+        household with no TV meets the wizard on the first device that connects.
+        """
+        _check(device)
+        return self._tv_runner()
+
     def install(self, device: str, app_id: str) -> dict:
         _check(device)
         log(f"{device}: installing {app_id}")

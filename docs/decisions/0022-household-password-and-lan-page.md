@@ -8,7 +8,7 @@ Pairing and the store must work without a TV (owner, 2026-11-16: pairing "should
 
 ## Decision
 
-The household has one password: three common words from a fixed list of about 2,000 (the EFF short list, 33 bits), made by the runner and shown on the TV's wizard. The runner keeps it as a scrypt hash in `household.json` on its state volume (0600), with a secret that signs 30-day sessions; a new password makes a new secret, so every session ends. The `web` service (port 8970, plain HTTP, no Docker socket) asks the runner to check logins and sessions. Cookies are `HttpOnly` and `SameSite=Strict`; five wrong logins from one address lock it for a minute (a try counts from when it is sent, so tries sent at once cannot slip past). The page answers only to an IP address, localhost or a name in `WEB_URL`/`WEB_HOSTS`, so a website cannot reach it through DNS rebinding. A host with no password gets none from the page (a first-come form would be won by anyone on the LAN): `./couchdogs password` sets one from a host shell, writing the file the runner reads.
+The household has one password: three common words from a fixed list of about 2,000 (the EFF short list, 33 bits), made by the runner and shown on the first-run wizard. The wizard opens on whichever home is first while it is due, the TV's or a paired device's (a household may have no TV; owner, 2026-11-18), and closes on every home once one finishes it. The runner keeps it as a scrypt hash in `household.json` on its state volume (0600), with a secret that signs 30-day sessions; a new password makes a new secret, so every session ends. The `web` service (port 8970, plain HTTP, no Docker socket) asks the runner to check logins and sessions. Cookies are `HttpOnly` and `SameSite=Strict`; five wrong logins from one address lock it for a minute (a try counts from when it is sent, so tries sent at once cannot slip past). The page answers only to an IP address, localhost or a name in `WEB_URL`/`WEB_HOSTS`, so a website cannot reach it through DNS rebinding. A host with no password gets none from the page (a first-come form would be won by anyone on the LAN): `./couchdogs password` sets one from a host shell, writing the file the runner reads.
 
 ## Consequences
 
@@ -20,3 +20,4 @@ The household has one password: three common words from a fixed list of about 2,
 - Signed-in LAN users can send a pairing PIN, so they can pair a device for the household.
 - A restart of `web` keeps sessions (they are signed, the secret is the runner's). A new password signs everyone out.
 - One source of truth: the TV, the LAN page and the host command all go through the runner's file.
+- A paired device's home can run the wizard and set a new password with no login, like the TV: pairing already made it the household's.
