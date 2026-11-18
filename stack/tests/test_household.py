@@ -31,6 +31,9 @@ def test_set_and_check_password_case_and_space_insensitive(tmp_path):
     h.set_password("acid acorn acre")
     assert h.password_set is True
     assert h.check("Acid Acorn Acre ") is True
+    # Phone keyboards: no spaces, double spaces, a capital at the start.
+    assert h.check("acidacornacre") is True
+    assert h.check("Acid  acorn   acre") is True
     assert h.check("acid acorn acr") is False
     assert h.check(None) is False
     assert h.check(12345678) is False
@@ -55,7 +58,7 @@ def test_file_is_0600_and_holds_no_password_text(tmp_path):
     raw = p.read_text()
     assert "acid" not in raw and "acorn" not in raw
     data = json.loads(raw)
-    assert set(data["password"]) == {"salt", "hash", "n", "r", "p"}
+    assert set(data["password"]) == {"salt", "hash", "n", "r", "p", "norm"}
     assert (data["password"]["n"], data["password"]["r"], data["password"]["p"]) == (16384, 8, 1)
     assert len(bytes.fromhex(data["password"]["salt"])) == 16
     assert len(bytes.fromhex(data["secret"])) == 32
@@ -209,3 +212,18 @@ def test_at_most_two_scrypt_runs_at_once(tmp_path, monkeypatch):
     for t in threads:
         t.join()
     assert state["most"] == 2
+
+
+def test_a_password_hashed_before_norm_keeps_its_old_rule(tmp_path):
+    import household
+    h = make(tmp_path)
+    h.path.parent.mkdir(parents=True, exist_ok=True)
+    salt = b"s" * 16
+    digest = household._scrypt("acid acorn acre", salt, **household.SCRYPT).hex()
+    h.path.write_text(json.dumps({"password": {"salt": salt.hex(), "hash": digest,
+                                               **household.SCRYPT}, "secret": "ab" * 32}))
+    assert h.check(" Acid Acorn Acre") is True
+    assert h.check("acidacornacre") is False  # the spaces were part of that hash
+    h.path.write_text(json.dumps({"password": {"salt": salt.hex(), "hash": digest,
+                                               **household.SCRYPT, "norm": "other"}}))
+    assert h.password_set is False  # an unknown rule is a malformed entry

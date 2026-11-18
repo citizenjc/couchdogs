@@ -1049,7 +1049,7 @@ function wizardView() {
     if (wizard.passwordSet) {
       view.text = "A household password is set";
     } else {
-      view.text = "These words sign in a phone or laptop:";
+      view.text = "These words sign in a phone or laptop (spaces optional):";
       view.words = wordsText(wizard.words);
       view.address = wizard.webUrl ? wizard.webUrl
         : "On a phone or laptop: this machine's address, port " + wizard.webPort;
@@ -1240,10 +1240,14 @@ function wizardDone(installing) {
 }
 
 // Options > Household password: three new words, A saves them, X draws others.
+// The card never shows the current password (only its hash is stored), so it
+// must say these words are new: two homes showing different words looked like
+// two passwords.
 let passwordToken = 0;
 function openPassword() {
-  open({ kind: "password", title: "Household password",
-         text: "These words sign in a phone or laptop", words: null, saved: false });
+  open({ kind: "password", title: "New household password",
+         text: "A makes these words the password. Until then the current one stays.",
+         words: null, saved: false });
   passwordFetch();
 }
 

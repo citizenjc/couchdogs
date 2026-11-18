@@ -6,7 +6,7 @@ web page can ask: one source of truth for "has the wizard been finished" and
 never published to the LAN itself (the web service is the LAN face).
 
 The file is JSON in the `DATA_DIR/runner` folder, mode 0600:
-`{"password": {"salt", "hash", "n", "r", "p"}, "secret", "wizard_done"}`.
+`{"password": {"salt", "hash", "n", "r", "p", "norm"}, "secret", "wizard_done"}`.
 The password is stored only as an scrypt hash. `secret` signs session tokens;
 a new password makes a new secret, so every session of the old one ends.
 
@@ -42,15 +42,25 @@ def _log(message: str):
     print(f"runner: household: {message}", file=sys.stderr, flush=True)
 
 
-def _normal(password: str) -> str:
+# How a typed password is made comparable. "nospace" (every password set from
+# now on): case and every space ignored, so "acid acorn acre", "acidacornacre"
+# and a phone keyboard's double space or capital all match. An entry without
+# "norm" was hashed before that and keeps its old rule (ends trimmed, case
+# ignored), or it would never match again.
+NORM = "nospace"
+
+
+def _normal(password: str, norm=None) -> str:
+    if norm == NORM:
+        return "".join(password.split()).lower()
     return password.strip().lower()
 
 
-def _scrypt(password: str, salt: bytes, n: int, r: int, p: int) -> bytes:
+def _scrypt(password: str, salt: bytes, n: int, r: int, p: int, norm=None) -> bytes:
     # maxmem: OpenSSL's default limit (32 MB) is just under n=2**14, r=8 plus overhead
     # on some builds, so say what we need (16 MiB for the table, with headroom).
     with SCRYPT_SLOTS:
-        return hashlib.scrypt(_normal(password).encode(), salt=salt, n=n, r=r, p=p,
+        return hashlib.scrypt(_normal(password, norm).encode(), salt=salt, n=n, r=r, p=p,
                               dklen=32, maxmem=64 * 1024 * 1024)
 
 
@@ -93,7 +103,7 @@ class Household:
             _log(f"{message}; acting as empty")
 
     def _password(self):
-        """(salt, hash, n, r, p) from the file, or None when none is set or the
+        """(salt, hash, n, r, p, norm) from the file, or None when none is set or the
         entry is malformed."""
         entry = self._read().get("password")
         if not isinstance(entry, dict):
@@ -106,11 +116,14 @@ class Household:
             n, r, p = (entry[k] for k in ("n", "r", "p"))
             if not all(type(v) is int and v > 0 for v in (n, r, p)):
                 raise ValueError("bad scrypt cost")
+            norm = entry.get("norm")
+            if norm not in (None, NORM):
+                raise ValueError("unknown norm")
         except (KeyError, TypeError, ValueError):
             self._bad(("entry", repr(sorted(entry))), "password entry is malformed")
             return None
         self._logged = None  # a good entry again: a later bad one is news
-        return salt, digest, n, r, p
+        return salt, digest, n, r, p, norm
 
     def _secret(self):
         try:
@@ -147,9 +160,9 @@ class Household:
         stored = self._password()
         if stored is None:
             return False
-        salt, digest, n, r, p = stored
+        salt, digest, n, r, p, norm = stored
         try:
-            got = _scrypt(password, salt, n, r, p)
+            got = _scrypt(password, salt, n, r, p, norm)
         except (ValueError, MemoryError):
             return False
         return hmac.compare_digest(got, digest)
@@ -187,13 +200,13 @@ class Household:
     # -- writing ----------------------------------------------------------
 
     def set_password(self, password) -> None:
-        if not isinstance(password, str) or not MIN_LEN <= len(password.strip()) <= MAX_LEN:
+        if not isinstance(password, str) or not MIN_LEN <= len(_normal(password, NORM)) <= MAX_LEN:
             raise ValueError(f"password must be {MIN_LEN} to {MAX_LEN} characters")
         salt = secrets.token_bytes(16)
-        digest = _scrypt(password, salt, **SCRYPT).hex()  # slow: before the lock
+        digest = _scrypt(password, salt, **SCRYPT, norm=NORM).hex()  # slow: before the lock
         with self._lock:
             data = self._read()
-            data["password"] = {"salt": salt.hex(), "hash": digest, **SCRYPT}
+            data["password"] = {"salt": salt.hex(), "hash": digest, **SCRYPT, "norm": NORM}
             data["secret"] = secrets.token_hex(32)  # ends every old session
             self._write(data)
 
