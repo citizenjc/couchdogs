@@ -57,10 +57,13 @@ The household (M7c; the web service and the shells call these):
                                       "web_port", "web_url"?}; the lists only
                                       while the wizard is due
   POST /household/code                {"code": "123456", "expires_in": <s left in
-                                      this minute>, "address"}; opens the window
-                                      a typed code works in (ADR 0031)
+                                      this minute>, "address", "last_login"};
+                                      opens the window a typed code works in and
+                                      says when a browser last signed in (ADR
+                                      0031)
   POST /household/login {code}        {"token"}; 401 a wrong code, or one typed
-                                      while no screen shows a code
+                                      while no screen shows a code. A right
+                                      code is used up by that sign-in
   POST /household/session {token}     {} or 401
   POST /household/signout {page?}     {}; a new secret, so every session ends.
                                       From the TV's shell, or the LAN page with
@@ -292,7 +295,9 @@ class _Handler(BaseHTTPRequestHandler):
         if body is None:
             return
         if path == "/household/code":
-            return self.call(lambda: runner.household_code())
+            # `last_login` (optional) is what the asking card last saw: a poll
+            # after a newer sign-in must not reopen the used code's window.
+            return self.call(lambda: runner.household_code(body.get("last_login")))
         if path == "/household/wizard":
             return self.call(lambda: runner.household_wizard(body.get("apps")))
         if path == "/household/session":

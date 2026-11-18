@@ -596,20 +596,26 @@ class Runner:
             self.household.finish_wizard()
         return {"queued": ids}
 
-    def household_code(self) -> dict:
+    def household_code(self, seen=None) -> dict:
         """The code a home's card shows: this minute's, and the window it works in.
 
         Showing it (rather than only reading it) is what makes a typed code
-        count, so the card's poll keeps the window open while it is up.
+        count, so the card's poll keeps the window open while it is up. `seen`
+        is the last sign-in the card knew of: a poll that arrives after a newer
+        one is that card's last, and does not reopen the window the login
+        closed (one sign-in per card opening).
         """
         # One instant for both: a code from one minute with the seconds left of
         # the next would stay on the card a whole minute after it changed.
         now = self.household.clock()
-        code = self.household.show(now=now)
+        code = self.household.show(now=now, seen=seen)
         # The shell draws the address as it is; with no WEB_URL it says where the
         # page is instead (this runner cannot know the host's LAN address).
+        # `last_login` tells a card that saw an older one to close itself, since
+        # the sign-in spent the code it shows (ADR 0031).
         return {"code": code, "expires_in": self.household.expires_in(now),
-                "address": self.env.get("WEB_URL") or None}
+                "address": self.env.get("WEB_URL") or None,
+                "last_login": self.household.last_login()}
 
     def household_login(self, code) -> dict:
         token = self.household.login(code)

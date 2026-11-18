@@ -6,12 +6,14 @@ web page can ask: one source of truth for "has the wizard been finished" and
 loopback, never published to the LAN itself (the web service is the LAN face).
 
 The file is JSON in the `DATA_DIR/runner` folder, mode 0600:
-`{"code_key", "shown_until", "secret", "wizard_done"}`. There is nothing to
-memorise and nothing to choose: the code is six digits made from `code_key`
-and the current minute (TOTP style), the code of the minute before works too,
-and a code only works while a screen shows one (`shown_until`, a unix time) or
-`./couchdogs code` on the host printed it. `secret` signs session tokens; a
-sign-out writes a new one, so every session ends.
+`{"code_key", "shown_until", "last_login", "secret", "wizard_done"}`. There
+is nothing to memorise and nothing to choose: the code is six digits made from
+`code_key` and the current minute (TOTP style), the code of the minute before
+works too, and a code only works while a screen shows one (`shown_until`, a
+unix time) or `./couchdogs code` on the host printed it. A right code is used
+up by the login it signs in: the window closes and `last_login` (a unix time)
+moves, which is how a home's card knows to close itself. `secret` signs session
+tokens; a sign-out writes a new one, so every session ends.
 
 `shown_until` is in the file rather than in the runner's memory because
 `./couchdogs code` runs as its own process in the runner container: it opens
@@ -68,6 +70,38 @@ def _hex(value, size: int):
     except ValueError:
         return None
     return data if len(data) == size else None
+
+
+def _number(value) -> bool:
+    """A number from the file or a request: JSON has one boolean that Python
+    reads as an int."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _last_login(data: dict) -> float:
+    """When a browser last signed in, from a file's content; 0 for none."""
+    value = data.get("last_login")
+    return float(value) if _number(value) else 0.0
+
+
+def _window_open(data: dict, now: float) -> bool:
+    """Whether the window in `data` is open at `now`.
+
+    A window further ahead than any show() opens means the clock went back
+    since it was written: closed, not open for that long.
+    """
+    until = data.get("shown_until")
+    if isinstance(until, bool) or not isinstance(until, (int, float)):
+        return False
+    left = float(until) - now
+    return 0 < left <= CODE_HOST_SECONDS
+
+
+def _matches(key: bytes, typed: str, now: float) -> bool:
+    """The current minute's code or the one before it: a code typed as the
+    minute turns is not refused."""
+    minute = int(now // CODE_PERIOD)
+    return any(hmac.compare_digest(typed, _code(key, m)) for m in (minute, minute - 1))
 
 
 def _typed(code):
@@ -173,9 +207,7 @@ class Household:
 
     def _shown_until(self) -> float:
         until = self._read().get("shown_until")
-        if isinstance(until, bool) or not isinstance(until, (int, float)):
-            return 0.0
-        return float(until)
+        return float(until) if _number(until) else 0.0
 
     # -- the code ---------------------------------------------------------
 
@@ -191,30 +223,39 @@ class Household:
         return max(1, math.ceil(CODE_PERIOD - now % CODE_PERIOD))
 
     def shown(self) -> bool:
-        """Whether a screen (or ./couchdogs code) is showing a code right now.
+        """Whether a screen (or ./couchdogs code) is showing a code right now."""
+        return _window_open(self._read(), self.clock())
 
-        A window further ahead than any show() opens means the clock went
-        back since it was written: closed, not open for that long.
+    def last_login(self) -> float:
+        """When a browser last signed in (unix time), or 0 when none has.
+
+        A card renders this from its first answer and closes itself when a
+        later answer carries a newer one: its code has been used up.
         """
-        left = self._shown_until() - self.clock()
-        return 0 < left <= CODE_HOST_SECONDS
+        return _last_login(self._read())
 
-    def show(self, seconds: float = CODE_SHOWN_SECONDS, now=None) -> str:
+    def show(self, seconds: float = CODE_SHOWN_SECONDS, now=None, seen=None) -> str:
         """Open the window a typed code works in, and answer this minute's code.
 
         Called when a home asks for the code (its card is up) and by the host
         command: the same window, a different length. A window already open
         for longer (the host command's) is not cut short.
+
+        `seen` is the last sign-in the caller knew of. A card asks every few
+        seconds and one of those asks lands after a browser signed in: with a
+        newer sign-in in the file than the one it knew, that ask is the card's
+        last and it does not reopen the window the login closed. One sign-in
+        per card opening, not one per poll.
         """
         now = self.clock() if now is None else now
         with self._locked():
             data = self._read()
-            until = now + seconds
-            old = data.get("shown_until")
-            if (isinstance(old, (int, float)) and not isinstance(old, bool)
-                    and until < old <= now + CODE_HOST_SECONDS):
-                until = old
-            data["shown_until"] = until
+            if not (_number(seen) and _last_login(data) > seen):
+                until = now + seconds
+                old = data.get("shown_until")
+                if (_number(old) and until < old <= now + CODE_HOST_SECONDS):
+                    until = old
+                data["shown_until"] = until
             self._write(data)  # also makes the key on the first need
         return _code(_hex(data["code_key"], KEY_BYTES), int(now // CODE_PERIOD))
 
@@ -226,12 +267,12 @@ class Household:
         no screen showing a code there is nothing to guess.
         """
         typed = _typed(code)
-        if typed is None or not self.shown():
+        if typed is None:
             return False
         now = self.clock() if now is None else now
-        key = self._code_key()
-        minute = int(now // CODE_PERIOD)
-        return any(hmac.compare_digest(typed, _code(key, m)) for m in (minute, minute - 1))
+        data = self._read()
+        key = _hex(data.get("code_key"), KEY_BYTES)
+        return key is not None and _window_open(data, now) and _matches(key, typed, now)
 
     # -- sessions ---------------------------------------------------------
 
@@ -239,13 +280,29 @@ class Household:
         return hmac.new(secret, f"{expiry}.{rnd}".encode(), hashlib.sha256).hexdigest()
 
     def login(self, code):
-        """A session token for a right code, or None."""
-        if not self.check(code):
+        """A session token for a right code, or None.
+
+        A right code is used up by the sign-in it lets in: the window closes and
+        `last_login` moves. One sign-in per card opening, so a code left on the
+        screen cannot sign in a second browser; the card reads the new time and
+        closes itself. The check and the write hold the file lock together, so
+        two tries at once cannot both spend the same code.
+        """
+        typed = _typed(code)
+        if typed is None:
             return None
-        secret = self._secret()
-        if secret is None:
-            return None
-        expiry = str(int(self.clock()) + SESSION_SECONDS)
+        with self._locked():
+            data = self._read()
+            now = self.clock()
+            key = _hex(data.get("code_key"), KEY_BYTES)
+            secret = _hex(data.get("secret"), KEY_BYTES)
+            if (key is None or secret is None
+                    or not _window_open(data, now) or not _matches(key, typed, now)):
+                return None
+            data["last_login"] = now
+            data["shown_until"] = now
+            self._write(data)
+        expiry = str(int(now) + SESSION_SECONDS)
         rnd = secrets.token_hex(8)
         return f"{expiry}.{rnd}.{self._sign(secret, expiry, rnd)}"
 
