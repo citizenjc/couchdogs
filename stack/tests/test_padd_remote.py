@@ -542,3 +542,76 @@ def test_a_tv_pad_coming_home_moves_a_guest_off_its_number(rig):
 
     assert rig.router.owner(TV_SHELL, 1) == LOCAL_PAD
     assert rig.router.owner(TV_SHELL, 2) == f"remote:{OTHER}:0"
+
+
+# -- a hold's progress (ADR 0033) -------------------------------------------
+
+def test_a_hold_notice_goes_to_the_screen_s_overlay_or_the_device_s_stream():
+    from padd import Notices
+    posts = []
+    sent = []
+
+    class Link:
+        def send(self, message):
+            sent.append(message)
+            return True
+
+    notices = Notices("http://runner:8980", post=lambda url, body: posts.append((url, body)) or True)
+    notices.link = Link()
+
+    # On its own screen: the screen's overlay, through the runner (the TV's bare
+    # route, a device's own path).
+    notices._send("tv", "Home", True)
+    notices._send("d0123456789ab", "Home", True)
+    notices._send("tv", "Home", False)
+    assert posts == [
+        ("http://runner:8980/notify", {"op": "progress", "label": "Home", "seconds": 1.0}),
+        ("http://runner:8980/screens/d0123456789ab/notify",
+         {"op": "progress", "label": "Home", "seconds": 1.0}),
+        ("http://runner:8980/notify", {"op": "cancel"}),
+    ]
+    assert sent == []
+
+    # Joined to another screen: the person sees that screen, so its stream draws
+    # the pill, from one start and one cancel.
+    notices._send("d0123456789ab", "Leave", True)
+    notices._send("d0123456789ab", "Leave", False)
+    assert sent == [{"op": "hold", "device": "d0123456789ab", "down": True, "seconds": 1.0},
+                    {"op": "hold", "device": "d0123456789ab", "down": False, "seconds": 1.0}]
+    assert len(posts) == 3
+
+
+def test_a_notice_never_waits_for_a_slow_runner():
+    from padd import Notices
+    posts = []
+
+    def post(url, body):
+        posts.append(url)
+        return False  # the runner is down
+
+    notices = Notices("http://runner:8980", post=post)
+    notices.hold(1, "tv", "Home", True)
+    deadline = time.monotonic() + 2
+    while not posts and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert posts == ["http://runner:8980/notify"]
+
+
+def test_a_keyboard_escape_hold_arrives_as_a_hold_without_a_pad(rig):
+    # A laptop has no pad at all, so the server's lone-Escape hold names only the
+    # device (control.cpp), and the router runs the pill and the Home a lone Back
+    # on that device's pad gets. A malformed one is dropped and logged once.
+    remote = Remote(rig.router)
+    holds = []
+    rig.router.on_hold = lambda player, screen, label, down: holds.append((player, screen, label, down))
+
+    remote.remote_message({"op": "hold_start", "device": DEVICE})
+    remote.remote_message({"op": "hold_home", "device": DEVICE})
+    assert holds == [(None, DEVICE, "Home", True), (None, DEVICE, "Home", False)]
+    assert rig.home == [DEVICE]
+
+    remote.remote_message({"op": "hold_start", "device": ""})
+    remote.remote_message({"op": "hold_start", "device": "d:x"})
+    remote.remote_message({"op": "hold_start"})
+    assert len(remote._logged) == 1
+    assert rig.home == [DEVICE]

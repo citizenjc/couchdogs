@@ -187,7 +187,10 @@ const CARDS = {
   posts.length = 0;
   timeouts.length = 0;
   created = [];
-  run("shared.tv = true; shared.household = true; shared.joinable = true; settingsPage = { row: 2 }; settingsPlay();");
+  // The row's own index: Controls sits before the code (ADR 0033), so a number
+  // here would open the wrong card.
+  run("shared.tv = true; shared.household = true; shared.joinable = true; " +
+      "settingsPage = { row: settingsRows().findIndex((r) => r.key === 'code') }; settingsPlay();");
   out.settingLabels = run("settingsRows().map((r) => r.label)");
   await tick(); await tick();
   const at = (id, prop) => run("document.getElementById(" + JSON.stringify(id) + ")." + prop);
@@ -233,15 +236,16 @@ const CARDS = {
   lastLogin += 30;
   timeouts.splice(0).forEach((fn) => fn());
   await tick(); await tick();
-  out.signedInCard = { kind: run("card && card.kind"), title: run("card && card.title"),
-                       text: run("card && card.text"),
-                       timer: run("card && 'timer' in card") };
-  // Its poll is over (no new ask), and like a toast the card goes away by itself.
+  // ADR 0033: the news goes to the status pill, not to a card left open on a
+  // home nobody may be looking at.
+  out.signedIn = { card: run("card && card.kind"),
+                   notices: posts.filter((p) => p[0] === "/api/notify").map((p) => p[1]) };
+  // Its poll is over: no new ask, and no card is left open.
   const asked = posts.filter((p) => p[0] === "/api/household/code").length;
   timeouts.splice(0).forEach((fn) => fn());
   await tick(); await tick();
-  out.signedInCard.askedAfter = posts.filter((p) => p[0] === "/api/household/code").length - asked;
-  out.signedInCard.after = run("card && card.kind");
+  out.signedIn.askedAfter = posts.filter((p) => p[0] === "/api/household/code").length - asked;
+  out.signedIn.after = run("card && card.kind");
   run("close()");
 
   // No WEB_URL: the card names the page instead of an address.
@@ -386,12 +390,13 @@ def test_the_qr_is_redrawn_only_when_the_code_changes(seen):
 
 def test_a_newer_sign_in_closes_the_card_and_says_so(seen):
     # A card that stays up shows digits nothing accepts any more: one sign-in
-    # per card opening, and the home says who did it.
-    card = seen["signedInCard"]
-    assert card["kind"] == "message" and card["title"] == "Signed in"
-    assert card["text"] == "Signed in from a browser."
-    assert card["askedAfter"] == 0  # its poll is over
-    assert card["timer"] is True and card["after"] is None  # it closes itself
+    # per card opening. The news goes to the status pill (ADR 0033), so no card
+    # is left open on a home nobody may be looking at.
+    signed_in = seen["signedIn"]
+    assert signed_in["card"] is None
+    assert signed_in["notices"] == [{"text": "Signed in from a browser", "seconds": 4}]
+    assert signed_in["askedAfter"] == 0  # its poll is over
+    assert signed_in["after"] is None
 
 
 def test_the_card_polls_while_it_is_up_so_the_code_stays_typable(seen):

@@ -78,6 +78,13 @@ const probe = `
     out.aboutFullUrl = card.text;
     close();
 
+    // Controls (ADR 0033): the gestures in plain words, on every home, and no
+    // device kinds in it.
+    settingsPage.row = rowOf("controls");
+    settingsPlay();
+    out.controls = { title: card.title, text: card.text };
+    close();
+
     // Devices: the row asks for the list first, and the card opens from that
     // answer (never a card stuck on "Loading..." for ever).
     pairedDevices = null;
@@ -199,10 +206,25 @@ def test_the_settings_tile_is_the_last_one_on_every_home(page):
     assert page["page"]["icon"] == "icons/header-settings.svg"
 
 
+def test_the_controls_card_explains_the_gestures(page):
+    controls = page["controls"]
+    assert controls["title"] == "Controls"
+    assert "Guide" in controls["text"] and "held" in controls["text"]
+    # The TV's own pads have no lone Back, so the card says plainly that the TV
+    # differs and what a streamed device's pad and keyboard do instead.
+    assert "TV" in controls["text"]
+    assert "Back" in controls["text"] and "1 s" in controls["text"]
+    assert "Esc" in controls["text"]
+    # All homes are equal: no device kind is named (ADR 0029, 0032).
+    for word in ("handheld", "phone", "tablet", "laptop", "PC"):
+        assert word not in controls["text"]
+
+
 def test_the_page_has_the_rows_the_owner_asked_for(page):
     assert page["page"]["rows"] == [
         ["Devices", ""],  # the count is the server's, and it has not answered yet
         ["Others can join this screen", "On"],
+        ["Controls", "Gestures"],
         ["Sign-in code", ""],
         ["Group apps by kind", "Off"],
         ["Clock", "24-hour"],
@@ -216,6 +238,7 @@ def test_a_device_home_has_the_household_rows_and_its_own_name(page):
         ["This device", "Handheld"],
         ["Devices", ""],
         ["Others can join this screen", "On"],
+        ["Controls", "Gestures"],
         ["Sign-in code", ""],
         ["Group apps by kind", "Off"],
         ["Clock", "24-hour"],

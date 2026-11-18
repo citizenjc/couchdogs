@@ -55,7 +55,8 @@ services:
   # The TV's viewer of a device screen (ADR 0018); the runner starts it.
   viewer-image:
     build:
-      # stack/: it copies the server's marker script and the shell's font.
+      # stack/: it copies the server's marker script, the pill's art module
+      # (images/screen/pill.py, ADR 0033) and the shell's font.
       context: .
       dockerfile: images/viewer/Dockerfile
       additional_contexts:

@@ -99,15 +99,19 @@ set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(simplewebserver)
 set(BUILD_TESTING ${COUCHDOGS_BUILD_TESTING} CACHE BOOL "" FORCE)
 
-# The app icon Moonlight asks for on /appasset and the "On the TV" marker's two
-# PNGs. They are baked into the binary the way Wolf bakes its PIN page, so the
-# runtime image needs no extra file; the icon is generated from
-# brand/couchdogs-boxart.svg (see brand/README.md), the marker by make_marker.py.
+# The app icon Moonlight asks for on /appasset and the status pill's PNGs
+# (ADR 0033). They are baked into the binary the way Wolf bakes its PIN page, so
+# the runtime image needs no extra file; the icon is generated from
+# brand/couchdogs-boxart.svg (see brand/README.md), the pill by make_marker.py
+# from stack/images/screen/pill.py.
 set(BRAND_ICON ${CMAKE_CURRENT_SOURCE_DIR}/brand/couchdogs-boxart.png)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${BRAND_ICON})
-set(MARKER_PILL ${CMAKE_CURRENT_SOURCE_DIR}/brand/on-tv-pill.png)
-set(MARKER_GLYPH ${CMAKE_CURRENT_SOURCE_DIR}/brand/on-tv-glyph.png)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${MARKER_PILL} ${MARKER_GLYPH})
+set(MARKER_ON_TV ${CMAKE_CURRENT_SOURCE_DIR}/brand/on-tv-pill.png)
+set(MARKER_ON_SCREEN ${CMAKE_CURRENT_SOURCE_DIR}/brand/on-screen-pill.png)
+set(MARKER_BADGE ${CMAKE_CURRENT_SOURCE_DIR}/brand/join-badge.png)
+file(GLOB MARKER_LEAVE ${CMAKE_CURRENT_SOURCE_DIR}/brand/leave-*.png)
+list(SORT MARKER_LEAVE)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+             ${BRAND_ICON} ${MARKER_ON_TV} ${MARKER_ON_SCREEN} ${MARKER_BADGE} ${MARKER_LEAVE})
 function(make_includable input_file output_file symbol)
     # HEX first: the bytes are a PNG, and a raw string literal in C++ source
     # cannot hold arbitrary binary safely.
@@ -118,9 +122,32 @@ function(make_includable input_file output_file symbol)
             "inline constexpr unsigned char ${symbol}[] = {${content}};\n"
             "inline constexpr unsigned long ${symbol}Size = sizeof(${symbol});\n")
 endfunction()
+# The progress frames are one image each, and a table so marker_art() can decode
+# every frame without a symbol per file in C++.
+function(make_frames_includable output_file symbol files)
+    file(WRITE ${output_file} "// Generated at configure time; do not edit.\n")
+    set(index 0)
+    foreach(input_file ${files})
+        file(READ ${input_file} content HEX)
+        string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," content "${content}")
+        file(APPEND ${output_file}
+                "inline constexpr unsigned char ${symbol}${index}[] = {${content}};\n")
+        math(EXPR index "${index} + 1")
+    endforeach()
+    file(APPEND ${output_file}
+            "inline constexpr std::pair<const unsigned char *, unsigned long> ${symbol}Frames[] = {\n")
+    set(index 0)
+    foreach(input_file ${files})
+        file(APPEND ${output_file} "    {${symbol}${index}, sizeof(${symbol}${index})},\n")
+        math(EXPR index "${index} + 1")
+    endforeach()
+    file(APPEND ${output_file} "};\n")
+endfunction()
 make_includable(${BRAND_ICON} ${CMAKE_CURRENT_BINARY_DIR}/brand/icon.include.hpp kBrandIconPng)
-make_includable(${MARKER_PILL} ${CMAKE_CURRENT_BINARY_DIR}/brand/marker-pill.include.hpp kOnTvPillPng)
-make_includable(${MARKER_GLYPH} ${CMAKE_CURRENT_BINARY_DIR}/brand/marker-glyph.include.hpp kOnTvGlyphPng)
+make_includable(${MARKER_ON_TV} ${CMAKE_CURRENT_BINARY_DIR}/brand/marker-on-tv.include.hpp kMarkerOnTvPng)
+make_includable(${MARKER_ON_SCREEN} ${CMAKE_CURRENT_BINARY_DIR}/brand/marker-on-screen.include.hpp kMarkerOnScreenPng)
+make_includable(${MARKER_BADGE} ${CMAKE_CURRENT_BINARY_DIR}/brand/marker-badge.include.hpp kMarkerBadgePng)
+make_frames_includable(${CMAKE_CURRENT_BINARY_DIR}/brand/leave-frames.include.hpp kLeavePng "${MARKER_LEAVE}")
 
 # Everything in src/ except the entry point, so tests can link the parts.
 file(GLOB CORE_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
@@ -168,6 +195,7 @@ add_executable(server_tests
         tests/test_encode_process.cpp
         tests/test_encoder.cpp
         tests/test_http.cpp
+        tests/test_key_hold.cpp
         tests/test_marker.cpp
         tests/test_moonlight.cpp
         tests/test_pacer.cpp

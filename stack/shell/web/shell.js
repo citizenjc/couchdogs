@@ -166,6 +166,14 @@ async function api(path, body) {
 
 function byId(id) { return apps.find((a) => a.id === id); }
 
+// One short note on the screen's status pill (ADR 0033). The runner draws it
+// over whatever shows, in the same pill a join or a hold uses, so the page does
+// not keep a card open for something nobody has to answer. A notice that does
+// not reach the runner is dropped: it is a courtesy, never a refusal.
+function toast(text, seconds = 4) {
+  api("/api/notify", { text, seconds }).catch(() => {});
+}
+
 // A remote device's home also lists the screens it can join (ADR 0025: the TV
 // and the other devices). They are one tile and one page, not a tile each.
 // Remember what the runner said about joining. Names are text only (textContent).
@@ -399,14 +407,22 @@ function hints() {
 
 function open(next) {
   if (card && card.timer) clearTimeout(card.timer);
-  card = next;
   const box = $("card");
-  if (!card) {
-    $("overlay").className = "";
-    box.replaceChildren();
+  if (!next) {
+    card = null;
+    // Let the card fade out before its content goes: a node removed in the same
+    // frame cannot animate (ADR 0033: cards in and out, nothing else moves).
+    $("overlay").className = "closing";
+    setTimeout(() => {
+      if (card === null) {
+        $("overlay").className = "";
+        box.replaceChildren();
+      }
+    }, 160);
     hints();
     return;
   }
+  card = next;
   const parts = [];
   if (card.app && card.app.icon) {
     parts.push(appIcon(card.app.icon, "icon" + (card.kind === "start" ? "" : " small")));
@@ -925,6 +941,9 @@ function settingsRows() {
   if (typeof shared.joinable === "boolean") {
     rows.push({ key: "join", label: "Others can join this screen", value: onOff(shared.joinable) });
   }
+  // Every home, whether or not it has a household: the gestures are the same
+  // on every screen (ADR 0033).
+  rows.push({ key: "controls", label: "Controls", value: "Gestures" });
   if (shared.household) rows.push({ key: "code", label: "Sign-in code", value: "" });
   if (shared.household) {
     rows.push({ key: "group", label: "Group apps by kind", value: onOff(prefs.groupByKind) });
@@ -994,6 +1013,7 @@ function settingsPlay() {
   // yet (a press right after opening Settings showed "Loading..." for ever).
   if (row.key === "devices") return loadDevices(true);
   if (row.key === "join") return setJoinable(!shared.joinable);
+  if (row.key === "controls") return openControls();
   if (row.key === "code") return openCode();
   if (row.key === "group") return setHousehold({ group_by_kind: !prefs.groupByKind }, "Cannot change it");
   if (row.key === "clock") return setHousehold({ clock: prefs.clock === "12h" ? "24h" : "12h" }, "Cannot change it");
@@ -1286,6 +1306,18 @@ function wizardDone(installing) {
   refreshSoon();
 }
 
+// Settings > Controls (ADR 0033): the gestures in plain words, for the person
+// who never had them told. Every home gets it, TV or not, and it lists no
+// device kinds: a pad is a pad. The TV has to be named, though: its own pads
+// have no Back gesture at all, so a lone Back held is a streamed device's.
+function openControls() {
+  message("Controls",
+    "Home is Guide held, on the TV's own pads.\n"
+    + "On a streamed device, Guide too, or Select (Back)\n"
+    + "alone held 1 s, or Esc alone on a keyboard.\n"
+    + "On a screen you joined, the same hold leaves it.");
+}
+
 // --- Settings > Sign-in code (ADR 0031) --------------------------------------
 
 // The code is six digits made from a key in the household file and the minute:
@@ -1295,7 +1327,6 @@ function wizardDone(installing) {
 const CODE_MS = 5000;
 const CODE_MINUTE = 60; // s a code lives
 const SIGNED_OUT_MS = 4000; // how long "Every browser must sign in again." stays
-const SIGNED_IN_MS = 4000; // how long "Signed in from a browser." stays
 let codeToken = 0;
 
 function openCode() {
@@ -1397,11 +1428,10 @@ function codeFetch() {
     // showing digits nothing accepts any more.
     if (card.lastLogin !== null && login > card.lastLogin) {
       codeToken += 1; // this card's poll is over
-      // Like a toast: it says so and goes away by itself, so a home nobody is
-      // looking at is not left holding a card (OK or Back closes it sooner).
-      message("Signed in", "Signed in from a browser.");
-      const said = card;
-      said.timer = setTimeout(() => { if (card === said) close(); }, SIGNED_IN_MS);
+      // The pill says so (ADR 0033): this is news, not a question, so no card
+      // is left open on a home nobody is looking at.
+      close();
+      toast("Signed in from a browser");
       return;
     }
     card.lastLogin = login;
@@ -1568,6 +1598,14 @@ function screenName(screen) {
 // front, which can take many seconds after the launch answer.
 let cancelled = null; // app id whose start card was cancelled while the launch was out
 function play(app, confirm = false) {
+  // The tile dips under the press before its card opens (ADR 0033): a transform
+  // and opacity, so Servo has nothing expensive to draw. The tile may not be
+  // there (a pad's press after a poll redrew the grid), which is fine.
+  const pressed = document.querySelectorAll("#apps .tile")[focus];
+  if (pressed) {
+    pressed.classList.add("pressed");
+    setTimeout(() => pressed.classList.remove("pressed"), 140);
+  }
   if (app && app.store) return openStore();
   if (app && app.joinPage) return openJoin();
   if (app && app.settingsPage) return openSettings();

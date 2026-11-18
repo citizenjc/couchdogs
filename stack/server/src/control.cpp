@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -30,6 +31,8 @@
 #include <enet/enet.h>
 #include <helpers/logger.hpp>
 #include <helpers/utils.hpp>
+
+#include <key_hold.hpp>
 
 namespace couchdogs {
 
@@ -109,6 +112,9 @@ struct Peer {
   /// A join moves it to the joined screen, and the old one is told to let go
   /// before the new one is used (ADR 0028). Empty until the first event.
   std::filesystem::path input_socket;
+  /// This client's keyboard, for a lone Escape held as Home (ADR 0033, amended):
+  /// which keys it holds down, and when its Escape became a hold.
+  KeyHold keys;
 };
 
 /// Work for the service thread, queued by threads that must not touch ENet: a
@@ -278,6 +284,58 @@ struct Control::Impl {
     return datagram;
   }
 
+  /// One key datagram for the screen's input daemon. A key up is retried while the
+  /// daemon's queue is full: a dropped key up leaves Xwayland autorepeating in the
+  /// app.
+  void send_key(Peer &peer, int vk, bool down) {
+    auto datagram = op("key");
+    datagram["vk"] = static_cast<std::int64_t>(vk);
+    datagram["down"] = down;
+    send_input(peer, datagram, InputDelivery::kRetryWhenFull);
+  }
+
+  /// What a keyboard event asked for (key_hold.hpp): the device's Escape, then the
+  /// event's own key, then what padd has to know about the hold. An Escape that
+  /// was held back goes on before the key that ended its hold, so the app sees the
+  /// order the client sent. padd gets the hold, never the keys: Home, Leave and the
+  /// pill are its own, the same ones a pad's lone Back gets.
+  void apply_keys(Peer &peer, int vk, const KeyHold::Actions &actions) {
+    if (actions.escape_down) {
+      send_key(peer, KeyHold::kEscape, true);
+    }
+    if (actions.escape_up) {
+      send_key(peer, KeyHold::kEscape, false);
+    }
+    if (actions.key_down) {
+      send_key(peer, vk, true);
+    }
+    if (actions.key_up) {
+      send_key(peer, vk, false);
+    }
+    if (actions.hold_start) {
+      padd.key_hold(peer.device, PaddClient::KeyHoldOp::start);
+    }
+    if (actions.hold_cancel) {
+      padd.key_hold(peer.device, PaddClient::KeyHoldOp::cancel);
+    }
+    if (actions.home) {
+      padd.key_hold(peer.device, PaddClient::KeyHoldOp::home);
+    }
+  }
+
+  /// The holds' own timing (a progress notice, Home, a passed-on tap's release):
+  /// the service loop is this channel's clock and runs every `poll`, so a still
+  /// keyboard still reaches Home.
+  void tick_keys() {
+    const auto now = std::chrono::steady_clock::now();
+    for (auto &entry : peers) {
+      const auto actions = entry.second.keys.tick(now);
+      if (actions.any()) {
+        apply_keys(entry.second, KeyHold::kEscape, actions);
+      }
+    }
+  }
+
   static double clamp01(double value) { return std::clamp(value, 0.0, 1.0); }
 
   void forget(ENetPeer *peer) {
@@ -287,6 +345,8 @@ struct Control::Impl {
     }
     release_pads(it->second);
     release_input(it->second);
+    // A client that leaves mid hold never sends the release that ends it.
+    apply_keys(it->second, KeyHold::kEscape, it->second.keys.drop());
     const auto device = it->second.device;
     peers.erase(it);
     const auto at = by_device.find(device);
@@ -612,10 +672,12 @@ struct Control::Impl {
       // Moonlight always sets the high bit of its key code (Wolf masks it too);
       // the rest is a Windows virtual-key code.
       const auto raw = boost::endian::little_to_native(static_cast<std::uint16_t>(packet.key_code));
-      auto datagram = op("key");
-      datagram["vk"] = static_cast<std::int64_t>(raw & 0x7FFFu);
-      datagram["down"] = input.type == pkts::KEY_PRESS;
-      send_input(state, datagram, InputDelivery::kRetryWhenFull);
+      const auto vk = static_cast<int>(raw & 0x7FFF);
+      // A lone Escape held is this device's Home, exactly as a lone Back held is
+      // its pad's (ADR 0033, amended): what the app may see of it is decided here,
+      // and the Home, the Leave and the progress pill by padd.
+      apply_keys(state, vk,
+                 state.keys.key(vk, input.type == pkts::KEY_PRESS, std::chrono::steady_clock::now()));
       break;
     }
     case pkts::UTF8_TEXT: {
@@ -781,6 +843,7 @@ struct Control::Impl {
         handle(event);
       }
       flush_commands();
+      tick_keys();
     }
     // A stop_all that queued its terminations just before stop() reached us still
     // gets them out, and then the hosts get a moment to finish the disconnects:

@@ -240,12 +240,16 @@ def test_screen_image_has_what_the_runner_execs_in_it():
     assert "pipewire-utils" in text.split()
 
 
-def test_screen_image_installs_the_overlay():
-    # The runner execs `couchdogs-overlay` in the screen container (ADR 0019).
+def test_screen_image_installs_the_pill():
+    # The screen's entrypoint runs `couchdogs-overlay daemon` beside the input
+    # daemon (ADR 0033), and it draws with the one art module, pill.py.
     text = (IMAGES / "screen" / "Dockerfile").read_text()
     assert "gtk3" in text.split() and "python3-gobject" in text.split()
-    assert "overlay.py /usr/local/bin/couchdogs-overlay" in text
+    assert re.search(r"^COPY --chmod=755 overlay\.py pill\.py /usr/local/bin/$", text, re.M)
     assert (IMAGES / "screen" / "overlay.py").is_file()
+    assert (IMAGES / "screen" / "pill.py").is_file()
+    entry = (IMAGES / "screen" / "entry.sh").read_text()
+    assert "couchdogs-overlay daemon" in entry
 
 
 def test_files_baked_in():

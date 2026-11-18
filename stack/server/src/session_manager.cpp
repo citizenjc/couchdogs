@@ -545,6 +545,24 @@ void SessionManager::keepalive_once() {
   }
 }
 
+void SessionManager::set_hold(const std::string &device, bool down,
+                             std::chrono::milliseconds duration) {
+  std::shared_ptr<Stream> stream;
+  {
+    std::lock_guard lock(mutex_);
+    const auto it = launches_.find(device);
+    if (it == launches_.end()) {
+      return; // no launch: there is no stream to draw into
+    }
+    stream = it->second->stream;
+  }
+  // The stream has its own lock; a hold that arrives while a stream is being
+  // replaced lands on the one that was running, which is harmless.
+  if (stream) {
+    stream->set_leave_hold(down, duration);
+  }
+}
+
 void SessionManager::poll_sources_once() {
   struct Running {
     std::string device;
@@ -582,11 +600,13 @@ void SessionManager::poll_sources_once() {
       // restarted): the device sees its own screen, the one it launched on.
       const auto info = runner_.source(entry.device);
       shown = info ? info->pipewire_socket : entry.own_screen;
-      // The TV's screen id is exactly "tv" (the runner names a device's own screen
-      // after the device). That is what makes the stream mark its picture with
-      // "On the TV" (marker.hpp): the guest needs to know whose picture it sees.
+      // The TV's screen id is exactly "tv" and a device names its own screen after
+      // itself: anything else is another screen the device joined. That is what
+      // makes the stream mark its picture with the join pill (marker.hpp, ADR
+      // 0033): the guest needs to know whose picture it sees.
       const bool on_tv = info && info->screen == "tv";
-      if (entry.stream->switch_source(shown, on_tv)) {
+      const bool joined = info && info->screen != entry.device;
+      if (entry.stream->switch_source(shown, joined, on_tv)) {
         logs::log(logs::info, "[session {}] the stream now shows screen {}", entry.device,
                   info ? info->screen : entry.device);
       }

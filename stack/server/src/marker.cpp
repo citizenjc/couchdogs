@@ -17,8 +17,10 @@
 #include <utility>
 
 // The baked art (see CMakeLists.txt's make_includable).
-#include <brand/marker-glyph.include.hpp>
-#include <brand/marker-pill.include.hpp>
+#include <brand/leave-frames.include.hpp>
+#include <brand/marker-badge.include.hpp>
+#include <brand/marker-on-screen.include.hpp>
+#include <brand/marker-on-tv.include.hpp>
 
 // FFmpeg's public headers are C: they carry no extern "C" guards.
 extern "C" {
@@ -223,21 +225,47 @@ void blend_bgra(std::span<std::uint8_t> pixels, int stride, int width, int heigh
   }
 }
 
-MarkerState marker_state(bool on_tv, std::chrono::milliseconds since_switch,
+MarkerState marker_state(bool joined, bool on_tv, std::chrono::milliseconds since_switch,
                          std::chrono::milliseconds words) {
-  if (!on_tv) {
+  if (!joined) {
     return MarkerState::none;
   }
-  return since_switch < words ? MarkerState::pill : MarkerState::glyph;
+  if (since_switch < words) {
+    return on_tv ? MarkerState::on_tv : MarkerState::on_screen;
+  }
+  return MarkerState::badge;
+}
+
+int leave_frame(std::chrono::milliseconds elapsed, std::chrono::milliseconds duration, int frames) {
+  if (frames <= 0) {
+    return 0;
+  }
+  if (elapsed.count() <= 0 || duration.count() <= 0) {
+    return 0;
+  }
+  if (elapsed >= duration) {
+    return frames - 1;
+  }
+  // The frame that matches the elapsed share, never past the last one.
+  const auto frame = static_cast<int>(static_cast<double>(elapsed.count()) * frames / duration.count());
+  return std::clamp(frame, 0, frames - 1);
 }
 
 const MarkerArt &marker_art() {
-  // Decoded once for the process: every stream that shows the TV blends the same
-  // art, and a decode per launch would be wasted work.
-  static const MarkerArt art{
-      decode_png_bgra(std::span<const std::uint8_t>(kOnTvPillPng, kOnTvPillPngSize)),
-      decode_png_bgra(std::span<const std::uint8_t>(kOnTvGlyphPng, kOnTvGlyphPngSize)),
-  };
+  // Decoded once for the process: every stream that shows another screen blends
+  // the same art, and a decode per launch would be wasted work.
+  static const MarkerArt art = [] {
+    MarkerArt made;
+    made.on_tv = decode_png_bgra(std::span<const std::uint8_t>(kMarkerOnTvPng, kMarkerOnTvPngSize));
+    made.on_screen =
+        decode_png_bgra(std::span<const std::uint8_t>(kMarkerOnScreenPng, kMarkerOnScreenPngSize));
+    made.badge = decode_png_bgra(std::span<const std::uint8_t>(kMarkerBadgePng, kMarkerBadgePngSize));
+    made.leave.reserve(kLeaveFrames);
+    for (const auto &[bytes, size] : kLeavePngFrames) {
+      made.leave.push_back(decode_png_bgra(std::span<const std::uint8_t>(bytes, size)));
+    }
+    return made;
+  }();
   return art;
 }
 
@@ -245,13 +273,17 @@ const MarkerImage *Marker::art_for(MarkerState state, int frame_height) {
   if (state == MarkerState::none || frame_height <= 0) {
     return nullptr;
   }
-  const MarkerImage &original = state == MarkerState::pill ? art_.pill : art_.glyph;
-  auto &scaled = state == MarkerState::pill ? pill_ : glyph_;
+  const MarkerImage &original = state == MarkerState::on_tv    ? art_.on_tv
+                                : state == MarkerState::on_screen ? art_.on_screen
+                                                                   : art_.badge;
+  Scaled &scaled = state == MarkerState::on_tv    ? on_tv_
+                   : state == MarkerState::on_screen ? on_screen_
+                                                      : badge_;
   if (scaled.height == frame_height) {
     return &scaled.image;
   }
   // The art is drawn for a 1080p frame, so a shorter frame gets it smaller (720p
-  // is two thirds) and the marker keeps the same share of the picture.
+  // is two thirds) and the pill keeps the same share of the picture.
   const auto scale = static_cast<double>(frame_height) / kMarkerArtHeight;
   const auto height = std::max(1, static_cast<int>(std::lround(original.height * scale)));
   const auto width = std::max(1, static_cast<int>(std::lround(original.width * scale)));
@@ -260,8 +292,31 @@ const MarkerImage *Marker::art_for(MarkerState state, int frame_height) {
   return &scaled.image;
 }
 
-void Marker::draw(std::span<std::uint8_t> pixels, int width, int height, int stride, MarkerState state) {
-  const auto *image = art_for(state, height);
+const MarkerImage *Marker::leave_for(int frame, int frame_height) {
+  if (frame < 0 || frame_height <= 0 || art_.leave.empty()) {
+    return nullptr;
+  }
+  const auto index = std::min(frame, static_cast<int>(art_.leave.size()) - 1);
+  if (leave_.size() != art_.leave.size()) {
+    leave_.resize(art_.leave.size());
+  }
+  auto &scaled = leave_[static_cast<std::size_t>(index)];
+  if (scaled.height == frame_height) {
+    return &scaled.image;
+  }
+  const auto &original = art_.leave[static_cast<std::size_t>(index)];
+  const auto scale = static_cast<double>(frame_height) / kMarkerArtHeight;
+  const auto height = std::max(1, static_cast<int>(std::lround(original.height * scale)));
+  const auto width = std::max(1, static_cast<int>(std::lround(original.width * scale)));
+  scaled.image = scale_image(original, width, height);
+  scaled.height = frame_height;
+  return &scaled.image;
+}
+
+void Marker::draw(std::span<std::uint8_t> pixels, int width, int height, int stride,
+                  MarkerState state, int progress_frame) {
+  const auto *image = progress_frame >= 0 ? leave_for(progress_frame, height)
+                                          : art_for(state, height);
   if (image == nullptr) {
     return;
   }

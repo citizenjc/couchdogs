@@ -293,6 +293,7 @@ def test_the_settings_page_holds_the_households_options(page):
     assert page["settings"]["rows"] == [
         ["Devices", ""],  # no answer yet: the count is the server's
         ["Others can join this screen", "On"],
+        ["Controls", "Gestures"],  # every home, ADR 0033
         ["Sign-in code", ""],
         ["Group apps by kind", "Off"],
         ["Clock", "24-hour"],
@@ -313,13 +314,15 @@ def test_a_device_shell_gets_its_own_row_and_the_households(page):
     # A paired device is the household's too (ADR 0029 as amended), and a
     # household may have no TV: the devices and the sign-in code are on every home.
     assert [row[0] for row in page["deviceSettings"]["rows"]] == [
-        "Devices", "Others can join this screen", "Sign-in code", "Group apps by kind", "Clock", "About"]
+        "Devices", "Others can join this screen", "Controls", "Sign-in code", "Group apps by kind",
+        "Clock", "About"]
 
 
 def test_an_older_runner_leaves_the_page_with_no_rows(page):
     # A runner from before ADR 0029 sends no joinable and no settings: the page
-    # shows what it has (a tile, an empty page), never an error.
-    assert page["oldRunner"]["rows"] == []
+    # shows what it has and nothing it would have to ask for, never an error.
+    # Controls needs no answer at all (ADR 0033): the gestures are the page's.
+    assert page["oldRunner"]["rows"] == [["Controls", "Gestures"]]
 
 
 def test_an_app_running_elsewhere_offers_join_and_close_only(page):

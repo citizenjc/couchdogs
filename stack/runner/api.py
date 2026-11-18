@@ -23,6 +23,11 @@ RUNNER_HOST_PORT, for our own server on the host network):
   POST /unshare {screen}              that device stops watching the TV: the
                                       TV goes Home as POST /home does, and the
                                       device is told (M6c)
+  POST /notify {op, ...}              one status pill notice on that screen
+                                      (ADR 0033): a toast, prompt, badge, progress,
+                                      cancel or clear, as the pill's drawer takes
+                                      it. {} shown false when no drawer is there.
+                                      Never an error: a notice is a courtesy
   POST /settings {joinable}           true | false: "Others can join this screen"
                                       (ADR 0027); off ends the joins there.
                                       {group_by_kind} and {clock: "24h"|"12h"}
@@ -108,6 +113,7 @@ A remote device's own screen (M6a, screens.py; the server calls these):
   POST /screens/<device>/settings {joinable|group_by_kind|clock}
                                       as the bare path, for that screen; a
                                       household change also toasts the TV
+  POST /screens/<device>/notify       as the bare /notify, for that screen
   GET  /screens/<device>/source       {"screen", "pipewire"} the device's
                                       stream shows; the server polls it
   GET  /screens/<device>/store        the household's store, from any screen
@@ -169,7 +175,7 @@ MAX_FPS = 240
 # /screens/<device>/<action>; the bare paths are the TV's. The store's two
 # steps carry a second segment (store/install, store/remove).
 SCREEN_PATH = re.compile(
-    r"^/screens/([^/]+)(?:/(release|home|launch|stop|join|unshare|source|settings|store)"
+    r"^/screens/([^/]+)(?:/(release|home|launch|stop|join|unshare|notify|source|settings|store)"
     r"(?:/(install|remove))?)?$")
 # A device shell's icon request: its RUNNER_URL ends in /screens/<device>, and
 # the icons are the household's, so the device part only has to be there.
@@ -307,10 +313,21 @@ class _Handler(BaseHTTPRequestHandler):
             return self.reply(400, {"error": 'expected {"code": "123456"}'})
         self.call(lambda: runner.household_login(code))
 
+    def notify_screen(self, registry: Screens, screen: str):
+        """POST /notify and /screens/<device>/notify: one pill notice (ADR
+        0033). Answers {"shown": bool}; never 4xx, because a notice must never
+        make a caller (or the join it announces) fail."""
+        body = self.body()
+        if body is None:
+            return
+        return self.call(lambda: {"shown": registry.notify(screen, body)})
+
     def screen_action(self, registry: Screens, device: str, action: str):
         """POST /screens/<device>/release|home|launch|stop|join|unshare|settings."""
         if action == "release":
             return self.call(lambda: registry.release(device))
+        if action == "notify":
+            return self.notify_screen(registry, device)
         if action == "home":
             return self.call(lambda: registry.go_home(device))
         body = self.body()
@@ -331,7 +348,7 @@ class _Handler(BaseHTTPRequestHandler):
         if action == "launch":
             confirm = body.get("confirm_stop") is True
             own = body.get("own") is True
-            return self.call(lambda: registry.runner(device).launch(app_id, confirm_stop=confirm, own=own))
+            return self.call(lambda: registry.launch(device, app_id, confirm_stop=confirm, own=own))
         self.call(lambda: registry.runner(device).stop(app_id))
 
     def screen_store(self, registry: Screens, device: str, action: str | None):
@@ -432,6 +449,8 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 except (RunnerError, ScreenError) as e:
                     return self.reply(400, {"error": str(e)})
                 return self.household(owner, "/household/" + action)
+            if self.path == "/notify":
+                return self.notify_screen(registry(), "tv")
             if self.path not in ("/launch", "/stop", "/join", "/unshare", "/settings",
                                  "/store/install", "/store/remove"):
                 return self.reply(404, {"error": "not found"})
@@ -468,7 +487,7 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
             if self.path == "/launch":
                 confirm = body.get("confirm_stop") is True
                 own = body.get("own") is True
-                return self.call(lambda: runner.launch(app_id, confirm_stop=confirm, own=own))
+                return self.call(lambda: registry().launch("tv", app_id, confirm_stop=confirm, own=own))
             self.call(lambda: runner.stop(app_id))
 
         def log_message(self, fmt, *args):

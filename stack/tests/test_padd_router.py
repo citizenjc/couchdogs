@@ -915,3 +915,212 @@ def test_device_back_home_then_fresh_hold_goes_home_again(rig):
     rig.clock.now += 1.0
     r.tick()
     assert rig.home == [DEV, DEV]
+
+
+# -- a hold's progress (ADR 0033) -------------------------------------------
+
+def test_a_long_guide_hold_shows_progress_once_and_takes_it_away(rig):
+    # A "long" front can be let go early as a tap, so its hold has a bar to
+    # fill; a "short" one has nothing to cancel (see below).
+    r = rig.router
+    holds = []
+    r.on_hold = lambda player, screen, label, down: holds.append((player, screen, label, down))
+    r.real_added(PAD1)
+    r.set_front("tv", "couchdogs-app-es-de", "long")
+    r.update(PAD1, PadState(buttons=HOME))
+    assert holds == []  # the press itself is not a hold: no flash on a tap
+    rig.clock.now += 0.2
+    r.tick()
+    assert holds == [(1, "tv", "Home", True)]
+    rig.clock.now += 0.4
+    r.tick()
+    assert len(holds) == 1  # one start message, not one per tick
+    r.update(PAD1, PadState())
+    assert holds[-1] == (1, "tv", "Home", False)
+    assert rig.home == []  # let go before the second: the app gets its tap
+
+
+def test_a_short_guide_hold_shows_no_progress(rig):
+    # "short" goes Home on release at any length, so a bar could only ever be
+    # left half full, which would say the release cancels Home (ADR 0033).
+    r = rig.router
+    holds = []
+    r.on_hold = lambda player, screen, label, down: holds.append(down)
+    r.real_added(PAD1)
+    r.set_front("tv", "couchdogs-app-es-de", "short")
+    r.update(PAD1, PadState(buttons=HOME))
+    rig.clock.now += 0.2
+    r.tick()
+    assert holds == []
+    rig.clock.now += 0.8
+    r.tick()  # Home goes at the second, still with no bar
+    r.update(PAD1, PadState())
+    assert holds == []
+    assert rig.home == ["tv"]
+
+
+def test_a_tap_never_shows_progress(rig):
+    r = rig.router
+    holds = []
+    r.on_hold = lambda player, screen, label, down: holds.append(label)
+    r.real_added(PAD1)
+    r.set_front("tv", "couchdogs-app-es-de", "long")
+    r.update(PAD1, PadState(buttons=HOME))
+    rig.clock.now += 0.1  # shorter than HOLD_NOTICE
+    r.update(PAD1, PadState())
+    assert holds == []
+
+
+def test_the_action_takes_the_progress_away_before_it_happens(rig):
+    r = rig.router
+    holds = []
+    r.on_hold = lambda player, screen, label, down: holds.append((label, down))
+    r.real_added(PAD1)
+    r.set_front("tv", "couchdogs-app-es-de", "long")
+    r.update(PAD1, PadState(buttons=HOME))
+    rig.clock.now += 0.2
+    r.tick()  # the progress shows
+    rig.clock.now += 0.8
+    r.tick()  # Home goes now
+    assert rig.home == ["tv"]
+    assert holds == [("Home", True), ("Home", False)]
+    r.update(PAD1, PadState())
+    assert holds == [("Home", True), ("Home", False)]  # no second cancel
+
+
+def test_a_hold_while_joined_says_leave(rig):
+    r = rig.router
+    holds = []
+    r.on_hold = lambda player, screen, label, down: holds.append((player, screen, label, down))
+    device = "d0123456789ab"
+    r.set_joins({device: "tv"})
+    r.real_added(PAD1, screen=device)
+    # The pad plays on the TV now, so the TV's front asks for the gesture.
+    r.set_front("tv", "couchdogs-app-es-de", "long")
+    r.set_front(device, "couchdogs-app-es-de", "long")
+    r.update(PAD1, PadState(buttons=HOME))
+    rig.clock.now += 0.2
+    r.tick()
+    # The press leaves the joined screen: the progress says so, and it belongs
+    # to the device's own screen (its stream shows the other one).
+    assert holds == [(1, device, "Leave", True)]
+    r.update(PAD1, PadState())
+    assert holds[-1] == (1, device, "Leave", False)
+
+
+def test_a_lone_back_hold_shows_progress_on_a_device(rig):
+    # A lone Back is held back like a "long" Guide, so it keeps its bar even
+    # though this front asked for "short".
+    r = rig.router
+    holds = []
+    r.on_hold = lambda player, screen, label, down: holds.append((screen, label, down))
+    device = "d0123456789ab"
+    r.real_added(PAD1, screen=device)
+    r.set_front(device, "couchdogs-app-es-de", "short")
+    r.update(PAD1, PadState(buttons=BACK))
+    rig.clock.now += 0.2
+    r.tick()
+    assert holds == [(device, "Home", True)]
+    r.update(PAD1, PadState())
+    assert holds[-1] == (device, "Home", False)
+
+
+def test_an_unplugged_pad_takes_its_progress_away(rig):
+    r = rig.router
+    holds = []
+    r.on_hold = lambda player, screen, label, down: holds.append(down)
+    r.real_added(PAD1)
+    r.set_front("tv", "couchdogs-app-es-de", "long")
+    r.update(PAD1, PadState(buttons=HOME))
+    rig.clock.now += 0.2
+    r.tick()
+    r.real_removed(PAD1)
+    assert holds == [True, False]
+
+
+def test_a_join_ending_mid_hold_cancels_where_the_progress_started(rig):
+    # The start went to the guest's stream as "Leave"; the cancel must reach
+    # the same drawer, not the device's own screen, or the stream's meter is
+    # left to run out on its own.
+    r = rig.router
+    holds = []
+    r.on_hold = lambda player, screen, label, down: holds.append((screen, label, down))
+    device = "d0123456789ab"
+    r.set_joins({device: "tv"})
+    r.real_added(PAD1, screen=device)
+    r.set_front("tv", "couchdogs-app-es-de", "long")
+    r.set_front(device, "couchdogs-app-es-de", "long")
+    r.update(PAD1, PadState(buttons=HOME))
+    rig.clock.now += 0.2
+    r.tick()
+    r.set_joins({})  # the join ends while Guide is still down
+    assert holds == [(device, "Leave", True), (device, "Leave", False)]
+
+
+# -- a keyboard's lone Escape (ADR 0033, amended) ---------------------------
+
+def test_a_keyboard_hold_shows_the_pill_a_lone_back_shows(rig):
+    # The server holds the key back and says when the hold starts; padd decides
+    # what the pill says and where it goes, as for a pad.
+    r = rig.router
+    holds = []
+    r.on_hold = lambda player, screen, label, down: holds.append((player, screen, label, down))
+    device = "d0123456789ab"
+    r.set_front(device, "couchdogs-app-es-de", "short")
+
+    r.key_hold(device, "hold_start")
+    r.key_hold(device, "hold_start")  # a repeat is no second pill
+    assert holds == [(None, device, "Home", True)]
+
+    r.key_hold(device, "hold_cancel")
+    assert holds == [(None, device, "Home", True), (None, device, "Home", False)]
+
+
+def test_a_keyboard_hold_completes_home_on_the_device_s_own_screen(rig):
+    r = rig.router
+    holds = []
+    r.on_hold = lambda player, screen, label, down: holds.append((screen, label, down))
+    device = "d0123456789ab"
+    r.set_front(device, "couchdogs-app-es-de", "short")
+
+    r.key_hold(device, "hold_start")
+    r.key_hold(device, "hold_home")
+    assert rig.home == [device]
+    # Home takes the progress away itself, once.
+    assert holds == [(device, "Home", True), (device, "Home", False)]
+    r.key_hold(device, "hold_home")
+    assert rig.home == [device, device]
+    assert len(holds) == 2  # nothing was showing, so no second cancel
+
+
+def test_a_keyboard_hold_while_joined_says_leave(rig):
+    # Its pads leave the joined screen, so its Escape does too: the pill says
+    # "Leave" and the stream showing that screen animates it (padd/Notices).
+    r = rig.router
+    holds = []
+    r.on_hold = lambda player, screen, label, down: holds.append((screen, label, down))
+    device = "d0123456789ab"
+    r.set_front(device, "couchdogs-app-es-de", "short")
+    r.set_joins({device: "tv"})
+
+    r.key_hold(device, "hold_start")
+    r.key_hold(device, "hold_home")
+    assert holds == [(device, "Leave", True), (device, "Leave", False)]
+    assert rig.home == [device]
+
+
+def test_a_keyboard_hold_without_a_screen_goes_nowhere(rig):
+    # The runner has not named the screen yet: no Home to go to, and the next
+    # press still can.
+    r = rig.router
+    r.key_hold("d0123456789ab", "hold_home")
+    assert rig.home == []
+
+
+def test_a_keyboard_hold_let_go_early_is_no_home(rig):
+    r = rig.router
+    device = "d0123456789ab"
+    r.set_front(device, "couchdogs-app-es-de", "short")
+    r.key_hold(device, "hold_start")
+    r.key_hold(device, "hold_cancel")
+    assert rig.home == []

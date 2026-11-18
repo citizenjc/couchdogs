@@ -142,6 +142,16 @@ class FakeScreens:
         self.tv.go_home()
         return self.tv_home()
 
+    # The one launch path the bare /launch uses, so the screen's Controls hint
+    # could follow it (ADR 0033); the fake screen has no settings for it.
+    def launch(self, screen, app_id, confirm_stop=False, own=False):
+        assert screen == "tv"
+        return self.tv.launch(app_id, confirm_stop=confirm_stop, own=own)
+
+    def notify(self, screen, body):
+        self.tv.calls.append(("notify", screen, body))
+        return True
+
     # The store's device paths: the household's store, whoever asks.
     def store(self, device):
         self.tv.calls.append(("device_store", device))
@@ -892,3 +902,16 @@ def test_home_answers_while_a_store_fetch_is_blocked(tmp_path):
             time.sleep(0.01)
         srv.shutdown()
         srv.server_close()
+
+
+# --- the notify API (ADR 0033) ---------------------------------------------
+
+def test_notify_draws_a_pill_and_answers_shown(internal, fake):
+    # The one notice path every screen uses; a missing drawer is a false answer,
+    # never an error a caller (or the join it announces) has to handle.
+    assert request(internal + "/notify", "POST",
+                   {"op": "toast", "text": "Hi", "seconds": 4}) == (200, {"shown": True})
+    assert request(internal + "/screens/d0123456789ab/notify", "POST",
+                   {"op": "dance"}) == (200, {"shown": True})
+    assert fake.calls[-2:] == [("notify", "tv", {"op": "toast", "text": "Hi", "seconds": 4}),
+                               ("notify", "d0123456789ab", {"op": "dance"})]

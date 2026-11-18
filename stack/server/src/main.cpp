@@ -143,6 +143,13 @@ int serve() {
   // the two containers share; a socket that cannot be bound costs remote pads,
   // never the server, because the TV's own pads are padd's business either way.
   couchdogs::PaddClient padd_sink(couchdogs::padd_socket_dir());
+  // A hold padd noticed on a device's own pads (ADR 0033): the stream that shows
+  // another screen grows its ring into "Leave" itself, from the start and the
+  // duration, so no per-frame message travels. Set before start(), as its
+  // header asks: the reader thread calls it.
+  padd_sink.on_hold([&sessions](const std::string &device, bool down, std::chrono::milliseconds duration) {
+    sessions.set_hold(device, down, duration);
+  });
   try {
     padd_sink.start();
   } catch (const std::exception &error) {

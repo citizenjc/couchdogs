@@ -749,3 +749,12 @@ def test_icon_route_is_404_for_an_id_the_index_does_not_list(http):
     assert get(http + "/api/store/icon/nope")[0] == 404
     # The id is matched, never used as a path.
     assert get(http + "/api/store/icon/..%2F..%2Fetc%2Fpasswd")[0] == 404
+
+
+def test_notify_reaches_the_runner_as_a_toast(http, runner_api):
+    # The page's own news goes to the pill (ADR 0033) through the runner.
+    runner_api["replies"][("POST", "/notify")] = (200, {"shown": True})
+    assert post(http + "/api/notify", {"text": " Signed in ", "seconds": 4}) == (200, {"shown": True})
+    assert runner_api["posts"][-1] == ("/notify", {"op": "toast", "text": "Signed in", "seconds": 4.0})
+    assert post(http + "/api/notify", {"text": ""})[0] == 400
+    assert post(http + "/api/notify", {"text": "Hi", "seconds": 61})[0] == 400

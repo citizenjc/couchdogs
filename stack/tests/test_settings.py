@@ -181,3 +181,18 @@ def test_two_writers_do_not_lose_each_others_change(tmp_path):
     data = json.loads(path.read_text())
     assert data["no_join"] == sorted(screens)
     assert data["clock"] == "12h" and data["group_by_kind"] is True
+
+
+def test_the_controls_hint_is_remembered_once_per_screen(tmp_path):
+    # ADR 0033: one hint per screen, ever, across a runner restart.
+    path = tmp_path / "settings.json"
+    s = Settings(path)
+    assert s.hinted("tv") is False and s.hinted("d0123456789ab") is False
+    s.set_hinted("tv")
+    s.set_hinted("tv")  # twice changes nothing
+    assert Settings(path).hinted("tv") is True
+    assert Settings(path).hinted("d0123456789ab") is False
+    assert json.loads(path.read_text()) == {"hinted": ["tv"]}
+    # A junk list is not a reason to re-show every hint: only strings count.
+    path.write_text('{"hinted": ["tv", 7]}')
+    assert Settings(path).hinted("tv") is True and Settings(path).hinted("7") is False

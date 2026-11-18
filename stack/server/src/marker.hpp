@@ -1,16 +1,27 @@
-// Couchdogs' "On the TV" marker (M6c): the pill a device sees while its stream
-// shows the TV's picture, drawn into that device's frames and nobody else's.
+// Couchdogs' status pill, drawn into a device's stream (ADR 0033). It replaces
+// the "On the TV" marker's two states with the four the one pill has, and its
+// art comes from the same Python module every other drawer uses
+// (stack/images/screen/pill.py).
 //
-// Ours, not copied: Wolf drew nothing into a stream. The owner's design (ADR
-// 0027's join, mockup approved) is a pill with the TV glyph and the words "On
-// the TV" for five seconds after the device's stream switches to the TV, then
-// the glyph alone while the device keeps watching, nothing once it goes back to
-// its own screen. The TV's own screen stays clean: this is blended into the
-// frames of the guest's stream after the capture handed them over, never into
-// the screen's picture.
+// Ours, not copied: Wolf drew nothing into a stream. The owner's design is one
+// pill, top left at the marker's 12 px margin (1080p), with states:
 //
-// The art is baked into the binary from brand/on-tv-*.png (drawn at a 1080p
-// frame height, see brand/make_marker.py) and scaled to the frame here.
+//   on_tv       the words "On the TV" for five seconds after the stream switched
+//               to the TV, then the badge
+//   on_screen   the words "On another screen" the same way, for any other screen
+//               a device joined
+//   badge       the join ring alone while the device keeps watching another
+//               screen: the ring means "joined" everywhere in Couchdogs
+//   progress    a hold filling up: the ring grows into "Leave" and its meter
+//               fills. The frames are baked by the art module (kLeaveFrames);
+//               the stream picks the one matching the hold's elapsed time, so
+//               the animation is the drawer's own and no message drives it.
+//
+// Only the guest's stream is marked: nothing is ever drawn on a screen's own
+// picture, and a stream on its own screen passes its frames through untouched.
+//
+// The art is baked into the binary from brand/*.png (drawn at a 1080p frame
+// height, see brand/make_marker.py) and scaled to the frame here.
 
 #pragma once
 
@@ -22,16 +33,22 @@
 
 namespace couchdogs {
 
-/// The height the marker's art is drawn for. Every other frame height scales it,
-/// so the marker keeps the same share of the picture (720p gets two thirds).
+/// The height the art is drawn for. Every other frame height scales it, so the
+/// pill keeps the same share of the picture (720p gets two thirds). Same number
+/// as pill.ART_HEIGHT in stack/images/screen/pill.py; a Python test checks it.
 inline constexpr int kMarkerArtHeight = 1080;
 
-/// How long after a device switched to the TV the pill keeps its words. Long
-/// enough to read from the couch, short enough not to sit on the TV's picture.
+/// How long after a device switched screens the words stay up. Long enough to
+/// read from the couch, short enough not to sit on the picture.
 inline constexpr std::chrono::milliseconds kMarkerWords{5000};
 
 /// How far the pill sits from the frame's top left corner at kMarkerArtHeight.
+/// pill.MARGIN in the art module.
 inline constexpr int kMarkerMargin = 12;
+
+/// How many baked frames one progress state has (pill.PROGRESS_STEPS). The
+/// stream picks one by the hold's elapsed time; a Python test checks the count.
+inline constexpr int kLeaveFrames = 30;
 
 /// One image in memory: 8-bit BGRA with straight (not premultiplied) alpha, the
 /// layout the PNGs decode to and the frames carry. `stride` is bytes per row.
@@ -65,28 +82,39 @@ MarkerImage scale_image(const MarkerImage &image, int width, int height);
 void blend_bgra(std::span<std::uint8_t> pixels, int stride, int width, int height,
                 const MarkerImage &image, int x, int y);
 
-/// What the marker shows. `pill` is the words, `glyph` the mark alone.
-enum class MarkerState { none, pill, glyph };
+/// What the stream shows of the pill, without a hold. `progress` is separate:
+/// it comes from the hold the stream was told about, not from the screen.
+enum class MarkerState { none, on_tv, on_screen, badge };
 
-/// The state for a device that is (`on_tv`) or is not showing the TV, and how
-/// long ago its stream switched to it, with `words` as the time the pill keeps
-/// its words. Pure, so the timing is tested without a clock or a wait.
-MarkerState marker_state(bool on_tv, std::chrono::milliseconds since_switch,
+/// The state for a joined device: `on_tv` says whether the screen it watches is
+/// the TV, `since_switch` how long ago its stream switched, `words` the time the
+/// words stay up. Not joined is `none`; joined with the words over is `badge`.
+/// Pure, so the timing is tested without a clock or a wait.
+MarkerState marker_state(bool joined, bool on_tv, std::chrono::milliseconds since_switch,
                          std::chrono::milliseconds words = kMarkerWords);
 
-/// The art as decoded from the baked PNGs: the words at 1080p and the glyph.
+/// The progress frame for a hold `elapsed` into `duration`: 0 is the badge it
+/// grows from, kLeaveFrames - 1 the full pill. Clamped, so a late or early call
+/// still lands on a frame. Negative elapsed or duration gives the badge.
+int leave_frame(std::chrono::milliseconds elapsed, std::chrono::milliseconds duration,
+                int frames = kLeaveFrames);
+
+/// The art as decoded from the baked PNGs: the two words pills, the badge, and
+/// the progress frames.
 struct MarkerArt {
-  MarkerImage pill;
-  MarkerImage glyph;
+  MarkerImage on_tv;
+  MarkerImage on_screen;
+  MarkerImage badge;
+  std::vector<MarkerImage> leave;
 };
 
-/// Decodes and caches the baked art (brand/on-tv-pill.png, on-tv-glyph.png) once
-/// for the process; throws std::runtime_error when the baked bytes do not decode.
-/// Thread-safe.
+/// Decodes and caches the baked art (brand/on-tv-pill.png, on-screen-pill.png,
+/// join-badge.png, leave-*.png) once for the process; throws std::runtime_error
+/// when the baked bytes do not decode. Thread-safe.
 const MarkerArt &marker_art();
 
-/// Blends the marker into a stream's frames, scaling the art to the frame's
-/// height and remembering the scaled copy (a screen keeps its size for hours, a
+/// Blends the pill into a stream's frames, scaling the art to the frame's height
+/// and remembering the scaled copies (a screen keeps its size for hours, a
 /// stream only rescales when it changes).
 ///
 /// One thread uses a Marker at a time: each stream has its own.
@@ -98,18 +126,28 @@ public:
   /// MarkerState::none. Valid until the next call with another height.
   const MarkerImage *art_for(MarkerState state, int frame_height);
 
-  /// Blends `state`'s art into a frame's pixels at the mockup's margin from the
-  /// top left corner, scaled to the frame. Nothing for MarkerState::none.
-  void draw(std::span<std::uint8_t> pixels, int width, int height, int stride, MarkerState state);
+  /// The progress frame `frame` as tall as a frame of `frame_height`, or
+  /// nullptr when there is no art. Valid until the next call with another
+  /// height or frame.
+  const MarkerImage *leave_for(int frame, int frame_height);
+
+  /// Blends `state`'s art into a frame's pixels at the margin from the top left
+  /// corner, scaled to the frame. `progress_frame` is -1 for no hold, else a
+  /// frame index: a hold replaces the state's art with the growing pill.
+  void draw(std::span<std::uint8_t> pixels, int width, int height, int stride,
+            MarkerState state, int progress_frame = -1);
 
 private:
-  const MarkerArt &art_;
   struct Scaled {
     int height = 0;
     MarkerImage image;
   };
-  Scaled pill_;
-  Scaled glyph_;
+  const MarkerArt &art_;
+  int frame_height_ = 0;
+  Scaled on_tv_;
+  Scaled on_screen_;
+  Scaled badge_;
+  std::vector<Scaled> leave_;
 };
 
 } // namespace couchdogs

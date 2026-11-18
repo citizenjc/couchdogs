@@ -20,11 +20,14 @@ pads of a device streaming to it and forwards them here as JSON datagrams on
 the Unix socket `<PADD_SOCKET_DIR>/remote.sock` (padd binds it): `arrive`,
 `state` and `leave` for one Moonlight pad number. Each becomes a router real
 under `remote:<device>:<pad>` on screen `<device>`, so it is plugged into that
-device's screen only, never into the TV's, and Guide goes Home there. Rumble
-travels the other way: a remote pad's virtual pad rumbles its device, so padd
-sends `{"op":"rumble",...}` to `<PADD_SOCKET_DIR>/server.sock` (the server
-binds that one). A socket the other side has not bound yet is not an error:
-rumble is dropped until it appears, so either side can restart alone.
+device's screen only, never into the TV's, and Guide goes Home there. A device's
+keyboard gets the same hold a lone Back gives it (ADR 0033, amended):
+`hold_start`, `hold_cancel` and `hold_home` say what a lone Escape is doing, and
+the router runs the pill and the Home a pad already gets. Rumble travels the
+other way: a remote pad's virtual pad rumbles its device, so padd sends
+`{"op":"rumble",...}` to `<PADD_SOCKET_DIR>/server.sock` (the server binds that
+one). A socket the other side has not bound yet is not an error: rumble is
+dropped until it appears, so either side can restart alone.
 
 No error may end a thread: the pads are how the person on the couch gets
 Home. Readers and handlers log and carry on.
@@ -37,6 +40,7 @@ import functools
 import glob
 import json
 import os
+import queue
 import shutil
 import signal
 import socket
@@ -51,8 +55,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import sdlmap
 from dockerapi import Docker, DockerError
 from hotplug import announce_cmd, clear_cmd, hwdb_remove_cmd, hwdb_write_cmd, plug_cmd, udev_events, unplug_cmd
-from router import (A, B, BACK, DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT, DPAD_UP, HOME, LEFT_BUTTON,
-                    LEFT_STICK, PADS_MODES, RIGHT_BUTTON, RIGHT_STICK, SCREEN_TV, START, X, Y, PadState, Router)
+from router import (A, B, BACK, DEVICE_RE, DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT, DPAD_UP, HOME,
+                    LEFT_BUTTON, LEFT_STICK, LONG_HOLD, PADS_MODES, RIGHT_BUTTON, RIGHT_STICK,
+                    SCREEN_TV, START, X, Y, PadState, Router)
 
 # Linux input event codes (linux/input-event-codes.h). Kept here so the tests
 # need neither the evdev module nor a kernel.
@@ -99,6 +104,10 @@ REMOTE_SOCKET = "remote.sock"
 SERVER_SOCKET = "server.sock"
 MAX_DATAGRAM = 8192
 MAX_REMOTE_PAD = 3  # Moonlight's controller numbers are 0..3
+# A device's keyboard hold (ADR 0033, amended): a lone Escape, which the server
+# holds back from the app. They carry no pad number, so the router runs them as
+# the hold a lone Back starts.
+KEY_HOLD_OPS = ("hold_start", "hold_cancel", "hold_home")
 
 # Moonlight's controller button flags (moonlight/control.hpp CONTROLLER_BTN at
 # dfbcda0). A pad's flags are 32 bits: button_flags in the low half and
@@ -653,7 +662,9 @@ class Remote:
     on the device's screen, so it is routed exactly like a physical pad: plugged
     into the app in front there, released when the pad leaves, and Guide goes
     Home on that screen. Moonlight pad N is player N + 1, so a client's pads keep
-    the numbers its own Moonlight gave them.
+    the numbers its own Moonlight gave them. A keyboard's lone Escape arrives as
+    `hold_start`, `hold_cancel` and `hold_home`, which the router runs as the hold
+    of a lone Back (ADR 0033, amended): a device with no pad still goes Home.
     """
 
     def __init__(self, router, send: Callable[[dict], bool] | None = None):
@@ -665,10 +676,17 @@ class Remote:
 
     def remote_message(self, msg: dict):
         op, device, pad = msg.get("op"), msg.get("device"), msg.get("pad")
-        if (not isinstance(device, str) or not device or ":" in device
-                or not isinstance(pad, int) or isinstance(pad, bool)
+        if (not isinstance(device, str) or not device or ":" in device):
+            self._ignore(f"dropping a remote pad message without a usable device ({op!r})")
+            return
+        if op in KEY_HOLD_OPS:
+            # A keyboard has no pad: the router shows the same pill and goes Home
+            # the same way a lone Back on this device's pad does.
+            self.router.key_hold(device, op)
+            return
+        if (not isinstance(pad, int) or isinstance(pad, bool)
                 or not 0 <= pad <= MAX_REMOTE_PAD):
-            self._ignore(f"dropping a remote pad message without a usable device and pad ({op!r})")
+            self._ignore(f"dropping a remote pad message without a usable pad ({op!r})")
             return
         key = remote_key(device, pad)
         if op == "arrive":
@@ -693,6 +711,74 @@ class Remote:
         every frame must not fill the log."""
         if message not in self._logged:
             self._logged.add(message)
+            log(message)
+
+
+def post_json(url: str, body: dict, timeout: float = 2.0) -> bool:
+    """One JSON POST, for a notice. Never raises: the action the notice belongs
+    to has already happened, and a slow runner must not matter."""
+    data = json.dumps(body).encode()
+    req = urllib.request.Request(url, data=data, method="POST",
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            resp.read()
+        return True
+    except OSError:
+        return False
+
+
+class Notices:
+    """Where a hold's progress goes (ADR 0033).
+
+    One worker thread and a bounded queue, because the router calls hold() under
+    its lock on a pad's reader thread. While the pad's screen is joined to
+    another, the person sees that other screen: the stream that shows it is told
+    directly (one start, one cancel, animated there). Otherwise the screen's own
+    overlay gets it through the runner. A helper screen that has no such route
+    is left out: a notice may be lost, never waited for."""
+
+    def __init__(self, runner_url: str, post=post_json):
+        self.runner = runner_url.rstrip("/")
+        self.post = post
+        self.link = None  # the RemoteLink, once padd bound its socket
+        self._queue: queue.Queue = queue.Queue(maxsize=8)
+        self._failing: str | None = None
+        threading.Thread(target=self._work, name="notices", daemon=True).start()
+
+    def hold(self, player: int | None, screen: str, label: str, down: bool):
+        """The router's on_hold: queue it, never block the pad. `player` is None
+        for a keyboard's hold, which has no pad."""
+        try:
+            self._queue.put_nowait((screen, label, down))
+        except queue.Full:
+            pass  # a notice is a courtesy; the newest one matters least
+
+    def _work(self):
+        while True:
+            screen, label, down = self._queue.get()
+            try:
+                self._send(screen, label, down)
+            except Exception as e:  # noqa: BLE001  never end the worker
+                self._log_failure(f"hold notice: {e}")
+
+    def _send(self, screen: str, label: str, down: bool):
+        # A joined device sees another screen's picture: its own stream draws
+        # the pill, and the server's drawer animates it from these two messages.
+        if label == "Leave" and DEVICE_RE.fullmatch(screen) and self.link is not None:
+            self.link.send({"op": "hold", "device": screen, "down": down,
+                            "seconds": LONG_HOLD})
+            return
+        notice = ({"op": "progress", "label": label, "seconds": LONG_HOLD} if down
+                  else {"op": "cancel"})
+        path = "/notify" if screen == SCREEN_TV else f"/screens/{screen}/notify"
+        if not self.post(self.runner + path, notice):
+            self._log_failure(f"hold notice to {self.runner + path} failed")
+
+    def _log_failure(self, message: str):
+        """A failing runner during one hold must not write a line per gesture."""
+        if self._failing != message:
+            self._failing = message
             log(message)
 
 
@@ -1007,13 +1093,15 @@ def main():
 
     # Plugs run on their own threads (router.py says why); their errors are
     # logged rate-limited like the readers' own.
+    notices = Notices(env.get("RUNNER_URL") or "http://runner:8980")
     router = Router(make_pad, inject, injector.remove,
                     functools.partial(go_home, url=env.get("RUNNER_URL") or "http://runner:8980"),
                     on_error=lambda message: pads._error(f"pad plug: {message}"),
                     may_plug=backoff.ready,
                     on_plugged=lambda player, container, took:
                         log(f"pad for player {player} plugged into {container} in {took * 1000:.0f} ms"),
-                    on_guide=lambda player, message: log(f"pad player {player}: {message}"))
+                    on_guide=lambda player, message: log(f"pad player {player}: {message}"),
+                    on_hold=notices.hold)
     pads = Pads(router, sdl_db=load_sdl_db(env.get("PADD_SDL_DB") or "/app/gamecontrollerdb.txt"),
                 tv=tv_on(env))
     if not pads.tv:
@@ -1025,6 +1113,7 @@ def main():
     # pads, never the TV's.
     try:
         link = RemoteLink(router)
+        notices.link = link
         link.start()
         log(f"control channel: remote pads on {os.path.join(link.dir, REMOTE_SOCKET)}")
     except OSError as e:

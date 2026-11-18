@@ -38,13 +38,14 @@ width=${size%x*}
 height=${size#*x}
 echo "view: showing $WATCH_PIPEWIRE at ${width}x${height}" >&2
 
-# "On <device>" while the TV shows another screen: the same marker a device
-# that joined the TV sees ("On the TV", stack/server/src/marker.hpp), drawn by
-# the same script (stack/server/brand/make_marker.py) with the handheld glyph
-# and the device's name: the pill for $words_seconds s, then the glyph
-# alone, top left at the same 12 px margin (1080p). The server blends its marker
-# into a device's stream; the viewer has no server in its path, so it overlays
-# the PNGs here and view.py swaps them.
+# "On <device>" while the TV shows another screen: the same status pill a device
+# that joined the TV sees (ADR 0033, stack/server/src/marker.hpp), drawn by the
+# same script (stack/server/brand/make_marker.py) from the same art module
+# (stack/images/screen/pill.py) with the handheld glyph and the device's name:
+# the pill for $words_seconds s, then the join ring alone, top left at the same
+# 12 px margin (1080p). The server blends its pill into a device's stream; the
+# viewer has no server in its path, so it overlays the PNGs here and view.py
+# swaps them.
 marker=${VIEW_MARKER:-/usr/local/lib/couchdogs/make_marker.py}
 run=${VIEW_RUN:-/usr/local/lib/couchdogs/view.py}
 font=${VIEW_FONT:-/usr/local/share/couchdogs/Quicksand-Bold.ttf}

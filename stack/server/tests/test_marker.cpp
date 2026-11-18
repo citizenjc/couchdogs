@@ -182,26 +182,50 @@ TEST_CASE("the scale keeps an image's colour and softens its edge", "[marker]") 
   CHECK(middle[3] < 255);
 }
 
-TEST_CASE("the marker shows the pill, then the glyph, then nothing", "[marker]") {
-  CHECK(couchdogs::marker_state(false, 0ms) == couchdogs::MarkerState::none);
-  CHECK(couchdogs::marker_state(true, 0ms) == couchdogs::MarkerState::pill);
-  CHECK(couchdogs::marker_state(true, 4999ms) == couchdogs::MarkerState::pill);
-  CHECK(couchdogs::marker_state(true, 5000ms) == couchdogs::MarkerState::glyph);
-  CHECK(couchdogs::marker_state(true, 3600s) == couchdogs::MarkerState::glyph);
+TEST_CASE("the pill shows its words, then the join ring, and nothing on its own screen",
+          "[marker]") {
+  // Not joined: a device's own screen is never marked.
+  CHECK(couchdogs::marker_state(false, false, 0ms) == couchdogs::MarkerState::none);
+  CHECK(couchdogs::marker_state(false, true, 0ms) == couchdogs::MarkerState::none);
+  // Joined to the TV: "On the TV" for five seconds, then the ring.
+  CHECK(couchdogs::marker_state(true, true, 0ms) == couchdogs::MarkerState::on_tv);
+  CHECK(couchdogs::marker_state(true, true, 4999ms) == couchdogs::MarkerState::on_tv);
+  CHECK(couchdogs::marker_state(true, true, 5000ms) == couchdogs::MarkerState::badge);
+  CHECK(couchdogs::marker_state(true, true, 3600s) == couchdogs::MarkerState::badge);
+  // Joined to another device's screen: its own words, then the same ring.
+  CHECK(couchdogs::marker_state(true, false, 0ms) == couchdogs::MarkerState::on_screen);
+  CHECK(couchdogs::marker_state(true, false, 5000ms) == couchdogs::MarkerState::badge);
   // The five seconds are the stream's setting, so a test does not wait for them.
-  CHECK(couchdogs::marker_state(true, 200ms, 150ms) == couchdogs::MarkerState::glyph);
-  CHECK(couchdogs::marker_state(true, 100ms, 150ms) == couchdogs::MarkerState::pill);
+  CHECK(couchdogs::marker_state(true, true, 200ms, 150ms) == couchdogs::MarkerState::badge);
+  CHECK(couchdogs::marker_state(true, true, 100ms, 150ms) == couchdogs::MarkerState::on_tv);
 }
 
-TEST_CASE("the baked art is the mockup's pill and glyph", "[marker]") {
+TEST_CASE("a hold picks the frame that matches its elapsed time", "[marker]") {
+  // The badge is frame 0, the full pill the last one, evenly spaced between.
+  CHECK(couchdogs::leave_frame(0ms, 1000ms) == 0);
+  CHECK(couchdogs::leave_frame(-5ms, 1000ms) == 0);
+  CHECK(couchdogs::leave_frame(1000ms, 1000ms) == couchdogs::kLeaveFrames - 1);
+  CHECK(couchdogs::leave_frame(9s, 1000ms) == couchdogs::kLeaveFrames - 1);
+  CHECK(couchdogs::leave_frame(500ms, 1000ms) == couchdogs::kLeaveFrames / 2);
+  // A duration of nothing is a badge, never a divide by zero.
+  CHECK(couchdogs::leave_frame(50ms, 0ms) == 0);
+}
+
+TEST_CASE("the baked art is the mockup's pills, ring and hold frames", "[marker]") {
   const auto &art = couchdogs::marker_art();
-  CHECK(art.pill.width == 288);
-  CHECK(art.pill.height == 72);
-  CHECK(art.glyph.width == 72);
-  CHECK(art.glyph.height == 72);
+  CHECK(art.on_tv.width == 288);
+  CHECK(art.on_tv.height == 72);
+  CHECK(art.on_screen.height == 72);
+  CHECK(art.on_screen.width > art.on_tv.width); // "On another screen" is longer
+  CHECK(art.badge.width == 72);
+  CHECK(art.badge.height == 72);
+  // One frame per step of a hold, the first the badge itself.
+  REQUIRE(art.leave.size() == static_cast<std::size_t>(couchdogs::kLeaveFrames));
+  CHECK(art.leave.front().width == 72);
+  CHECK(art.leave.back().width > art.leave.front().width);
 
   // The pill's left edge at mid height is the focus orange, opaque.
-  const auto *border = art.pill.row(36);
+  const auto *border = art.on_tv.row(36);
   CHECK(border[0] == 73);
   CHECK(border[1] == 119);
   CHECK(border[2] == 252);
@@ -209,7 +233,7 @@ TEST_CASE("the baked art is the mockup's pill and glyph", "[marker]") {
 
   // Its background is rgba(18, 19, 24, 0.85), which is B 24, G 19, R 18 in BGRA:
   // sampled between the glyph and the words. A unit off is the downscale's.
-  const auto *background = art.pill.row(8) + 70 * 4;
+  const auto *background = art.on_tv.row(8) + 70 * 4;
   CHECK(background[0] == Catch::Approx(24).margin(2));
   CHECK(background[1] == Catch::Approx(19).margin(2));
   CHECK(background[2] == Catch::Approx(18).margin(2));
@@ -217,8 +241,8 @@ TEST_CASE("the baked art is the mockup's pill and glyph", "[marker]") {
   // The words are the warm white, so the pill really carries its text.
   bool words = false;
   for (int y = 20; y < 52 && !words; ++y) {
-    for (int x = 80; x < art.pill.width - 20; ++x) {
-      const auto *pixel = art.pill.row(y) + x * 4;
+    for (int x = 80; x < art.on_tv.width - 20; ++x) {
+      const auto *pixel = art.on_tv.row(y) + x * 4;
       if (pixel[3] == 255 && pixel[0] > 230 && pixel[1] > 230 && pixel[2] > 230) {
         words = true;
         break;
@@ -227,10 +251,14 @@ TEST_CASE("the baked art is the mockup's pill and glyph", "[marker]") {
   }
   CHECK(words);
 
-  // The glyph-only pill is a circle: 72 wide, and its middle row is art.
-  const auto *middle = art.glyph.row(36);
+  // The badge is a circle: 72 wide, and its middle row starts with the border.
+  const auto *middle = art.badge.row(36);
   CHECK(middle[0] == 73);
   CHECK(middle[3] == 255);
+  // The ring's hole is the charcoal, not the border orange: the middle of the
+  // badge is inside the annulus.
+  const auto *hole = art.badge.row(36) + 36 * 4;
+  CHECK(hole[3] == 217);
 }
 
 TEST_CASE("the marker draws at the mockup's margin and scales with the frame", "[marker]") {
@@ -238,7 +266,7 @@ TEST_CASE("the marker draws at the mockup's margin and scales with the frame", "
 
   // 1080p: the art at its drawn size, 12 px in from the top left corner.
   TestFrame full(320, 1080);
-  marker.draw(full.pixels, full.width, full.height, full.stride, couchdogs::MarkerState::pill);
+  marker.draw(full.pixels, full.width, full.height, full.stride, couchdogs::MarkerState::on_tv);
   CHECK(full.at(11, 11) == std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20});
   CHECK(full.at(12 + 40, 12 + 36)[3] == 0x20); // inside the pill: blended, X kept
   CHECK(full.at(12 + 40, 12 + 36) != std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20});
@@ -247,7 +275,7 @@ TEST_CASE("the marker draws at the mockup's margin and scales with the frame", "
   // same against the picture. Checked on the pill, whose flat top makes its
   // extent a clean measurement (the glyph alone is a circle).
   TestFrame small(200, 720);
-  marker.draw(small.pixels, small.width, small.height, small.stride, couchdogs::MarkerState::pill);
+  marker.draw(small.pixels, small.width, small.height, small.stride, couchdogs::MarkerState::on_tv);
   int first = -1;
   int last = -1;
   for (int y = 0; y < small.height; ++y) {
@@ -289,10 +317,11 @@ TEST_CASE("renders preview frames", "[.preview]") {
   couchdogs::Marker marker(couchdogs::marker_art());
 
   for (const auto &[height, state, name] :
-       {std::tuple{1080, couchdogs::MarkerState::pill, "pill-1920x1080"},
-        std::tuple{1080, couchdogs::MarkerState::glyph, "glyph-1920x1080"},
-        std::tuple{720, couchdogs::MarkerState::pill, "pill-1280x720"},
-        std::tuple{720, couchdogs::MarkerState::glyph, "glyph-1280x720"}}) {
+       {std::tuple{1080, couchdogs::MarkerState::on_tv, "pill-on-tv-1920x1080"},
+        std::tuple{1080, couchdogs::MarkerState::on_screen, "pill-on-screen-1920x1080"},
+        std::tuple{1080, couchdogs::MarkerState::badge, "badge-1920x1080"},
+        std::tuple{720, couchdogs::MarkerState::on_tv, "pill-on-tv-1280x720"},
+        std::tuple{720, couchdogs::MarkerState::badge, "badge-1280x720"}}) {
     const int width = height * 16 / 9;
     TestFrame frame(width, height);
     // A dark picture with a gradient, so the pill's translucency shows.
@@ -311,4 +340,14 @@ TEST_CASE("renders preview frames", "[.preview]") {
                static_cast<std::streamsize>(frame.pixels.size()));
     CHECK(file.good());
   }
+
+  // The hold, near its end: the ring has grown into "Leave" with a full meter.
+  TestFrame frame(1920, 1080);
+  marker.draw(frame.pixels, frame.width, frame.height, frame.stride,
+              couchdogs::MarkerState::badge, couchdogs::kLeaveFrames - 1);
+  const std::filesystem::path path = std::filesystem::path(directory) / "leave-1920x1080.bgra";
+  std::ofstream file(path, std::ios::binary | std::ios::trunc);
+  file.write(reinterpret_cast<const char *>(frame.pixels.data()),
+             static_cast<std::streamsize>(frame.pixels.size()));
+  CHECK(file.good());
 }
