@@ -33,6 +33,10 @@ import os
 ART_HEIGHT = 1080      # the height every size below is drawn for (marker.hpp)
 MARGIN = 12            # from the screen's top left corner (marker.hpp)
 PILL_H = 72
+# A join's pill (the server's in a stream, the viewer's on the TV) sits one row
+# lower: the picture it is drawn on is another screen, whose own notices show
+# in the first row, and neither must cover the other.
+JOIN_TOP = MARGIN + PILL_H + MARGIN
 BORDER = 4
 PAD_LEFT = 10          # before the glyph
 PAD_RIGHT = 20
@@ -128,6 +132,7 @@ def layout():
         "art_height": ART_HEIGHT,
         "margin": MARGIN,
         "pill_h": PILL_H,
+        "join_top": JOIN_TOP,
         "progress_steps": PROGRESS_STEPS,
     }
 

@@ -24,6 +24,7 @@ def test_the_server_header_repeats_the_art_s_module_numbers():
     header = MARKER_HPP.read_text()
     values = pill.layout()
     for name, key in (("kMarkerArtHeight", "art_height"), ("kMarkerMargin", "margin"),
+                      ("kMarkerTop", "join_top"),
                       ("kLeaveFrames", "progress_steps")):
         found = re.search(rf"{name}\s*=\s*(\d+)", header)
         assert found, name
@@ -61,6 +62,9 @@ def test_the_margin_and_pill_height_scale_with_the_screen():
     # 720p: two thirds, the same share of the picture.
     assert round(pill.PILL_H * 720 / pill.ART_HEIGHT) == 48
     assert round(pill.MARGIN * 720 / pill.ART_HEIGHT) == 8
+    # A join's pill is one row lower, clear of the joined screen's own notices.
+    assert pill.JOIN_TOP == pill.MARGIN + pill.PILL_H + pill.MARGIN == 96
+    assert round(pill.JOIN_TOP * 720 / pill.ART_HEIGHT) == 64
 
 
 def test_the_progress_frames_are_drawn_from_the_badge_to_the_full_pill():

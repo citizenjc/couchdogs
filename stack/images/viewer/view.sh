@@ -42,8 +42,8 @@ echo "view: showing $WATCH_PIPEWIRE at ${width}x${height}" >&2
 # that joined the TV sees (ADR 0033, stack/server/src/marker.hpp), drawn by the
 # same script (stack/server/brand/make_marker.py) from the same art module
 # (stack/images/screen/pill.py) with the handheld glyph and the device's name:
-# the pill for $words_seconds s, then the join ring alone, top left at the same
-# 12 px margin (1080p). The server blends its pill into a device's stream; the
+# the pill for $words_seconds s, then the join ring alone, top left one row
+# below the 12 px margin (1080p), like the server's. The server blends its pill into a device's stream; the
 # viewer has no server in its path, so it overlays the PNGs here and view.py
 # swaps them.
 marker=${VIEW_MARKER:-/usr/local/lib/couchdogs/make_marker.py}
@@ -55,11 +55,14 @@ if [[ -n "${WATCH_NAME:-}" ]]; then
     art=$(mktemp -d)
     if python3 "$marker" --words "On $WATCH_NAME" --glyph handheld --height "$height" \
             --font "$font" --out "$art" >&2; then
+        # One row lower than the margin (pill.JOIN_TOP, 96 at 1080p): the
+        # watched screen's own notices are in the picture's first row.
         margin=$(( height * 12 / 1080 ))
+        top=$(( height * 96 / 1080 ))
         label=(! gdkpixbufoverlay name=pill "location=$art/pill.png"
-               "offset-x=$margin" "offset-y=$margin"
+               "offset-x=$margin" "offset-y=$top"
                ! gdkpixbufoverlay name=glyph "location=$art/glyph.png"
-               "offset-x=$margin" "offset-y=$margin" alpha=0)
+               "offset-x=$margin" "offset-y=$top" alpha=0)
     else
         echo "view: no marker art, showing the picture without it" >&2
     fi

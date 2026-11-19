@@ -15,7 +15,9 @@ progress while Guide is held, the join ring folded into it, and some animation.
 
 ## Decision
 
-One pill, top left at the marker's 12 px margin (1080p), with four states:
+One pill, top left at the marker's 12 px margin (1080p; a join's pill, the
+server's in a stream and the viewer's on the TV, one row lower at 96 px, because
+the picture under it is a screen whose own pill uses the first row), with four states:
 toast (text), prompt (text and key chips), badge (the join ring alone) and
 progress (a hold filling up). `stack/images/screen/pill.py` is the one art
 module: geometry, colours, glyphs, words, and the Pillow renderer for the PNGs

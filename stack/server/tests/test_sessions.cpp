@@ -630,11 +630,12 @@ TEST_CASE("the source poll moves a stream to the screen its device joined", "[se
   REQUIRE(wait_until([&] { return manager.parts.opened_sockets().back() == tv; }));
 
   // And the guest's picture is marked "On the TV" (marker.hpp): the pill, at the
-  // mockup's margin from the top left corner, past the glyph.
+  // mockup's margin from the left, one row down (kMarkerTop: 32 px at 360p),
+  // past the glyph.
   const auto fill = std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20};
   const auto marker = [&] {
     const auto picture = manager.parts.video->picture();
-    return picture ? picture->pixel(60, 12) : fill;
+    return picture ? picture->pixel(60, 40) : fill;
   };
   REQUIRE(wait_until([&] { return marker() != fill; }));
 

@@ -106,8 +106,9 @@ def test_the_tv_says_whose_screen_it_shows(bin_dir):
     assert any(a.startswith("location=") and a.endswith("/pill.png") for a in args)
     assert any(a.startswith("location=") and a.endswith("/glyph.png") for a in args)
     assert "alpha=0" in args
-    # Top left at the marker's 12 px margin at 1080p.
-    assert args.count("offset-x=12") == 2 and args.count("offset-y=12") == 2
+    # Left at the marker's 12 px margin, one row down (96) at 1080p: the
+    # watched screen's own notices are in the first row.
+    assert args.count("offset-x=12") == 2 and args.count("offset-y=96") == 2
     # No text element any more: textoverlay was the giant label and a freeze.
     assert "textoverlay" not in args
 
@@ -118,6 +119,7 @@ def test_marker_scales_with_the_tv(bin_dir):
     assert r.returncode == 0, r.stderr
     assert "--height 720" in r.stderr
     assert "offset-x=8" in r.stdout.splitlines()
+    assert "offset-y=64" in r.stdout.splitlines()
 
 
 def test_no_marker_art_still_shows_the_picture(bin_dir):

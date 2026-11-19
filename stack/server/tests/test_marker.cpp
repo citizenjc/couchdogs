@@ -261,15 +261,17 @@ TEST_CASE("the baked art is the mockup's pills, ring and hold frames", "[marker]
   CHECK(hole[3] == 217);
 }
 
-TEST_CASE("the marker draws at the mockup's margin and scales with the frame", "[marker]") {
+TEST_CASE("the marker draws one row below the margin and scales with the frame", "[marker]") {
   couchdogs::Marker marker(couchdogs::marker_art());
 
-  // 1080p: the art at its drawn size, 12 px in from the top left corner.
+  // 1080p: the art at its drawn size, 12 px in from the left and one row down
+  // (96 px), so the first row stays free for the picture's own notices.
   TestFrame full(320, 1080);
   marker.draw(full.pixels, full.width, full.height, full.stride, couchdogs::MarkerState::on_tv);
-  CHECK(full.at(11, 11) == std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20});
-  CHECK(full.at(12 + 40, 12 + 36)[3] == 0x20); // inside the pill: blended, X kept
-  CHECK(full.at(12 + 40, 12 + 36) != std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20});
+  CHECK(full.at(12 + 40, 12 + 36) == std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20});
+  CHECK(full.at(12 + 40, 95) == std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20});
+  CHECK(full.at(12 + 40, 96 + 36)[3] == 0x20); // inside the pill: blended, X kept
+  CHECK(full.at(12 + 40, 96 + 36) != std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20});
 
   // 720p: two thirds of the size and of the margin, so the pill still reads the
   // same against the picture. Checked on the pill, whose flat top makes its
@@ -287,7 +289,7 @@ TEST_CASE("the marker draws at the mockup's margin and scales with the frame", "
       last = y;
     }
   }
-  CHECK(first == 8);             // 12 * 720 / 1080
+  CHECK(first == 64);            // 96 * 720 / 1080
   CHECK(last - first + 1 == 48); // 72 * 720 / 1080, the art's own height
 
   // Nothing for a device on its own screen.

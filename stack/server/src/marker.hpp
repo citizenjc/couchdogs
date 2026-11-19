@@ -46,6 +46,11 @@ inline constexpr std::chrono::milliseconds kMarkerWords{5000};
 /// pill.MARGIN in the art module.
 inline constexpr int kMarkerMargin = 12;
 
+/// How far down the pill sits at kMarkerArtHeight: one row below the margin,
+/// because the stream's picture is a screen whose own notices (ADR 0033) show
+/// in the first row, and the join's pill must not cover them. pill.JOIN_TOP.
+inline constexpr int kMarkerTop = 96;
+
 /// How many baked frames one progress state has (pill.PROGRESS_STEPS). The
 /// stream picks one by the hold's elapsed time; a Python test checks the count.
 inline constexpr int kLeaveFrames = 30;

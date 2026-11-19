@@ -394,17 +394,19 @@ TEST_CASE("a stream on the TV marks its frames and its own screen does not", "[s
   const auto fill = std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20};
   CHECK_FALSE(stream.on_tv());
   REQUIRE(parts.video->picture().has_value());
-  CHECK(parts.video->picture()->pixel(60, 12) == fill);
+  CHECK(parts.video->picture()->pixel(60, 40) == fill);
 
-  // Joined the TV: the pill, at the mockup's margin from the top left corner.
+  // Joined the TV: the pill, one row below the margin (32 px at 360p), so the
+  // TV's own notices keep the first row.
   const auto before = parts.video->calls();
   CHECK(stream.switch_source("/run/couchdogs-tv/pipewire-0", true, true));
   CHECK(stream.on_tv());
   REQUIRE(parts.video->wait_for_calls(before + 3, 2s));
   const auto joined = parts.video->picture();
   REQUIRE(joined.has_value());
-  // (60, 12) is inside the pill, past the glyph and in the words' half.
-  CHECK(joined->pixel(60, 12) != fill);
+  // (60, 40) is inside the pill, past the glyph and in the words' half.
+  CHECK(joined->pixel(60, 40) != fill);
+  CHECK(joined->pixel(60, 12) == fill); // the first row is the screen's
   // Outside the pill the picture is the capture's: the marker is drawn into the
   // guest's stream only, never into the screen.
   CHECK(joined->pixel(600, 300) == fill);
@@ -415,7 +417,7 @@ TEST_CASE("a stream on the TV marks its frames and its own screen does not", "[s
   CHECK(stream.switch_source("/run/couchdogs-screens/dtest/run/pipewire-0", false));
   CHECK_FALSE(stream.on_tv());
   REQUIRE(parts.video->wait_for_calls(second + 3, 2s));
-  CHECK(parts.video->picture()->pixel(60, 12) == fill);
+  CHECK(parts.video->picture()->pixel(60, 40) == fill);
   CHECK_FALSE(stream.failed());
   stream.stop();
 }
@@ -439,18 +441,18 @@ TEST_CASE("the marker's pill becomes the glyph after its words' time", "[stream]
   const auto fill = std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20};
   // The pill: the words' half is marked, and the glyph's corner too.
   REQUIRE(parts.video->picture().has_value());
-  CHECK(parts.video->picture()->pixel(60, 12) != fill);
+  CHECK(parts.video->picture()->pixel(60, 40) != fill);
   // The ring's stroke, not its hole: the badge is the join ring.
-  CHECK(parts.video->picture()->pixel(12, 16) != fill);
+  CHECK(parts.video->picture()->pixel(12, 44) != fill);
 
   std::this_thread::sleep_for(300ms);
   const auto before = parts.video->calls();
   REQUIRE(parts.video->wait_for_calls(before + 2, 2s));
   // The glyph alone: the words' half is back to the picture, the glyph stays.
   REQUIRE(parts.video->picture().has_value());
-  CHECK(parts.video->picture()->pixel(60, 12) == fill);
+  CHECK(parts.video->picture()->pixel(60, 40) == fill);
   // The ring's stroke, not its hole: the badge is the join ring.
-  CHECK(parts.video->picture()->pixel(12, 16) != fill);
+  CHECK(parts.video->picture()->pixel(12, 44) != fill);
   CHECK_FALSE(stream.failed());
   stream.stop();
 }
@@ -473,7 +475,7 @@ TEST_CASE("a hold grows the join ring into Leave in the guest's stream", "[strea
   const auto fill = std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20};
   // The ring alone is 24 px wide at 360p: x = 40 is past it, in the picture.
   REQUIRE(parts.video->picture().has_value());
-  CHECK(parts.video->picture()->pixel(40, 12) == fill);
+  CHECK(parts.video->picture()->pixel(40, 40) == fill);
 
   // The hold started: the ring grows into the "Leave" pill, drawn locally from
   // one message (the stream picks a frame by the clock).
@@ -482,14 +484,14 @@ TEST_CASE("a hold grows the join ring into Leave in the guest's stream", "[strea
   // ring alone is only 24 px wide at 360p).
   const auto before = parts.video->calls();
   REQUIRE(parts.video->wait_for_calls(before + 15, 2s));
-  CHECK(parts.video->picture()->pixel(40, 12) != fill);
+  CHECK(parts.video->picture()->pixel(40, 40) != fill);
   CHECK(parts.video->picture()->pixel(2, 2) == fill); // never on the screen itself
 
   // Let go before the action: the ring is back at once.
   stream.set_leave_hold(false, 500ms);
   const auto after = parts.video->calls();
   REQUIRE(parts.video->wait_for_calls(after + 3, 2s));
-  CHECK(parts.video->picture()->pixel(40, 12) == fill);
+  CHECK(parts.video->picture()->pixel(40, 40) == fill);
 
   // A hold whose cancel never comes (padd restarted mid-hold) ends by itself
   // a second past its duration, instead of leaving "Leave" on the picture.
@@ -497,7 +499,7 @@ TEST_CASE("a hold grows the join ring into Leave in the guest's stream", "[strea
   std::this_thread::sleep_for(1300ms);
   const auto lost = parts.video->calls();
   REQUIRE(parts.video->wait_for_calls(lost + 3, 2s));
-  CHECK(parts.video->picture()->pixel(40, 12) == fill);
+  CHECK(parts.video->picture()->pixel(40, 40) == fill);
   CHECK_FALSE(stream.failed());
   stream.stop();
 }
@@ -525,8 +527,8 @@ TEST_CASE("a still picture is marked once, not again on every repeated frame", "
   // the marked copy is built once and handed over again, not copied and blended
   // 30 times a second (which would also darken the translucent pill).
   CHECK(first->data.get() == later->data.get());
-  CHECK(first->pixel(60, 12) == later->pixel(60, 12));
-  CHECK(later->pixel(60, 12) != std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20});
+  CHECK(first->pixel(60, 40) == later->pixel(60, 40));
+  CHECK(later->pixel(60, 40) != std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20});
   stream.stop();
 }
 

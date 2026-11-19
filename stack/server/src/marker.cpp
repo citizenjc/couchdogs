@@ -322,7 +322,8 @@ void Marker::draw(std::span<std::uint8_t> pixels, int width, int height, int str
   }
   const auto margin = std::max(1, static_cast<int>(std::lround(
                                      static_cast<double>(kMarkerMargin) * height / kMarkerArtHeight)));
-  blend_bgra(pixels, stride, width, height, *image, margin, margin);
+  const auto top = static_cast<int>(std::lround(static_cast<double>(kMarkerTop) * height / kMarkerArtHeight));
+  blend_bgra(pixels, stride, width, height, *image, margin, top);
 }
 
 } // namespace couchdogs
