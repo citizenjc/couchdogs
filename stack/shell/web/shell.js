@@ -182,7 +182,8 @@ function noteShared(home) {
   for (const j of home.join) names[j.screen] = j.screen === "tv" ? "the TV" : j.title;
   shared = { joinable: typeof home.joinable === "boolean" ? home.joinable : null, tv: home.tv === true,
              names, about: shared.about, name: typeof home.name === "string" ? home.name : "",
-             household: Boolean(home.settings) }; // a runner from before ADR 0029 has none
+             household: Boolean(home.settings), // a runner from before ADR 0029 has none
+             picture: home.tv === true && home.picture ? home.picture : null }; // the TV's (ADR 0034)
 }
 
 // The household values every home carries (ADR 0029): the page groups its apps
@@ -941,6 +942,11 @@ function settingsRows() {
   if (typeof shared.joinable === "boolean") {
     rows.push({ key: "join", label: "Others can join this screen", value: onOff(shared.joinable) });
   }
+  // The TV's own (ADR 0034): a device's size is its client's. Only once the
+  // TV's screen has said what it runs and what the TV shows.
+  if (shared.picture && (shared.picture.size || shared.picture.sizes.length)) {
+    rows.push({ key: "picture", label: "Picture size", value: sizeName(shared.picture.size) });
+  }
   // Every home, whether or not it has a household: the gestures are the same
   // on every screen (ADR 0033).
   rows.push({ key: "controls", label: "Controls", value: "Gestures" });
@@ -1017,6 +1023,7 @@ function settingsPlay() {
   if (row.key === "code") return openCode();
   if (row.key === "group") return setHousehold({ group_by_kind: !prefs.groupByKind }, "Cannot change it");
   if (row.key === "clock") return setHousehold({ clock: prefs.clock === "12h" ? "24h" : "12h" }, "Cannot change it");
+  if (row.key === "picture") return askPictureSize();
   if (row.key === "about") return openAbout();
   if (row.key === "name") return message(shared.name, "Rename it in Devices, just below.");
 }
@@ -1033,6 +1040,28 @@ function setJoinable(next) {
 // carries them back, so the page and the runner never disagree.
 function setHousehold(body, what) {
   api("/api/settings", body).then(update, (e) => fail(what, e));
+}
+
+// Settings > Picture size (ADR 0034): the sizes the TV's screen said this TV
+// shows. A new one restarts the TV's screen, so the card says what happens; the
+// selection starts on the size it runs, so a stray A changes nothing.
+const SIZE_NAMES = { "1920x1080": "1080p", "2560x1440": "1440p", "3840x2160": "4K" };
+function sizeName(size) { return SIZE_NAMES[size] || size || ""; }
+
+function askPictureSize() {
+  const picture = shared.picture;
+  if (!picture.sizes.length) return message("Picture size", "This TV lists no other size.");
+  const items = picture.sizes.map((size) => ({
+    label: sizeName(size) + (size === picture.size ? " (now)" : ""),
+    run: size === picture.size ? () => {}
+      : () => setHousehold({ picture_size: size }, "Cannot change the picture size"),
+  }));
+  const now = picture.sizes.indexOf(picture.size);
+  open({
+    kind: "menu", title: "Picture size",
+    text: "The TV goes dark for a few seconds, and an open app starts again.",
+    items, sel: now < 0 ? 0 : now,
+  });
 }
 
 // WEB_URL is a full URL and .env.example gives it with its port

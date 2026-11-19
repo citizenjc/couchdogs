@@ -179,6 +179,39 @@ const probe = `
     settingsPage.row = rowOf("name");
     settingsPlay();
     out.deviceName = { title: card.title, text: card.text };
+    close();
+    closeSettings();
+
+    // Picture size (ADR 0034): the TV's row, with the sizes its screen said the
+    // TV shows; the card starts on the size it runs, which posts nothing.
+    const tvHome = (picture) => update({
+      apps: [{ id: "es-de", title: "EmulationStation", running: false }], errors: [], join: [],
+      tv: true, joinable: true, settings: { group_by_kind: false, clock: "24h" },
+      about: { version: "v0.3.0", web: { port: 8970, address: null } }, picture });
+    tvHome({ size: "3840x2160", sizes: ["1920x1080", "3840x2160"] });
+    play(apps[apps.length - 1]);
+    out.pictureRows = rowsNow();
+    settingsPage.row = rowOf("picture");
+    settingsPlay();
+    out.picture = { title: card.title, text: card.text, items: labels(), sel: card.sel };
+    calls.length = 0;
+    card.items[card.sel].run();
+    card.items[0].run();
+    out.picturePosts = calls.filter(([path]) => path === "/api/settings").map(([, body]) => body);
+    close();
+    closeSettings();
+    // A screen from before ADR 0034 says nothing: no row.
+    tvHome(undefined);
+    play(apps[apps.length - 1]);
+    out.noPictureRows = rowsNow().map(([label]) => label);
+    closeSettings();
+    // A device home never has the row, even if a runner sent the field.
+    update({ apps: [], errors: [], join: [], joinable: true, name: "Handheld",
+             settings: { group_by_kind: false, clock: "24h" },
+             about: { version: "v0.3.0", web: { port: 8970, address: null } },
+             picture: { size: "1920x1080", sizes: ["1920x1080"] } });
+    play(apps[apps.length - 1]);
+    out.devicePictureRows = rowsNow().map(([label]) => label);
     return out;
   })()
 `;
@@ -334,3 +367,20 @@ def test_the_devices_row_asks_for_the_list_before_it_opens_a_card(page):
 
 def test_about_never_appends_the_port_twice(page):
     assert page["aboutFullUrl"] == "Version v0.3.0\nLAN page: http://media.lan:8970"
+
+
+def test_the_tv_has_a_picture_size_row_with_the_sizes_it_shows(page):
+    assert ["Picture size", "4K"] in page["pictureRows"]
+    assert page["picture"]["title"] == "Picture size"
+    assert "goes dark" in page["picture"]["text"]
+    assert page["picture"]["items"] == ["1080p", "4K (now)"]
+    assert page["picture"]["sel"] == 1
+
+
+def test_only_a_new_picture_size_is_posted(page):
+    assert page["picturePosts"] == [{"picture_size": "1920x1080"}]
+
+
+def test_no_picture_row_without_the_screen_s_word_or_on_a_device(page):
+    assert "Picture size" not in page["noPictureRows"]
+    assert "Picture size" not in page["devicePictureRows"]

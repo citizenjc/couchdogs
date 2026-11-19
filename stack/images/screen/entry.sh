@@ -8,13 +8,18 @@
 # card, no output and no sound card, so Gamescope draws offscreen and the
 # sound goes to a null sink the server captures. The runner starts it.
 #
+# The TV's picture size (ADR 0034) is TV_RESOLUTION unless Settings > Picture
+# size picked one: the runner writes it to picture-size in the run directory
+# (the tv-run volume, so it outlives this container). This script writes back
+# what it used (tv-size) and what the TV offers (tv-modes) for that row.
+#
 # DRY=1 prints the commands instead of running them (tests). SYSFS_ROOT
-# replaces /sys there.
+# replaces /sys there, SCREEN_RUN_DIR the run directory.
 set -euo pipefail
 
 DRY=${DRY:-0}
 SYS=${SYSFS_ROOT:-/sys}
-RUN_DIR=/run/couchdogs
+RUN_DIR=${SCREEN_RUN_DIR:-/run/couchdogs}
 backend=${SCREEN_BACKEND:-drm}
 if [ "$backend" != drm ] && [ "$backend" != headless ]; then
     echo "couchdogs-screen: SCREEN_BACKEND must be drm or headless, got '$backend'" >&2
@@ -48,23 +53,6 @@ open_perms() {
     done &
 }
 
-if [ "$backend" = headless ]; then
-    # A device screen's size comes from the client, not from the TV's mode.
-    resolution=${SCREEN_RESOLUTION:-1280x720}
-    res_var=SCREEN_RESOLUTION
-    fps=${SCREEN_FPS:-60}
-else
-    resolution=${TV_RESOLUTION:-1920x1080}
-    res_var=TV_RESOLUTION
-    fps=${TV_FPS:-60}
-fi
-if [[ ! $resolution =~ ^([0-9]+)x([0-9]+)$ ]]; then
-    echo "couchdogs-screen: $res_var must look like 1920x1080, got '$resolution'" >&2
-    exit 1
-fi
-width=${BASH_REMATCH[1]}
-height=${BASH_REMATCH[2]}
-
 # The connected output of our card. Gamescope alone takes the first connector,
 # plugged in or not (the same trap as kmssink in ADR 0008). A headless screen
 # has no card: nothing to probe.
@@ -89,6 +77,42 @@ if [ "$backend" = drm ]; then
     fi
 fi
 
+if [ "$backend" = headless ]; then
+    # A device screen's size comes from the client, not from the TV's mode.
+    resolution=${SCREEN_RESOLUTION:-1280x720}
+    res_var=SCREEN_RESOLUTION
+    fps=${SCREEN_FPS:-60}
+else
+    resolution=${TV_RESOLUTION:-1920x1080}
+    res_var=TV_RESOLUTION
+    fps=${TV_FPS:-60}
+    # The sizes the TV takes, one per line, as the kernel lists them (best
+    # first, a size repeated once per refresh rate). Empty when the output is
+    # unknown: then any picked size is tried.
+    modes=""
+    if [ -n "${connector:-}" ]; then
+        modes=$(awk '!seen[$0]++' "$SYS/class/drm/$card-$connector/modes" 2>/dev/null || true)
+    fi
+    picked=$(head -n 1 "$RUN_DIR/picture-size" 2>/dev/null || true)
+    if [ -n "$picked" ]; then
+        if [[ ! $picked =~ ^[0-9]+x[0-9]+$ ]]; then
+            echo "couchdogs-screen: ignoring picture-size '$picked': not like 1920x1080" >&2
+        elif [ -n "$modes" ] && ! grep -qxF "$picked" <<<"$modes"; then
+            # Another TV on the same output: keep a size this one shows.
+            echo "couchdogs-screen: ignoring picture-size $picked: the TV does not offer it" >&2
+        else
+            resolution=$picked
+            res_var="Settings > Picture size"
+        fi
+    fi
+fi
+if [[ ! $resolution =~ ^([0-9]+)x([0-9]+)$ ]]; then
+    echo "couchdogs-screen: $res_var must look like 1920x1080, got '$resolution'" >&2
+    exit 1
+fi
+width=${BASH_REMATCH[1]}
+height=${BASH_REMATCH[2]}
+
 # The default sink: the HDMI audio of the TV's GPU. PipeWire names ALSA sinks
 # after the PCI slot of the sound card, e.g. alsa_output.pci-0000_01_00.1.hdmi-stereo.
 # A headless screen has no sound card; its null sink below is `couchdogs`.
@@ -108,6 +132,16 @@ fi
 # Root runs the daemons; apps connect through the shared volume.
 run mkdir -p "$RUN_DIR"
 run chmod 1777 "$RUN_DIR"
+if [ "$backend" = drm ]; then
+    # For Settings > Picture size (the runner reads both through tv-run).
+    if [ "$DRY" = 1 ]; then
+        echo "tv-size: $resolution"
+        echo "tv-modes: $(tr '\n' ' ' <<<"$modes")"
+    else
+        printf '%s\n' "$resolution" > "$RUN_DIR/tv-size"
+        printf '%s\n' "$modes" > "$RUN_DIR/tv-modes"
+    fi
+fi
 export XDG_RUNTIME_DIR=$RUN_DIR
 if [ "$DRY" != 1 ]; then
     rm -f /tmp/.X*-lock /tmp/.X11-unix/X*
@@ -194,6 +228,7 @@ fi
 # Doubling starts at 1 s: a daemon that dies at once is retried ever less often,
 # and a run of 5 s or more starts again at 1 s. Single quotes so the loop's own
 # $ signs and quotes reach the child shell as they are.
+# shellcheck disable=SC2016 # single quotes on purpose (above)
 child='xhost +si:localuser:#1000; ( pwait=1; while true; do started=$(date +%s); couchdogs-overlay daemon || true; ran=$(( $(date +%s) - started )); if [ "$ran" -ge 5 ]; then pwait=1; fi; echo "couchdogs-overlay exited after ${ran}s, restarting in ${pwait}s" >&2; sleep "$pwait"; if [ "$ran" -lt 5 ]; then pwait=$(( pwait * 2 )); if [ "$pwait" -gt 60 ]; then pwait=60; fi; fi; done ) & wait=1; while true; do started=$(date +%s); couchdogs-input || true; ran=$(( $(date +%s) - started )); if [ "$ran" -ge 5 ]; then wait=1; fi; echo "couchdogs-input exited after ${ran}s, restarting in ${wait}s" >&2; sleep "$wait"; if [ "$ran" -lt 5 ]; then wait=$(( wait * 2 )); if [ "$wait" -gt 60 ]; then wait=60; fi; fi; done'
 run exec env WLR_LIBINPUT_NO_DEVICES=1 LIBSEAT_BACKEND=noop R600_DEBUG=nodcc XDG_RUNTIME_DIR="$RUN_DIR" \
     gamescope "${gamescope_args[@]}" \

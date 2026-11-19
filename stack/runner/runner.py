@@ -1140,6 +1140,13 @@ class Runner:
                 f"restarting the kiosk; {self.screen.describe()}")
             self._restart(self.shell_container)
 
+    def restart_screen(self, why: str):
+        """Restarts the TV's screen container in the background: a new picture
+        size (ADR 0034) needs a new Gamescope. The apps on it are reopened as
+        after any screen restart (stale apps, _reopen_if_due)."""
+        log(f"restarting {TV_SCREEN}: {why}")
+        self._restart(TV_SCREEN)
+
     def _restart(self, name: str):
         def run():
             try:

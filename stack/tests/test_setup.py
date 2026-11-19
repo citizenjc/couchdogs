@@ -768,3 +768,94 @@ def test_store_token_runs_the_stdin_client_in_the_runner_container(repo, tmp_pat
 def test_usage_names_store_token(repo):
     r = subprocess.run([str(repo / "couchdogs")], capture_output=True, text=True)
     assert "store-token" in r.stderr
+
+
+# --- The TV's picture size (ADR 0034) ----------------------------------------
+
+def four_k_tv(tmp_path, modes="3840x2160\n2560x1440\n1920x1080\n1280x720\n"):
+    sysroot = make_sys(tmp_path / "sys")
+    (sysroot / "class/drm/card1-HDMI-A-2/modes").write_text(modes)
+    return sysroot
+
+
+def encoder_docker(tmp_path, log, fps="61.3", image_there=True, run_ok=True):
+    # A stub docker: `image inspect` answers by image_there, `run` prints the
+    # selftest's last line, everything is logged.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    (bin_dir / "docker").write_text(
+        "#!/bin/bash\n"
+        f'printf "%s\\n" "$@" >> {log}\n'
+        f'[[ "$1" == image ]] && exit {0 if image_there else 1}\n'
+        f'[[ "$1" == pull ]] && exit 1\n'
+        f'[[ "$1" == run ]] && {{ echo "encoded 300 frames"; echo "fps={fps}"; exit {0 if run_ok else 1}; }}\n'
+        "exit 0\n"
+    )
+    (bin_dir / "docker").chmod(0o755)
+    return f"{bin_dir}:{os.environ['PATH']}"
+
+
+def test_a_4k_tv_whose_encoder_keeps_up_runs_at_4k(repo, tmp_path):
+    log = tmp_path / "docker.args"
+    r = run(repo, four_k_tv(tmp_path), ASSUME_YES="1", PATH=encoder_docker(tmp_path, log))
+    assert r.returncode == 0, r.stderr
+    assert read_env(repo)["TV_RESOLUTION"] == "3840x2160"
+    assert "61 fps at 3840x2160" in r.stderr
+    args = log.read_text().splitlines()
+    run_args = args[args.index("run"):]
+    assert run_args[:4] == ["run", "--rm", "--memory", "512m"]
+    assert "--gpus" not in run_args
+    assert run_args[run_args.index("--entrypoint"):] == [
+        "--entrypoint", "couchdogs-server", "ghcr.io/citizenjc/couchdogs-server:latest",
+        "selftest-encode", "hevc", "3840x2160", "60", "5", "/dev/dri/renderD129"]
+
+
+def test_a_slow_encoder_puts_the_tv_at_1080p(repo, tmp_path):
+    r = run(repo, four_k_tv(tmp_path), ASSUME_YES="1",
+            PATH=encoder_docker(tmp_path, tmp_path / "log", fps="31.0"))
+    assert r.returncode == 0, r.stderr
+    assert read_env(repo)["TV_RESOLUTION"] == "1920x1080"
+    assert "Settings > Picture size" in r.stderr
+
+
+@pytest.mark.parametrize("stub", [dict(image_there=False), dict(run_ok=False), dict(fps="")])
+def test_no_measure_puts_the_tv_at_1080p(repo, tmp_path, stub):
+    # A missing image that cannot be pulled, a failed run, no fps line.
+    r = run(repo, four_k_tv(tmp_path), ASSUME_YES="1",
+            PATH=encoder_docker(tmp_path, tmp_path / "log", **stub))
+    assert r.returncode == 0, r.stderr
+    assert read_env(repo)["TV_RESOLUTION"] == "1920x1080"
+    assert "could not measure the encoder" in r.stderr
+
+
+def test_a_4k_tv_without_a_1080p_mode_keeps_its_mode(repo, tmp_path):
+    log = tmp_path / "docker.args"
+    r = run(repo, four_k_tv(tmp_path, modes="3840x2160\n"), ASSUME_YES="1", PATH=encoder_docker(tmp_path, log))
+    assert r.returncode == 0, r.stderr
+    assert read_env(repo)["TV_RESOLUTION"] == "3840x2160"
+    assert not log.exists()
+
+
+def test_a_kept_tv_resolution_is_never_measured(repo, tmp_path):
+    log = tmp_path / "docker.args"
+    (repo / "stack/.env").write_text("TV_RESOLUTION=2560x1440\n")
+    r = run(repo, four_k_tv(tmp_path), stdin="\n\nrewrite\ny\nn\n", PATH=encoder_docker(tmp_path, log))
+    assert r.returncode == 0, r.stderr
+    assert read_env(repo)["TV_RESOLUTION"] == "2560x1440"
+    assert not log.exists()
+
+
+def test_a_dry_run_does_not_measure(repo, tmp_path):
+    log = tmp_path / "docker.args"
+    r = run(repo, four_k_tv(tmp_path), DRY="1", PATH=encoder_docker(tmp_path, log))
+    assert r.returncode == 0, r.stderr
+    assert "TV_RESOLUTION=3840x2160" in r.stdout and "not measuring" in r.stderr
+    assert not log.exists()
+
+
+def test_a_1080p_tv_is_never_measured(repo, tmp_path):
+    log = tmp_path / "docker.args"
+    r = run(repo, make_sys(tmp_path / "sys"), ASSUME_YES="1", PATH=encoder_docker(tmp_path, log))
+    assert r.returncode == 0, r.stderr
+    assert read_env(repo)["TV_RESOLUTION"] == "1920x1080"
+    assert not log.exists()

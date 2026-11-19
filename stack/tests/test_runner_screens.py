@@ -2106,3 +2106,93 @@ def test_the_tv_hint_names_only_what_its_pads_do():
     assert "Esc" not in screens_mod.hint_text("tv")
     assert "Back" in screens_mod.hint_text(DEVICE)
     assert "Esc" in screens_mod.hint_text(DEVICE)
+
+
+# --- Settings > Picture size (ADR 0034) ---------------------------------------
+
+def _tv_screen_says(env, size="1920x1080", modes=("3840x2160", "2560x1440", "1920x1080", "1280x720")):
+    """What the TV's screen writes at its start (images/screen/entry.sh)."""
+    run_dir = Path(env["TV_RUN_DIR"])
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "tv-size").write_text(size + "\n")
+    (run_dir / "tv-modes").write_text("".join(m + "\n" for m in modes))
+    return run_dir
+
+
+def test_the_tv_home_offers_the_sizes_its_tv_shows(env, screens):
+    _tv_screen_says(env, modes=("3840x2160", "1920x1080", "1280x720"))
+    assert screens.tv_home()["picture"] == {"size": "1920x1080", "sizes": ["1920x1080", "3840x2160"]}
+
+
+def test_a_tv_whose_modes_are_unknown_is_offered_no_size(env, screens):
+    # Before the screen first started, or an output it could not read: no
+    # size the TV may not show is ever offered.
+    assert screens.tv_home()["picture"] == {"size": None, "sizes": []}
+
+
+def test_a_new_picture_size_is_saved_and_restarts_the_tv_screen(env, screens, tv, docker):
+    run_dir = _tv_screen_says(env)
+    tv._start = lambda fn: fn()
+    home = screens.set_settings("tv", {"picture_size": "3840x2160"})
+    assert (run_dir / "picture-size").read_text() == "3840x2160\n"
+    assert screens.settings.picture_size() == "3840x2160"
+    assert ("restart", TV_SCREEN) in docker.calls
+    assert home["tv"] is True  # the TV's home, for the page to redraw
+
+
+def test_the_size_the_tv_already_shows_does_not_restart_it(env, screens, tv, docker):
+    run_dir = _tv_screen_says(env)
+    tv._start = lambda fn: fn()
+    screens.set_settings("tv", {"picture_size": "1920x1080"})
+    assert (run_dir / "picture-size").read_text() == "1920x1080\n"
+    assert ("restart", TV_SCREEN) not in docker.calls
+
+
+@pytest.mark.parametrize("body", [
+    {"picture_size": "2560x1600"},           # not one of the row's sizes
+    {"picture_size": "1280x720"},            # the TV shows it, the row does not offer it
+    {"picture_size": 1080},
+    {"picture_size": "3840x2160", "clock": "12h"},  # a restart rides on nothing else
+])
+def test_a_size_the_row_does_not_offer_changes_nothing(env, screens, tv, docker, body):
+    run_dir = _tv_screen_says(env)
+    with pytest.raises(screens_mod.ScreenError):
+        screens.set_settings("tv", body)
+    assert not (run_dir / "picture-size").exists()
+    assert screens.settings.picture_size() is None
+    assert screens.settings.clock() == "24h"
+    assert ("restart", TV_SCREEN) not in docker.calls
+
+
+def test_a_tv_that_does_not_list_4k_is_not_offered_it(env, screens):
+    _tv_screen_says(env, modes=("1920x1080",))
+    with pytest.raises(screens_mod.ScreenError):
+        screens.set_settings("tv", {"picture_size": "3840x2160"})
+
+
+def test_a_device_has_no_picture_size(env, screens, docker):
+    _tv_screen_says(env)
+    screens.open(DEVICE, 1280, 720, 60)
+    with pytest.raises(screens_mod.ScreenError):
+        screens.set_settings(DEVICE, {"picture_size": "3840x2160"})
+    assert "picture" not in screens.home(DEVICE)
+
+
+def test_the_picked_size_is_written_again_at_the_runner_s_start(env, screens, docker, padd, clock, tv):
+    # settings.json is the record: a tv-run volume made again (compose down -v)
+    # gets the pick back before the screen's next start.
+    run_dir = _tv_screen_says(env)
+    tv._start = lambda fn: fn()
+    screens.set_settings("tv", {"picture_size": "3840x2160"})
+    (run_dir / "picture-size").unlink()
+    screens_mod.Screens(env, docker, padd, clock=clock, sleep=clock.sleep, tv=tv)
+    assert (run_dir / "picture-size").read_text() == "3840x2160\n"
+
+
+def test_picture_size_over_http(server, env, tv, docker):
+    _tv_screen_says(env)
+    tv._start = lambda fn: fn()
+    code, home = request(server + "/settings", "POST", {"picture_size": "2560x1440"})
+    assert code == 200 and home["picture"]["sizes"] == ["1920x1080", "2560x1440", "3840x2160"]
+    assert request(server + "/settings", "POST", {"picture_size": "640x480"})[0] == 400
+    assert request(server + f"/screens/{DEVICE}/settings", "POST", {"picture_size": "1920x1080"})[0] in (400, 404)

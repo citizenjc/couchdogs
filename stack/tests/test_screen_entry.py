@@ -157,3 +157,54 @@ def test_headless_needs_no_card_or_sound(tmp_path):
             SCREEN_RESOLUTION="1280x720", SCREEN_FPS="60")
     assert r.returncode == 0, r.stderr
     assert "connected output" not in r.stderr
+
+
+# --- Settings > Picture size (ADR 0034) ---------------------------------------
+
+def _tv_modes(sysfs: Path, *modes: str) -> None:
+    (sysfs / "class/drm/card1-HDMI-A-2/modes").write_text("".join(m + "\n" for m in modes))
+
+
+def test_the_screen_reports_its_size_and_the_tv_s_modes(sysfs, tmp_path):
+    # A size repeated once per refresh rate is listed once, best first.
+    _tv_modes(sysfs, "3840x2160", "3840x2160", "2560x1440", "1920x1080", "1920x1080")
+    r = run(sysfs, SCREEN_RUN_DIR=str(tmp_path / "run"))
+    assert r.returncode == 0, r.stderr
+    assert "tv-size: 1920x1080" in r.stdout
+    assert "tv-modes: 3840x2160 2560x1440 1920x1080 " in r.stdout
+
+
+def test_a_picked_size_wins_over_tv_resolution(sysfs, tmp_path):
+    _tv_modes(sysfs, "3840x2160", "1920x1080")
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    (run_dir / "picture-size").write_text("3840x2160\n")
+    r = run(sysfs, SCREEN_RUN_DIR=str(run_dir))
+    assert r.returncode == 0, r.stderr
+    assert "-W 3840 -H 2160 -w 3840 -h 2160" in r.stdout
+    assert "tv-size: 3840x2160" in r.stdout
+
+
+@pytest.mark.parametrize("picked, why", [("2560x1440", "does not offer"), ("huge", "not like")])
+def test_a_picked_size_the_tv_cannot_show_is_ignored(sysfs, tmp_path, picked, why):
+    # Another TV on the same output, or a hand-edited file: the screen still
+    # comes up, at TV_RESOLUTION.
+    _tv_modes(sysfs, "3840x2160", "1920x1080")
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    (run_dir / "picture-size").write_text(picked + "\n")
+    r = run(sysfs, SCREEN_RUN_DIR=str(run_dir))
+    assert r.returncode == 0, r.stderr
+    assert "-W 1920 -H 1080" in r.stdout
+    assert why in r.stderr
+
+
+def test_a_device_screen_ignores_the_tv_s_picture_size(sysfs, tmp_path):
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    (run_dir / "picture-size").write_text("3840x2160\n")
+    r = run(sysfs, SCREEN_RUN_DIR=str(run_dir), SCREEN_BACKEND="headless",
+            SCREEN_RESOLUTION="1280x720")
+    assert r.returncode == 0, r.stderr
+    assert "-W 1280 -H 720" in r.stdout
+    assert "tv-size" not in r.stdout

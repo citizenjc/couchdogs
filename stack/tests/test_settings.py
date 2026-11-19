@@ -196,3 +196,26 @@ def test_the_controls_hint_is_remembered_once_per_screen(tmp_path):
     # A junk list is not a reason to re-show every hint: only strings count.
     path.write_text('{"hinted": ["tv", 7]}')
     assert Settings(path).hinted("tv") is True and Settings(path).hinted("7") is False
+
+
+def test_the_picture_size_is_unset_until_picked(tmp_path):
+    s = Settings(tmp_path / "settings.json")
+    assert s.picture_size() is None
+    s.set_picture_size("3840x2160")
+    assert Settings(tmp_path / "settings.json").picture_size() == "3840x2160"
+
+
+@pytest.mark.parametrize("value", ["1280x720", "4k", 2160, None, True])
+def test_a_picture_size_that_is_not_offered_is_refused(tmp_path, value):
+    s = Settings(tmp_path / "settings.json")
+    with pytest.raises(ValueError):
+        s.set_picture_size(value)
+    assert s.picture_size() is None
+
+
+def test_a_bad_picture_size_in_the_file_falls_back_and_logs_once(tmp_path, capsys):
+    path = tmp_path / "settings.json"
+    path.write_text('{"picture_size": "8000x8000"}')
+    s = Settings(path)
+    assert s.picture_size() is None and s.picture_size() is None
+    assert capsys.readouterr().err.count("picture_size") == 1

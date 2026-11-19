@@ -35,6 +35,9 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       device's change is toasted on the TV,
                                       ADR 0029); any of them answers that
                                       screen's home
+                                      {picture_size: "3840x2160"}: the TV's
+                                      only, alone; a size the TV offers;
+                                      restarts screen-tv (ADR 0034)
   POST /launch {app_id, confirm_stop?, own?}
                                       {"started"} | {"front"} | {"needs_stop": [ids],
                                       "stop_on": {id: where it runs}};

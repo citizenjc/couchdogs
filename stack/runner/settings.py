@@ -12,6 +12,9 @@ Per screen too, for the one-time Controls hint (ADR 0033): `hinted`, the screens
 that have already been shown how the gestures work when an app first opened
 there. A screen that was hinted once never gets the pill again.
 
+For the TV (ADR 0034): `picture_size`, the size Settings > Picture size picked
+("3840x2160"), absent until one is picked (the TV then runs TV_RESOLUTION).
+
 The file lives in the `DATA_DIR/runner` folder so a restart keeps the choices.
 A missing, unreadable or junk file is never a reason to stop the runner: it
 logs one line and every value falls back to its default. Keys we do not know
@@ -29,6 +32,9 @@ from pathlib import Path
 CLOCKS = ("24h", "12h")
 DEFAULT_GROUP_BY_KIND = False
 DEFAULT_CLOCK = "24h"
+# The picture sizes the TV's row offers, smallest first: 1080p, 1440p and 4K.
+# A TV gets the ones its output lists (the screen writes them to tv-modes).
+PICTURE_SIZES = ("1920x1080", "2560x1440", "3840x2160")
 
 
 def _log(message: str):
@@ -140,6 +146,20 @@ class Settings:
         if clock not in CLOCKS:
             raise ValueError(f"clock must be {CLOCKS[0]!r} or {CLOCKS[1]!r}")
         self._set("clock", clock)
+
+    def picture_size(self) -> str | None:
+        """The TV's picked picture size, or None when none was picked."""
+        raw = self._read().get("picture_size")
+        if raw is None or raw in PICTURE_SIZES:
+            return raw
+        self._bad_value("picture_size", raw, f"picture_size is not one of {', '.join(PICTURE_SIZES)}; "
+                        "the TV keeps TV_RESOLUTION")
+        return None
+
+    def set_picture_size(self, size) -> None:
+        if size not in PICTURE_SIZES:
+            raise ValueError(f"picture_size must be one of {', '.join(PICTURE_SIZES)}")
+        self._set("picture_size", size)
 
     def hinted(self, screen: str) -> bool:
         """Whether `screen` has had its one-time Controls hint (ADR 0033)."""

@@ -64,7 +64,7 @@ from install import Installer
 from sizes import ConfigError, parse_size
 from runner import NAME_LABEL, TV_SCREEN, Runner, RunnerError, _web_port, log, tv_on
 from images import core_image
-from settings import CLOCKS, Settings
+from settings import CLOCKS, PICTURE_SIZES, Settings
 from spec import PAIR_DIR, PAIR_VOLUME, RUN_DIR, SCREENS_VOLUME, gpu_requests, volume_mount
 
 # d + the first 12 hex chars of sha256 of the client certificate's DER
@@ -112,6 +112,11 @@ TOAST_SECONDS = 4
 # screens (SCREENS_DIR) and mounts for the TV (tv-run, compose.yml).
 PILL_SOCKET = "couchdogs-overlay.sock"
 TV_RUN_DIR = "/run/couchdogs-tv"
+# Settings > Picture size (ADR 0034), in the TV's run directory: the runner
+# writes the picked size, the screen writes the size it runs and the TV's modes.
+PICTURE_FILE = "picture-size"
+TV_SIZE_FILE = "tv-size"
+TV_MODES_FILE = "tv-modes"
 # The first time an app opens on a screen, its pill says how to get back: once
 # per screen, remembered in settings.json (ADR 0033). Short enough to read and
 # be gone before the app has drawn its first frame. A streamed device may have
@@ -285,6 +290,13 @@ class Screens:
         self._cycle_lock = threading.Lock()
         if tv is not None and self.tv_present:
             tv.join_ok = lambda on: self._join_ok("tv", on)
+        if self.tv_present and self.settings.picture_size():
+            # The picked size outlives a lost tv-run volume: settings.json is the
+            # record, the file is what the screen reads at its next start.
+            try:
+                self._write_picture(self.settings.picture_size())
+            except ScreenNotReady:
+                pass  # logged; the screen keeps the file it has
 
     # --- The API behind /screens -----------------------------------------
 
@@ -592,6 +604,58 @@ class Screens:
         if not self.tv_present:
             raise NoSuchScreen("this install has no TV")
 
+    # --- Settings > Picture size (ADR 0034) -------------------------------
+
+    def _tv_run_dir(self) -> Path:
+        return Path(self.env.get("TV_RUN_DIR") or TV_RUN_DIR)
+
+    def _picture(self) -> dict:
+        """The TV's row: the size its screen runs ("size", None before the
+        screen first said) and the sizes it may pick ("sizes", the 1080p,
+        1440p and 4K its output lists; none when the output is unknown, so a
+        TV is never offered a size it may not show)."""
+        run_dir = self._tv_run_dir()
+        try:
+            size = (run_dir / TV_SIZE_FILE).read_text().strip() or None
+        except OSError:
+            size = None
+        try:
+            modes = set((run_dir / TV_MODES_FILE).read_text().split())
+        except OSError:
+            modes = set()
+        return {"size": size, "sizes": [s for s in PICTURE_SIZES if s in modes]}
+
+    def _write_picture(self, size: str) -> None:
+        """The picked size where the screen reads it, replaced atomically: a
+        screen starting meanwhile reads the old size or the new one."""
+        run_dir = self._tv_run_dir()
+        tmp = run_dir / f".{PICTURE_FILE}.tmp"
+        try:
+            tmp.write_text(size + "\n")
+            tmp.replace(run_dir / PICTURE_FILE)
+        except OSError as e:
+            log(f"tv: cannot write the picture size: {e}")
+            raise ScreenNotReady(f"cannot save the picture size: {e}") from None
+
+    def set_picture_size(self, size) -> None:
+        """Picks the TV's picture size and restarts its screen to take it. A
+        size it already runs only records the pick (no restart)."""
+        picture = self._picture()
+        if size not in picture["sizes"]:
+            raise ScreenError("picture_size must be one of the sizes this TV shows: "
+                              + (", ".join(picture["sizes"]) or "none known yet"))
+        try:
+            self.settings.set_picture_size(size)
+        except OSError as e:
+            raise ScreenNotReady(f"cannot save the setting: {e}") from None
+        self._write_picture(size)
+        if size == picture["size"]:
+            log(f"settings: picture size {size}, the TV already shows it")
+            return
+        with self._lock:
+            self._pictures.pop("tv", None)  # the old Gamescope's node goes with it
+        self._household_runner().restart_screen(f"picture size {picture['size']} -> {size}")
+
     def _homes(self) -> list[str]:
         """Every live home a courtesy reaches: the TV when the install has
         one, then every running device screen."""
@@ -632,6 +696,7 @@ class Screens:
         return {**state, "join": offered, "joined": self._watching(),
                 "watchers": self._watchers("tv"),
                 "joinable": self.settings.joinable("tv"), "tv": True,
+                "picture": self._picture(),
                 "settings": self._household(), "about": self._about()}
 
     def tv_join(self, device: str) -> dict:
@@ -857,10 +922,20 @@ class Screens:
             _check(screen)
         else:
             self._no_tv()
-        keys = [key for key in ("joinable", "group_by_kind", "clock") if key in body]
+        keys = [key for key in ("joinable", "group_by_kind", "clock", "picture_size") if key in body]
         if not keys:
-            raise ScreenError('expected {"joinable": true|false}, {"group_by_kind": true|false} '
-                              'or {"clock": "24h"|"12h"}')
+            raise ScreenError('expected {"joinable": true|false}, {"group_by_kind": true|false}, '
+                              '{"clock": "24h"|"12h"} or {"picture_size": "1920x1080"}')
+        if "picture_size" in body:
+            # The TV's own, alone: it restarts the TV's screen, which nothing
+            # else in the same body should ride on. A device's size is its
+            # client's (Moonlight's own setting).
+            if screen != "tv":
+                raise ScreenError("only the TV has a picture size; a device's comes from its client")
+            if len(keys) > 1:
+                raise ScreenError("picture_size goes alone")
+            self.set_picture_size(body["picture_size"])
+            return self.tv_home()
         household = [key for key in ("group_by_kind", "clock") if key in body]
         # Every value is checked before anything is written: a body that is wrong
         # in one place must change nothing, or the page and the file disagree
