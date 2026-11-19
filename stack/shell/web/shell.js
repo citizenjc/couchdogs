@@ -492,8 +492,8 @@ function open(next) {
     });
     parts.push(digits);
     // ADR 0029: what the device is. The five kinds (or the router's name when it
-    // has one) as chips, the picked one filled: Left/Right reach the row, Up/Down
-    // change it, exactly like a digit.
+    // has one) as chips, the picked one filled: Right past the last digit reaches
+    // the row, Left/Right walk it, Up goes back to the digits.
     parts.push(el("p", "what", "What is it?"));
     const kinds = el("div", "kinds" + (card.sel === card.digits.length ? " focus" : ""));
     card.kinds.forEach((kind, i) => {
@@ -1558,15 +1558,22 @@ function openPair(device) {
 
 function pairInput(action) {
   const last = card.digits.length; // the kinds row
-  if (action === "up" || action === "down") {
-    // A wheel: up adds one, down takes one, both wrap around. On the kinds row
-    // it walks the five kinds the same way.
-    const step = action === "up" ? 1 : -1;
-    if (card.sel === last) {
-      card.pick = (card.pick + step + card.kinds.length) % card.kinds.length;
-    } else {
-      card.digits[card.sel] = (card.digits[card.sel] + step + 10) % 10;
+  if (card.sel === last) {
+    // The kinds sit side by side as chips, so Left/Right walk them; Up (or
+    // Left past the first) goes back to the digits. Up/Down once walked them
+    // like a digit's wheel, which moved the pick sideways on an Up press.
+    if (action === "right" && card.pick < card.kinds.length - 1) card.pick += 1;
+    else if (action === "left" && card.pick > 0) card.pick -= 1;
+    else if (action === "up" || action === "left") card.sel = last - 1;
+    if (["up", "down", "left", "right"].includes(action)) {
+      drawPair();
+      return;
     }
+  }
+  if (action === "up" || action === "down") {
+    // A wheel: up adds one, down takes one, both wrap around.
+    const step = action === "up" ? 1 : -1;
+    card.digits[card.sel] = (card.digits[card.sel] + step + 10) % 10;
     drawPair();
   } else if (action === "left" || action === "right") {
     const sel = card.sel + (action === "left" ? -1 : 1);

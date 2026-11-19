@@ -157,8 +157,14 @@ const probe = `
     card.openedAt = -10000;                // the guard covers the opening moment only
     input("up");                           // first digit 0 -> 1
     input("right"); input("right"); input("right"); input("right");  // onto the kinds row
-    input("up");                           // Handheld -> Phone
+    input("right");                        // Handheld -> Phone: the chips sit side by side
+    input("down");                         // nothing below the row: the pick stays
     out.pairPad = { digits: card.digits.join(""), sel: card.sel, pick: card.kinds[card.pick] };
+    input("up");                           // back to the fourth digit
+    out.pairUp = { sel: card.sel, digits: card.digits.join(""), pick: card.kinds[card.pick] };
+    input("right"); input("left"); input("left");  // onto the row, back to Handheld, out again
+    out.pairLeft = { sel: card.sel, pick: card.kinds[card.pick] };
+    input("right"); input("right");        // Phone again for the send
     calls.length = 0;
     input("ok");                           // A sends the PIN and the pick
     out.pinPost = calls.filter(([path]) => path === "/api/pair").map(([, body]) => body);
@@ -369,8 +375,12 @@ def test_the_pin_card_draws_its_digits_and_kinds(page):
 
 def test_the_pad_drives_the_pin_and_the_pick(page):
     # Up wheels the first digit, Right walks past the fourth digit onto the
-    # kinds row, Up walks the kinds, A sends both.
+    # kinds row, Left/Right walk the kinds (drawn side by side), A sends both.
     assert page["pairPad"] == {"digits": "1000", "sel": 4, "pick": "Phone"}
+    # Up leaves the row for the digits without touching a digit or the pick,
+    # and Left past the first chip does the same.
+    assert page["pairUp"] == {"sel": 3, "digits": "1000", "pick": "Phone"}
+    assert page["pairLeft"] == {"sel": 3, "pick": "Handheld"}
     assert page["pinPost"] == [{"id": "a1b2c3d4", "pin": "1000", "name": "Phone"}]
 
 
