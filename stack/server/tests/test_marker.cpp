@@ -101,6 +101,27 @@ TEST_CASE("the marker blends over a frame with straight alpha", "[marker]") {
   CHECK(frame.pixels == before);
 }
 
+TEST_CASE("the blend's opacity scales the art's own alpha", "[marker]") {
+  // The crossfade draws the words and the ring at partial opacity.
+  TestFrame frame(4, 1);
+  const auto red = solid(1, 1, {0, 0, 255, 255});
+  couchdogs::blend_bgra(frame.pixels, frame.stride, frame.width, frame.height, red, 0, 0, 128);
+  CHECK(frame.at(0, 0)[2] == over(255, 128, 0x20));
+  CHECK(frame.at(0, 0)[0] == over(0, 128, 0x20));
+  CHECK(frame.at(0, 0)[3] == 0x20);
+  // Half of a half: 128 * 128 / 255 rounds to 64.
+  const auto half = solid(1, 1, {0, 0, 255, 128});
+  couchdogs::blend_bgra(frame.pixels, frame.stride, frame.width, frame.height, half, 1, 0, 128);
+  CHECK(frame.at(1, 0)[2] == over(255, 64, 0x20));
+  // None at all: not one byte changes; out of range is clamped.
+  const auto before = frame.pixels;
+  couchdogs::blend_bgra(frame.pixels, frame.stride, frame.width, frame.height, red, 2, 0, 0);
+  couchdogs::blend_bgra(frame.pixels, frame.stride, frame.width, frame.height, red, 2, 0, -9);
+  CHECK(frame.pixels == before);
+  couchdogs::blend_bgra(frame.pixels, frame.stride, frame.width, frame.height, red, 3, 0, 999);
+  CHECK(frame.at(3, 0) == std::array<std::uint8_t, 4>{0, 0, 255, 0x20});
+}
+
 TEST_CASE("the blend clips the marker to the frame", "[marker]") {
   TestFrame frame(8, 4);
   const auto art = solid(4, 4, {10, 20, 30, 255});
@@ -198,6 +219,66 @@ TEST_CASE("the pill shows its words, then the join ring, and nothing on its own 
   // The five seconds are the stream's setting, so a test does not wait for them.
   CHECK(couchdogs::marker_state(true, true, 200ms, 150ms) == couchdogs::MarkerState::badge);
   CHECK(couchdogs::marker_state(true, true, 100ms, 150ms) == couchdogs::MarkerState::on_tv);
+}
+
+TEST_CASE("the words fade into the ring in their last moments", "[marker]") {
+  using couchdogs::kMarkerFadeSteps;
+  using couchdogs::marker_fade_step;
+  // The fade ends where the words end: before it the words alone, after it the
+  // badge alone (marker_state's switch), so neither ever jumps.
+  const auto start = couchdogs::kMarkerWords - couchdogs::kMarkerFade;
+  CHECK(marker_fade_step(0ms) == -1);
+  CHECK(marker_fade_step(start - 1ms) == -1);
+  CHECK(marker_fade_step(start) == 0);
+  CHECK(marker_fade_step(couchdogs::kMarkerWords - 1ms) == kMarkerFadeSteps - 1);
+  CHECK(marker_fade_step(couchdogs::kMarkerWords) == -1);
+  CHECK(marker_fade_step(3600s) == -1);
+  // Evenly spaced: half way through is the middle step.
+  CHECK(marker_fade_step(start + couchdogs::kMarkerFade / 2) == kMarkerFadeSteps / 2);
+  // Words shorter than the fade fade all along; no words, no fade.
+  CHECK(marker_fade_step(0ms, 150ms) == 0);
+  CHECK(marker_fade_step(149ms, 150ms) == kMarkerFadeSteps - 1);
+  CHECK(marker_fade_step(0ms, 0ms) == -1);
+  CHECK(marker_fade_step(10ms, 150ms, 0ms) == -1);
+}
+
+TEST_CASE("a fading pill shows less of its words with every step", "[marker]") {
+  couchdogs::Marker marker(couchdogs::marker_art());
+  // A point on the words, right of the ring: the badge never covers it.
+  const int x = 12 + 200;
+  const int y = 96 + 36;
+  const auto away = [](const TestFrame &frame, int px, int py) {
+    int sum = 0;
+    for (int c = 0; c < 3; ++c) {
+      sum += std::abs(static_cast<int>(frame.at(px, py)[c]) - 0x20);
+    }
+    return sum;
+  };
+  TestFrame words(320, 1080);
+  marker.draw(words.pixels, words.width, words.height, words.stride, couchdogs::MarkerState::on_tv);
+  TestFrame early(320, 1080);
+  marker.draw(early.pixels, early.width, early.height, early.stride, couchdogs::MarkerState::on_tv, -1, 0);
+  TestFrame late(320, 1080);
+  marker.draw(late.pixels, late.width, late.height, late.stride, couchdogs::MarkerState::on_tv, -1,
+              couchdogs::kMarkerFadeSteps - 1);
+  REQUIRE(away(words, x, y) > 0);
+  CHECK(away(words, x, y) > away(early, x, y));
+  CHECK(away(early, x, y) > away(late, x, y));
+  CHECK(away(late, x, y) > 0); // the badge alone is the frame after the fade
+  // A hold wins over the fade: the frame is the hold's.
+  TestFrame hold(320, 1080);
+  marker.draw(hold.pixels, hold.width, hold.height, hold.stride, couchdogs::MarkerState::on_tv, 3, 4);
+  TestFrame hold_only(320, 1080);
+  marker.draw(hold_only.pixels, hold_only.width, hold_only.height, hold_only.stride,
+              couchdogs::MarkerState::on_tv, 3);
+  CHECK(hold.pixels == hold_only.pixels);
+  // The badge has no words to fade.
+  TestFrame badge(320, 1080);
+  marker.draw(badge.pixels, badge.width, badge.height, badge.stride, couchdogs::MarkerState::badge, -1, 2);
+  TestFrame badge_only(320, 1080);
+  marker.draw(badge_only.pixels, badge_only.width, badge_only.height, badge_only.stride,
+              couchdogs::MarkerState::badge);
+  CHECK(badge.pixels == badge_only.pixels);
 }
 
 TEST_CASE("a hold picks the frame that matches its elapsed time", "[marker]") {

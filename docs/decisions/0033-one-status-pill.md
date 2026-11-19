@@ -66,6 +66,16 @@ Gamescope is never left drawing.
   hold id carried through padd, the runner, the overlay and the stream's baked
   frames.
 
+## Amendment (2026-11-19): the words fade into the ring
+
+The owner asked for some animation on the pill and the rest of the UI. The stream
+pill's words now crossfade into the join ring in their last 320 ms, in 8 steps
+(`marker_fade_step`, an opacity on the blend), and the TV's viewer crossfades
+its two overlays in the same steps (`view.py`), instead of both jumping. Steps,
+not frames: a still picture is re-marked 8 times, then never again. The shell's
+pages fade and rise in once on a change (0.2 s, CSS only). No other motion was
+added: anything that moves while idle would keep Gamescope and the encoder busy.
+
 ## Amendment (2026-11-19): a keyboard's lone Escape
 
 The owner streams to a Mac with only a keyboard and a trackpad and asked what the

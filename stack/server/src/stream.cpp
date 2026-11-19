@@ -316,10 +316,12 @@ Frame Stream::marked(const Frame &frame, std::chrono::steady_clock::time_point n
   }
   MarkerState state = MarkerState::none;
   int progress = -1;
+  int fade = -1;
   {
     std::lock_guard lock(marker_mutex_);
     const auto since = std::chrono::duration_cast<std::chrono::milliseconds>(now - shown_at_);
     state = marker_state(joined_, on_tv_, since, settings_.marker_words);
+    fade = marker_fade_step(since, settings_.marker_words);
     const auto held = std::chrono::duration_cast<std::chrono::milliseconds>(now - leave_at_);
     if (leave_hold_ && held > leave_duration_ + kLeaveHoldGrace) {
       // The action fires at the hold's end and padd cancels just before it; a
@@ -341,9 +343,10 @@ Frame Stream::marked(const Frame &frame, std::chrono::steady_clock::time_point n
     marked_from_.reset();
     marked_state_ = MarkerState::none;
     marked_progress_ = -1;
+    marked_fade_ = -1;
     return frame;
   }
-  if (marked_frame_ && marked_state_ == state && marked_progress_ == progress &&
+  if (marked_frame_ && marked_state_ == state && marked_progress_ == progress && marked_fade_ == fade &&
       marked_from_.get() == frame.data.get() &&
       marked_height_ == frame.height && marked_width_ == frame.width && marked_stride_ == frame.stride) {
     // The same captured picture and the same art as last tick: the copy from then
@@ -359,12 +362,13 @@ Frame Stream::marked(const Frame &frame, std::chrono::steady_clock::time_point n
   // The capture's buffer is shared with the pacer and possibly another stream of
   // the same screen (capture.hpp): never blend into it.
   *marked_frame_ = *frame.data;
-  marker_.draw(*marked_frame_, frame.width, frame.height, frame.stride, state, progress);
+  marker_.draw(*marked_frame_, frame.width, frame.height, frame.stride, state, progress, fade);
   // Held until the next mark: `marked_from_` compares against a live buffer, so a
   // capture that reuses a freed address cannot pass for the picture it replaced.
   marked_from_ = frame.data;
   marked_state_ = state;
   marked_progress_ = progress;
+  marked_fade_ = fade;
   marked_height_ = frame.height;
   marked_width_ = frame.width;
   marked_stride_ = frame.stride;

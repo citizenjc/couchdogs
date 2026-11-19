@@ -337,6 +337,7 @@ private:
   MarkerState marked_state_ = MarkerState::none;
   /// The progress frame the marked copy was built with, -1 for no hold.
   int marked_progress_ = -1;
+  int marked_fade_ = -1;
   int marked_height_ = 0;
   int marked_width_ = 0;
   int marked_stride_ = 0;

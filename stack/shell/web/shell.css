@@ -162,6 +162,13 @@ h1 .dogs { color: var(--dogs); }
         box-shadow: 0 2vh 6vh rgba(0, 0, 0, .5); display: flex; flex-direction: column; align-items: center;
         gap: 2.5vh; animation: pop .2s ease-out; }
 @keyframes fade { from { opacity: 0; } }
+#apps[data-enter="a"], #page[data-enter="a"] { animation: enter-a .2s ease-out; }
+#apps[data-enter="b"], #page[data-enter="b"] { animation: enter-b .2s ease-out; }
+@keyframes enter-a { from { opacity: 0; transform: translateY(1.2vh); } }
+@keyframes enter-b { from { opacity: 0; transform: translateY(1.2vh); } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0s !important; transition-duration: 0s !important; }
+}
 @keyframes pop { from { opacity: 0; transform: scale(.94); } }
 #card .icon { width: 18vh; height: 18vh; object-fit: contain; }
 #card .icon.small { width: 10vh; height: 10vh; }

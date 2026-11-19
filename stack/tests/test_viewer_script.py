@@ -153,3 +153,23 @@ def test_the_marker_script_draws_the_viewers_pill(tmp_path):
     glyph = image.open(tmp_path / "glyph.png")
     assert pill.size[1] == 48 and glyph.size == (48, 48)
     assert pill.size[0] > pill.size[1] * 3
+
+
+def test_the_viewer_crossfades_the_words_into_the_ring_like_the_stream():
+    # The same steps as the server's marker (pill.FADE_MS, pill.FADE_STEPS), so
+    # the TV's pill and a device's fade alike; view.py imports gi only in main.
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(STACK / "images/screen"))
+    sys.path.insert(0, str(STACK / "images/viewer"))
+    try:
+        import pill
+        import view
+    finally:
+        del sys.path[:2]
+    assert (view.FADE_MS, view.FADE_STEPS) == (pill.FADE_MS, pill.FADE_STEPS)
+    alphas = view.fade_alphas()
+    assert len(alphas) == pill.FADE_STEPS + 1
+    assert alphas[-1] == (0.0, 1.0)
+    pills = [a for a, _ in alphas]
+    assert pills == sorted(pills, reverse=True) and 0 < pills[0] < 1
+    assert all(abs(a + b - 1.0) < 1e-9 for a, b in alphas)

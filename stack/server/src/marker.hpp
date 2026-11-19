@@ -42,6 +42,13 @@ inline constexpr int kMarkerArtHeight = 1080;
 /// read from the couch, short enough not to sit on the picture.
 inline constexpr std::chrono::milliseconds kMarkerWords{5000};
 
+/// How long the words take to fade into the badge, ending where the words end,
+/// and in how many steps. Each step is one more blended copy of the picture, so
+/// a still screen is re-marked only per step, never per frame. pill.FADE_MS and
+/// pill.FADE_STEPS in the art module; the TV's viewer uses the same pair.
+inline constexpr std::chrono::milliseconds kMarkerFade{320};
+inline constexpr int kMarkerFadeSteps = 8;
+
 /// How far the pill sits from the frame's top left corner at kMarkerArtHeight.
 /// pill.MARGIN in the art module.
 inline constexpr int kMarkerMargin = 12;
@@ -84,8 +91,10 @@ MarkerImage scale_image(const MarkerImage &image, int width, int height);
 /// row (which may include padding). The frame's fourth byte is left alone: in
 /// BGRx it is not a colour, and in BGRA the capture's alpha is not ours to
 /// claim. Throws std::invalid_argument when `pixels` is smaller than the frame.
+/// `opacity` (0 to 255) scales the art's own alpha: the crossfade from the words
+/// to the badge draws both at partial opacity.
 void blend_bgra(std::span<std::uint8_t> pixels, int stride, int width, int height,
-                const MarkerImage &image, int x, int y);
+                const MarkerImage &image, int x, int y, int opacity = 255);
 
 /// What the stream shows of the pill, without a hold. `progress` is separate:
 /// it comes from the hold the stream was told about, not from the screen.
@@ -97,6 +106,14 @@ enum class MarkerState { none, on_tv, on_screen, badge };
 /// Pure, so the timing is tested without a clock or a wait.
 MarkerState marker_state(bool joined, bool on_tv, std::chrono::milliseconds since_switch,
                          std::chrono::milliseconds words = kMarkerWords);
+
+/// The step of the crossfade from the words to the badge, `since_switch` after
+/// the switch: -1 outside it (the words alone before, the badge alone after),
+/// else 0 (just begun) to steps - 1. It ends where marker_state turns to the
+/// badge, so the badge alone is the fade's next frame. Pure, like marker_state.
+int marker_fade_step(std::chrono::milliseconds since_switch,
+                     std::chrono::milliseconds words = kMarkerWords,
+                     std::chrono::milliseconds fade = kMarkerFade, int steps = kMarkerFadeSteps);
 
 /// The progress frame for a hold `elapsed` into `duration`: 0 is the badge it
 /// grows from, kLeaveFrames - 1 the full pill. Clamped, so a late or early call
@@ -139,8 +156,9 @@ public:
   /// Blends `state`'s art into a frame's pixels at the margin from the top left
   /// corner, scaled to the frame. `progress_frame` is -1 for no hold, else a
   /// frame index: a hold replaces the state's art with the growing pill.
+  /// `fade_step` (marker_fade_step) crossfades the words into the badge.
   void draw(std::span<std::uint8_t> pixels, int width, int height, int stride,
-            MarkerState state, int progress_frame = -1);
+            MarkerState state, int progress_frame = -1, int fade_step = -1);
 
 private:
   struct Scaled {

@@ -48,6 +48,8 @@ PAD_BOTTOM = 12
 TRACK_H = 8
 TRACK_MIN = 72         # narrowest meter, so a short label still shows a bar
 PROGRESS_STEPS = 30    # frames the server bakes and picks from (marker.hpp)
+FADE_MS = 320          # the words crossfade into the ring in their last 320 ms
+FADE_STEPS = 8         # ... in this many steps (marker.hpp, the viewer's view.py)
 SS = 4                 # supersample, then downscale: smooth edges and text
 
 # --- Colours (the home screen's palette) -------------------------------------
@@ -134,6 +136,8 @@ def layout():
         "pill_h": PILL_H,
         "join_top": JOIN_TOP,
         "progress_steps": PROGRESS_STEPS,
+        "fade_ms": FADE_MS,
+        "fade_steps": FADE_STEPS,
     }
 
 

@@ -194,9 +194,13 @@ MarkerImage scale_image(const MarkerImage &image, int width, int height) {
 }
 
 void blend_bgra(std::span<std::uint8_t> pixels, int stride, int width, int height,
-                const MarkerImage &image, int x, int y) {
+                const MarkerImage &image, int x, int y, int opacity) {
   if (stride < width * 4 || pixels.size() < static_cast<std::size_t>(stride) * static_cast<std::size_t>(height)) {
     throw std::invalid_argument("blend_bgra needs a buffer of at least stride * height bytes");
+  }
+  opacity = std::clamp(opacity, 0, 255);
+  if (opacity == 0) {
+    return;
   }
   const int first_x = std::max(0, x);
   const int first_y = std::max(0, y);
@@ -206,7 +210,7 @@ void blend_bgra(std::span<std::uint8_t> pixels, int stride, int width, int heigh
     const auto *src = image.row(row - y) + (first_x - x) * 4;
     auto *dst = pixels.data() + static_cast<std::ptrdiff_t>(row) * stride + first_x * 4;
     for (int column = first_x; column < last_x; ++column, src += 4, dst += 4) {
-      const unsigned alpha = src[3];
+      const unsigned alpha = opacity == 255 ? src[3] : (src[3] * static_cast<unsigned>(opacity) + 127) / 255;
       if (alpha == 0) {
         continue;
       }
@@ -234,6 +238,20 @@ MarkerState marker_state(bool joined, bool on_tv, std::chrono::milliseconds sinc
     return on_tv ? MarkerState::on_tv : MarkerState::on_screen;
   }
   return MarkerState::badge;
+}
+
+int marker_fade_step(std::chrono::milliseconds since_switch, std::chrono::milliseconds words,
+                     std::chrono::milliseconds fade, int steps) {
+  if (steps <= 0 || fade.count() <= 0 || words.count() <= 0) {
+    return -1;
+  }
+  // Words shorter than the fade fade for all of their time.
+  const auto start = std::max(std::chrono::milliseconds{0}, words - fade);
+  if (since_switch < start || since_switch >= words) {
+    return -1;
+  }
+  const auto step = static_cast<int>((since_switch - start).count() * steps / (words - start).count());
+  return std::clamp(step, 0, steps - 1);
 }
 
 int leave_frame(std::chrono::milliseconds elapsed, std::chrono::milliseconds duration, int frames) {
@@ -314,7 +332,7 @@ const MarkerImage *Marker::leave_for(int frame, int frame_height) {
 }
 
 void Marker::draw(std::span<std::uint8_t> pixels, int width, int height, int stride,
-                  MarkerState state, int progress_frame) {
+                  MarkerState state, int progress_frame, int fade_step) {
   const auto *image = progress_frame >= 0 ? leave_for(progress_frame, height)
                                           : art_for(state, height);
   if (image == nullptr) {
@@ -323,6 +341,19 @@ void Marker::draw(std::span<std::uint8_t> pixels, int width, int height, int str
   const auto margin = std::max(1, static_cast<int>(std::lround(
                                      static_cast<double>(kMarkerMargin) * height / kMarkerArtHeight)));
   const auto top = static_cast<int>(std::lround(static_cast<double>(kMarkerTop) * height / kMarkerArtHeight));
+  const bool words = state == MarkerState::on_tv || state == MarkerState::on_screen;
+  if (progress_frame < 0 && words && fade_step >= 0) {
+    // Step 0 is a little faded already and the last step a little short of
+    // the badge alone, which is the frame after the fade.
+    const double share = static_cast<double>(std::min(fade_step, kMarkerFadeSteps - 1) + 1) / (kMarkerFadeSteps + 1);
+    const int badge = static_cast<int>(std::lround(255.0 * share));
+    blend_bgra(pixels, stride, width, height, *image, margin, top, 255 - badge);
+    // art_for keeps a copy per state, so the words' pointer stays valid.
+    if (const auto *ring = art_for(MarkerState::badge, height)) {
+      blend_bgra(pixels, stride, width, height, *ring, margin, top, badge);
+    }
+    return;
+  }
   blend_bgra(pixels, stride, width, height, *image, margin, top);
 }
 

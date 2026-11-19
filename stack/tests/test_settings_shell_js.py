@@ -47,10 +47,23 @@ const probe = `
              tv: true, joinable: true, settings: { group_by_kind: false, clock: "24h" },
              about: { version: "v0.3.0", web: { port: 8970, address: null } } });
 
+    // A page change restarts the enter animation on the page and its header
+    // name; a poll that redraws the same page does not.
+    document.getElementById("apps").dataset = {};
+    document.getElementById("page").dataset = {};
+    const enter = () => [document.getElementById("apps").dataset.enter,
+                         document.getElementById("page").dataset.enter];
+    out.enter = { home: enter() };
     const tile = apps[apps.length - 1];
     out.tile = { id: tile.id, title: tile.title, icon: tile.icon, name: at(tile, "name") };
     play(tile);
     out.page = { name: pageView().title, icon: pageView().icon, rows: rowsNow() };
+    out.enter.settings = enter();
+    render();
+    out.enter.again = enter();
+    closeSettings();
+    out.enter.back = enter();
+    openSettings(); // the rest of the probe works on the Settings page
 
     // The household's values walk round: A on a row changes it (the runner
     // answers the TV's home, which carries them back).
@@ -251,6 +264,15 @@ def test_the_controls_card_explains_the_gestures(page):
     # All homes are equal: no device kind is named (ADR 0029, 0032).
     for word in ("handheld", "phone", "tablet", "laptop", "PC"):
         assert word not in controls["text"]
+
+
+def test_a_page_change_comes_in_once_and_a_redraw_does_not(page):
+    # The first page drawn does not animate; each change swaps the keyframes'
+    # name so the animation restarts; a redraw of the same page leaves it.
+    assert page["enter"]["home"] == [None, None]
+    assert page["enter"]["settings"] == ["a", "a"]
+    assert page["enter"]["again"] == ["a", "a"]
+    assert page["enter"]["back"] == ["b", "b"]
 
 
 def test_the_page_has_the_rows_the_owner_asked_for(page):

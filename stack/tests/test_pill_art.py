@@ -25,10 +25,13 @@ def test_the_server_header_repeats_the_art_s_module_numbers():
     values = pill.layout()
     for name, key in (("kMarkerArtHeight", "art_height"), ("kMarkerMargin", "margin"),
                       ("kMarkerTop", "join_top"),
-                      ("kLeaveFrames", "progress_steps")):
+                      ("kLeaveFrames", "progress_steps"),
+                      ("kMarkerFadeSteps", "fade_steps")):
         found = re.search(rf"{name}\s*=\s*(\d+)", header)
         assert found, name
         assert int(found.group(1)) == values[key], name
+    fade = re.search(r"kMarkerFade\{(\d+)\}", header)
+    assert fade and int(fade.group(1)) == values["fade_ms"]
 
 
 def test_every_state_has_the_words_or_the_glyph_it_shows():

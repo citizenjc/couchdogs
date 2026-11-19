@@ -221,8 +221,27 @@ function pageView() {
   return { icon: "icons/header-home.svg", title: "Home" };
 }
 
+// A page change (and each setup step) comes in with a short fade and rise.
+// The swap is on an attribute because the render functions reset #apps'
+// class on every poll; two names with the same keyframes restart it each time.
+// One-shot: nothing moves once the page is in.
+let pageEntered = "";
+function enterPage() {
+  const key = pageView().title + (wizard ? "/" + wizard.page : "");
+  if (key === pageEntered) return;
+  const first = pageEntered === "";
+  pageEntered = key;
+  if (first) return;
+  for (const id of ["apps", "page"]) {
+    const node = $(id);
+    if (!node.dataset) continue; // the tests' stub document
+    node.dataset.enter = node.dataset.enter === "a" ? "b" : "a";
+  }
+}
+
 let pageDrawn = "";
 function drawPage() {
+  enterPage();
   const view = pageView();
   const key = JSON.stringify(view);
   if (key === pageDrawn) return;
