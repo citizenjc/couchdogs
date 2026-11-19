@@ -616,6 +616,19 @@ def test_the_code_address_is_web_url(tmp_path):
     assert run.household_code()["address"] == "http://couch.lan:8970"
 
 
+def test_the_code_address_falls_back_to_the_host_address_from_setup(tmp_path):
+    # Setup leaves WEB_URL empty and writes the host's LAN address: without
+    # this fallback no screen ever drew the QR (the shell adds the port).
+    for i, (extra, address) in enumerate((
+            ({"HOST_ADDRESS": "10.0.0.5"}, "http://10.0.0.5"),
+            ({"HOST_ADDRESS": " 10.0.0.5 ", "WEB_URL": " "}, "http://10.0.0.5"),
+            ({"HOST_ADDRESS": "10.0.0.5", "WEB_URL": "http://couch.lan:8970"}, "http://couch.lan:8970"),
+            ({"HOST_ADDRESS": ""}, None))):
+        run = household_runner(tmp_path / str(i), env_extra=extra)
+        assert run.household_code()["address"] == address
+        assert run.household_view().get("web_url") == address
+
+
 def test_a_code_signs_in_only_while_a_screen_shows_one(hh, capsys):
     run, url = hh
     # Nothing shown: even the right code is refused like a wrong one, and the

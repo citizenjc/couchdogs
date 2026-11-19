@@ -62,7 +62,7 @@ from dockerapi import Docker, DockerError
 from focus import TIMEOUT, Screen
 from install import Installer
 from sizes import ConfigError, parse_size
-from runner import NAME_LABEL, TV_SCREEN, Runner, RunnerError, _web_port, log, tv_on
+from runner import NAME_LABEL, TV_SCREEN, Runner, RunnerError, _web_address, _web_port, log, tv_on
 from images import core_image
 from settings import CLOCKS, PICTURE_SIZES, Settings
 from spec import PAIR_DIR, PAIR_VOLUME, RUN_DIR, SCREENS_VOLUME, gpu_requests, volume_mount
@@ -496,7 +496,7 @@ class Screens:
         version = self._version()
         view = {"version": version or "unknown",
                 "web": {"port": _web_port(self.env),
-                        "address": (self.env.get("WEB_URL") or "").strip() or None}}
+                        "address": _web_address(self.env)}}
         if version is not None:
             with self._lock:
                 self._about_view = view

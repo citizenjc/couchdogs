@@ -386,6 +386,7 @@ def test_web_service_is_small_and_has_no_docker_socket():
 def test_runner_reports_the_web_address():
     env = SERVICES["runner"]["environment"]
     assert env["WEB_PORT"] == "${WEB_PORT:-8970}" and env["WEB_URL"] == "${WEB_URL:-}"
+    assert env["HOST_ADDRESS"] == "${HOST_ADDRESS:-}"
 
 
 # --- NVIDIA (ADR 0023) -----------------------------------------------------------

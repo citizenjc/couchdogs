@@ -859,3 +859,33 @@ def test_a_1080p_tv_is_never_measured(repo, tmp_path):
     assert r.returncode == 0, r.stderr
     assert read_env(repo)["TV_RESOLUTION"] == "1920x1080"
     assert not log.exists()
+
+
+def stub_ip(bin_dir: Path, output: str) -> str:
+    # `ip route get` stands in for the host's routing table.
+    bin_dir.mkdir()
+    ip = bin_dir / "ip"
+    ip.write_text("#!/bin/sh\nprintf '%s\\n' " + repr(output) + "\n")
+    ip.chmod(0o755)
+    return f"{bin_dir}:{os.environ['PATH']}"
+
+
+def test_the_host_address_is_detected_every_run(repo, tmp_path):
+    # Without it the screens could not show the household page's address or QR
+    # (the runner sits on a Docker bridge). Detected, never kept: a new lease
+    # is picked up by running setup again.
+    path = stub_ip(tmp_path / "bin", "1.1.1.1 via 10.0.0.1 dev eth0 src 10.0.0.5 uid 0")
+    r = run(repo, make_sys(tmp_path / "sys"), ASSUME_YES="1", PATH=path)
+    assert r.returncode == 0, r.stderr
+    assert read_env(repo)["HOST_ADDRESS"] == "10.0.0.5"
+    path = stub_ip(tmp_path / "bin2", "1.1.1.1 via 10.0.0.1 dev eth0 src 10.0.0.9 uid 0")
+    r = run(repo, make_sys(tmp_path / "sys2"), stdin="rewrite\ny\n", PATH=path)
+    assert r.returncode == 0, r.stderr
+    assert read_env(repo)["HOST_ADDRESS"] == "10.0.0.9"
+
+
+def test_no_route_leaves_the_host_address_empty(repo, tmp_path):
+    path = stub_ip(tmp_path / "bin", "RTNETLINK answers: Network is unreachable")
+    r = run(repo, make_sys(tmp_path / "sys"), ASSUME_YES="1", PATH=path)
+    assert r.returncode == 0, r.stderr
+    assert read_env(repo)["HOST_ADDRESS"] == ""

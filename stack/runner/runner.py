@@ -108,6 +108,18 @@ def _web_port(env) -> int:
     return port if 0 < port < 65536 else 8970
 
 
+def _web_address(env) -> str | None:
+    """Where the household page answers, for a screen to show and draw as a QR:
+    WEB_URL when the owner set one, else the host's LAN address that setup
+    found (the shell adds the port). None when neither is known.
+    """
+    url = (env.get("WEB_URL") or "").strip()
+    if url:
+        return url
+    address = (env.get("HOST_ADDRESS") or "").strip()
+    return "http://" + address if address else None
+
+
 class RunnerError(Exception):
     """A launch or stop the shell should explain to the person on the couch."""
 
@@ -558,7 +570,7 @@ class Runner:
 
     def household_view(self) -> dict:
         view = {"wizard": False, "watch": [], "play": [], "web_port": _web_port(self.env)}
-        web_url = self.env.get("WEB_URL") or ""
+        web_url = _web_address(self.env)
         if web_url:
             # The shell only knows its devices' addresses, not the host's.
             view["web_url"] = web_url
@@ -609,12 +621,12 @@ class Runner:
         # the next would stay on the card a whole minute after it changed.
         now = self.household.clock()
         code = self.household.show(now=now, seen=seen)
-        # The shell draws the address as it is; with no WEB_URL it says where the
-        # page is instead (this runner cannot know the host's LAN address).
+        # The shell draws the address as it is; with neither WEB_URL nor the
+        # host address from setup it says where the page is instead.
         # `last_login` tells a card that saw an older one to close itself, since
         # the sign-in spent the code it shows (ADR 0031).
         return {"code": code, "expires_in": self.household.expires_in(now),
-                "address": self.env.get("WEB_URL") or None,
+                "address": _web_address(self.env),
                 "last_login": self.household.last_login()}
 
     def household_login(self, code) -> dict:

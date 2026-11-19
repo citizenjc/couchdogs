@@ -200,6 +200,9 @@ services:
       # Where the household page lives, for the TV's wizard card to say.
       WEB_PORT: ${WEB_PORT:-8970}
       WEB_URL: ${WEB_URL:-}
+      # The host's LAN address from setup: the page's address when WEB_URL is
+      # empty (this container is on a bridge and cannot see it).
+      HOST_ADDRESS: ${HOST_ADDRESS:-}
       WEB_HOSTS: ${WEB_HOSTS:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock

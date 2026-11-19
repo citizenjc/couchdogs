@@ -129,6 +129,15 @@ gpu_vendor_for() {
     esac
 }
 
+# The host's address on the home network: the source address of its default
+# route (`ip route get` only asks the kernel, nothing is sent). The runner,
+# on a Docker bridge, cannot see it, and without it no screen can show the
+# household page's address or its QR. Empty when there is no route.
+host_address() {
+    { ip -4 route get 1.1.1.1 2>/dev/null || true; } \
+        | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1
+}
+
 # Value of KEY in the existing .env, else DEFAULT. A rewrite re-detects the
 # hardware but keeps choices setup cannot detect (the data folder points at the
 # existing pairing and saves; changing it silently means re-pairing).
@@ -297,6 +306,8 @@ setup() {
     fi
     local vendor compose="" nvidia=0
     vendor=$(gpu_vendor_for "$card")
+    local address
+    address=$(host_address)
     if [[ "$vendor" == nvidia ]]; then
         # compose.nvidia.yml asks the NVIDIA Container Toolkit for the GPU (ADR 0023).
         nvidia=1
@@ -391,6 +402,8 @@ SHELL_MEM_LIMIT=$(keep SHELL_MEM_LIMIT 2g)
 SCREEN_IDLE_MINUTES=$(keep SCREEN_IDLE_MINUTES 30)
 WEB_PORT=$(keep WEB_PORT 8970)
 WEB_URL=$(keep WEB_URL "")
+# Detected every time, never kept: what the screens show when WEB_URL is empty.
+HOST_ADDRESS=$address
 WEB_HOSTS=$(keep WEB_HOSTS "")$overrides$kept$compose
 VALUES
 )
