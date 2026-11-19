@@ -162,8 +162,11 @@ def require_version(*a): pass
 STUB_REPO = '''
 import time
 from unittest.mock import MagicMock
-GLib = MagicMock()
-GLib.unix_fd_add = lambda *a: 0
+# Only names real PyGObject has: a plain MagicMock let GLib.unix_fd_add (the C
+# name, missing in Python) pass here and kill the daemon on the TV.
+GLib = MagicMock(spec=["io_add_watch", "IOChannel", "IO_IN", "PRIORITY_DEFAULT",
+                       "timeout_add", "source_remove", "unix_signal_add"])
+GLib.io_add_watch = lambda *a: 0
 GLib.timeout_add = lambda *a: 0
 GLib.unix_signal_add = lambda *a: 0
 Gtk = MagicMock()

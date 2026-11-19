@@ -511,7 +511,10 @@ def run(sock: socket.socket | None = None) -> int:
         wake()
         return True
 
-    GLib.unix_fd_add(sock.fileno(), GLib.IO_IN, on_readable)
+    # An IOChannel watch: PyGObject has no GLib.unix_fd_add (the C name), and
+    # the daemon died on it at start on the TV.
+    GLib.io_add_watch(GLib.IOChannel.unix_new(sock.fileno()), GLib.PRIORITY_DEFAULT,
+                      GLib.IO_IN, on_readable)
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: Gtk.main_quit() or False)
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, lambda: Gtk.main_quit() or False)
     Gtk.main()
