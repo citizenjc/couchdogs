@@ -371,14 +371,16 @@ def draw_pill(cr, w, h, notice, now, scale):
     text_x = x + pad_left + glyph + gap
     cr.set_font_size(text_px)
     extents = cr.text_extents(words)
-    # The visible ink box centred in the pill, as make_marker does: baseline is
-    # the box's top plus cairo's upward bearing.
+    # The visible ink box centred in the pill, as make_marker does. cairo's
+    # y_bearing is the (negative) distance from the baseline up to the ink's
+    # top, so the baseline is the box's top minus it (plus would draw the
+    # words a whole line above the pill).
     top = y + (text_h - extents.height) / 2
     if notice.kind == "progress":
         top -= 2 * scale
     if words:
         cr.set_source_rgba(*_rgba(pill.WHITE))
-        cr.move_to(text_x, top + extents.y_bearing)
+        cr.move_to(text_x, top - extents.y_bearing)
         cr.show_text(words)
     if notice.kind == "prompt":
         cx = text_x

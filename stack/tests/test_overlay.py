@@ -251,3 +251,32 @@ class _Cairo:
 def test_every_state_draws(msg):
     notice = overlay.apply(overlay.NONE, msg, 1.0)
     overlay.draw_pill(_Cairo(), 1920, 1080, notice, 1.5, 1.0)
+
+
+class _Recorder(_Cairo):
+    """Keeps where each show_text drew its words."""
+    def __init__(self):
+        self.at, self.words = None, []
+
+    def move_to(self, x, y):
+        self.at = (x, y)
+
+    def show_text(self, text):
+        self.words.append((text, self.at))
+
+
+@pytest.mark.parametrize("msg", [
+    overlay.message("toast", text="Hi", seconds=4),
+    overlay.message("progress", label="Home", seconds=1),
+])
+def test_the_words_sit_inside_the_pill(msg):
+    # Seen on the TV: every notice's words a line above its pill (the
+    # baseline took cairo's negative bearing the wrong way round).
+    notice = overlay.apply(overlay.NONE, msg, 1.0)
+    cr = _Recorder()
+    overlay.draw_pill(cr, 1920, 1080, notice, 1.5, 1.0)
+    (_text, (_x, baseline)), = cr.words
+    ink_top = baseline + _Extents.y_bearing
+    ink_bottom = ink_top + _Extents.height
+    top = overlay.pill.MARGIN
+    assert top <= ink_top and ink_bottom <= top + overlay.pill.PILL_H
