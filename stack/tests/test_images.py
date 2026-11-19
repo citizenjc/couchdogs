@@ -245,7 +245,9 @@ def test_screen_image_installs_the_pill():
     # daemon (ADR 0033), and it draws with the one art module, pill.py.
     text = (IMAGES / "screen" / "Dockerfile").read_text()
     assert "gtk3" in text.split() and "python3-gobject" in text.split()
-    assert re.search(r"^COPY --chmod=755 overlay\.py pill\.py /usr/local/bin/$", text, re.M)
+    # entry.sh calls it by its command name, so the copy must rename it.
+    assert re.search(r"^COPY --chmod=755 overlay\.py /usr/local/bin/couchdogs-overlay$", text, re.M)
+    assert re.search(r"^COPY --chmod=644 pill\.py /usr/local/bin/pill\.py$", text, re.M)
     assert (IMAGES / "screen" / "overlay.py").is_file()
     assert (IMAGES / "screen" / "pill.py").is_file()
     entry = (IMAGES / "screen" / "entry.sh").read_text()

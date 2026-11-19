@@ -40,7 +40,9 @@ COPY --chmod=755 entry.sh /usr/local/bin/couchdogs-screen
 # The status pill over a running app (ADR 0033): one daemon per screen, started
 # by entry.sh's Gamescope child, fed by datagrams from the runner. The art is
 # pill.py, the one module the server's PNGs and the viewer use too.
-COPY --chmod=755 overlay.py pill.py /usr/local/bin/
+# entry.sh calls it couchdogs-overlay; pill.py sits beside it so its import works.
+COPY --chmod=755 overlay.py /usr/local/bin/couchdogs-overlay
+COPY --chmod=644 pill.py /usr/local/bin/pill.py
 # Touch, mouse and keys into this screen's X apps (ADR 0028); the child
 # Gamescope runs starts it. It needs libXtst (XTest).
 COPY --chmod=755 input.py /usr/local/bin/couchdogs-input
