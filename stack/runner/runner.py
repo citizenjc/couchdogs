@@ -281,6 +281,12 @@ class Runner:
         # Whether this screen could join `screen` (set by screens.py, which
         # knows the pictures): the shell offers it in a busy answer.
         self.join_ok = lambda screen: False
+        # Called (outside the lock) when an app's window first shows on this
+        # screen: screens.py gives the screen its one-time Controls hint there,
+        # not at the launch, because a slow app (Steam: 7 s) would open just as
+        # a hint sent at the launch ran out, so it read as a flash (ADR 0033).
+        self.on_shown = lambda: None
+        self._shown_app: str | None = None  # the app on_shown was last called for
         self._recover()
 
     # --- Reading state ---------------------------------------------------
@@ -1126,6 +1132,10 @@ class Runner:
             self._focused = self.screen.focused()
             # base None is a fresh Gamescope (set just now) or no answer: not blank yet.
             blank = self._front is None and base == SHELL_APPID and self._focused is None
+            shown = self._front if self._front is not None and self._focused == self._front_appid else None
+        if shown is not None and shown != self._shown_app:
+            self.on_shown()
+        self._shown_app = shown
         self._watch_blank(blank)
         self._reopen_if_due()
 

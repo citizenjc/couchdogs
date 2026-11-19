@@ -279,6 +279,8 @@ class Screens:
         # screen (it shows a device's screen, tv_join); with none it is only
         # the household's (store, wizard, settings, the installer).
         self.tv = tv
+        if tv is not None:
+            tv.on_shown = lambda: self.hint("tv")
         self.tv_present = tv_on(env)
         # One installer for the whole household: an image belongs to the house,
         # not to a screen, so a device's store sees the TV's queue. The TV's
@@ -430,19 +432,11 @@ class Screens:
         return self._with_joins(device, self.runner(device).state())
 
     def launch(self, screen: str, app_id: str, confirm_stop: bool = False, own: bool = False) -> dict:
-        """Start an app on `screen` (the TV or a device's), then give that
-        screen its one-time Controls hint if this was its first app (ADR 0033).
-
-        The hint follows the launch's own answer: an app that is only queued
-        behind a stop prompt has not opened yet, and a refusal raises before
-        anything is drawn. The notice is sent after the answer is composed, so
-        a screen with no pill daemon costs nothing.
-        """
+        """Start an app on `screen` (the TV or a device's). Its one-time
+        Controls hint comes later, when the app's window is on screen
+        (Runner.on_shown, ADR 0033)."""
         runner = self._household_runner() if screen == "tv" else self.runner(screen)
-        answer = runner.launch(app_id, confirm_stop=confirm_stop, own=own)
-        if answer.get("started") or answer.get("front"):
-            self.hint(screen)
-        return answer
+        return runner.launch(app_id, confirm_stop=confirm_stop, own=own)
 
     def hint(self, screen: str):
         """The one-time Controls hint on `screen`, once ever (ADR 0033), on its
@@ -817,6 +811,7 @@ class Screens:
                         clock=self.clock, screen_id=device, budget_lock=self.budget_lock,
                         installer=self.installer)
         runner.join_ok = lambda on, d=device: self._join_ok(d, on)
+        runner.on_shown = lambda d=device: self.hint(d)
         with self._lock:
             # Two opens at once may both build one: they read the same Docker
             # state, and the first one stays the one padd hears from.

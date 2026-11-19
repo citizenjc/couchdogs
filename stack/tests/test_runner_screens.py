@@ -2051,18 +2051,40 @@ def test_the_controls_hint_is_shown_once_per_screen(screens, pills):
     assert len([1 for _screen, notice in pills.all() if notice["op"] == "toast"]) == 1
 
 
-def test_an_app_that_opens_gives_the_screen_its_hint(screens, pills):
+def _shows_front(screens, device):
+    """Gamescope focuses the front app's window, then the 1 s pass sees it."""
+    runner = screens.runner(device)
+    runner.screen.focused = lambda: runner._front_appid
+    runner.reconcile()
+
+
+def test_an_app_gives_the_screen_its_hint_once_its_window_shows(screens, pills):
+    # Not at the launch: Steam's window came up 7 s later, just as a 6 s hint
+    # sent at the launch ran out, so the hint read as a flash (2026-11-19).
     screens.open(DEVICE, 1280, 720, 60)
     assert screens.launch(DEVICE, "es-de").get("started") == "es-de"
+    screens.runner(DEVICE).reconcile()  # started, its window not focused yet
+    assert pills.wait(DEVICE, count=0, timeout=0.1) == []
+    _shows_front(screens, DEVICE)
     notices = pills.wait(DEVICE)
     assert notices[-1][1]["text"] == screens_mod.HINT_TEXT
     # Opening it again is not the first time: nothing more to say.
     screens.go_home(DEVICE)
+    screens.runner(DEVICE).reconcile()
     pills.clear()
     screens.launch(DEVICE, "es-de")
+    _shows_front(screens, DEVICE)
     screens.toast(DEVICE, "after")  # a later notice must not be the only one wait() sees
     notices = pills.wait(DEVICE)
     assert [notice for _screen, notice in notices if notice.get("text") == screens_mod.HINT_TEXT] == []
+
+
+def test_the_tv_gets_its_hint_when_its_app_shows(screens, pills, tv):
+    tv.launch("es-de")
+    assert pills.wait("tv", count=0, timeout=0.1) == []
+    tv.screen.focus = tv._front_appid
+    tv.reconcile()
+    assert pills.wait("tv")[-1][1]["text"] == screens_mod.TV_HINT_TEXT
 
 
 def test_a_launch_that_waits_for_room_does_not_hint_yet(screens, pills, tv):
