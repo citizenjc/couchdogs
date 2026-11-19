@@ -1334,6 +1334,9 @@ def test_blank_home_restarts_the_screen(r):
     assert r.docker.named("restart") == []
     passes(r, 3)
     assert r.docker.named("restart") == [("restart", runner_mod.TV_SCREEN)]
+    # Gamescope's own focus dump lands in the screen's log before the heal.
+    dumps = [c for c in r.docker.named("exec") if c[1] == runner_mod.TV_SCREEN]
+    assert len(dumps) == 1 and "gamescopectl focus_info" in dumps[0][2][-1]
 
 
 def test_blank_again_soon_after_restarts_the_kiosk_not_the_screen(r):

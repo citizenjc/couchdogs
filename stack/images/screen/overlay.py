@@ -30,10 +30,14 @@ one start message (the drawer follows the clock, no per-frame messages), and
 the window is unmapped when nothing shows, so Gamescope is never left drawing
 an idle animation. Never more than one window: a newer notice replaces the old.
 
-Window recipe (found in ADR 0019's spike): a normal full-screen window, depth 32
-RGBA visual, tagged STEAM_OVERLAY = 1 after realize. Gamescope then draws it
-over the app and leaves focus on the app. An override-redirect popup was not
-drawn at all, so do not "simplify" to one.
+Window recipe (found in ADR 0019's spike): a normal window the size of the X
+root, depth 32 RGBA visual, tagged STEAM_OVERLAY = 1 after realize. Gamescope
+then draws it over the app and leaves focus on the app. An override-redirect
+popup was not drawn at all, so do not "simplify" to one. The size is set by
+hand on every show: Gamescope scales an overlay's buffer to fill the screen
+and never resized our window, so with GTK's fullscreen() it stayed at GTK's
+default 200x200 and every pill came out upscaled about five times (seen on
+the TV, 2026-11-19).
 
 GTK is imported only inside run(), so the state machine, the validation and the
 socket can be tested where GTK is not installed.
@@ -452,7 +456,16 @@ def run(sock: socket.socket | None = None) -> int:
     if visual is not None:
         win.set_visual(visual)
     win.set_app_paintable(True)
-    win.fullscreen()
+
+    def fit():
+        """The window at the root's size and corner, logged when it changes."""
+        root = win.get_screen().get_root_window()
+        size = (root.get_width(), root.get_height())
+        win.move(0, 0)
+        win.resize(*size)
+        if state.get("size") != size:
+            state["size"] = size
+            print(f"couchdogs-overlay: window {size[0]}x{size[1]}", file=sys.stderr, flush=True)
 
     def on_draw(widget, cr):
         paint(cr, widget.get_allocated_width(), widget.get_allocated_height(),
@@ -484,6 +497,7 @@ def run(sock: socket.socket | None = None) -> int:
                 state["shown"] = False
             return False
         if not state["shown"]:
+            fit()
             win.show_all()
             state["shown"] = True
         win.queue_draw()

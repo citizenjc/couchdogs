@@ -1142,6 +1142,7 @@ class Runner:
         if gone < BLANK_AFTER:
             return
         self._blank_since = now  # the next try, if any, is BLANK_AFTER from here
+        self._dump_focus()
         last = self._blank_screen_at
         if last is None or now - last >= BLANK_SCREEN_EVERY:
             self._blank_screen_at = now
@@ -1151,6 +1152,18 @@ class Runner:
             log(f"home not on screen for {int(gone)} s, the screen was restarted {int(now - last)} s ago, "
                 f"restarting the kiosk; {self.screen.describe()}")
             self._restart(self.shell_container)
+
+    def _dump_focus(self):
+        """Has Gamescope write its own focus state (focus window, input focus,
+        overlay, per-connector focus) into the TV screen's log before a heal:
+        the root properties alone never said why nothing was focused."""
+        try:
+            code, _ = self.docker.exec(TV_SCREEN, [
+                "sh", "-c", 'XDG_RUNTIME_DIR="${SCREEN_RUN_DIR:-/run/couchdogs}" exec gamescopectl focus_info'],
+                timeout=5)
+        except Exception as e:  # a dump must never stop the heal
+            code = f"error {e}"
+        log(f"gamescope focus_info into the {TV_SCREEN} log: {code}")
 
     def restart_screen(self, why: str):
         """Restarts the TV's screen container in the background: a new picture
