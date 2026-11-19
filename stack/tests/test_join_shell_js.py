@@ -293,13 +293,14 @@ def test_the_settings_page_holds_the_households_options(page):
     assert page["settings"]["rows"] == [
         ["Devices", ""],  # no answer yet: the count is the server's
         ["Others can join this screen", "On"],
-        ["Controls", "Gestures"],  # every home, ADR 0033
+        ["Controls", ""],  # every home, ADR 0033: explains, no value to switch
         ["Sign-in code", ""],
         ["Group apps by kind", "Off"],
         ["Clock", "24-hour"],
         ["About", "v0.3.0"],
     ]
-    assert page["settings"]["hints"] == ["ok:Change", "back:Home"]
+    # The first row opens a card, so its hint says Open, not Change.
+    assert page["settings"]["hints"] == ["ok:Open", "back:Home"]
 
 
 def test_the_join_setting_is_toggled_from_the_settings_page(page):
@@ -322,7 +323,7 @@ def test_an_older_runner_leaves_the_page_with_no_rows(page):
     # A runner from before ADR 0029 sends no joinable and no settings: the page
     # shows what it has and nothing it would have to ask for, never an error.
     # Controls needs no answer at all (ADR 0033): the gestures are the page's.
-    assert page["oldRunner"]["rows"] == [["Controls", "Gestures"]]
+    assert page["oldRunner"]["rows"] == [["Controls", ""]]
 
 
 def test_an_app_running_elsewhere_offers_join_and_close_only(page):

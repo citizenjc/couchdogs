@@ -21,9 +21,10 @@ A hold is noticed on the next event of that pad or on tick(), whichever
 comes first, and the tap is let go by tick(); padd calls tick() every
 ~20 ms so a still pad works.
 
-A remote device's pad also goes Home with Back held alone for LONG_HOLD: a
-handheld on SteamOS keeps its Steam button, so its Guide never arrives. A
-combo is no good there: Moonlight takes a held Start for its mouse mode, and
+Every pad also goes Home with Back held alone for LONG_HOLD: a handheld on
+SteamOS keeps its Steam button, so its Guide never arrives, and the household
+expects the same hold on the TV's pads (one gesture on every home). A combo is
+no good there: Moonlight takes a held Start for its mouse mode, and
 every button that reaches the app does something in it (YouTube: Back and
 Start are volume, LB and RB skip videos). So Back alone is held back like a
 "long" Guide: let go before LONG_HOLD, it reaches the app as a tap of
@@ -157,7 +158,7 @@ class _Real:
     guide_used: bool = False          # this press already went Home
     tap_until: float | None = None    # a passed-through tap is down until
     tap_bits: int = 0                 # the buttons of that tap (HOME or BACK)
-    back_since: float | None = None   # a device's lone Back, held back, went down at
+    back_since: float | None = None   # a lone Back, held back, went down at
     back_used: bool = False           # this Back press already went Home
     back_open: bool = False           # this Back press goes to the app as it is
     hold_shown: tuple[str, str] | None = None  # (screen, label) its hold's progress shows on (ADR 0033)
@@ -573,7 +574,7 @@ class Router:
         return True, home
 
     def _back_held(self, real: _Real) -> tuple[bool, str | None]:
-        """Whether a device pad's lone Back just reached LONG_HOLD, and the
+        """Whether a pad's lone Back just reached LONG_HOLD, and the
         screen to send Home to (the device's own, as for Guide)."""
         if (real.back_since is None or real.back_used
                 or self.clock() - real.back_since < LONG_HOLD):
@@ -588,7 +589,7 @@ class Router:
         return True, home
 
     def _route_back(self, real: _Real, state: PadState) -> tuple[int, str | None]:
-        """A device pad's Back: the buttons to hide from the app now, and the
+        """A pad's Back: the buttons to hide from the app now, and the
         screen to send Home to if this event completed the hold."""
         others = state.buttons & ~(BACK | HOME)
         if not state.buttons & BACK:
@@ -700,11 +701,10 @@ class Router:
                     outcome = f"tap passed to {self._fronts.get(real.screen)}"
             self.on_guide(real.player, f"guide up after {self._held_ms(real)} ms: {outcome}")
             real.guide_since, real.guide_used = None, False
-        if _is_device(real.home):
-            hide, screen = self._route_back(real, state)
-            if screen is not None:
-                home = screen
-            app_state = replace(app_state, buttons=app_state.buttons & ~hide)
+        hide, screen = self._route_back(real, state)
+        if screen is not None:
+            home = screen
+        app_state = replace(app_state, buttons=app_state.buttons & ~hide)
         if real.tap_until is not None:
             app_state = replace(app_state, buttons=app_state.buttons | real.tap_bits)
         front = self._fronts.get(real.screen)

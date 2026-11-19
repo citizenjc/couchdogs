@@ -108,6 +108,10 @@ main.grouped { display: block; }
                      display: flex; align-items: center; justify-content: center; font-weight: 700; }
 #apps.wizard .wrow.on .wbox { background: var(--focus); border-color: var(--focus); color: var(--text); }
 #apps.wizard .wname, #apps.settings .wname { font: 700 3vh Quicksand, system-ui, sans-serif; }
+/* A Settings row that opens a card: a chevron drawn in CSS (the font may lack it). */
+#apps.settings .wmore { width: 1.4vh; height: 1.4vh; margin-left: 2vh; border-top: .35vh solid var(--dim);
+                        border-right: .35vh solid var(--dim); transform: rotate(45deg); flex: none; }
+#apps.settings .wrow .wname + .wmore { margin-left: auto; }
 #apps.wizard .wabout, #apps.settings .wabout { margin-left: auto; color: var(--dim); font-size: 2vh; }
 /* The Settings page's own room: six rows and a heading fit above the bar. */
 #apps.settings { padding-top: 1vh; gap: 1.2vh; }
@@ -176,6 +180,10 @@ h1 .dogs { color: var(--dogs); }
 #card .what { margin: 0; color: var(--dim); font: 700 2.6vh Quicksand, system-ui, sans-serif; }
 #card .text { margin: 0; max-width: 60vh; color: var(--dim); font-size: 2.6vh; text-align: center; white-space: pre-line; }
 /* Size and state under the about line on a store card. */
+/* Settings > Controls: keys on the left, what they do on the right. */
+#card .gestures { display: grid; grid-template-columns: auto auto; gap: 1.6vh 2.4vh; align-items: center; }
+#card .gkeys { display: flex; gap: .8vh; justify-content: flex-end; }
+#card .gwords { color: var(--dim); font-size: 2.6vh; }
 #card .meta { margin: 0; color: var(--dim); font: 700 2.2vh Quicksand, system-ui, sans-serif; text-align: center; }
 /* "This app can use": the household folders, devices and any relaxed sandbox. */
 #card .uses { display: flex; flex-direction: column; gap: .3vh; max-width: 60vh; }

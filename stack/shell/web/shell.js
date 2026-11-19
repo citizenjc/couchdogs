@@ -390,7 +390,7 @@ function hints() {
   let list = [];
   if (card && card.kind === "menu") list = [["ok", "Select"], ["back", "Close"]];
   else if (card && card.kind === "start") list = [["cancel", "Cancel"]];
-  else if (card && card.kind === "message") list = [["ok", "OK"]];
+  else if (card && (card.kind === "message" || card.kind === "controls")) list = [["ok", "OK"]];
   else if (card && card.kind === "pair") list = [["ok", "Send"], ["back", "Close"]];
   else if (card && card.kind === "code") {
     list = [["ok", "Close"], ["alt", "Sign out every browser"], ["back", "Close"]];
@@ -402,7 +402,10 @@ function hints() {
     if (app && canRemove(app)) list.push(["menu", "Options"]);
     list.push(["back", "Home"]);
   } else if (joinPage) list = [["ok", "Open"], ["back", "Home"]];
-  else if (settingsPage) list = [["ok", "Change"], ["back", "Home"]];
+  else if (settingsPage) {
+    const row = settingsRows()[settingsPage.row];
+    list = [["ok", row && row.more ? "Open" : "Change"], ["back", "Home"]];
+  }
   else {
     const app = apps[focus];
     if (app && (app.store || app.joinPage || app.settingsPage)) list = [["ok", "Open"]];
@@ -477,6 +480,18 @@ function open(next) {
     fill.style.width = codeBarPct(card) + "%";
     bar.append(fill);
     parts.push(code, qr, line, bar);
+  }
+  if (card.kind === "controls") {
+    // One line per gesture: the keys as the bottom bar's chips, then what
+    // they do, so it reads as a legend and not as settings.
+    const list = el("div", "gestures");
+    card.gestures.forEach(([keys, words]) => {
+      const chips = el("span", "gkeys");
+      keys.forEach((name) => chips.append(el("span", "key", name)));
+      list.append(chips, el("span", "gwords", words));
+    });
+    parts.push(list);
+    if (card.after) parts.push(el("p", "text", card.after));
   }
   if (card.kind === "start") {
     const bar = el("div", "bar");
@@ -956,7 +971,7 @@ function settingsRows() {
   // A runner from before ADR 0029 has no household rows, so none of these.
   if (shared.household) {
     const paired = pairedDevices === null ? "" : pairedDevices.length + " paired";
-    rows.push({ key: "devices", label: "Devices", value: paired });
+    rows.push({ key: "devices", label: "Devices", value: paired, more: true });
   }
   if (typeof shared.joinable === "boolean") {
     rows.push({ key: "join", label: "Others can join this screen", value: onOff(shared.joinable) });
@@ -967,14 +982,15 @@ function settingsRows() {
     rows.push({ key: "picture", label: "Picture size", value: sizeName(shared.picture.size) });
   }
   // Every home, whether or not it has a household: the gestures are the same
-  // on every screen (ADR 0033).
-  rows.push({ key: "controls", label: "Controls", value: "Gestures" });
-  if (shared.household) rows.push({ key: "code", label: "Sign-in code", value: "" });
+  // on every screen (ADR 0033). It only explains, so it has no value that
+  // would read like something to switch.
+  rows.push({ key: "controls", label: "Controls", value: "", more: true });
+  if (shared.household) rows.push({ key: "code", label: "Sign-in code", value: "", more: true });
   if (shared.household) {
     rows.push({ key: "group", label: "Group apps by kind", value: onOff(prefs.groupByKind) });
     rows.push({ key: "clock", label: "Clock", value: prefs.clock === "12h" ? "12-hour" : "24-hour" });
     // Read only: what this install runs, and where the household page is.
-    rows.push({ key: "about", label: "About", value: (shared.about || {}).version || "" });
+    rows.push({ key: "about", label: "About", value: (shared.about || {}).version || "", more: true });
   }
   return rows;
 }
@@ -990,6 +1006,9 @@ function renderSettings() {
       const line = el("div", "wrow" + (i === settingsPage.row ? " focus" : ""));
       line.append(el("span", "wname", row.label));
       if (row.value) line.append(el("span", "wabout", row.value));
+      // A row that opens a card shows a chevron; one that changes a value
+      // shows only the value.
+      if (row.more) line.append(el("span", "wmore"));
       // A click is the page's own testing path (the TV has no mouse).
       line.onclick = () => { settingsPage.row = i; render(); settingsPlay(); };
       kids.push(line);
@@ -1354,16 +1373,20 @@ function wizardDone(installing) {
   refreshSoon();
 }
 
-// Settings > Controls (ADR 0033): the gestures in plain words, for the person
-// who never had them told. Every home gets it, TV or not, and it lists no
-// device kinds: a pad is a pad. The TV has to be named, though: its own pads
-// have no Back gesture at all, so a lone Back held is a streamed device's.
+// Settings > Controls (ADR 0033): the gestures as a legend, for the person
+// who never had them told. Every home gets the same list and it names no
+// device kinds: a pad is a pad, on the TV too.
+const GESTURES = [
+  [["Guide"], "Hold for Home"],
+  [["Select"], "Hold alone 1 s for Home"],
+  [["Esc"], "Hold alone 1 s for Home, on a keyboard"],
+  [["A", "B"], "Open, back"],
+  [["Start"], "Options"],
+];
 function openControls() {
-  message("Controls",
-    "Home is Guide held, on the TV's own pads.\n"
-    + "On a streamed device, Guide too, or Select (Back)\n"
-    + "alone held 1 s, or Esc alone on a keyboard.\n"
-    + "On a screen you joined, the same hold leaves it.");
+  open({ kind: "controls", title: "Controls", gestures: GESTURES,
+         after: "On a screen you joined, Home leaves it.",
+         items: [{ label: "OK", run: () => {} }], sel: 0 });
 }
 
 // --- Settings > Sign-in code (ADR 0031) --------------------------------------

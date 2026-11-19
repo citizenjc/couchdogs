@@ -893,11 +893,32 @@ def test_device_back_while_joined_leaves_to_its_own_screen(rig):
     assert rig.home == [DEV]
 
 
-def test_tv_pad_back_held_is_only_back(rig):
-    # The TV's pads have a Guide button; Back stays the app's, unheld.
+def test_tv_pad_back_held_goes_home_too(rig):
+    # One gesture on every home: the TV's pads have Guide, and a lone Back
+    # held 1 s goes Home there as well, held back from the app the same way.
     r = rig.router
+    r.set_front("tv", "couchdogs-tv-vacuumtube", "short")
     r.real_added(PAD1)
     r.update(PAD1, PadState(buttons=BACK))
+    rig.clock.now += 0.5
+    r.tick()
+    assert rig.home == []
+    rig.clock.now += 0.5
+    r.tick()
+    assert rig.home == ["tv"]
+    r.update(PAD1, PadState())
+    assert all(not st.buttons & BACK for st in rig.pad("couchdogs-tv-vacuumtube").states)
+
+
+def test_tv_pad_back_with_another_button_goes_on_at_once(rig):
+    # Dolphin's Back+Start (stop) and Back+LB on the TV stay as they were.
+    r = rig.router
+    r.set_front("tv", "couchdogs-tv-es-de", "short")
+    r.real_added(PAD1)
+    pad = rig.pad("couchdogs-tv-es-de")
+    r.update(PAD1, PadState(buttons=BACK))
+    r.update(PAD1, PadState(buttons=BACK | LB))
+    assert pad.last == PadState(buttons=BACK | LB)
     rig.clock.now += 2.0
     r.tick()
     assert rig.home == []
