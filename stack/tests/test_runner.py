@@ -1313,7 +1313,7 @@ def test_other_create_errors_still_fail_the_launch(lib_r):
 
 
 # Blank TV watchdog: the home is the front, the baselayer is the shell's, yet
-# Gamescope focuses nothing, so HDMI stays off. Kiosk first, then the screen.
+# Gamescope focuses nothing, so HDMI stays off. The screen restart heals it.
 
 def blank_tv(r):
     r._start = lambda fn: fn()
@@ -1339,19 +1339,19 @@ def test_blank_home_restarts_the_screen(r):
     assert len(dumps) == 1 and "gamescopectl focus_info" in dumps[0][2][-1]
 
 
-def test_blank_again_soon_after_restarts_the_kiosk_not_the_screen(r):
+def test_blank_again_soon_after_restarts_the_screen_again_up_to_the_cap(r):
     blank_tv(r)
     passes(r, runner_mod.BLANK_AFTER + 1)
     r.screen.up = False  # the screen restart
     r.reconcile()
     r.screen.up = True
-    passes(r, runner_mod.BLANK_AFTER + 1)
-    passes(r, runner_mod.BLANK_AFTER)
+    passes(r, runner_mod.BLANK_AFTER * (runner_mod.BLANK_SCREEN_MAX + 2), step=1)
     restarts = [c[1] for c in r.docker.named("restart")]
-    assert restarts == [runner_mod.TV_SCREEN, "couchdogs-tv-shell", "couchdogs-tv-shell"]
+    # A kiosk restart never lit the TV: only the screen is restarted, then it waits.
+    assert restarts == [runner_mod.TV_SCREEN] * runner_mod.BLANK_SCREEN_MAX
     # Past BLANK_SCREEN_EVERY the screen gets another go.
     passes(r, runner_mod.BLANK_SCREEN_EVERY, step=runner_mod.BLANK_AFTER)
-    assert runner_mod.TV_SCREEN in [c[1] for c in r.docker.named("restart")[3:]]
+    assert len(r.docker.named("restart")) > runner_mod.BLANK_SCREEN_MAX
 
 
 def test_home_on_screen_is_left_alone(r):

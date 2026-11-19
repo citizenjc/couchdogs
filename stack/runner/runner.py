@@ -77,13 +77,17 @@ SCREEN_RESTART_WINDOW = 30
 # GPU at every start cannot loop; the next one waits for the player.
 REOPEN_EVERY = 600
 # The TV home not on screen for BLANK_AFTER (screen up, baselayer the shell's,
-# no focused app) restarts the TV screen, at most once per BLANK_SCREEN_EVERY;
-# within that, the kiosk instead. Gamescope only lights HDMI once something is
-# focused, so this is a blank TV. Seen after screen recreates on 2026-11-17:
-# Gamescope listed the kiosk window as focusable for 769 and still focused
-# nothing; a kiosk restart did not help, a screen restart did.
+# no focused app) restarts the TV screen, at most BLANK_SCREEN_MAX times per
+# BLANK_SCREEN_EVERY; past that it waits. Gamescope only lights HDMI once
+# something is focused, so this is a blank TV. Seen after screen recreates on
+# 2026-11-17: Gamescope listed the kiosk window as focusable for 769 and still
+# focused nothing; a kiosk restart did not help, a screen restart did. An
+# earlier rule (one screen restart per 10 min, the kiosk otherwise) left a TV
+# blank for over a minute when it went blank again soon after, as after two
+# picture size changes in a row.
 BLANK_AFTER = 30
 BLANK_SCREEN_EVERY = 600
+BLANK_SCREEN_MAX = 3
 
 
 def log(message: str):
@@ -274,7 +278,7 @@ class Runner:
         # Blank home watchdog (TV only): since when, what was tried, and when
         # the screen was last restarted for it.
         self._blank_since: float | None = None
-        self._blank_screen_at: float | None = None
+        self._blank_screens: list[float] = []  # watchdog restarts of the screen
         # How a reopen runs: on its own thread, since a launch may pull for
         # minutes and the 1 s loop must not wait (tests run it inline).
         self._start = lambda fn: threading.Thread(target=fn, daemon=True).start()
@@ -1140,7 +1144,7 @@ class Runner:
         self._reopen_if_due()
 
     def _watch_blank(self, blank: bool):
-        """Heals a TV whose home is not shown: the screen, else the kiosk."""
+        """Heals a TV whose home is not shown by restarting its screen."""
         if self.screen_id != SCREEN or not self.tv_present or not blank:
             self._blank_since = None
             return
@@ -1153,15 +1157,14 @@ class Runner:
             return
         self._blank_since = now  # the next try, if any, is BLANK_AFTER from here
         self._dump_focus()
-        last = self._blank_screen_at
-        if last is None or now - last >= BLANK_SCREEN_EVERY:
-            self._blank_screen_at = now
+        self._blank_screens = [t for t in self._blank_screens if now - t < BLANK_SCREEN_EVERY]
+        if len(self._blank_screens) < BLANK_SCREEN_MAX:
+            self._blank_screens.append(now)
             log(f"home not on screen for {int(gone)} s, restarting {TV_SCREEN}; {self.screen.describe()}")
             self._restart(TV_SCREEN)
         else:
-            log(f"home not on screen for {int(gone)} s, the screen was restarted {int(now - last)} s ago, "
-                f"restarting the kiosk; {self.screen.describe()}")
-            self._restart(self.shell_container)
+            log(f"home not on screen for {int(gone)} s, the screen was already restarted "
+                f"{BLANK_SCREEN_MAX} times in {BLANK_SCREEN_EVERY // 60} min, waiting; {self.screen.describe()}")
 
     def _dump_focus(self):
         """Has Gamescope write its own focus state (focus window, input focus,
