@@ -29,6 +29,7 @@
 
 #include <charconv>
 
+#include <capture.hpp>
 #include <encode_process.hpp>
 #include <encoder.hpp>
 #include <control.hpp>
@@ -47,7 +48,8 @@ namespace {
 
 constexpr std::string_view kUsage =
     "usage: couchdogs-server serve\n"
-    "       couchdogs-server selftest-encode <hevc|h264> <WxH> <fps> <seconds> [render_node]\n"
+    "       couchdogs-server selftest-encode <hevc|h264> <WxH> <fps> <seconds> [render_node] [source WxH]\n"
+    "       couchdogs-server selftest-capture <pipewire socket> <WxH> <seconds>\n"
     "\n"
     "serve runs the Moonlight server: HTTP(S), RTSP, the control channel on\n"
     "BASE_PORT + 10 and the streams whose screens come from the runner. It reads\n"
@@ -60,7 +62,13 @@ constexpr std::string_view kUsage =
     "selftest-encode encodes synthetic frames at the given rate through the real\n"
     "VAAPI encoder, or NVENC when GPU_VENDOR=nvidia (in its helper process, as a\n"
     "stream does) and prints the frame rate it measured. render_node defaults to\n"
-    "/dev/dri/renderD128 and is unused for NVENC.\n";
+    "/dev/dri/renderD128 and is unused for NVENC. source WxH is the size of the\n"
+    "frames fed in (default: the stream's size), so a device watching a bigger\n"
+    "screen can be measured: 3840x2160 into a 1920x1080 stream.\n"
+    "\n"
+    "selftest-capture captures a screen's Gamescope node from the PipeWire socket\n"
+    "given, asking for frames no bigger than WxH as a stream of that size does,\n"
+    "and prints every frame size it got, Gamescope's scale and the frame count.\n";
 
 bool parse_int(std::string_view text, int &value) {
   const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
@@ -292,14 +300,23 @@ int selftest_encode(const std::vector<std::string_view> &args) {
   const std::string render_node = args.size() > 6 ? std::string(args[6]) : "/dev/dri/renderD128";
   const auto backend = couchdogs::gpu_backend_from(env_value("GPU_VENDOR", ""));
 
-  const int stride = config.width * 4;
+  // The frames can be bigger than the stream, as when a device watches a 4K
+  // screen: the encoder's scaler shrinks them, and that is part of the cost.
+  int source_width = config.width;
+  int source_height = config.height;
+  if (args.size() > 7 &&
+      (!parse_size(args[7], source_width, source_height) || source_width <= 0 || source_height <= 0)) {
+    std::fprintf(stderr, "selftest-encode: %s is not <W>x<H>\n", std::string(args[7]).c_str());
+    return 2;
+  }
+  const int stride = source_width * 4;
   auto pixels = std::make_shared<std::vector<uint8_t>>(
-      static_cast<std::size_t>(stride) * static_cast<std::size_t>(config.height));
-  paint_gradient(*pixels, stride, config.height, config.width, 0, config.width);
+      static_cast<std::size_t>(stride) * static_cast<std::size_t>(source_height));
+  paint_gradient(*pixels, stride, source_height, source_width, 0, source_width);
 
   couchdogs::Frame frame;
-  frame.width = config.width;
-  frame.height = config.height;
+  frame.width = source_width;
+  frame.height = source_height;
   frame.stride = stride;
   frame.drm_format = couchdogs::kDrmFormatXrgb8888;
   frame.data = pixels;
@@ -316,12 +333,12 @@ int selftest_encode(const std::vector<std::string_view> &args) {
   std::size_t units = 0;
   for (long long index = 0; index < frames; ++index) {
     // Erase the old bar by repainting the gradient there, then draw the new one.
-    const int bar = static_cast<int>((index * 7) % config.width);
+    const int bar = static_cast<int>((index * 7) % source_width);
     if (previous_bar >= 0) {
-      paint_gradient(*pixels, stride, config.height, config.width, previous_bar,
-                     std::min(previous_bar + kBarWidth, config.width));
+      paint_gradient(*pixels, stride, source_height, source_width, previous_bar,
+                     std::min(previous_bar + kBarWidth, source_width));
     }
-    paint_bar(*pixels, stride, config.height, config.width, bar);
+    paint_bar(*pixels, stride, source_height, source_width, bar);
     previous_bar = bar;
 
     // The first frame is an IDR; the rest are not, which is what a stream does.
@@ -335,6 +352,38 @@ int selftest_encode(const std::vector<std::string_view> &args) {
 
   std::printf("encoded %zu access units (%zu bytes) in %.2f s\n", units, bytes, elapsed);
   std::printf("fps=%.1f\n", static_cast<double>(units) / elapsed);
+  return 0;
+}
+
+int selftest_capture(const std::vector<std::string_view> &args) {
+  int width = 0;
+  int height = 0;
+  int seconds = 0;
+  if (args.size() != 5 || !parse_size(args[3], width, height) || width <= 0 || height <= 0 ||
+      !parse_int(args[4], seconds) || seconds <= 0) {
+    std::fputs(std::string(kUsage).c_str(), stderr);
+    return 2;
+  }
+  couchdogs::VideoCapture capture(std::string(args[2]), "gamescope", width, height);
+  const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+  std::chrono::steady_clock::time_point last{};
+  long long frames = 0;
+  std::string seen;
+  while (std::chrono::steady_clock::now() < end) {
+    if (const auto frame = capture.latest(); frame && frame->at != last) {
+      last = frame->at;
+      ++frames;
+      const auto size = std::format("{}x{} scale {:.3f}", frame->width, frame->height, frame->scale);
+      if (!seen.ends_with(size)) {
+        // Each size once, in order: Gamescope's first frames can be the screen's
+        // own size until it has read the request.
+        std::printf("frame %lld: %s\n", frames, size.c_str());
+        seen += "|" + size;
+      }
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+  std::printf("frames=%lld in %d s\n", frames, seconds);
   return 0;
 }
 
@@ -367,6 +416,15 @@ int main(int argc, char **argv) {
       // The message names the libav error, never frame contents: this runs on the
       // owner's host and its output can end up in a log or a bug report.
       std::fprintf(stderr, "couchdogs-server selftest-encode: %s\n", error.what());
+      return 1;
+    }
+  }
+
+  if (args.size() >= 2 && args[1] == "selftest-capture") {
+    try {
+      return selftest_capture(args);
+    } catch (const std::exception &error) {
+      std::fprintf(stderr, "couchdogs-server selftest-capture: %s\n", error.what());
       return 1;
     }
   }

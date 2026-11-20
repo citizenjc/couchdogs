@@ -147,6 +147,12 @@ private:
   bool started_ = false;
 };
 
+/// Gamescope's own PipeWire keys (src/pipewire_gamescope.hpp in Gamescope):
+/// a format key a consumer sets to the size it wants the capture shrunk to, and
+/// a buffer meta where Gamescope writes the capture's width over the screen's.
+constexpr uint32_t kGamescopeRequestedSize = 0x70000;
+constexpr uint32_t kGamescopeSizeScaleMeta = 0x70000;
+
 /// The format pod both captures send: an object of the named type carrying the
 /// given values.
 template <typename... Args>
@@ -171,7 +177,9 @@ const spa_pod *make_buffers_param(spa_pod_builder *builder) {
 // --- Video -------------------------------------------------------------------
 
 struct VideoCapture::Impl {
-  Impl(std::filesystem::path socket, std::string node) : daemon("couchdogs-video", socket), node_(std::move(node)) {
+  Impl(std::filesystem::path socket, std::string node, int max_width, int max_height)
+      : daemon("couchdogs-video", socket), node_(std::move(node)),
+        requested_{static_cast<uint32_t>(std::max(0, max_width)), static_cast<uint32_t>(std::max(0, max_height))} {
     auto *properties = pw_properties_new(PW_KEY_MEDIA_TYPE,
                                          "Video",
                                          PW_KEY_MEDIA_CATEGORY,
@@ -243,7 +251,7 @@ private:
     spa_rectangle min_size{1, 1};
     spa_rectangle default_size{1920, 1080};
     spa_rectangle max_size{7680, 4320};
-    const spa_pod *params[2] = {
+    const spa_pod *params[3] = {
         make_object(&builder,
                     SPA_TYPE_OBJECT_Format,
                     SPA_PARAM_EnumFormat,
@@ -256,15 +264,28 @@ private:
                     SPA_FORMAT_VIDEO_format,
                     SPA_POD_CHOICE_ENUM_Id(2, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRA),
                     SPA_FORMAT_VIDEO_size,
-                    SPA_POD_CHOICE_RANGE_Rectangle(&default_size, &min_size, &max_size)),
+                    SPA_POD_CHOICE_RANGE_Rectangle(&default_size, &min_size, &max_size),
+                    // Gamescope only shrinks, and only when both are above 0;
+                    // any other producer ignores a key it does not know.
+                    kGamescopeRequestedSize,
+                    SPA_POD_Rectangle(&requested_)),
         make_buffers_param(&builder),
+        // PipeWire puts a meta into the buffers only when both ends list it,
+        // so without this Gamescope's scale never arrives.
+        make_object(&builder,
+                    SPA_TYPE_OBJECT_ParamMeta,
+                    SPA_PARAM_Meta,
+                    SPA_PARAM_META_type,
+                    SPA_POD_Id(kGamescopeSizeScaleMeta),
+                    SPA_PARAM_META_size,
+                    SPA_POD_Int(static_cast<int>(sizeof(float)))),
     };
 
     // AUTOCONNECT is what makes the session manager link this stream to the node
     // named above; MAP_BUFFERS maps the buffers into this process instead of
     // handing out DMA-BUFs.
     constexpr auto flags = static_cast<pw_stream_flags>(PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_AUTOCONNECT);
-    if (pw_stream_connect(stream_, PW_DIRECTION_INPUT, PW_ID_ANY, flags, params, 2) < 0) {
+    if (pw_stream_connect(stream_, PW_DIRECTION_INPUT, PW_ID_ANY, flags, params, 3) < 0) {
       const auto error = errno;
       pw_stream_destroy(stream_);
       stream_ = nullptr;
@@ -418,6 +439,10 @@ private:
     frame.drm_format = drm_format;
     frame.data = std::move(data);
     frame.at = std::chrono::steady_clock::now();
+    const auto *scale = static_cast<const float *>(spa_buffer_find_meta_data(spa_buffer, kGamescopeSizeScaleMeta, sizeof(float)));
+    if (scale != nullptr && *scale > 0.0f && *scale <= 1.0f) {
+      frame.scale = *scale;
+    }
 
     std::lock_guard lock(mutex_);
     latest_ = std::move(frame);
@@ -453,10 +478,11 @@ private:
   int height_ = 0;
   uint32_t drm_format_ = 0;
   std::string skipped_reason_;
+  spa_rectangle requested_{};
 };
 
-VideoCapture::VideoCapture(std::filesystem::path pipewire_socket, std::string node_name)
-    : impl_(std::make_unique<Impl>(std::move(pipewire_socket), std::move(node_name))) {}
+VideoCapture::VideoCapture(std::filesystem::path pipewire_socket, std::string node_name, int max_width, int max_height)
+    : impl_(std::make_unique<Impl>(std::move(pipewire_socket), std::move(node_name), max_width, max_height)) {}
 
 VideoCapture::~VideoCapture() = default;
 

@@ -171,8 +171,8 @@ int RtpPorts::audio_port() const {
 
 StreamFactory real_stream_factory() {
   StreamFactory factory;
-  factory.video = [](const std::filesystem::path &pipewire_socket, const std::string &node) {
-    return std::unique_ptr<FrameSource>(std::make_unique<VideoCapture>(pipewire_socket, node));
+  factory.video = [](const std::filesystem::path &pipewire_socket, const std::string &node, int width, int height) {
+    return std::unique_ptr<FrameSource>(std::make_unique<VideoCapture>(pipewire_socket, node, width, height));
   };
   factory.audio = [](const std::filesystem::path &pipewire_socket, int channels) {
     return std::unique_ptr<AudioSource>(std::make_unique<AudioCapture>(pipewire_socket, channels));
@@ -203,7 +203,7 @@ void Stream::start() {
   // captures throw when the screen's PipeWire daemon is unreachable: both belong
   // to the caller (RTSP answers its 500), not to a worker thread.
   pacer_ = std::make_unique<Pacer>(settings_.config.fps, clock_);
-  video_source_ = factory_.video(settings_.pipewire_socket, settings_.screen_node);
+  video_source_ = factory_.video(settings_.pipewire_socket, settings_.screen_node, settings_.config.width, settings_.config.height);
   audio_source_ = factory_.audio(settings_.pipewire_socket, settings_.config.audio_channels);
   {
     std::lock_guard lock(recovery_mutex_);
@@ -275,7 +275,7 @@ bool Stream::switch_source(const std::filesystem::path &pipewire_socket, bool jo
     std::unique_ptr<FrameSource> video;
     std::unique_ptr<AudioSource> audio;
     if (!reuse_video) {
-      video = factory_.video(pipewire_socket, settings_.screen_node);
+      video = factory_.video(pipewire_socket, settings_.screen_node, settings_.config.width, settings_.config.height);
     }
     if (!reuse_audio) {
       audio = factory_.audio(pipewire_socket, settings_.config.audio_channels);
@@ -353,9 +353,13 @@ void Stream::pointer_to(double x, double y) {
 void Stream::pointer_by(int dx, int dy) {
   std::lock_guard lock(marker_mutex_);
   // In the screen's pixels, the way XTest moves X's pointer, and stopped at the
-  // edges as X stops it, so the drawn pointer comes back with the real one.
-  pointer_x_ = std::clamp(pointer_x_ + static_cast<double>(dx) / std::max(1, frame_width_), 0.0, 1.0);
-  pointer_y_ = std::clamp(pointer_y_ + static_cast<double>(dy) / std::max(1, frame_height_), 0.0, 1.0);
+  // edges as X stops it, so the drawn pointer comes back with the real one. A
+  // frame Gamescope shrank is `frame_scale_` of the screen, so the screen is
+  // that much wider than the frame.
+  const double screen_width = std::max(1.0, frame_width_ / static_cast<double>(frame_scale_));
+  const double screen_height = std::max(1.0, frame_height_ / static_cast<double>(frame_scale_));
+  pointer_x_ = std::clamp(pointer_x_ + dx / screen_width, 0.0, 1.0);
+  pointer_y_ = std::clamp(pointer_y_ + dy / screen_height, 0.0, 1.0);
   show_pointer_locked();
 }
 
@@ -397,6 +401,7 @@ Frame Stream::marked(const Frame &frame, std::chrono::steady_clock::time_point n
     std::lock_guard lock(marker_mutex_);
     frame_width_ = frame.width;
     frame_height_ = frame.height;
+    frame_scale_ = frame.scale > 0.0f ? frame.scale : 1.0f;
     if (pointer_shown_ && now - pointer_at_ < settings_.pointer_idle) {
       // The pixel under the tip; the last column and row are the edge's.
       pointer_x = std::min(frame.width - 1, static_cast<int>(pointer_x_ * frame.width));
@@ -643,7 +648,7 @@ void Stream::recover() {
         std::lock_guard lock(recovery_mutex_);
         socket = source_socket_;
       }
-      auto video = factory_.video(socket, settings_.screen_node);
+      auto video = factory_.video(socket, settings_.screen_node, settings_.config.width, settings_.config.height);
       auto audio = factory_.audio(socket, settings_.config.audio_channels);
       std::lock_guard lock(recovery_mutex_);
       if (socket != source_socket_) {

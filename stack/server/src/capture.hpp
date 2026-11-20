@@ -45,6 +45,10 @@ struct Frame {
   uint32_t drm_format = 0;
   std::shared_ptr<std::vector<uint8_t>> data;
   std::chrono::steady_clock::time_point at{};
+  /// Frame pixels per screen pixel: below 1 when Gamescope shrank its capture
+  /// to the stream's size (VideoCapture), so a move in the screen's pixels is
+  /// this much smaller in the frame's.
+  float scale = 1.0f;
 };
 
 /// What the pacer reads: the newest frame a capture has, or nothing before the
@@ -72,13 +76,20 @@ struct FrameSource {
 /// reports no DRM format modifiers, so a DMA-BUF could not be imported into the
 /// encoder's frames anyway, and a mapped buffer is one copy.
 ///
+/// `max_width` x `max_height` is the size the stream sends. Gamescope takes it
+/// as a requested size (its own format key) and renders the capture no bigger
+/// than that on its GPU, keeping the aspect: a 1080p stream of a 4K screen then
+/// copies a quarter of the bytes, which is what kept it from reaching 60 fps
+/// (44 fps from a 4K source on the host, 60 from a 1080p one). 0 asks for the
+/// screen's own size.
+///
 /// Throws std::runtime_error when the daemon cannot be reached. A missing node
 /// cannot be reported that way (PipeWire connects the stream asynchronously), so
 /// it is logged once and `latest()` stays empty, which is what the pacer sees as
 /// a screen that has not drawn yet.
 class VideoCapture final : public FrameSource {
 public:
-  VideoCapture(std::filesystem::path pipewire_socket, std::string node_name);
+  VideoCapture(std::filesystem::path pipewire_socket, std::string node_name, int max_width = 0, int max_height = 0);
   ~VideoCapture() override;
 
   VideoCapture(const VideoCapture &) = delete;

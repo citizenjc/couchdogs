@@ -20,6 +20,7 @@
 #include <span>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <boost/asio.hpp>
@@ -157,8 +158,11 @@ public:
                   std::uint8_t mark,
                   std::shared_ptr<std::atomic<bool>> lost = std::make_shared<std::atomic<bool>>(false),
                   int width = 64,
-                  int height = 64)
-      : latest_calls_(std::move(latest_calls)), frame_(frame(mark, width, height)), lost_(std::move(lost)) {}
+                  int height = 64,
+                  float scale = 1.0f)
+      : latest_calls_(std::move(latest_calls)), frame_(frame(mark, width, height)), lost_(std::move(lost)) {
+    frame_.scale = scale;
+  }
 
   std::optional<couchdogs::Frame> latest() override {
     latest_calls_->fetch_add(1);
@@ -251,6 +255,8 @@ struct Parts {
   /// that looks at the picture (the "On the TV" marker, marker.hpp) wants more.
   int frame_width = 64;
   int frame_height = 64;
+  /// Their Frame::scale: below 1 plays a screen Gamescope shrank to the stream.
+  float frame_scale = 1.0f;
   /// The lost flag of the newest captures: lose_screen() sets them.
   std::mutex lost_mutex;
   std::vector<std::shared_ptr<std::atomic<bool>>> lost_flags;
@@ -258,6 +264,8 @@ struct Parts {
   /// The PipeWire sockets video captures opened, in order (M6c's source switch).
   std::mutex socket_mutex;
   std::vector<std::filesystem::path> video_sockets;
+  /// The size each video capture was asked to shrink the screen to.
+  std::vector<std::pair<int, int>> video_sizes;
 
   std::vector<std::filesystem::path> opened_sockets() {
     std::lock_guard lock(socket_mutex);
@@ -280,7 +288,7 @@ struct Parts {
 
   couchdogs::StreamFactory factory() {
     couchdogs::StreamFactory factory;
-    factory.video = [this](const std::filesystem::path &socket, const std::string & /*node*/) {
+    factory.video = [this](const std::filesystem::path &socket, const std::string & /*node*/, int width, int height) {
       if (refused_sources->load() > 0) {
         refused_sources->fetch_sub(1);
         throw std::runtime_error("pipewire: cannot connect");
@@ -288,10 +296,11 @@ struct Parts {
       {
         std::lock_guard lock(socket_mutex);
         video_sockets.push_back(socket);
+        video_sizes.emplace_back(width, height);
       }
       sources->fetch_add(1);
       return std::unique_ptr<couchdogs::FrameSource>(
-          std::make_unique<FakeFrameSource>(latest, 0x20, new_lost_flag(), frame_width, frame_height));
+          std::make_unique<FakeFrameSource>(latest, 0x20, new_lost_flag(), frame_width, frame_height, frame_scale));
     };
     factory.audio = [this](const std::filesystem::path & /*socket*/, int /*channels*/) {
       sources->fetch_add(1);

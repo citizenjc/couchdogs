@@ -135,7 +135,9 @@ struct StreamSettings {
 /// class so a test supplies fakes (no PipeWire, no GPU) while the stream's own
 /// threads run for real.
 struct StreamFactory {
-  std::function<std::unique_ptr<FrameSource>(const std::filesystem::path &pipewire_socket, const std::string &node)>
+  /// `width` x `height` is the stream's size, which the capture asks the
+  /// screen to shrink its frames to (VideoCapture).
+  std::function<std::unique_ptr<FrameSource>(const std::filesystem::path &pipewire_socket, const std::string &node, int width, int height)>
       video;
   std::function<std::unique_ptr<AudioSource>(const std::filesystem::path &pipewire_socket, int channels)> audio;
   std::function<std::unique_ptr<VideoCodec>(const StreamConfig &config, const std::string &render_node, GpuBackend backend)> video_encoder;
@@ -370,6 +372,7 @@ private:
   std::chrono::steady_clock::time_point pointer_at_{};
   int frame_width_ = 1920;
   int frame_height_ = 1080;
+  float frame_scale_ = 1.0f; // Frame::scale of the last frame
   /// The last marked frame the video worker built, and what it was built from.
   /// A capture that did not change hands out the same buffer, so a still
   /// picture is marked once rather than copied 60 times a second; the encoder

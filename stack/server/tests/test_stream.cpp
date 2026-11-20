@@ -646,6 +646,43 @@ TEST_CASE("a mouse move draws the pointer into the stream until it rests", "[str
   stream.stop();
 }
 
+TEST_CASE("a capture asks for the stream's size and a shrunk frame keeps the pointer's speed", "[stream][pointer]") {
+  couchdogs::RtpPorts ports(0, 0);
+  fake::Parts parts;
+  // A 1280x720 screen Gamescope shrank to half for this stream.
+  parts.frame_width = 640;
+  parts.frame_height = 360;
+  parts.frame_scale = 0.5f;
+  auto stream_settings = settings();
+  stream_settings.config.width = 640;
+  stream_settings.config.height = 360;
+  stream_settings.pointer_idle = 10s;
+  stream_settings.marker_quiet = 10s; // no ring in the way of the picture
+  couchdogs::Stream stream(stream_settings, ports, parts.factory());
+  fake::ClientSocket client;
+
+  stream.start();
+  {
+    std::lock_guard lock(parts.socket_mutex);
+    REQUIRE(parts.video_sizes.size() == 1);
+    CHECK(parts.video_sizes.front() == std::pair{640, 360});
+  }
+  stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
+  require_first_idr(client);
+  stream.pointer_to(0.5, 0.5);
+  auto before = parts.video->calls();
+  REQUIRE(parts.video->wait_for_calls(before + 2, 2s));
+  CHECK(drawn_near(*parts.video->picture(), 320, 180));
+
+  // XTest moves the screen's pointer 440x160 of its pixels: 220x80 in the frame.
+  stream.pointer_by(-440, -160);
+  before = parts.video->calls();
+  REQUIRE(parts.video->wait_for_calls(before + 2, 2s));
+  CHECK(drawn_near(*parts.video->picture(), 100, 100));
+  CHECK_FALSE(stream.failed());
+  stream.stop();
+}
+
 TEST_CASE("the pointer waits for new mouse input after a switch", "[stream][pointer]") {
   couchdogs::RtpPorts ports(0, 0);
   fake::Parts parts;
