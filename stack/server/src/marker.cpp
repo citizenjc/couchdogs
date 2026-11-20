@@ -19,6 +19,7 @@
 // The baked art (see CMakeLists.txt's make_includable).
 #include <brand/leave-frames.include.hpp>
 #include <brand/marker-badge.include.hpp>
+#include <brand/pointer.include.hpp>
 
 // FFmpeg's public headers are C: they carry no extern "C" guards.
 extern "C" {
@@ -276,6 +277,7 @@ const MarkerArt &marker_art() {
     for (const auto &[bytes, size] : kLeavePngFrames) {
       made.leave.push_back(decode_png_bgra(std::span<const std::uint8_t>(bytes, size)));
     }
+    made.pointer = decode_png_bgra(std::span<const std::uint8_t>(kPointerPng, kPointerPngSize));
     return made;
   }();
   return art;
@@ -339,6 +341,21 @@ void Marker::draw(std::span<std::uint8_t> pixels, int width, int height, int str
     return;
   }
   blend_bgra(pixels, stride, width, height, *image, margin, margin);
+}
+
+void Marker::draw_pointer(std::span<std::uint8_t> pixels, int width, int height, int stride, int x, int y) {
+  if (height <= 0 || art_.pointer.empty()) {
+    return;
+  }
+  const auto scale = static_cast<double>(height) / kMarkerArtHeight;
+  if (pointer_.height != height) {
+    const auto &original = art_.pointer;
+    pointer_.image = scale_image(original, std::max(1, static_cast<int>(std::lround(original.width * scale))),
+                                 std::max(1, static_cast<int>(std::lround(original.height * scale))));
+    pointer_.height = height;
+  }
+  const auto hotspot = static_cast<int>(std::lround(kPointerHotspot * scale));
+  blend_bgra(pixels, stride, width, height, pointer_.image, x - hotspot, y - hotspot);
 }
 
 } // namespace couchdogs

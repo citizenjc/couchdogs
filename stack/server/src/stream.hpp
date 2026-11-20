@@ -126,6 +126,9 @@ struct StreamSettings {
   /// never shows another screen never draws it, so this costs nothing on a
   /// device's own screen; a test shortens it rather than waiting five seconds.
   std::chrono::milliseconds marker_quiet{kMarkerQuiet};
+  /// How long the drawn mouse pointer stays after the device's last mouse move,
+  /// click or scroll (marker.hpp); a test shortens it.
+  std::chrono::milliseconds pointer_idle{kPointerIdle};
 };
 
 /// Creates the machine-backed parts of a stream. Four functions rather than a
@@ -212,6 +215,19 @@ public:
   /// overlay draws the Home progress instead.
   void set_leave_hold(bool down, std::chrono::milliseconds duration);
 
+  /// The device's mouse, as the control channel forwards it to the screen
+  /// (ADR 0028), so this stream can draw the pointer Gamescope's capture leaves
+  /// out. The position is the stream's own reckoning of the screen's pointer:
+  /// an absolute move sets it (fractions of the screen), a relative one adds
+  /// screen pixels and stops at the edges the way X does, a finger moves it
+  /// without showing it, and a click or scroll shows it where it is. It shows
+  /// for StreamSettings::pointer_idle after the last move, click or scroll.
+  /// Called from the control thread.
+  void pointer_to(double x, double y);
+  void pointer_by(int dx, int dy);
+  void pointer_touched(double x, double y);
+  void pointer_used();
+
   /// The ping for `channel` arrived from `sender`. The first one decides where
   /// that channel sends; the worker then starts. Called from the ping thread.
   void on_ping(RtpChannel channel, const boost::asio::ip::udp::endpoint &sender);
@@ -258,11 +274,13 @@ private:
   void send_video_frame(const std::vector<Packet> &packets, const boost::asio::ip::udp::endpoint &to);
 
   /// The frame to encode: the captured one, or a marked copy when the stream
-  /// shows the TV.
+  /// shows another screen or the device's pointer is showing.
   Frame marked(const Frame &frame, std::chrono::steady_clock::time_point now);
 
   /// Records what the stream shows, dating the switch for the pill's words.
   void set_shown(bool joined, bool on_tv);
+  /// Marks the pointer used now. Under marker_mutex_.
+  void show_pointer_locked();
 
   StreamSettings settings_;
   RtpPorts &ports_;
@@ -341,6 +359,17 @@ private:
   std::chrono::milliseconds leave_duration_{1000};
   /// How long past its duration a hold with no cancel still shows (marked()).
   static constexpr std::chrono::milliseconds kLeaveHoldGrace{1000};
+  /// The pointer (pointer_to): where, as fractions of the screen, and when the
+  /// device last moved, clicked or scrolled; `pointer_shown_` stays false until
+  /// the first mouse input and after a finger or a switch to another screen.
+  /// The frame size turns a relative move's pixels into fractions; the video
+  /// worker records it, and 1080p stands in until the first frame.
+  double pointer_x_ = 0.5;
+  double pointer_y_ = 0.5;
+  bool pointer_shown_ = false;
+  std::chrono::steady_clock::time_point pointer_at_{};
+  int frame_width_ = 1920;
+  int frame_height_ = 1080;
   /// The last marked frame the video worker built, and what it was built from.
   /// A capture that did not change hands out the same buffer, so a still
   /// picture is marked once rather than copied 60 times a second; the encoder
@@ -354,6 +383,9 @@ private:
   /// The progress frame the marked copy was built with, -1 for no hold.
   int marked_progress_ = -1;
   int marked_fade_ = -1;
+  /// The pointer's pixel the marked copy was drawn with, -1 for none.
+  int marked_pointer_x_ = -1;
+  int marked_pointer_y_ = -1;
   int marked_height_ = 0;
   int marked_width_ = 0;
   int marked_stride_ = 0;

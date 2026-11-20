@@ -119,13 +119,26 @@ int marker_fade_step(std::chrono::milliseconds since_switch,
 int leave_frame(std::chrono::milliseconds elapsed, std::chrono::milliseconds duration,
                 int frames = kLeaveFrames);
 
-/// The art as decoded from the baked PNGs: the badge and the progress frames.
+/// How long the mouse pointer stays on a device's stream after its last move,
+/// click or scroll (ADR 0028). Shorter than Gamescope's own 10 s: a pointer left
+/// over a video is in the way, and the next move brings it back at once.
+inline constexpr std::chrono::milliseconds kPointerIdle{3000};
+
+/// Where the pointer art's tip is, in its 1080p pixels: make_marker.py draws the
+/// arrow's tip POINTER_OUTLINE in from the top left, and the tip is what sits on
+/// the pointer's position.
+inline constexpr int kPointerHotspot = 2;
+
+/// The art as decoded from the baked PNGs: the badge, the progress frames and
+/// the mouse pointer.
 struct MarkerArt {
   MarkerImage badge;
   std::vector<MarkerImage> leave;
+  MarkerImage pointer;
 };
 
-/// Decodes and caches the baked art (brand/join-badge.png, leave-*.png) once for the process; throws std::runtime_error
+/// Decodes and caches the baked art (brand/join-badge.png, leave-*.png,
+/// pointer.png) once for the process; throws std::runtime_error
 /// when the baked bytes do not decode. Thread-safe.
 const MarkerArt &marker_art();
 
@@ -154,6 +167,12 @@ public:
   void draw(std::span<std::uint8_t> pixels, int width, int height, int stride,
             MarkerState state, int progress_frame = -1, int fade_step = -1);
 
+  /// Blends the mouse pointer with its tip at pixel (x, y) of the frame, scaled
+  /// to the frame like the pill. Gamescope's PipeWire capture carries no pointer
+  /// (its capture paints the app's window alone), so a device's stream draws its
+  /// own (ADR 0028). A tip near an edge is clipped, never moved.
+  void draw_pointer(std::span<std::uint8_t> pixels, int width, int height, int stride, int x, int y);
+
 private:
   struct Scaled {
     int height = 0;
@@ -163,6 +182,7 @@ private:
   int frame_height_ = 0;
   Scaled badge_;
   std::vector<Scaled> leave_;
+  Scaled pointer_;
 };
 
 } // namespace couchdogs

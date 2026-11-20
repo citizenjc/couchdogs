@@ -572,6 +572,107 @@ TEST_CASE("a still picture is marked once, not again on every repeated frame", "
   stream.stop();
 }
 
+namespace {
+
+/// Whether any pixel in a box differs from the fake capture's fill: where the
+/// drawn pointer is, at 360p a box a little bigger than the arrow.
+bool drawn_near(const fake::Snapshot &picture, int x, int y) {
+  const auto fill = std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20};
+  for (int dy = 0; dy < 12; ++dy) {
+    for (int dx = 0; dx < 8; ++dx) {
+      if (picture.pixel(x + dx, y + dy) != fill) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+} // namespace
+
+TEST_CASE("a mouse move draws the pointer into the stream until it rests", "[stream][pointer]") {
+  couchdogs::RtpPorts ports(0, 0);
+  fake::Parts parts;
+  parts.frame_width = 640;
+  parts.frame_height = 360;
+  auto stream_settings = settings();
+  // Short, so the case does not wait the server's own kPointerIdle.
+  stream_settings.pointer_idle = 400ms;
+  couchdogs::Stream stream(stream_settings, ports, parts.factory());
+  fake::ClientSocket client;
+
+  stream.start();
+  stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
+  require_first_idr(client);
+  REQUIRE(parts.video->wait_for_calls(2, 2s));
+  // No mouse yet: the capture's picture, untouched.
+  REQUIRE(parts.video->picture().has_value());
+  CHECK_FALSE(drawn_near(*parts.video->picture(), 320, 180));
+
+  // An absolute move puts the tip there, on the device's own screen too: the
+  // screen's capture never has a pointer (Gamescope's PipeWire paint).
+  stream.pointer_to(0.5, 0.5);
+  auto before = parts.video->calls();
+  REQUIRE(parts.video->wait_for_calls(before + 2, 2s));
+  CHECK(drawn_near(*parts.video->picture(), 320, 180));
+  CHECK_FALSE(drawn_near(*parts.video->picture(), 100, 100));
+
+  // A relative move goes on from there in the frame's pixels.
+  stream.pointer_by(-220, -80);
+  before = parts.video->calls();
+  REQUIRE(parts.video->wait_for_calls(before + 2, 2s));
+  CHECK(drawn_near(*parts.video->picture(), 100, 100));
+  CHECK_FALSE(drawn_near(*parts.video->picture(), 320, 180));
+
+  // At rest it goes, and the frame is the capture's again.
+  std::this_thread::sleep_for(500ms);
+  before = parts.video->calls();
+  REQUIRE(parts.video->wait_for_calls(before + 2, 2s));
+  CHECK_FALSE(drawn_near(*parts.video->picture(), 100, 100));
+
+  // A click shows it again where it was.
+  stream.pointer_used();
+  before = parts.video->calls();
+  REQUIRE(parts.video->wait_for_calls(before + 2, 2s));
+  CHECK(drawn_near(*parts.video->picture(), 100, 100));
+
+  // A finger hides it: the finger is the pointer.
+  stream.pointer_touched(0.25, 0.25);
+  before = parts.video->calls();
+  REQUIRE(parts.video->wait_for_calls(before + 2, 2s));
+  CHECK_FALSE(drawn_near(*parts.video->picture(), 100, 100));
+  CHECK_FALSE(drawn_near(*parts.video->picture(), 160, 90));
+  CHECK_FALSE(stream.failed());
+  stream.stop();
+}
+
+TEST_CASE("the pointer waits for new mouse input after a switch", "[stream][pointer]") {
+  couchdogs::RtpPorts ports(0, 0);
+  fake::Parts parts;
+  parts.frame_width = 640;
+  parts.frame_height = 360;
+  auto stream_settings = settings();
+  stream_settings.marker_quiet = 10s; // no ring in the way of the picture
+  couchdogs::Stream stream(stream_settings, ports, parts.factory());
+  fake::ClientSocket client;
+
+  stream.start();
+  stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
+  require_first_idr(client);
+  stream.pointer_to(0.25, 0.25);
+  auto before = parts.video->calls();
+  REQUIRE(parts.video->wait_for_calls(before + 2, 2s));
+  CHECK(drawn_near(*parts.video->picture(), 160, 90));
+
+  // The joined screen's pointer is somewhere this stream never saw.
+  CHECK(stream.switch_source("/run/couchdogs-tv/pipewire-0", true, true));
+  before = parts.video->calls();
+  REQUIRE(parts.video->wait_for_calls(before + 3, 2s));
+  CHECK_FALSE(drawn_near(*parts.video->picture(), 160, 90));
+  CHECK_FALSE(drawn_near(*parts.video->picture(), 320, 180));
+  stream.stop();
+}
+
 TEST_CASE("the stream asks the factory for the GPU backend in its settings", "[stream][gpu]") {
   couchdogs::RtpPorts ports(0, 0);
   fake::Parts parts;

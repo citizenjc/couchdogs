@@ -102,14 +102,15 @@ set(BUILD_TESTING ${COUCHDOGS_BUILD_TESTING} CACHE BOOL "" FORCE)
 # The app icon Moonlight asks for on /appasset and the status pill's PNGs
 # (ADR 0033). They are baked into the binary the way Wolf bakes its PIN page, so
 # the runtime image needs no extra file; the icon is generated from
-# brand/couchdogs-boxart.svg (see brand/README.md), the join ring and its hold frames by make_marker.py
+# brand/couchdogs-boxart.svg (see brand/README.md), the join ring, its hold frames and the mouse pointer by make_marker.py
 # from stack/images/screen/pill.py.
 set(BRAND_ICON ${CMAKE_CURRENT_SOURCE_DIR}/brand/couchdogs-boxart.png)
 set(MARKER_BADGE ${CMAKE_CURRENT_SOURCE_DIR}/brand/join-badge.png)
+set(MARKER_POINTER ${CMAKE_CURRENT_SOURCE_DIR}/brand/pointer.png)
 file(GLOB MARKER_LEAVE ${CMAKE_CURRENT_SOURCE_DIR}/brand/leave-*.png)
 list(SORT MARKER_LEAVE)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-             ${BRAND_ICON} ${MARKER_BADGE} ${MARKER_LEAVE})
+             ${BRAND_ICON} ${MARKER_BADGE} ${MARKER_POINTER} ${MARKER_LEAVE})
 function(make_includable input_file output_file symbol)
     # HEX first: the bytes are a PNG, and a raw string literal in C++ source
     # cannot hold arbitrary binary safely.
@@ -143,6 +144,7 @@ function(make_frames_includable output_file symbol files)
 endfunction()
 make_includable(${BRAND_ICON} ${CMAKE_CURRENT_BINARY_DIR}/brand/icon.include.hpp kBrandIconPng)
 make_includable(${MARKER_BADGE} ${CMAKE_CURRENT_BINARY_DIR}/brand/marker-badge.include.hpp kMarkerBadgePng)
+make_includable(${MARKER_POINTER} ${CMAKE_CURRENT_BINARY_DIR}/brand/pointer.include.hpp kPointerPng)
 make_frames_includable(${CMAKE_CURRENT_BINARY_DIR}/brand/leave-frames.include.hpp kLeavePng "${MARKER_LEAVE}")
 
 # Everything in src/ except the entry point, so tests can link the parts.

@@ -328,9 +328,49 @@ void Stream::set_shown(bool joined, bool on_tv) {
     // the device left has done its job.
     shown_at_ = std::chrono::steady_clock::now();
     leave_hold_ = false;
+    // Another screen has its own pointer somewhere this stream never saw: the
+    // drawn one waits for the device's next mouse input there.
+    pointer_shown_ = false;
+    pointer_x_ = 0.5;
+    pointer_y_ = 0.5;
   }
   joined_ = joined;
   on_tv_ = on_tv;
+}
+
+void Stream::show_pointer_locked() {
+  pointer_shown_ = true;
+  pointer_at_ = std::chrono::steady_clock::now();
+}
+
+void Stream::pointer_to(double x, double y) {
+  std::lock_guard lock(marker_mutex_);
+  pointer_x_ = std::clamp(x, 0.0, 1.0);
+  pointer_y_ = std::clamp(y, 0.0, 1.0);
+  show_pointer_locked();
+}
+
+void Stream::pointer_by(int dx, int dy) {
+  std::lock_guard lock(marker_mutex_);
+  // In the screen's pixels, the way XTest moves X's pointer, and stopped at the
+  // edges as X stops it, so the drawn pointer comes back with the real one.
+  pointer_x_ = std::clamp(pointer_x_ + static_cast<double>(dx) / std::max(1, frame_width_), 0.0, 1.0);
+  pointer_y_ = std::clamp(pointer_y_ + static_cast<double>(dy) / std::max(1, frame_height_), 0.0, 1.0);
+  show_pointer_locked();
+}
+
+void Stream::pointer_touched(double x, double y) {
+  std::lock_guard lock(marker_mutex_);
+  // A tap moves the screen's pointer too (the daemon taps with it), so a later
+  // relative move starts there; a finger is its own pointer, so none is drawn.
+  pointer_x_ = std::clamp(x, 0.0, 1.0);
+  pointer_y_ = std::clamp(y, 0.0, 1.0);
+  pointer_shown_ = false;
+}
+
+void Stream::pointer_used() {
+  std::lock_guard lock(marker_mutex_);
+  show_pointer_locked();
 }
 
 void Stream::set_leave_hold(bool down, std::chrono::milliseconds duration) {
@@ -351,8 +391,17 @@ Frame Stream::marked(const Frame &frame, std::chrono::steady_clock::time_point n
   MarkerState state = MarkerState::none;
   int progress = -1;
   int fade = -1;
+  int pointer_x = -1;
+  int pointer_y = -1;
   {
     std::lock_guard lock(marker_mutex_);
+    frame_width_ = frame.width;
+    frame_height_ = frame.height;
+    if (pointer_shown_ && now - pointer_at_ < settings_.pointer_idle) {
+      // The pixel under the tip; the last column and row are the edge's.
+      pointer_x = std::min(frame.width - 1, static_cast<int>(pointer_x_ * frame.width));
+      pointer_y = std::min(frame.height - 1, static_cast<int>(pointer_y_ * frame.height));
+    }
     const auto since = std::chrono::duration_cast<std::chrono::milliseconds>(now - shown_at_);
     state = marker_state(joined_, since, settings_.marker_quiet);
     fade = marker_fade_step(since, settings_.marker_quiet);
@@ -369,18 +418,21 @@ Frame Stream::marked(const Frame &frame, std::chrono::steady_clock::time_point n
       progress = leave_frame(held, leave_duration_, kLeaveFrames);
     }
   }
-  if (state == MarkerState::none && progress < 0) {
-    // Back on its own screen: the copy is not needed again until the next join,
-    // which must not reuse it, since the capture may now hand out a buffer at the
-    // address the last one had.
+  if (state == MarkerState::none && progress < 0 && pointer_x < 0) {
+    // Nothing to draw (its own screen, pointer idle): the copy is not needed
+    // again until the next mark, which must not reuse it, since the capture may
+    // now hand out a buffer at the address the last one had.
     marked_frame_.reset();
     marked_from_.reset();
     marked_state_ = MarkerState::none;
     marked_progress_ = -1;
     marked_fade_ = -1;
+    marked_pointer_x_ = -1;
+    marked_pointer_y_ = -1;
     return frame;
   }
   if (marked_frame_ && marked_state_ == state && marked_progress_ == progress && marked_fade_ == fade &&
+      marked_pointer_x_ == pointer_x && marked_pointer_y_ == pointer_y &&
       marked_from_.get() == frame.data.get() &&
       marked_height_ == frame.height && marked_width_ == frame.width && marked_stride_ == frame.stride) {
     // The same captured picture and the same art as last tick: the copy from then
@@ -397,12 +449,18 @@ Frame Stream::marked(const Frame &frame, std::chrono::steady_clock::time_point n
   // the same screen (capture.hpp): never blend into it.
   *marked_frame_ = *frame.data;
   marker_.draw(*marked_frame_, frame.width, frame.height, frame.stride, state, progress, fade);
+  if (pointer_x >= 0) {
+    // Over the pill, as a pointer is over everything on a screen.
+    marker_.draw_pointer(*marked_frame_, frame.width, frame.height, frame.stride, pointer_x, pointer_y);
+  }
   // Held until the next mark: `marked_from_` compares against a live buffer, so a
   // capture that reuses a freed address cannot pass for the picture it replaced.
   marked_from_ = frame.data;
   marked_state_ = state;
   marked_progress_ = progress;
   marked_fade_ = fade;
+  marked_pointer_x_ = pointer_x;
+  marked_pointer_y_ = pointer_y;
   marked_height_ = frame.height;
   marked_width_ = frame.width;
   marked_stride_ = frame.stride;
@@ -514,8 +572,9 @@ void Stream::run_video() {
       // Moonlight's decoder needs an IDR to start, and another whenever it asks
       // for one (Task 9's control channel calls request_idr).
       const bool idr = idr_requested_.exchange(false, std::memory_order_acq_rel) || need_idr;
-      // A device that shows the TV gets the "On the TV" marker in its own picture
-      // (marker.hpp); on its own screen this hands the frame straight through.
+      // A device that shows another screen gets the join ring in its picture, and
+      // a device using its mouse the pointer (marker.hpp); otherwise this hands
+      // the frame straight through.
       const auto picture = marked(*frame, clock_.now());
       std::vector<std::uint8_t> unit;
       try {

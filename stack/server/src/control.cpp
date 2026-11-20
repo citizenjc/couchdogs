@@ -277,6 +277,16 @@ struct Control::Impl {
     input.send(socket, boost::json::serialize(with_device), delivery);
   }
 
+  /// Tells the device's stream about its mouse, so the stream draws the pointer
+  /// Gamescope's capture leaves out (marker.hpp, ADR 0028). Nothing before the
+  /// client's ANNOUNCE built a stream, or after the launch ended.
+  template <typename Apply> void on_stream(Peer &state, Apply &&apply) {
+    const auto target = sessions.control_target(state.connect_data);
+    if (target && target->stream) {
+      apply(*target->stream);
+    }
+  }
+
   /// An input op's JSON object: `{"op": name}` with the fields the daemon reads.
   static boost::json::object op(std::string_view name) {
     boost::json::object datagram;
@@ -601,6 +611,9 @@ struct Control::Impl {
       datagram["dx"] = static_cast<std::int64_t>(boost::endian::big_to_native(packet.delta_x));
       datagram["dy"] = static_cast<std::int64_t>(boost::endian::big_to_native(packet.delta_y));
       send_input(state, datagram);
+      on_stream(state, [&](Stream &stream) {
+        stream.pointer_by(static_cast<int>(datagram["dx"].as_int64()), static_cast<int>(datagram["dy"].as_int64()));
+      });
       break;
     }
     case pkts::MOUSE_MOVE_ABS: {
@@ -620,6 +633,7 @@ struct Control::Impl {
       datagram["x"] = clamp01(static_cast<double>(boost::endian::big_to_native(packet.x)) / width);
       datagram["y"] = clamp01(static_cast<double>(boost::endian::big_to_native(packet.y)) / height);
       send_input(state, datagram);
+      on_stream(state, [&](Stream &stream) { stream.pointer_to(datagram["x"].as_double(), datagram["y"].as_double()); });
       break;
     }
     case pkts::MOUSE_BUTTON_PRESS:
@@ -638,6 +652,7 @@ struct Control::Impl {
       datagram["button"] = static_cast<std::int64_t>(packet.button);
       datagram["down"] = input.type == pkts::MOUSE_BUTTON_PRESS;
       send_input(state, datagram, InputDelivery::kRetryWhenFull);
+      on_stream(state, [](Stream &stream) { stream.pointer_used(); });
       break;
     }
     case pkts::MOUSE_SCROLL: {
@@ -649,6 +664,7 @@ struct Control::Impl {
       auto datagram = op("scroll");
       datagram["dy"] = static_cast<std::int64_t>(boost::endian::big_to_native(packet.scroll_amt1));
       send_input(state, datagram);
+      on_stream(state, [](Stream &stream) { stream.pointer_used(); });
       break;
     }
     case pkts::MOUSE_HSCROLL: {
@@ -660,6 +676,7 @@ struct Control::Impl {
       auto datagram = op("hscroll");
       datagram["dx"] = static_cast<std::int64_t>(boost::endian::big_to_native(packet.scroll_amount));
       send_input(state, datagram);
+      on_stream(state, [](Stream &stream) { stream.pointer_used(); });
       break;
     }
     case pkts::KEY_PRESS:
@@ -726,6 +743,7 @@ struct Control::Impl {
       // A finger going down, up or cancelled is state; a move is not.
       send_input(state, datagram, std::string_view(event) == "move" ? InputDelivery::kDropWhenFull
                                                                     : InputDelivery::kRetryWhenFull);
+      on_stream(state, [&](Stream &stream) { stream.pointer_touched(datagram["x"].as_double(), datagram["y"].as_double()); });
       break;
     }
     default:

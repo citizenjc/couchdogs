@@ -350,6 +350,32 @@ TEST_CASE("the marker draws at the top edge and scales with the frame", "[marker
   CHECK(untouched.pixels == TestFrame(64, 64).pixels);
 }
 
+TEST_CASE("the pointer is drawn with its tip on the position, scaled with the frame", "[marker]") {
+  couchdogs::Marker marker(couchdogs::marker_art());
+  const std::array<std::uint8_t, 4> fill{0x20, 0x20, 0x20, 0x20};
+
+  // 1080p: the art at its own size. Inside the arrow, below and right of the
+  // tip, is the warm white fill; left of the tip and above it the picture.
+  TestFrame full(200, 1080);
+  marker.draw_pointer(full.pixels, full.width, full.height, full.stride, 100, 500);
+  CHECK(full.at(100 + 4, 500 + 12)[2] > 0xE0);
+  CHECK(full.at(100 + 4, 500 + 12)[0] > 0xD0);
+  CHECK(full.at(100 - 4, 500) == fill);
+  CHECK(full.at(100, 500 - 4) == fill);
+  CHECK(full.at(100 + 40, 500 + 10) == fill);
+
+  // 540p: half the size, so the same spot in the arrow is half as far.
+  TestFrame half(200, 540);
+  marker.draw_pointer(half.pixels, half.width, half.height, half.stride, 100, 250);
+  CHECK(half.at(100 + 2, 250 + 6)[2] > 0x90);
+  CHECK(half.at(100 + 20, 250 + 5) == fill);
+
+  // At the frame's corner the arrow is clipped, not written past the buffer.
+  TestFrame corner(64, 64);
+  marker.draw_pointer(corner.pixels, corner.width, corner.height, corner.stride, 63, 63);
+  CHECK(corner.pixels.size() == TestFrame(64, 64).pixels.size());
+}
+
 TEST_CASE("a PNG that is not one is refused", "[marker]") {
   const std::array<std::uint8_t, 12> junk{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4};
   CHECK_THROWS_AS(couchdogs::decode_png_bgra(junk), std::runtime_error);

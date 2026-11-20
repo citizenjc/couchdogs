@@ -29,6 +29,10 @@ What the server blends into one guest's stream (ADR 0033):
 - `leave-00.png` ... `leave-29.png`: a hold's progress, one frame per step from
   the ring to "Leave" with its meter full. The stream picks the frame that
   matches the hold's elapsed time, so the animation is the drawer's own.
+- `pointer.png` (22x33): the mouse pointer, tip at (2, 2). Not a pill:
+  Gamescope's PipeWire capture has no cursor, so the server draws this one into
+  a device's stream while its mouse moves (ADR 0028). Its shape and colours are
+  in `make_marker.py`.
 
 All are drawn for a 1080p frame and the server scales them to the frame's
 height: the margin is 12 px and the pill 72 px tall at 1080p, two thirds of that

@@ -8,6 +8,8 @@ script is its command line, and writes:
       join-badge.png        the ring, while joined
       leave-00.png ... leave-29.png   a hold filling up: the ring growing into
                                       "Leave" with its meter
+      pointer.png           the mouse pointer a device's stream draws
+                            (Gamescope's PipeWire capture has none, ADR 0028)
   * for the viewer (stack/images/viewer/view.sh runs it at start):
       make_marker.py --height 720 --out DIR
     writes glyph.png, the ring, for a screen `--height` tall.
@@ -43,6 +45,36 @@ for candidate in (HERE, os.path.join(HERE, "..", "..", "images", "screen")):
 import pill  # noqa: E402
 
 
+# The pointer, in 1080p pixels: the classic arrow, tip at (0, 0), which is its
+# hotspot (marker.hpp draws it with the tip on the pointer's position). About
+# the size of X's default cursor at 1080p. Not a pill, so it lives here, not in
+# pill.py: only the server draws it.
+POINTER_H = 28
+POINTER_OUTLINE = 2
+POINTER_FILL = (250, 247, 242, 255)   # pill.WHITE, the home screen's warm white
+POINTER_EDGE = (18, 19, 24, 255)      # pill.BG without its transparency
+POINTER_SHAPE = [(0, 0), (0, 21), (5, 16.5), (8.5, 24.5), (11.5, 23.2), (8.2, 15.4), (15, 15.4)]
+
+
+def render_pointer():
+    """The pointer, outline included, supersampled like the pill."""
+    from PIL import Image, ImageDraw
+    ss = pill.SS
+    unit = POINTER_H / 25.0
+    pad = POINTER_OUTLINE
+    width = int(16 * unit) + 2 * pad + 1
+    height = POINTER_H + 2 * pad + 1
+    image = Image.new("RGBA", (width * ss, height * ss), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    points = [((pad + x * unit) * ss, (pad + y * unit) * ss) for x, y in POINTER_SHAPE]
+    # The outline is the shape drawn fat underneath, then the fill on top: a
+    # pointer on a white page and on a dark one both keep their edge.
+    draw.polygon(points, fill=POINTER_EDGE)
+    draw.line(points + [points[0]], fill=POINTER_EDGE, width=2 * POINTER_OUTLINE * ss, joint="curve")
+    draw.polygon(points, fill=POINTER_FILL)
+    return image.resize((width, height), Image.LANCZOS)
+
+
 def server_art(out):
     """The server's baked PNGs, at the server's 1080p frame height."""
     made = []
@@ -54,6 +86,9 @@ def server_art(out):
         name = f"leave-{i:02d}.png"
         image.save(os.path.join(out, name))
     made.append((f"leave-00.png..leave-{len(frames) - 1:02d}.png", frames[-1].size))
+    pointer = render_pointer()
+    pointer.save(os.path.join(out, "pointer.png"))
+    made.append(("pointer.png", pointer.size))
     for name, size in made:
         print(f"{name} {size[0]}x{size[1]} (1080p screen height)")
 
