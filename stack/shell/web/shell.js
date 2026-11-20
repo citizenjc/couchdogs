@@ -182,6 +182,7 @@ function noteShared(home) {
   for (const j of home.join) names[j.screen] = j.screen === "tv" ? "the TV" : j.title;
   shared = { joinable: typeof home.joinable === "boolean" ? home.joinable : null, tv: home.tv === true,
              names, about: shared.about, name: typeof home.name === "string" ? home.name : "",
+             device: typeof home.device === "string" ? home.device : "", // this device's id
              household: Boolean(home.settings), // a runner from before ADR 0029 has none
              picture: home.tv === true && home.picture ? home.picture : null }; // the TV's (ADR 0034)
 }
@@ -1141,8 +1142,14 @@ function openDevices() {
   const items = [];
   if (pairedDevices === null) items.push({ label: "Loading...", run: () => {} });
   else if (!pairedDevices.length) items.push({ label: "No devices have paired yet", run: () => {} });
-  for (const device of pairedDevices || []) {
-    items.push({ label: device.name, note: "Rename or forget it", run: () => deviceCard(device) });
+  // Every paired device is the household's, so a device's own list has itself
+  // in it too (owner: "says one is paired, the laptop"): it comes first and
+  // says so.
+  const own = (device) => Boolean(shared.device) && device.id === shared.device;
+  const listed = (pairedDevices || []).slice().sort((a, b) => own(b) - own(a));
+  for (const device of listed) {
+    items.push({ label: device.name, note: own(device) ? "This device" : "Rename or forget it",
+                 run: () => deviceCard(device) });
   }
   items.push({ label: "Close", run: () => {} });
   open({ kind: "menu", title: "Devices", items, sel: 0 });

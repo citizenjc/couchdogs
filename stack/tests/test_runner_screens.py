@@ -1727,6 +1727,8 @@ def test_the_household_settings_ride_on_every_home(server, screens, env):
     assert device_home["about"] == home["about"]
     # The device's own name for its Settings page; the TV-only rows key on "tv".
     assert device_home["name"] == "Handheld" and "tv" not in device_home
+    # Its id, as the paired list has it, so Devices can mark this one.
+    assert device_home["device"] == DEVICE
 
 
 def test_any_home_sets_the_household_settings_and_every_other_home_hears(server, screens, env, docker, pills):

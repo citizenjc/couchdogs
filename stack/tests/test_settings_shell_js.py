@@ -184,7 +184,8 @@ const probe = `
     close();
     closeSettings();
     update({ apps: [{ id: "es-de", title: "EmulationStation", running: false }], errors: [], join: [],
-             joinable: true, name: "Handheld", settings: { group_by_kind: false, clock: "24h" },
+             joinable: true, name: "Handheld", device: "d000000000001",
+             settings: { group_by_kind: false, clock: "24h" },
              about: { version: "v0.3.0", web: { port: 8970, address: null } } });
     play(apps[apps.length - 1]);
     out.deviceRows = rowsNow();
@@ -198,6 +199,11 @@ const probe = `
     settingsPage.row = rowOf("name");
     settingsPlay();
     out.deviceName = { title: card.title, text: card.text };
+    // Its own entry in the household's list comes first and says so.
+    close();
+    pairedDevices = [{ id: "d0123456789ab", name: "TV remote" }, { id: "d000000000001", name: "Handheld" }];
+    openDevices();
+    out.ownDevices = card.items.map((item) => [item.label, item.note || ""]);
     close();
     closeSettings();
 
@@ -310,6 +316,12 @@ def test_a_device_home_has_the_household_rows_and_its_own_name(page):
     # Every home's shell has the pair socket: Devices asks for the list.
     assert page["deviceDevicesCalls"] == 1
     assert page["deviceName"] == {"title": "Handheld", "text": "Rename it in Devices, just below."}
+
+
+def test_a_device_s_own_entry_comes_first_and_says_so(page):
+    # The owner: the laptop's list "says one is paired, the laptop".
+    assert page["ownDevices"] == [
+        ["Handheld", "This device"], ["TV remote", "Rename or forget it"], ["Close", ""]]
 
 
 def test_the_devices_row_says_how_many_have_paired(page):

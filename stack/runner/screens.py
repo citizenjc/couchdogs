@@ -470,11 +470,12 @@ class Screens:
         with self._lock:
             joined = self._joins.get(device)
         # "name": this device as the household sees it, for its Settings page
-        # (renamed on the TV, ADR 0029).
+        # (renamed on the TV, ADR 0029). "device": its id, the same one the
+        # paired list carries, so Devices can say which of them is this one.
         return {**state, "join": self._device_joins(device), "joined": joined,
                 "watchers": self._watchers(device),
                 "joinable": self.settings.joinable(device), "settings": self._household(),
-                "about": self._about(), "name": self._display(device)}
+                "about": self._about(), "name": self._display(device), "device": device}
 
     def _household(self) -> dict:
         """The household values every home carries (ADR 0029): the page groups
