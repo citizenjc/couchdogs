@@ -144,7 +144,7 @@ if [ "$backend" = drm ]; then
 fi
 export XDG_RUNTIME_DIR=$RUN_DIR
 if [ "$DRY" != 1 ]; then
-    rm -f /tmp/.X*-lock /tmp/.X11-unix/X*
+    rm -f /tmp/.X*-lock /tmp/.X11-unix/X* /tmp/.X11-unix/couchdogs-wm-ready
 fi
 run umask 000
 keep pipewire
@@ -216,6 +216,13 @@ fi
 # it: Gamescope's headless backend takes the output size from -W/-H (the
 # client's resolution) and -e still makes it show the baselayer's window.
 #
+# couchdogs-wm-ready: Gamescope makes the X socket before its window manager
+# redirects windows, and starts its child only after that. A client that maps
+# a window in between (the shell's kiosk, which waited only for the socket)
+# leaves Xwayland with a surface that has no damage tracking, and its first
+# flip aborts Xwayland (docs/upstream-drafts/xwayland-present-flip-null-damage.md).
+# So the child marks the screen ready and clients wait for the mark.
+#
 # -C 3000: Gamescope draws its pointer into the picture and the capture on both
 # backends and leaves it there; a touch or a trackpad move brings it up, and
 # 3 s still hides it again, so a pad-driven screen is not left with an arrow.
@@ -229,7 +236,7 @@ fi
 # and a run of 5 s or more starts again at 1 s. Single quotes so the loop's own
 # $ signs and quotes reach the child shell as they are.
 # shellcheck disable=SC2016 # single quotes on purpose (above)
-child='xhost +si:localuser:#1000; ( pwait=1; while true; do started=$(date +%s); couchdogs-overlay daemon || true; ran=$(( $(date +%s) - started )); if [ "$ran" -ge 5 ]; then pwait=1; fi; echo "couchdogs-overlay exited after ${ran}s, restarting in ${pwait}s" >&2; sleep "$pwait"; if [ "$ran" -lt 5 ]; then pwait=$(( pwait * 2 )); if [ "$pwait" -gt 60 ]; then pwait=60; fi; fi; done ) & wait=1; while true; do started=$(date +%s); couchdogs-input || true; ran=$(( $(date +%s) - started )); if [ "$ran" -ge 5 ]; then wait=1; fi; echo "couchdogs-input exited after ${ran}s, restarting in ${wait}s" >&2; sleep "$wait"; if [ "$ran" -lt 5 ]; then wait=$(( wait * 2 )); if [ "$wait" -gt 60 ]; then wait=60; fi; fi; done'
+child='xhost +si:localuser:#1000; touch /tmp/.X11-unix/couchdogs-wm-ready; ( pwait=1; while true; do started=$(date +%s); couchdogs-overlay daemon || true; ran=$(( $(date +%s) - started )); if [ "$ran" -ge 5 ]; then pwait=1; fi; echo "couchdogs-overlay exited after ${ran}s, restarting in ${pwait}s" >&2; sleep "$pwait"; if [ "$ran" -lt 5 ]; then pwait=$(( pwait * 2 )); if [ "$pwait" -gt 60 ]; then pwait=60; fi; fi; done ) & wait=1; while true; do started=$(date +%s); couchdogs-input || true; ran=$(( $(date +%s) - started )); if [ "$ran" -ge 5 ]; then wait=1; fi; echo "couchdogs-input exited after ${ran}s, restarting in ${wait}s" >&2; sleep "$wait"; if [ "$ran" -lt 5 ]; then wait=$(( wait * 2 )); if [ "$wait" -gt 60 ]; then wait=60; fi; fi; done'
 run exec env WLR_LIBINPUT_NO_DEVICES=1 LIBSEAT_BACKEND=noop R600_DEBUG=nodcc XDG_RUNTIME_DIR="$RUN_DIR" \
     gamescope "${gamescope_args[@]}" \
     -- sh -c "$child"

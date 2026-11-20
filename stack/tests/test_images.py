@@ -39,7 +39,9 @@ def test_every_image_is_built_on_our_base():
         if dockerfile.parent.name == "base":
             assert all(DIGEST_RE.search(f) for f in froms), froms
         else:
-            assert froms == ["couchdogs-base:local"], (dockerfile, froms)
+            # Every stage too: the screen compiles Gamescope in a first stage
+            # on the same base (ADR 0035).
+            assert set(froms) == {"couchdogs-base:local"}, (dockerfile, froms)
 
 
 def test_no_upstream_runtime_images_and_no_kodi():

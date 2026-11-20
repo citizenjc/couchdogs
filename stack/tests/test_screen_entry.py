@@ -54,6 +54,16 @@ def test_apps_user_may_use_the_screen(sysfs):
     assert f"xhost +si:localuser:#{spec.UID}" in child
 
 
+def test_child_marks_the_window_manager_ready_first(sysfs):
+    # Gamescope starts its child only after its window manager redirects
+    # windows; clients wait for this mark, not the socket, or an early window
+    # crashes Xwayland on its first flip. The mark goes before anything that
+    # may block, and a screen start removes the last run's mark.
+    out = run(sysfs).stdout.splitlines()
+    child = out[-1].split(" -- ", 1)[1]
+    assert child.split("; ")[1] == "touch /tmp/.X11-unix/couchdogs-wm-ready"
+
+
 def test_the_input_daemon_runs_in_gamescopes_session(sysfs):
     # couchdogs-input needs Gamescope's DISPLAY (ADR 0028), so it is started in
     # the child, and its respawn loop is what keeps the session up as
