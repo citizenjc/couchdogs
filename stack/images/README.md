@@ -55,4 +55,4 @@ The runner and padd copy files from several `stack/` folders, so their context i
 ## Credits
 
 - Base entrypoint and device groups: modelled on the Wildlife base image (Games on Whales, MIT, github.com/games-on-whales/gow `images/base` at `c6f3f3d`).
-- Gamescope (BSD-2-Clause, from Valve) drives the TV; GStreamer shows a device screen on it. The store repo carries the credits for each app's install method and icon, as they were here (Wildlife app images, Games on Whales, MIT; the apps keep their own licences).
+- Gamescope (BSD-2-Clause, from Valve) drives the TV, rebuilt from Fedora's source package with one crash patch (`screen/gamescope/`, ADR 0035); GStreamer shows a device screen on it. The store repo carries the credits for each app's install method and icon, as they were here (Wildlife app images, Games on Whales, MIT; the apps keep their own licences).

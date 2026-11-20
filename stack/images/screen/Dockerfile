@@ -2,19 +2,43 @@
 # Couchdogs screen image (couchdogs-screen:local): Gamescope on the TV output
 # and the PipeWire every app on that screen plays through. The service that
 # runs it (compose `screen-tv`) supplies the command.
+
+# Gamescope 3.16.29 rebuilt from Fedora's own source package with one patch
+# (gamescope/pipewire-dequeue-lock.patch): unpatched, a capture consumer
+# leaving or renegotiating can free the buffer Gamescope is about to paint,
+# and Gamescope crashes in radv (seen on device screens, core dumps showed
+# paint_pipewire -> vulkan_screenshot). The dist tag marks the build as ours.
+FROM couchdogs-base:local AS gamescope
+RUN dnf -y install rpm-build dnf5-plugins && dnf clean all
+WORKDIR /build
+COPY gamescope/pipewire-dequeue-lock.patch /build/
+RUN set -eu; \
+    dnf -y download --source --enablerepo=fedora-source gamescope-3.16.29-1.fc45; \
+    rpm -i --define "_topdir /build/rpm" gamescope-3.16.29-1.fc45.src.rpm; \
+    cp pipewire-dequeue-lock.patch rpm/SOURCES/couchdogs-pipewire-dequeue-lock.patch; \
+    sed -i '0,/^%description/s//Patch9001:      couchdogs-pipewire-dequeue-lock.patch\n\n%description/' rpm/SPECS/gamescope.spec; \
+    grep -q '^Patch9001:' rpm/SPECS/gamescope.spec; \
+    dnf -y builddep --define "dist .fc45" rpm/SPECS/gamescope.spec; \
+    rpmbuild --define "_topdir /build/rpm" --define "dist .fc45.couchdogs1" --nocheck -bb rpm/SPECS/gamescope.spec; \
+    mkdir /rpms; \
+    find rpm/RPMS -name '*.rpm' ! -name '*debug*' -exec cp {} /rpms/ \;; \
+    ls /rpms; \
+    ls /rpms | grep -q '^gamescope-3.16.29-1.fc45.couchdogs1'
+
 FROM couchdogs-base:local
 
 # Pinned where the version is the behaviour. Gamescope 3.16.29 is Fedora 45's
-# release build and, with no update published, the one in the Firefox image
-# that passed on the TV. Release-repo builds never leave the mirrors, so the
-# pins keep working after updates land. PipeWire is not pinned: its packages
+# release build, patched above; it is the one in the Firefox image that passed
+# on the TV. Release-repo builds never leave the mirrors, so the pins keep
+# working after updates land. PipeWire is not pinned: its packages
 # must match the base's pipewire-libs exactly. pipewire-utils is pw-cli,
 # which the runner execs here to see that a device screen is streaming.
 # gtk3 and python3-gobject are the status pill's drawer (ADR 0019's window,
 # ADR 0033's daemon), unpinned: PyGObject must match the distro GTK, and the
 # drawer only uses stable GTK3 calls.
-RUN dnf -y install \
-        gamescope-3.16.29-1.fc45 \
+RUN --mount=type=bind,from=gamescope,source=/rpms,target=/rpms \
+    dnf -y install \
+        /rpms/*.rpm \
         pipewire wireplumber pipewire-pulseaudio pipewire-alsa pulseaudio-utils \
         pipewire-utils \
         gtk3 python3-gobject \

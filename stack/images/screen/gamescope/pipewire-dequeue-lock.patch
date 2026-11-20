@@ -1,0 +1,48 @@
+Subject: pipewire: dequeue the capture buffer under the loop lock
+
+Couchdogs patch on Gamescope 3.16.29 (BSD-2-Clause, Valve), applied by
+stack/images/screen/Dockerfile when it rebuilds Fedora's source package.
+Draft for upstream: docs/upstream-drafts/gamescope-pipewire-dequeue-race.md.
+
+dequeue_pipewire_buffer runs on the steamcompmgr thread and calls
+pw_stream_dequeue_buffer with no lock. When a consumer leaves or the format
+is renegotiated, the PipeWire thread runs remove_buffer for every buffer
+before the stream clears its dequeue queue; remove_buffer deletes any buffer
+whose copying flag is still false. A buffer dequeued in that window is
+already freed, and paint_pipewire then records a barrier on its destroyed
+texture: SIGSEGV in radv_handle_image_transition (vulkan_screenshot ->
+CVulkanCmdBuffer::insertBarrier). Taking the loop lock around the dequeue,
+and around dispatch_nudge (which renegotiates outside pw_loop_iterate),
+serialises the two threads.
+
+--- a/src/pipewire.cpp
++++ b/src/pipewire.cpp
+@@ -657,7 +657,11 @@
+ 		}
+ 
+ 		if (pollfds[EVENT_NUDGE].revents & POLLIN) {
++			// dispatch_nudge renegotiates and frees buffers, so it holds the
++			// loop lock like pw_loop_iterate (see dequeue_pipewire_buffer).
++			pw_loop_enter(state->loop);
+ 			dispatch_nudge(state, nudgePipe[0]);
++			pw_loop_leave(state->loop);
+ 		}
+ 	}
+ 
+@@ -763,9 +767,16 @@
+ struct pipewire_buffer *dequeue_pipewire_buffer(void)
+ {
+ 	struct pipewire_state *state = &pipewire_state;
++	// Runs on the steamcompmgr thread. Without the loop lock the PipeWire
++	// thread can remove a buffer (a consumer leaves or the format changes)
++	// between pw_stream_dequeue_buffer and request_buffer setting copying:
++	// remove_buffer then sees copying == false and deletes it, and
++	// paint_pipewire paints into the freed texture.
++	pw_loop_lock(state->loop);
+ 	if (state->streaming) {
+ 		request_buffer(state);
+ 	}
++	pw_loop_unlock(state->loop);
+ 	return out_buffer.exchange(nullptr);
+ }
+ 
