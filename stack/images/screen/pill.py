@@ -33,10 +33,6 @@ import os
 ART_HEIGHT = 1080      # the height every size below is drawn for (marker.hpp)
 MARGIN = 12            # from the screen's top left corner (marker.hpp)
 PILL_H = 72
-# A join's pill (the server's in a stream, the viewer's on the TV) sits one row
-# lower: the picture it is drawn on is another screen, whose own notices show
-# in the first row, and neither must cover the other.
-JOIN_TOP = MARGIN + PILL_H + MARGIN
 BORDER = 4
 PAD_LEFT = 10          # before the glyph
 PAD_RIGHT = 20
@@ -89,12 +85,12 @@ def font_file(path=None):
 #   ("rect", x0, y0, x1, y1, radius, colour)   a rounded rectangle
 #   ("ring", cx, cy, radius, width, colour)     an annulus (the join ring)
 GLYPH_SHAPES = {
-    # A display, for "On the TV" and "On another screen": the words say which.
+    # A display: the overlay's toasts.
     "screen": [
         ("rect", 6, 10, 58, 44, 4, "white"),
         ("rect", 11, 15, 53, 39, 1.5, "orange"),
     ],
-    # The viewer's "On <device>": the same style, a handheld's body.
+    # A handheld's body, in the same style.
     "handheld": [
         ("rect", 2, 16, 62, 48, 12, "white"),
         ("rect", 18, 21, 46, 43, 1.5, "orange"),
@@ -106,8 +102,6 @@ GLYPH_SHAPES = {
 }
 COLORS = {"white": WHITE, "orange": ORANGE}
 BADGE_GLYPH = "ring"
-JOINED_WORDS = "On another screen"
-TV_WORDS = "On the TV"
 LEAVE_WORDS = "Leave"
 HOME_WORDS = "Home"
 
@@ -134,7 +128,6 @@ def layout():
         "art_height": ART_HEIGHT,
         "margin": MARGIN,
         "pill_h": PILL_H,
-        "join_top": JOIN_TOP,
         "progress_steps": PROGRESS_STEPS,
         "fade_ms": FADE_MS,
         "fade_steps": FADE_STEPS,
@@ -298,7 +291,7 @@ __all__ = [
     "ART_HEIGHT", "MARGIN", "PILL_H", "BORDER", "PAD_LEFT", "PAD_RIGHT", "GAP", "GLYPH",
     "TEXT_PX", "PROGRESS_TEXT_PX", "PAD_BOTTOM", "TRACK_H", "TRACK_MIN", "PROGRESS_STEPS",
     "SS", "WHITE", "ORANGE", "BG", "TRACK", "FONT_FAMILY", "FONT_WEIGHT", "FONT_FILE",
-    "GLYPH_SHAPES", "BADGE_GLYPH", "JOINED_WORDS", "TV_WORDS", "LEAVE_WORDS", "HOME_WORDS",
+    "GLYPH_SHAPES", "BADGE_GLYPH", "LEAVE_WORDS", "HOME_WORDS",
     "font_file", "glyph_shapes", "glyph_color", "layout", "render_words", "render_badge",
     "render_progress", "render_progress_frames", "at_height", "pen_offset",
 ]

@@ -417,11 +417,12 @@ TEST_CASE("a screen lost after a switch is recovered on the switched screen", "[
 TEST_CASE("a stream on the TV marks its frames and its own screen does not", "[stream][marker]") {
   couchdogs::RtpPorts ports(0, 0);
   fake::Parts parts;
-  // A frame tall enough for the marker to be readable at it: 360p draws the pill
-  // 96 x 24 at 4 px from the corner (marker.hpp scales the 1080p art).
+  // A frame tall enough for the marker to be readable at it: 360p draws the ring
+  // 24 x 24 at 4 px from the corner (marker.hpp scales the 1080p art).
   parts.frame_width = 640;
   parts.frame_height = 360;
   couchdogs::StreamSettings stream_settings = settings();
+  stream_settings.marker_quiet = 0ms; // straight to the ring, no toast to wait for
   couchdogs::Stream stream(stream_settings, ports, parts.factory());
   fake::ClientSocket client;
 
@@ -433,20 +434,18 @@ TEST_CASE("a stream on the TV marks its frames and its own screen does not", "[s
   const auto fill = std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20};
   CHECK_FALSE(stream.on_tv());
   REQUIRE(parts.video->picture().has_value());
-  CHECK(parts.video->picture()->pixel(60, 40) == fill);
+  CHECK(parts.video->picture()->pixel(12, 16) == fill);
 
-  // Joined the TV: the pill, one row below the margin (32 px at 360p), so the
-  // TV's own notices keep the first row.
+  // Joined the TV: the ring in the top left corner.
   const auto before = parts.video->calls();
   CHECK(stream.switch_source("/run/couchdogs-tv/pipewire-0", true, true));
   CHECK(stream.on_tv());
   REQUIRE(parts.video->wait_for_calls(before + 3, 2s));
   const auto joined = parts.video->picture();
   REQUIRE(joined.has_value());
-  // (60, 40) is inside the pill, past the glyph and in the words' half.
-  CHECK(joined->pixel(60, 40) != fill);
-  CHECK(joined->pixel(60, 12) == fill); // the first row is the screen's
-  // Outside the pill the picture is the capture's: the marker is drawn into the
+  CHECK(joined->pixel(12, 16) != fill);
+  CHECK(joined->pixel(60, 16) == fill); // right of the ring is the screen's
+  // Outside the ring the picture is the capture's: the marker is drawn into the
   // guest's stream only, never into the screen.
   CHECK(joined->pixel(600, 300) == fill);
   CHECK(joined->pixel(2, 2) == fill);
@@ -456,19 +455,19 @@ TEST_CASE("a stream on the TV marks its frames and its own screen does not", "[s
   CHECK(stream.switch_source("/run/couchdogs-screens/dtest/run/pipewire-0", false));
   CHECK_FALSE(stream.on_tv());
   REQUIRE(parts.video->wait_for_calls(second + 3, 2s));
-  CHECK(parts.video->picture()->pixel(60, 40) == fill);
+  CHECK(parts.video->picture()->pixel(12, 16) == fill);
   CHECK_FALSE(stream.failed());
   stream.stop();
 }
 
-TEST_CASE("the marker's pill becomes the glyph after its words' time", "[stream][marker]") {
+TEST_CASE("the join ring waits for the joined screen's toast, then fades in", "[stream][marker]") {
   couchdogs::RtpPorts ports(0, 0);
   fake::Parts parts;
   parts.frame_width = 640;
   parts.frame_height = 360;
   couchdogs::StreamSettings stream_settings = settings();
-  // A second would make the case slow; the server's own default is kMarkerWords.
-  stream_settings.marker_words = 200ms;
+  // A second would make the case slow; the server's own default is kMarkerQuiet.
+  stream_settings.marker_quiet = 600ms;
   couchdogs::Stream stream(stream_settings, ports, parts.factory());
   fake::ClientSocket client;
 
@@ -478,20 +477,20 @@ TEST_CASE("the marker's pill becomes the glyph after its words' time", "[stream]
   CHECK(stream.switch_source("/run/couchdogs-tv/pipewire-0", true, true));
   REQUIRE(parts.video->wait_for_calls(2, 2s));
   const auto fill = std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20};
-  // The pill: the words' half is marked, and the glyph's corner too.
+  // The quiet time: nothing of the stream's own on the picture, the joined
+  // screen's toast is the announcement.
   REQUIRE(parts.video->picture().has_value());
-  CHECK(parts.video->picture()->pixel(60, 40) != fill);
-  // The ring's stroke, not its hole: the badge is the join ring.
-  CHECK(parts.video->picture()->pixel(12, 44) != fill);
+  CHECK(parts.video->picture()->pixel(12, 16) == fill);
 
-  std::this_thread::sleep_for(300ms);
+  std::this_thread::sleep_for(700ms);
   const auto before = parts.video->calls();
   REQUIRE(parts.video->wait_for_calls(before + 2, 2s));
-  // The glyph alone: the words' half is back to the picture, the glyph stays.
+  // The ring, top left at the margin (4 px at 360p): its stroke 8 px in, and
+  // nothing right of it.
   REQUIRE(parts.video->picture().has_value());
-  CHECK(parts.video->picture()->pixel(60, 40) == fill);
-  // The ring's stroke, not its hole: the badge is the join ring.
-  CHECK(parts.video->picture()->pixel(12, 44) != fill);
+  CHECK(parts.video->picture()->pixel(12, 16) != fill);
+  CHECK(parts.video->picture()->pixel(60, 16) == fill);
+  CHECK(parts.video->picture()->pixel(12, 44) == fill); // not a row down any more
   CHECK_FALSE(stream.failed());
   stream.stop();
 }
@@ -502,7 +501,7 @@ TEST_CASE("a hold grows the join ring into Leave in the guest's stream", "[strea
   parts.frame_width = 640;
   parts.frame_height = 360;
   couchdogs::StreamSettings stream_settings = settings();
-  stream_settings.marker_words = 0ms; // straight to the ring, no words to wait for
+  stream_settings.marker_quiet = 0ms; // straight to the ring, no toast to wait for
   couchdogs::Stream stream(stream_settings, ports, parts.factory());
   fake::ClientSocket client;
 
@@ -512,9 +511,9 @@ TEST_CASE("a hold grows the join ring into Leave in the guest's stream", "[strea
   CHECK(stream.switch_source("/run/couchdogs-tv/pipewire-0", true, true));
   REQUIRE(parts.video->wait_for_calls(3, 2s));
   const auto fill = std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20};
-  // The ring alone is 24 px wide at 360p: x = 40 is past it, in the picture.
+  // The ring alone is 24 px wide at 360p, top left: x = 40 is past it, in the picture.
   REQUIRE(parts.video->picture().has_value());
-  CHECK(parts.video->picture()->pixel(40, 40) == fill);
+  CHECK(parts.video->picture()->pixel(40, 16) == fill);
 
   // The hold started: the ring grows into the "Leave" pill, drawn locally from
   // one message (the stream picks a frame by the clock).
@@ -523,14 +522,14 @@ TEST_CASE("a hold grows the join ring into Leave in the guest's stream", "[strea
   // ring alone is only 24 px wide at 360p).
   const auto before = parts.video->calls();
   REQUIRE(parts.video->wait_for_calls(before + 15, 2s));
-  CHECK(parts.video->picture()->pixel(40, 40) != fill);
+  CHECK(parts.video->picture()->pixel(40, 16) != fill);
   CHECK(parts.video->picture()->pixel(2, 2) == fill); // never on the screen itself
 
   // Let go before the action: the ring is back at once.
   stream.set_leave_hold(false, 500ms);
   const auto after = parts.video->calls();
   REQUIRE(parts.video->wait_for_calls(after + 3, 2s));
-  CHECK(parts.video->picture()->pixel(40, 40) == fill);
+  CHECK(parts.video->picture()->pixel(40, 16) == fill);
 
   // A hold whose cancel never comes (padd restarted mid-hold) ends by itself
   // a second past its duration, instead of leaving "Leave" on the picture.
@@ -538,7 +537,7 @@ TEST_CASE("a hold grows the join ring into Leave in the guest's stream", "[strea
   std::this_thread::sleep_for(1300ms);
   const auto lost = parts.video->calls();
   REQUIRE(parts.video->wait_for_calls(lost + 3, 2s));
-  CHECK(parts.video->picture()->pixel(40, 40) == fill);
+  CHECK(parts.video->picture()->pixel(40, 16) == fill);
   CHECK_FALSE(stream.failed());
   stream.stop();
 }
@@ -548,7 +547,9 @@ TEST_CASE("a still picture is marked once, not again on every repeated frame", "
   fake::Parts parts;
   parts.frame_width = 640;
   parts.frame_height = 360;
-  couchdogs::Stream stream(settings(), ports, parts.factory());
+  auto stream_settings = settings();
+  stream_settings.marker_quiet = 0ms; // straight to the ring, no toast to wait for
+  couchdogs::Stream stream(stream_settings, ports, parts.factory());
   fake::ClientSocket client;
 
   stream.start();
@@ -564,10 +565,10 @@ TEST_CASE("a still picture is marked once, not again on every repeated frame", "
   REQUIRE(later.has_value());
   // The fake capture publishes one frame, so the pacer repeats the same buffer:
   // the marked copy is built once and handed over again, not copied and blended
-  // 30 times a second (which would also darken the translucent pill).
+  // 30 times a second (which would also darken the translucent ring).
   CHECK(first->data.get() == later->data.get());
-  CHECK(first->pixel(60, 40) == later->pixel(60, 40));
-  CHECK(later->pixel(60, 40) != std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20});
+  CHECK(first->pixel(12, 16) == later->pixel(12, 16));
+  CHECK(later->pixel(12, 16) != std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20});
   stream.stop();
 }
 

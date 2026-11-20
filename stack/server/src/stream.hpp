@@ -121,11 +121,11 @@ struct StreamSettings {
     /// How long the screen may stay unreachable before the stream gives up.
     std::chrono::milliseconds screen_give_up{60000};
   } recovery;
-  /// How long the "On the TV" pill keeps its words after the stream switched to
-  /// the TV (marker.hpp). A stream that never shows the TV never draws it, so
-  /// this costs nothing on a device's own screen; a test shortens it rather than
-  /// waiting five seconds.
-  std::chrono::milliseconds marker_words{kMarkerWords};
+  /// How long after a switch to a joined screen the join ring stays away, so
+  /// the joined screen's own toast speaks first (marker.hpp). A stream that
+  /// never shows another screen never draws it, so this costs nothing on a
+  /// device's own screen; a test shortens it rather than waiting five seconds.
+  std::chrono::milliseconds marker_quiet{kMarkerQuiet};
 };
 
 /// Creates the machine-backed parts of a stream. Four functions rather than a

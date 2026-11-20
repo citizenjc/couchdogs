@@ -1,15 +1,14 @@
 #!/usr/bin/python3
-"""Runs the viewer's pipeline (view.sh builds it) and times its status pill.
+"""Runs the viewer's pipeline (view.sh builds it) and times its join ring.
 
-gst-launch cannot change a running pipeline, and the "On <device>" pill has to:
-the words for MARKER_WORDS seconds, then the join ring alone, as the "On the TV"
-pill a device sees (ADR 0033, stack/server/src/marker.hpp). view.sh puts both
-in the pipeline as gdkpixbufoverlay elements named `pill` and `glyph`, the ring
-at alpha 0; this crossfades their alpha in the words' last FADE_MS, in the
-server's steps, and leaves the ring alone. Without them (no device name) it only
-runs the pipeline.
+gst-launch cannot change a running pipeline, and the ring has to: nothing for
+the quiet seconds, while the watched screen's own toast says the TV joined,
+then the ring fading in during their last FADE_MS, as a device that joined
+another screen sees it (ADR 0033, stack/server/src/marker.hpp). view.sh puts it
+in the pipeline as a gdkpixbufoverlay named `glyph` at alpha 0. Without it (no
+art) this only runs the pipeline.
 
-    view.py <words-seconds> <gst-launch arguments...>
+    view.py <quiet-seconds> <gst-launch arguments...>
 """
 import signal
 import sys
@@ -19,11 +18,10 @@ FADE_MS = 320
 FADE_STEPS = 8
 
 
-def fade_alphas(steps: int = FADE_STEPS) -> list[tuple[float, float]]:
-    """The (pill, glyph) alpha per crossfade step, then the glyph alone: the
-    server's shares, step k at (k + 1) / (steps + 1) of the way to the ring."""
-    shares = [(k + 1) / (steps + 1) for k in range(steps)]
-    return [(1.0 - share, share) for share in shares] + [(0.0, 1.0)]
+def fade_alphas(steps: int = FADE_STEPS) -> list[float]:
+    """The ring's alpha per fade step, then whole: the server's shares, step k
+    at (k + 1) / (steps + 1) of the way in."""
+    return [(k + 1) / (steps + 1) for k in range(steps)] + [1.0]
 
 
 def main(argv: list[str]) -> int:
@@ -32,7 +30,7 @@ def main(argv: list[str]) -> int:
     gi.require_version("Gst", "1.0")
     from gi.repository import GLib, Gst
 
-    words = float(argv[1])
+    quiet = float(argv[1])
     Gst.init(None)
     pipeline = Gst.parse_launchv(argv[2:])
     loop = GLib.MainLoop()
@@ -55,14 +53,12 @@ def main(argv: list[str]) -> int:
     alphas = fade_alphas()
 
     def fade_step():
-        # One step per tick (FADE_MS / FADE_STEPS); False ends the timer after
-        # the glyph alone. Nothing changes once it is in.
-        pill, glyph = pipeline.get_by_name("pill"), pipeline.get_by_name("glyph")
-        if not (pill and glyph):
+        # One step per tick (FADE_MS / FADE_STEPS); False ends the timer once
+        # the ring is whole. Nothing changes after that.
+        ring = pipeline.get_by_name("glyph")
+        if not ring:
             return False
-        pill_alpha, glyph_alpha = alphas.pop(0)
-        pill.set_property("alpha", pill_alpha)
-        glyph.set_property("alpha", glyph_alpha)
+        ring.set_property("alpha", alphas.pop(0))
         return bool(alphas)
 
     def fade_start():
@@ -70,7 +66,7 @@ def main(argv: list[str]) -> int:
             GLib.timeout_add(FADE_MS // FADE_STEPS, fade_step)
         return False
 
-    GLib.timeout_add(max(0, int(words * 1000) - FADE_MS), fade_start)
+    GLib.timeout_add(max(0, int(quiet * 1000) - FADE_MS), fade_start)
     for sig in (signal.SIGTERM, signal.SIGINT):
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, lambda: (loop.quit(), False)[1])
     if pipeline.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:

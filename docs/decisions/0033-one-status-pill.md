@@ -103,3 +103,14 @@ device's pads are gone with it).
 
 Not chosen: the server deciding Home itself and drawing its own progress (two
 places deciding Home and two pills).
+
+## Amendment (2026-11-20): the joined screen's toast speaks, the ring stays
+
+The owner saw two pills on a join: the joined screen's own "<device> joined"
+toast in the first row, and our "On the TV" one row lower, not at the top edge.
+The stream marker and the TV's viewer now draw no words: nothing for the first
+5 s after a switch (`kMarkerQuiet`), the ring fading in over their last 320 ms,
+then the ring alone at the top left margin, the corner the joined screen's own
+pill uses once its toast is gone. A hold still grows the ring into "Leave",
+also during the quiet time. The words PNGs and the one-row-lower offset are
+gone; the art module keeps the glyphs the overlay uses.

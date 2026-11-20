@@ -611,7 +611,7 @@ TEST_CASE("the keepalive stops after the device left", "[sessions]") {
 
 TEST_CASE("the source poll moves a stream to the screen its device joined", "[sessions][switch]") {
   Manager manager(std::chrono::minutes(5), 30ms);
-  // Tall enough for the "On the TV" marker to be readable at it (marker.hpp).
+  // Tall enough for the join ring to be readable at it (marker.hpp).
   manager.parts.frame_width = 640;
   manager.parts.frame_height = 360;
   manager.sessions.launch(launch_request());
@@ -629,15 +629,15 @@ TEST_CASE("the source poll moves a stream to the screen its device joined", "[se
   manager.runner.set_source("dtest", couchdogs::ScreenInfo{"tv", tv});
   REQUIRE(wait_until([&] { return manager.parts.opened_sockets().back() == tv; }));
 
-  // And the guest's picture is marked "On the TV" (marker.hpp): the pill, at the
-  // mockup's margin from the left, one row down (kMarkerTop: 32 px at 360p),
-  // past the glyph.
+  // And the guest's picture gets the join ring (marker.hpp) once the TV's own
+  // "joined" toast had its time: at the margin, top left (4 px at 360p), the
+  // ring's stroke 8 px in.
   const auto fill = std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20};
   const auto marker = [&] {
     const auto picture = manager.parts.video->picture();
-    return picture ? picture->pixel(60, 40) : fill;
+    return picture ? picture->pixel(12, 16) : fill;
   };
-  REQUIRE(wait_until([&] { return marker() != fill; }));
+  REQUIRE(wait_until([&] { return marker() != fill; }, couchdogs::kMarkerQuiet + 3s));
 
   // A runner that errors leaves the stream on the TV.
   manager.runner.fail_sources(true);

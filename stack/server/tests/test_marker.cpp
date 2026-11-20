@@ -203,50 +203,53 @@ TEST_CASE("the scale keeps an image's colour and softens its edge", "[marker]") 
   CHECK(middle[3] < 255);
 }
 
-TEST_CASE("the pill shows its words, then the join ring, and nothing on its own screen",
+TEST_CASE("the ring waits for the joined screen's toast, and nothing on its own screen",
           "[marker]") {
+  using couchdogs::kMarkerFade;
+  using couchdogs::kMarkerQuiet;
   // Not joined: a device's own screen is never marked.
-  CHECK(couchdogs::marker_state(false, false, 0ms) == couchdogs::MarkerState::none);
-  CHECK(couchdogs::marker_state(false, true, 0ms) == couchdogs::MarkerState::none);
-  // Joined to the TV: "On the TV" for five seconds, then the ring.
-  CHECK(couchdogs::marker_state(true, true, 0ms) == couchdogs::MarkerState::on_tv);
-  CHECK(couchdogs::marker_state(true, true, 4999ms) == couchdogs::MarkerState::on_tv);
-  CHECK(couchdogs::marker_state(true, true, 5000ms) == couchdogs::MarkerState::badge);
-  CHECK(couchdogs::marker_state(true, true, 3600s) == couchdogs::MarkerState::badge);
-  // Joined to another device's screen: its own words, then the same ring.
-  CHECK(couchdogs::marker_state(true, false, 0ms) == couchdogs::MarkerState::on_screen);
-  CHECK(couchdogs::marker_state(true, false, 5000ms) == couchdogs::MarkerState::badge);
-  // The five seconds are the stream's setting, so a test does not wait for them.
-  CHECK(couchdogs::marker_state(true, true, 200ms, 150ms) == couchdogs::MarkerState::badge);
-  CHECK(couchdogs::marker_state(true, true, 100ms, 150ms) == couchdogs::MarkerState::on_tv);
+  CHECK(couchdogs::marker_state(false, 0ms) == couchdogs::MarkerState::none);
+  CHECK(couchdogs::marker_state(false, 3600s) == couchdogs::MarkerState::none);
+  // Joined: nothing while the joined screen's own toast speaks, then the ring,
+  // which starts fading in so it is whole when the quiet time ends.
+  CHECK(couchdogs::marker_state(true, 0ms) == couchdogs::MarkerState::none);
+  CHECK(couchdogs::marker_state(true, kMarkerQuiet - kMarkerFade - 1ms) == couchdogs::MarkerState::none);
+  CHECK(couchdogs::marker_state(true, kMarkerQuiet - kMarkerFade) == couchdogs::MarkerState::badge);
+  CHECK(couchdogs::marker_state(true, kMarkerQuiet) == couchdogs::MarkerState::badge);
+  CHECK(couchdogs::marker_state(true, 3600s) == couchdogs::MarkerState::badge);
+  // The quiet time is the stream's setting, so a test does not wait for it; one
+  // shorter than the fade fades from the start.
+  CHECK(couchdogs::marker_state(true, 0ms, 0ms) == couchdogs::MarkerState::badge);
+  CHECK(couchdogs::marker_state(true, 0ms, 150ms) == couchdogs::MarkerState::badge);
+  CHECK(couchdogs::marker_state(true, 100ms, 600ms, 300ms) == couchdogs::MarkerState::none);
+  CHECK(couchdogs::marker_state(true, 300ms, 600ms, 300ms) == couchdogs::MarkerState::badge);
 }
 
-TEST_CASE("the words fade into the ring in their last moments", "[marker]") {
+TEST_CASE("the ring fades in during the quiet time's last moments", "[marker]") {
   using couchdogs::kMarkerFadeSteps;
   using couchdogs::marker_fade_step;
-  // The fade ends where the words end: before it the words alone, after it the
-  // badge alone (marker_state's switch), so neither ever jumps.
-  const auto start = couchdogs::kMarkerWords - couchdogs::kMarkerFade;
+  // The fade ends where the quiet time ends: after it the ring is whole.
+  const auto start = couchdogs::kMarkerQuiet - couchdogs::kMarkerFade;
   CHECK(marker_fade_step(0ms) == -1);
   CHECK(marker_fade_step(start - 1ms) == -1);
   CHECK(marker_fade_step(start) == 0);
-  CHECK(marker_fade_step(couchdogs::kMarkerWords - 1ms) == kMarkerFadeSteps - 1);
-  CHECK(marker_fade_step(couchdogs::kMarkerWords) == -1);
+  CHECK(marker_fade_step(couchdogs::kMarkerQuiet - 1ms) == kMarkerFadeSteps - 1);
+  CHECK(marker_fade_step(couchdogs::kMarkerQuiet) == -1);
   CHECK(marker_fade_step(3600s) == -1);
   // Evenly spaced: half way through is the middle step.
   CHECK(marker_fade_step(start + couchdogs::kMarkerFade / 2) == kMarkerFadeSteps / 2);
-  // Words shorter than the fade fade all along; no words, no fade.
+  // A quiet time shorter than the fade fades all along; none, no fade.
   CHECK(marker_fade_step(0ms, 150ms) == 0);
   CHECK(marker_fade_step(149ms, 150ms) == kMarkerFadeSteps - 1);
   CHECK(marker_fade_step(0ms, 0ms) == -1);
   CHECK(marker_fade_step(10ms, 150ms, 0ms) == -1);
 }
 
-TEST_CASE("a fading pill shows less of its words with every step", "[marker]") {
+TEST_CASE("a fading ring shows more of itself with every step", "[marker]") {
   couchdogs::Marker marker(couchdogs::marker_art());
-  // A point on the words, right of the ring: the badge never covers it.
-  const int x = 12 + 200;
-  const int y = 96 + 36;
+  // A point on the ring's stroke: 12 px margin, the stroke at its left edge.
+  const int x = 12 + 2;
+  const int y = 12 + 36;
   const auto away = [](const TestFrame &frame, int px, int py) {
     int sum = 0;
     for (int c = 0; c < 3; ++c) {
@@ -254,31 +257,27 @@ TEST_CASE("a fading pill shows less of its words with every step", "[marker]") {
     }
     return sum;
   };
-  TestFrame words(320, 1080);
-  marker.draw(words.pixels, words.width, words.height, words.stride, couchdogs::MarkerState::on_tv);
   TestFrame early(320, 1080);
-  marker.draw(early.pixels, early.width, early.height, early.stride, couchdogs::MarkerState::on_tv, -1, 0);
+  marker.draw(early.pixels, early.width, early.height, early.stride, couchdogs::MarkerState::badge, -1, 0);
   TestFrame late(320, 1080);
-  marker.draw(late.pixels, late.width, late.height, late.stride, couchdogs::MarkerState::on_tv, -1,
+  marker.draw(late.pixels, late.width, late.height, late.stride, couchdogs::MarkerState::badge, -1,
               couchdogs::kMarkerFadeSteps - 1);
-  REQUIRE(away(words, x, y) > 0);
-  CHECK(away(words, x, y) > away(early, x, y));
-  CHECK(away(early, x, y) > away(late, x, y));
-  CHECK(away(late, x, y) > 0); // the badge alone is the frame after the fade
-  // A hold wins over the fade: the frame is the hold's.
+  TestFrame whole(320, 1080);
+  marker.draw(whole.pixels, whole.width, whole.height, whole.stride, couchdogs::MarkerState::badge);
+  CHECK(away(early, x, y) > 0); // the first step already shows a little
+  CHECK(away(late, x, y) > away(early, x, y));
+  CHECK(away(whole, x, y) > away(late, x, y)); // the last step is not yet whole
+  // A hold wins over the fade, also during the quiet time: the frame is the hold's.
   TestFrame hold(320, 1080);
-  marker.draw(hold.pixels, hold.width, hold.height, hold.stride, couchdogs::MarkerState::on_tv, 3, 4);
+  marker.draw(hold.pixels, hold.width, hold.height, hold.stride, couchdogs::MarkerState::badge, 3, 4);
   TestFrame hold_only(320, 1080);
   marker.draw(hold_only.pixels, hold_only.width, hold_only.height, hold_only.stride,
-              couchdogs::MarkerState::on_tv, 3);
+              couchdogs::MarkerState::badge, 3);
   CHECK(hold.pixels == hold_only.pixels);
-  // The badge has no words to fade.
-  TestFrame badge(320, 1080);
-  marker.draw(badge.pixels, badge.width, badge.height, badge.stride, couchdogs::MarkerState::badge, -1, 2);
-  TestFrame badge_only(320, 1080);
-  marker.draw(badge_only.pixels, badge_only.width, badge_only.height, badge_only.stride,
-              couchdogs::MarkerState::badge);
-  CHECK(badge.pixels == badge_only.pixels);
+  TestFrame quiet_hold(320, 1080);
+  marker.draw(quiet_hold.pixels, quiet_hold.width, quiet_hold.height, quiet_hold.stride,
+              couchdogs::MarkerState::none, 3);
+  CHECK(quiet_hold.pixels == hold_only.pixels);
 }
 
 TEST_CASE("a hold picks the frame that matches its elapsed time", "[marker]") {
@@ -292,12 +291,8 @@ TEST_CASE("a hold picks the frame that matches its elapsed time", "[marker]") {
   CHECK(couchdogs::leave_frame(50ms, 0ms) == 0);
 }
 
-TEST_CASE("the baked art is the mockup's pills, ring and hold frames", "[marker]") {
+TEST_CASE("the baked art is the mockup's ring and hold frames", "[marker]") {
   const auto &art = couchdogs::marker_art();
-  CHECK(art.on_tv.width == 288);
-  CHECK(art.on_tv.height == 72);
-  CHECK(art.on_screen.height == 72);
-  CHECK(art.on_screen.width > art.on_tv.width); // "On another screen" is longer
   CHECK(art.badge.width == 72);
   CHECK(art.badge.height == 72);
   // One frame per step of a hold, the first the badge itself.
@@ -305,75 +300,50 @@ TEST_CASE("the baked art is the mockup's pills, ring and hold frames", "[marker]
   CHECK(art.leave.front().width == 72);
   CHECK(art.leave.back().width > art.leave.front().width);
 
-  // The pill's left edge at mid height is the focus orange, opaque.
-  const auto *border = art.on_tv.row(36);
-  CHECK(border[0] == 73);
-  CHECK(border[1] == 119);
-  CHECK(border[2] == 252);
-  CHECK(border[3] == 255);
-
-  // Its background is rgba(18, 19, 24, 0.85), which is B 24, G 19, R 18 in BGRA:
-  // sampled between the glyph and the words. A unit off is the downscale's.
-  const auto *background = art.on_tv.row(8) + 70 * 4;
-  CHECK(background[0] == Catch::Approx(24).margin(2));
-  CHECK(background[1] == Catch::Approx(19).margin(2));
-  CHECK(background[2] == Catch::Approx(18).margin(2));
-  CHECK(background[3] == Catch::Approx(217).margin(3));
-  // The words are the warm white, so the pill really carries its text.
-  bool words = false;
-  for (int y = 20; y < 52 && !words; ++y) {
-    for (int x = 80; x < art.on_tv.width - 20; ++x) {
-      const auto *pixel = art.on_tv.row(y) + x * 4;
-      if (pixel[3] == 255 && pixel[0] > 230 && pixel[1] > 230 && pixel[2] > 230) {
-        words = true;
-        break;
-      }
-    }
-  }
-  CHECK(words);
-
-  // The badge is a circle: 72 wide, and its middle row starts with the border.
+  // The badge is a circle: 72 wide, and its middle row starts with the border,
+  // the focus orange (B 73, G 119, R 252), opaque.
   const auto *middle = art.badge.row(36);
   CHECK(middle[0] == 73);
+  CHECK(middle[1] == 119);
+  CHECK(middle[2] == 252);
   CHECK(middle[3] == 255);
-  // The ring's hole is the charcoal, not the border orange: the middle of the
-  // badge is inside the annulus.
+  // The ring's hole is the charcoal rgba(18, 19, 24, 0.85), not the border
+  // orange: the middle of the badge is inside the annulus.
   const auto *hole = art.badge.row(36) + 36 * 4;
   CHECK(hole[3] == 217);
 }
 
-TEST_CASE("the marker draws one row below the margin and scales with the frame", "[marker]") {
+TEST_CASE("the marker draws at the top edge and scales with the frame", "[marker]") {
   couchdogs::Marker marker(couchdogs::marker_art());
+  const std::array<std::uint8_t, 4> fill{0x20, 0x20, 0x20, 0x20};
 
-  // 1080p: the art at its drawn size, 12 px in from the left and one row down
-  // (96 px), so the first row stays free for the picture's own notices.
+  // 1080p: the ring at its drawn size, 12 px in from the left and the top, the
+  // same corner as the joined screen's own pill.
   TestFrame full(320, 1080);
-  marker.draw(full.pixels, full.width, full.height, full.stride, couchdogs::MarkerState::on_tv);
-  CHECK(full.at(12 + 40, 12 + 36) == std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20});
-  CHECK(full.at(12 + 40, 95) == std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20});
-  CHECK(full.at(12 + 40, 96 + 36)[3] == 0x20); // inside the pill: blended, X kept
-  CHECK(full.at(12 + 40, 96 + 36) != std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20});
+  marker.draw(full.pixels, full.width, full.height, full.stride, couchdogs::MarkerState::badge);
+  CHECK(full.at(12 + 36, 11) == fill);
+  CHECK(full.at(12 + 36, 12 + 72) == fill);
+  CHECK(full.at(12 + 2, 12 + 36)[3] == 0x20); // on the stroke: blended, X kept
+  CHECK(full.at(12 + 2, 12 + 36) != fill);
 
-  // 720p: two thirds of the size and of the margin, so the pill still reads the
-  // same against the picture. Checked on the pill, whose flat top makes its
-  // extent a clean measurement (the glyph alone is a circle).
+  // 720p: two thirds of the size and of the margin, so the ring still reads the
+  // same against the picture. Measured down its middle column.
   TestFrame small(200, 720);
-  marker.draw(small.pixels, small.width, small.height, small.stride, couchdogs::MarkerState::on_tv);
+  marker.draw(small.pixels, small.width, small.height, small.stride, couchdogs::MarkerState::badge);
   int first = -1;
   int last = -1;
   for (int y = 0; y < small.height; ++y) {
-    // x = 48 is past the rounded left cap (a semicircle of radius 24 at x = 8).
-    if (small.at(48, y) != std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20}) {
+    if (small.at(8 + 24, y) != fill) {
       if (first < 0) {
         first = y;
       }
       last = y;
     }
   }
-  CHECK(first == 64);            // 96 * 720 / 1080
+  CHECK(first == 8);             // 12 * 720 / 1080
   CHECK(last - first + 1 == 48); // 72 * 720 / 1080, the art's own height
 
-  // Nothing for a device on its own screen.
+  // Nothing for a device on its own screen, or in the quiet time.
   TestFrame untouched(64, 64);
   marker.draw(untouched.pixels, untouched.width, untouched.height, untouched.stride,
               couchdogs::MarkerState::none);
@@ -385,7 +355,7 @@ TEST_CASE("a PNG that is not one is refused", "[marker]") {
   CHECK_THROWS_AS(couchdogs::decode_png_bgra(junk), std::runtime_error);
 }
 
-// Writes the two states onto a 1080p and a 720p frame, as raw BGRA (the frames'
+// Writes the ring onto a 1080p and a 720p frame, as raw BGRA (the frames'
 // own layout), so they can be turned into PNGs and looked at. Hidden, so a plain
 // ctest run skips it:
 //
@@ -400,14 +370,11 @@ TEST_CASE("renders preview frames", "[.preview]") {
   couchdogs::Marker marker(couchdogs::marker_art());
 
   for (const auto &[height, state, name] :
-       {std::tuple{1080, couchdogs::MarkerState::on_tv, "pill-on-tv-1920x1080"},
-        std::tuple{1080, couchdogs::MarkerState::on_screen, "pill-on-screen-1920x1080"},
-        std::tuple{1080, couchdogs::MarkerState::badge, "badge-1920x1080"},
-        std::tuple{720, couchdogs::MarkerState::on_tv, "pill-on-tv-1280x720"},
+       {std::tuple{1080, couchdogs::MarkerState::badge, "badge-1920x1080"},
         std::tuple{720, couchdogs::MarkerState::badge, "badge-1280x720"}}) {
     const int width = height * 16 / 9;
     TestFrame frame(width, height);
-    // A dark picture with a gradient, so the pill's translucency shows.
+    // A dark picture with a gradient, so the ring's translucency shows.
     for (int y = 0; y < height; ++y) {
       for (int x = 0; x < width; ++x) {
         auto *pixel = frame.pixels.data() + static_cast<std::ptrdiff_t>(y * frame.stride + x * 4);

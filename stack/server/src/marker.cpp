@@ -1,4 +1,4 @@
-// Couchdogs' "On the TV" marker (M6c). See marker.hpp for what it is and why the
+// Couchdogs' join marker (M6c, ADR 0033). See marker.hpp for what it is and why the
 // server draws it into one device's stream.
 //
 // Ours, not copied: no upstream project has this marker. The PNGs are drawn by
@@ -19,8 +19,6 @@
 // The baked art (see CMakeLists.txt's make_includable).
 #include <brand/leave-frames.include.hpp>
 #include <brand/marker-badge.include.hpp>
-#include <brand/marker-on-screen.include.hpp>
-#include <brand/marker-on-tv.include.hpp>
 
 // FFmpeg's public headers are C: they carry no extern "C" guards.
 extern "C" {
@@ -229,28 +227,27 @@ void blend_bgra(std::span<std::uint8_t> pixels, int stride, int width, int heigh
   }
 }
 
-MarkerState marker_state(bool joined, bool on_tv, std::chrono::milliseconds since_switch,
-                         std::chrono::milliseconds words) {
+MarkerState marker_state(bool joined, std::chrono::milliseconds since_switch,
+                         std::chrono::milliseconds quiet, std::chrono::milliseconds fade) {
   if (!joined) {
     return MarkerState::none;
   }
-  if (since_switch < words) {
-    return on_tv ? MarkerState::on_tv : MarkerState::on_screen;
-  }
-  return MarkerState::badge;
+  // The fade-in is the end of the quiet time, drawn as the badge part way in.
+  const auto start = std::max(std::chrono::milliseconds{0}, quiet - std::max(fade, std::chrono::milliseconds{0}));
+  return since_switch < start ? MarkerState::none : MarkerState::badge;
 }
 
-int marker_fade_step(std::chrono::milliseconds since_switch, std::chrono::milliseconds words,
+int marker_fade_step(std::chrono::milliseconds since_switch, std::chrono::milliseconds quiet,
                      std::chrono::milliseconds fade, int steps) {
-  if (steps <= 0 || fade.count() <= 0 || words.count() <= 0) {
+  if (steps <= 0 || fade.count() <= 0 || quiet.count() <= 0) {
     return -1;
   }
-  // Words shorter than the fade fade for all of their time.
-  const auto start = std::max(std::chrono::milliseconds{0}, words - fade);
-  if (since_switch < start || since_switch >= words) {
+  // A quiet time shorter than the fade fades for all of it.
+  const auto start = std::max(std::chrono::milliseconds{0}, quiet - fade);
+  if (since_switch < start || since_switch >= quiet) {
     return -1;
   }
-  const auto step = static_cast<int>((since_switch - start).count() * steps / (words - start).count());
+  const auto step = static_cast<int>((since_switch - start).count() * steps / (quiet - start).count());
   return std::clamp(step, 0, steps - 1);
 }
 
@@ -274,9 +271,6 @@ const MarkerArt &marker_art() {
   // the same art, and a decode per launch would be wasted work.
   static const MarkerArt art = [] {
     MarkerArt made;
-    made.on_tv = decode_png_bgra(std::span<const std::uint8_t>(kMarkerOnTvPng, kMarkerOnTvPngSize));
-    made.on_screen =
-        decode_png_bgra(std::span<const std::uint8_t>(kMarkerOnScreenPng, kMarkerOnScreenPngSize));
     made.badge = decode_png_bgra(std::span<const std::uint8_t>(kMarkerBadgePng, kMarkerBadgePngSize));
     made.leave.reserve(kLeaveFrames);
     for (const auto &[bytes, size] : kLeavePngFrames) {
@@ -291,12 +285,8 @@ const MarkerImage *Marker::art_for(MarkerState state, int frame_height) {
   if (state == MarkerState::none || frame_height <= 0) {
     return nullptr;
   }
-  const MarkerImage &original = state == MarkerState::on_tv    ? art_.on_tv
-                                : state == MarkerState::on_screen ? art_.on_screen
-                                                                   : art_.badge;
-  Scaled &scaled = state == MarkerState::on_tv    ? on_tv_
-                   : state == MarkerState::on_screen ? on_screen_
-                                                      : badge_;
+  const MarkerImage &original = art_.badge;
+  Scaled &scaled = badge_;
   if (scaled.height == frame_height) {
     return &scaled.image;
   }
@@ -340,21 +330,15 @@ void Marker::draw(std::span<std::uint8_t> pixels, int width, int height, int str
   }
   const auto margin = std::max(1, static_cast<int>(std::lround(
                                      static_cast<double>(kMarkerMargin) * height / kMarkerArtHeight)));
-  const auto top = static_cast<int>(std::lround(static_cast<double>(kMarkerTop) * height / kMarkerArtHeight));
-  const bool words = state == MarkerState::on_tv || state == MarkerState::on_screen;
-  if (progress_frame < 0 && words && fade_step >= 0) {
-    // Step 0 is a little faded already and the last step a little short of
-    // the badge alone, which is the frame after the fade.
+  if (progress_frame < 0 && fade_step >= 0) {
+    // Step 0 is a little in already and the last step a little short of the
+    // badge alone, which is the frame after the fade.
     const double share = static_cast<double>(std::min(fade_step, kMarkerFadeSteps - 1) + 1) / (kMarkerFadeSteps + 1);
-    const int badge = static_cast<int>(std::lround(255.0 * share));
-    blend_bgra(pixels, stride, width, height, *image, margin, top, 255 - badge);
-    // art_for keeps a copy per state, so the words' pointer stays valid.
-    if (const auto *ring = art_for(MarkerState::badge, height)) {
-      blend_bgra(pixels, stride, width, height, *ring, margin, top, badge);
-    }
+    blend_bgra(pixels, stride, width, height, *image, margin, margin,
+               static_cast<int>(std::lround(255.0 * share)));
     return;
   }
-  blend_bgra(pixels, stride, width, height, *image, margin, top);
+  blend_bgra(pixels, stride, width, height, *image, margin, margin);
 }
 
 } // namespace couchdogs

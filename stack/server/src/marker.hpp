@@ -1,15 +1,6 @@
-// Couchdogs' status pill, drawn into a device's stream (ADR 0033). It replaces
-// the "On the TV" marker's two states with the four the one pill has, and its
-// art comes from the same Python module every other drawer uses
-// (stack/images/screen/pill.py).
+// Couchdogs' status pill, drawn into a device's stream (ADR 0033). It marks a
+// stream that shows a screen the device joined, with the pill's two states:
 //
-// Ours, not copied: Wolf drew nothing into a stream. The owner's design is one
-// pill, top left at the marker's 12 px margin (1080p), with states:
-//
-//   on_tv       the words "On the TV" for five seconds after the stream switched
-//               to the TV, then the badge
-//   on_screen   the words "On another screen" the same way, for any other screen
-//               a device joined
 //   badge       the join ring alone while the device keeps watching another
 //               screen: the ring means "joined" everywhere in Couchdogs
 //   progress    a hold filling up: the ring grows into "Leave" and its meter
@@ -17,8 +8,16 @@
 //               the stream picks the one matching the hold's elapsed time, so
 //               the animation is the drawer's own and no message drives it.
 //
-// Only the guest's stream is marked: nothing is ever drawn on a screen's own
-// picture, and a stream on its own screen passes its frames through untouched.
+// The ring waits kMarkerQuiet after a switch, then fades in: the screen the
+// device joined shows its own "<device> joined" toast in that time (the runner
+// sends it on every join), and the joining device sees that toast in its
+// stream. Words of the stream's own on top of it were two pills saying one thing
+// (owner, 2026-11-20). The ring sits where every pill sits, top left at the
+// 12 px margin (1080p); a later toast on the joined screen shows under it.
+//
+// Ours, not copied: Wolf drew nothing into a stream. Only the guest's stream is
+// marked: nothing is ever drawn on a screen's own picture, and a stream on its
+// own screen passes its frames through untouched.
 //
 // The art is baked into the binary from brand/*.png (drawn at a 1080p frame
 // height, see brand/make_marker.py) and scaled to the frame here.
@@ -38,25 +37,22 @@ namespace couchdogs {
 /// as pill.ART_HEIGHT in stack/images/screen/pill.py; a Python test checks it.
 inline constexpr int kMarkerArtHeight = 1080;
 
-/// How long after a device switched screens the words stay up. Long enough to
-/// read from the couch, short enough not to sit on the picture.
-inline constexpr std::chrono::milliseconds kMarkerWords{5000};
+/// How long after a device switched screens the ring stays away: the joined
+/// screen's toast (the runner's TOAST_SECONDS, 4 s) is the announcement, and the
+/// ring fades in after it. Long enough for the toast, short enough that the
+/// joined state shows soon.
+inline constexpr std::chrono::milliseconds kMarkerQuiet{5000};
 
-/// How long the words take to fade into the badge, ending where the words end,
-/// and in how many steps. Each step is one more blended copy of the picture, so
-/// a still screen is re-marked only per step, never per frame. pill.FADE_MS and
+/// How long the ring takes to fade in, ending where the quiet time ends, and in
+/// how many steps. Each step is one more blended copy of the picture, so a still
+/// screen is re-marked only per step, never per frame. pill.FADE_MS and
 /// pill.FADE_STEPS in the art module; the TV's viewer uses the same pair.
 inline constexpr std::chrono::milliseconds kMarkerFade{320};
 inline constexpr int kMarkerFadeSteps = 8;
 
-/// How far the pill sits from the frame's top left corner at kMarkerArtHeight.
-/// pill.MARGIN in the art module.
+/// How far the ring sits from the frame's top left corner at kMarkerArtHeight,
+/// both ways: the top edge, like every other pill. pill.MARGIN in the art module.
 inline constexpr int kMarkerMargin = 12;
-
-/// How far down the pill sits at kMarkerArtHeight: one row below the margin,
-/// because the stream's picture is a screen whose own notices (ADR 0033) show
-/// in the first row, and the join's pill must not cover them. pill.JOIN_TOP.
-inline constexpr int kMarkerTop = 96;
 
 /// How many baked frames one progress state has (pill.PROGRESS_STEPS). The
 /// stream picks one by the hold's elapsed time; a Python test checks the count.
@@ -91,28 +87,30 @@ MarkerImage scale_image(const MarkerImage &image, int width, int height);
 /// row (which may include padding). The frame's fourth byte is left alone: in
 /// BGRx it is not a colour, and in BGRA the capture's alpha is not ours to
 /// claim. Throws std::invalid_argument when `pixels` is smaller than the frame.
-/// `opacity` (0 to 255) scales the art's own alpha: the crossfade from the words
-/// to the badge draws both at partial opacity.
+/// `opacity` (0 to 255) scales the art's own alpha: the ring's fade-in draws it
+/// at partial opacity.
 void blend_bgra(std::span<std::uint8_t> pixels, int stride, int width, int height,
                 const MarkerImage &image, int x, int y, int opacity = 255);
 
 /// What the stream shows of the pill, without a hold. `progress` is separate:
 /// it comes from the hold the stream was told about, not from the screen.
-enum class MarkerState { none, on_tv, on_screen, badge };
+enum class MarkerState { none, badge };
 
-/// The state for a joined device: `on_tv` says whether the screen it watches is
-/// the TV, `since_switch` how long ago its stream switched, `words` the time the
-/// words stay up. Not joined is `none`; joined with the words over is `badge`.
-/// Pure, so the timing is tested without a clock or a wait.
-MarkerState marker_state(bool joined, bool on_tv, std::chrono::milliseconds since_switch,
-                         std::chrono::milliseconds words = kMarkerWords);
+/// The state for a stream: `joined` says whether it shows a screen the device
+/// joined, `since_switch` how long ago it switched, `quiet` the time the joined
+/// screen's toast has to itself. Not joined, or joined within the quiet time
+/// before the fade, is `none`; after that `badge`. Pure, so the timing is tested
+/// without a clock or a wait.
+MarkerState marker_state(bool joined, std::chrono::milliseconds since_switch,
+                         std::chrono::milliseconds quiet = kMarkerQuiet,
+                         std::chrono::milliseconds fade = kMarkerFade);
 
-/// The step of the crossfade from the words to the badge, `since_switch` after
-/// the switch: -1 outside it (the words alone before, the badge alone after),
-/// else 0 (just begun) to steps - 1. It ends where marker_state turns to the
-/// badge, so the badge alone is the fade's next frame. Pure, like marker_state.
+/// The step of the ring's fade-in, `since_switch` after the switch: -1 outside
+/// it (nothing before, the ring alone after), else 0 (just begun) to steps - 1.
+/// It ends where the quiet time ends, so the ring alone is the fade's next
+/// frame. Pure, like marker_state.
 int marker_fade_step(std::chrono::milliseconds since_switch,
-                     std::chrono::milliseconds words = kMarkerWords,
+                     std::chrono::milliseconds quiet = kMarkerQuiet,
                      std::chrono::milliseconds fade = kMarkerFade, int steps = kMarkerFadeSteps);
 
 /// The progress frame for a hold `elapsed` into `duration`: 0 is the badge it
@@ -121,17 +119,13 @@ int marker_fade_step(std::chrono::milliseconds since_switch,
 int leave_frame(std::chrono::milliseconds elapsed, std::chrono::milliseconds duration,
                 int frames = kLeaveFrames);
 
-/// The art as decoded from the baked PNGs: the two words pills, the badge, and
-/// the progress frames.
+/// The art as decoded from the baked PNGs: the badge and the progress frames.
 struct MarkerArt {
-  MarkerImage on_tv;
-  MarkerImage on_screen;
   MarkerImage badge;
   std::vector<MarkerImage> leave;
 };
 
-/// Decodes and caches the baked art (brand/on-tv-pill.png, on-screen-pill.png,
-/// join-badge.png, leave-*.png) once for the process; throws std::runtime_error
+/// Decodes and caches the baked art (brand/join-badge.png, leave-*.png) once for the process; throws std::runtime_error
 /// when the baked bytes do not decode. Thread-safe.
 const MarkerArt &marker_art();
 
@@ -156,7 +150,7 @@ public:
   /// Blends `state`'s art into a frame's pixels at the margin from the top left
   /// corner, scaled to the frame. `progress_frame` is -1 for no hold, else a
   /// frame index: a hold replaces the state's art with the growing pill.
-  /// `fade_step` (marker_fade_step) crossfades the words into the badge.
+  /// `fade_step` (marker_fade_step) draws the badge part way faded in.
   void draw(std::span<std::uint8_t> pixels, int width, int height, int stride,
             MarkerState state, int progress_frame = -1, int fade_step = -1);
 
@@ -167,8 +161,6 @@ private:
   };
   const MarkerArt &art_;
   int frame_height_ = 0;
-  Scaled on_tv_;
-  Scaled on_screen_;
   Scaled badge_;
   std::vector<Scaled> leave_;
 };

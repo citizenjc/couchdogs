@@ -22,12 +22,10 @@ out squashed). It is generated from `brand/couchdogs-boxart.svg` (written by
 
 What the server blends into one guest's stream (ADR 0033):
 
-- `on-tv-pill.png` (288x72): "On the TV" with the screen glyph, for five
-  seconds after the stream switched to the TV.
-- `on-screen-pill.png`: the same pill with "On another screen", for a device
-  that joined another device's screen.
-- `join-badge.png` (72x72): the join ring alone, while a device keeps watching
-  another screen.
+- `join-badge.png` (72x72): the join ring, while a device watches another
+  screen. It fades in at the end of the first five seconds after a switch;
+  until then the joined screen's own toast says who joined, so there are no
+  words of the server's own.
 - `leave-00.png` ... `leave-29.png`: a hold's progress, one frame per step from
   the ring to "Leave" with its meter full. The stream picks the frame that
   matches the hold's elapsed time, so the animation is the drawer's own.
