@@ -28,6 +28,8 @@ extern "C" {
 #include <encoder.hpp>
 #include <rtsp.hpp>
 
+#include "hevc_1088_sample.hpp"
+
 namespace {
 
 /// The stream a 1080p60 Moonlight client asks for: HEVC, 20 Mbit/s, two slices,
@@ -401,4 +403,40 @@ TEST_CASE("an NVENC encoder cannot be built without the NVENC encoder") {
   }
   CHECK_THROWS_AS(couchdogs::VideoEncoder(hevc_1080p60(), "/dev/dri/renderD128", couchdogs::GpuBackend::Nvenc),
                   std::runtime_error);
+}
+
+TEST_CASE("hevc_size reads the driver's uncropped 1088 SPS") {
+  const auto size = couchdogs::hevc_size(couchdogs::test::kHevc1088Idr);
+  REQUIRE(size);
+  CHECK(size->coded_width == 1920);
+  CHECK(size->coded_height == 1088);
+  CHECK(size->width == 1920);
+  CHECK(size->height == 1088);
+}
+
+TEST_CASE("hevc_size finds nothing without an SPS") {
+  const std::array<uint8_t, 6> not_hevc{0, 0, 0, 1, 0x02, 0x01};
+  CHECK_FALSE(couchdogs::hevc_size(not_hevc));
+}
+
+TEST_CASE("HevcCrop makes the 1088 stream show 1080") {
+  couchdogs::HevcCrop crop(0, 8);
+  const auto cropped = crop.apply(couchdogs::test::kHevc1088Idr);
+  const auto size = couchdogs::hevc_size(cropped);
+  REQUIRE(size);
+  CHECK(size->coded_width == 1920);
+  CHECK(size->coded_height == 1088);
+  CHECK(size->width == 1920);
+  CHECK(size->height == 1080);
+}
+
+TEST_CASE("HevcCrop refuses an odd crop for 4:2:0") {
+  // hevc_metadata checks the crop unit when it rewrites an SPS, so the refusal
+  // may come from either step.
+  CHECK_THROWS_AS(
+      [] {
+        couchdogs::HevcCrop crop(0, 7);
+        crop.apply(couchdogs::test::kHevc1088Idr);
+      }(),
+      std::runtime_error);
 }

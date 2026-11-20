@@ -14,6 +14,7 @@
 #include <format>
 #include <memory>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
@@ -24,6 +25,7 @@
 // translation unit has to wrap them or every symbol comes out mangled.
 extern "C" {
 #include <libavcodec/avcodec.h>
+#include <libavcodec/bsf.h>
 #include <libavfilter/avfilter.h>
 #include <libavfilter/buffersink.h>
 #include <libavfilter/buffersrc.h>
@@ -333,6 +335,10 @@ struct VideoEncoder::Impl {
   /// Frame timestamps: libavcodec wants them to move forward, and nothing above
   /// uses them, so a counter is enough.
   int64_t pts = 0;
+  /// The crop an HEVC stream needs because the driver wrote none (see HevcCrop),
+  /// decided from the first access unit after each open.
+  std::unique_ptr<HevcCrop> crop;
+  bool crop_checked = false;
 
   ~Impl() {
     avcodec_free_context(&encoder);
@@ -346,6 +352,35 @@ struct VideoEncoder::Impl {
     source = nullptr;
     sink = nullptr;
     built_for = Frame{};
+    crop.reset();
+    crop_checked = false;
+  }
+
+  /// Looks at the first access unit's SPS once per open: if the stream would show
+  /// a bigger picture than the client asked for, every later unit gets the crop.
+  void check_crop(std::span<const uint8_t> access_unit) {
+    if (config.codec != Codec::HEVC) {
+      crop_checked = true;
+      return;
+    }
+    const auto size = hevc_size(access_unit);
+    if (!size) {
+      return; // no SPS in this one: look again at the next
+    }
+    crop_checked = true;
+    if (size->width == config.width && size->height == config.height) {
+      return;
+    }
+    const int right = size->coded_width - config.width;
+    const int bottom = size->coded_height - config.height;
+    if (right < 0 || bottom < 0 || right % 2 != 0 || bottom % 2 != 0) {
+      logs::log(logs::warning, "encoder: HEVC shows {}x{} (coded {}x{}), not {}x{}, and cannot be cropped to it",
+                size->width, size->height, size->coded_width, size->coded_height, config.width, config.height);
+      return;
+    }
+    crop = std::make_unique<HevcCrop>(right, bottom);
+    logs::log(logs::info, "encoder: the driver's HEVC says {}x{} with no crop; cropping to {}x{}",
+              size->coded_width, size->coded_height, config.width, config.height);
   }
 
   /// Opens the filter graph and the encoder for `frame`'s geometry, closing
@@ -579,7 +614,102 @@ std::vector<uint8_t> VideoEncoder::encode(const Frame &frame, bool force_idr) {
   }
   std::vector<uint8_t> access_unit(packet->data, packet->data + packet->size);
   av_packet_free(&packet);
+  if (!impl_->crop_checked) {
+    impl_->check_crop(access_unit);
+  }
+  if (impl_->crop) {
+    access_unit = impl_->crop->apply(access_unit);
+  }
   return access_unit;
+}
+
+// --- HEVC crop ---------------------------------------------------------------
+
+std::optional<HevcSize> hevc_size(std::span<const uint8_t> access_unit) {
+  AVCodecParserContext *parser = av_parser_init(AV_CODEC_ID_HEVC);
+  AVCodecContext *context = avcodec_alloc_context3(nullptr);
+  if (parser == nullptr || context == nullptr) {
+    av_parser_close(parser);
+    avcodec_free_context(&context);
+    throw std::runtime_error("encoder: this libavcodec has no HEVC parser");
+  }
+  // One whole access unit per call: without the flag the parser waits for the
+  // next one to find where this ends.
+  parser->flags |= PARSER_FLAG_COMPLETE_FRAMES;
+  uint8_t *out = nullptr;
+  int out_size = 0;
+  av_parser_parse2(parser, context, &out, &out_size, access_unit.data(), static_cast<int>(access_unit.size()),
+                   AV_NOPTS_VALUE, AV_NOPTS_VALUE, 0);
+  std::optional<HevcSize> size;
+  if (parser->coded_width > 0 && parser->coded_height > 0) {
+    size = HevcSize{parser->coded_width, parser->coded_height, parser->width, parser->height};
+  }
+  av_parser_close(parser);
+  avcodec_free_context(&context);
+  return size;
+}
+
+struct HevcCrop::Impl {
+  AVBSFContext *filter = nullptr;
+  AVPacket *packet = nullptr;
+
+  ~Impl() {
+    av_packet_free(&packet);
+    av_bsf_free(&filter);
+  }
+};
+
+HevcCrop::HevcCrop(int right, int bottom) : impl_(std::make_unique<Impl>()) {
+  const AVBitStreamFilter *metadata = av_bsf_get_by_name("hevc_metadata");
+  if (metadata == nullptr) {
+    throw std::runtime_error("encoder: this libavcodec has no hevc_metadata filter");
+  }
+  int error = av_bsf_alloc(metadata, &impl_->filter);
+  if (error < 0) {
+    throw std::runtime_error(std::format("encoder: hevc_metadata failed: {}", av_error(error)));
+  }
+  impl_->filter->par_in->codec_type = AVMEDIA_TYPE_VIDEO;
+  impl_->filter->par_in->codec_id = AV_CODEC_ID_HEVC;
+  // Left and top stay as the SPS has them (-1 means "leave it").
+  error = av_opt_set_int(impl_->filter->priv_data, "crop_right", right, 0);
+  if (error >= 0) {
+    error = av_opt_set_int(impl_->filter->priv_data, "crop_bottom", bottom, 0);
+  }
+  if (error >= 0) {
+    error = av_bsf_init(impl_->filter);
+  }
+  if (error < 0) {
+    throw std::runtime_error(
+        std::format("encoder: hevc_metadata refused a crop of {} right, {} bottom: {}", right, bottom, av_error(error)));
+  }
+  impl_->packet = av_packet_alloc();
+  if (impl_->packet == nullptr) {
+    throw std::runtime_error("encoder: no packet");
+  }
+}
+
+HevcCrop::~HevcCrop() = default;
+
+std::vector<uint8_t> HevcCrop::apply(std::span<const uint8_t> access_unit) {
+  AVPacket *packet = impl_->packet;
+  int error = av_new_packet(packet, static_cast<int>(access_unit.size()));
+  if (error < 0) {
+    throw std::runtime_error(std::format("encoder: no packet for the crop: {}", av_error(error)));
+  }
+  std::memcpy(packet->data, access_unit.data(), access_unit.size());
+  // hevc_metadata gives one unit back for each one in; send moves the packet's
+  // data into the filter and receive fills the same packet again.
+  error = av_bsf_send_packet(impl_->filter, packet);
+  if (error >= 0) {
+    error = av_bsf_receive_packet(impl_->filter, packet);
+  }
+  if (error < 0) {
+    av_packet_unref(packet);
+    throw std::runtime_error(std::format("encoder: the HEVC crop failed: {}", av_error(error)));
+  }
+  std::vector<uint8_t> cropped(packet->data, packet->data + packet->size);
+  av_packet_unref(packet);
+  return cropped;
 }
 
 // --- OpusEncoder -------------------------------------------------------------

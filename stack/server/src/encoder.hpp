@@ -98,6 +98,43 @@ void apply(const VideoSettings &settings, AVCodecContext *context);
 /// tested without a GPU.
 std::optional<VideoSettings> retry_without_slices(const VideoSettings &settings);
 
+/// The picture an HEVC access unit's SPS describes: the coded size, and the size
+/// a decoder shows once the SPS's conformance window is cropped off.
+struct HevcSize {
+  int coded_width = 0;
+  int coded_height = 0;
+  int width = 0;
+  int height = 0;
+};
+
+/// Reads `access_unit`'s SPS and first slice with libavcodec's HEVC parser.
+/// Nothing when it holds no SPS the parser can read (only IDRs carry one here).
+std::optional<HevcSize> hevc_size(std::span<const uint8_t> access_unit);
+
+/// Writes a conformance window (`right`, `bottom` in luma samples, even for
+/// 4:2:0) into every SPS of an HEVC stream, with libavcodec's hevc_metadata
+/// filter. Needed because Mesa 25.0's HEVC encoder on some AMD GPUs writes its own
+/// SPS: a 1920x1080 stream comes out coded as 1920x1088 with no crop, so a
+/// client shows 8 rows of padding and squeezes the picture (H.264 on the same
+/// driver carries the crop). Throws std::runtime_error if the filter is
+/// missing or refuses the values.
+class HevcCrop {
+public:
+  HevcCrop(int right, int bottom);
+  ~HevcCrop();
+
+  HevcCrop(const HevcCrop &) = delete;
+  HevcCrop &operator=(const HevcCrop &) = delete;
+
+  /// `access_unit` with its SPS (if any) rewritten; other NAL units pass as
+  /// they are.
+  std::vector<uint8_t> apply(std::span<const uint8_t> access_unit);
+
+private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
 /// What a stream drives on the video side: VideoEncoder, or a test's fake, so the
 /// stream's loop is tested with no GPU (M6a Task 8).
 struct VideoCodec {
