@@ -324,9 +324,48 @@ TEST_CASE("switch_source captures the new screen and starts it with an IDR", "[s
   const auto sources = parts.sources->load();
   CHECK_FALSE(stream.switch_source("/run/couchdogs-tv/pipewire-0"));
   CHECK(parts.sources->load() == sources);
-  // Back home is a switch like any other.
+  // Back home reuses the capture parked when the stream left (no new one), and
+  // the client still gets an IDR.
+  const auto opened = parts.opened_sockets().size();
+  const auto away = parts.video->calls();
   CHECK(stream.switch_source("/run/couchdogs-screens/dtest/run/pipewire-0"));
+  REQUIRE(parts.video->wait_for_idr_after(away, 2s));
+  CHECK(parts.opened_sockets().size() == opened);
+  CHECK(reopens->load() == 0);
+  CHECK_FALSE(stream.failed());
+  stream.stop();
+}
+
+TEST_CASE("a home capture lost while the stream was away is opened again on return", "[stream][switch]") {
+  couchdogs::RtpPorts ports(0, 0);
+  fake::Parts parts;
+  auto reopens = std::make_shared<std::atomic<int>>(0);
+  auto s = recovering_settings(reopens);
+  s.pipewire_socket = "/run/couchdogs-screens/dtest/run/pipewire-0";
+  couchdogs::Stream stream(s, ports, parts.factory());
+  fake::ClientSocket client;
+
+  stream.start();
+  stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
+  require_first_idr(client);
+  const auto before = parts.video->calls();
+  REQUIRE(stream.switch_source("/run/couchdogs-tv/pipewire-0"));
+  REQUIRE(parts.video->wait_for_idr_after(before, 2s));
+
+  // The device's screen restarted while the stream showed the TV: the parked
+  // capture of it is lost (the first two flags are the home captures).
+  {
+    std::lock_guard lock(parts.lost_mutex);
+    parts.lost_flags[0]->store(true);
+    parts.lost_flags[1]->store(true);
+  }
+  const auto opened = parts.opened_sockets().size();
+  const auto away = parts.video->calls();
+  CHECK(stream.switch_source("/run/couchdogs-screens/dtest/run/pipewire-0"));
+  REQUIRE(parts.video->wait_for_idr_after(away, 2s));
+  CHECK(parts.opened_sockets().size() == opened + 1);
   CHECK(parts.opened_sockets().back() == "/run/couchdogs-screens/dtest/run/pipewire-0");
+  // The lost parked capture never started a recovery: it was not on screen.
   CHECK(reopens->load() == 0);
   CHECK_FALSE(stream.failed());
   stream.stop();

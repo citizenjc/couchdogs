@@ -249,6 +249,9 @@ private:
   /// sets `generation` to the recovery that made it.
   bool take_video_source(std::uint64_t &generation);
   void take_audio_source(std::uint64_t &generation);
+  /// True when a worker's capture moves from the device's own screen to another
+  /// one: the old capture is parked, not closed.
+  bool leaves_home(const std::filesystem::path &from, const std::filesystem::path &to) const;
 
   /// Sends one frame's packets the way Wolf's video sink did: in batches of at
   /// most 16, spread over the frame's send window.
@@ -308,6 +311,19 @@ private:
   std::filesystem::path source_socket_;
   /// Serialises switch_source calls, so two switches never open captures at once.
   std::mutex switch_mutex_;
+  /// The screens the workers' captures and the waiting ones show, so a take can
+  /// tell a capture of the device's own screen.
+  std::filesystem::path video_socket_;
+  std::filesystem::path audio_socket_;
+  std::filesystem::path pending_video_socket_;
+  std::filesystem::path pending_audio_socket_;
+  /// The device's own screen's captures while the stream shows another screen.
+  /// Kept connected (still draining frames) instead of closed: on 2026-11-20 a
+  /// device's Gamescope segfaulted in its Vulkan driver at the moment a join
+  /// closed the capture of its node, twice in four joins, which also left the
+  /// device unable to come back. Reused when the stream returns home.
+  std::unique_ptr<FrameSource> parked_video_;
+  std::unique_ptr<AudioSource> parked_audio_;
   std::thread recovery_thread_;
 
   /// The pill's art, decoded once for the process (marker.hpp).

@@ -648,11 +648,12 @@ TEST_CASE("the source poll moves a stream to the screen its device joined", "[se
   CHECK(manager.sessions.streaming("dtest"));
 
   // Left (or a restarted runner that answers 404): back on its own screen, and
-  // the marker is gone with it.
+  // the marker is gone with it. Its own capture was parked, not closed, so no
+  // new one is opened (stream.hpp, parked_video_).
   manager.runner.fail_sources(false);
   manager.runner.set_source("dtest", std::nullopt);
-  REQUIRE(wait_until([&] { return manager.parts.opened_sockets().back() == own; }));
   REQUIRE(wait_until([&] { return marker() == fill; }));
+  CHECK(manager.parts.opened_sockets().size() == opened);
   CHECK(manager.runner.opens().size() == 1);
   manager.sessions.cancel("dtest");
 }

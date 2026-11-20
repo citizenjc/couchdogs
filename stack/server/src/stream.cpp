@@ -208,6 +208,8 @@ void Stream::start() {
   {
     std::lock_guard lock(recovery_mutex_);
     source_socket_ = settings_.pipewire_socket;
+    video_socket_ = settings_.pipewire_socket;
+    audio_socket_ = settings_.pipewire_socket;
   }
 
   video_thread_ = std::thread([this] { run_video(); });
@@ -257,20 +259,52 @@ bool Stream::switch_source(const std::filesystem::path &pipewire_socket, bool jo
     moved = pipewire_socket != source_socket_;
   }
   if (moved) {
+    // Back home: the captures parked when the stream left are still connected,
+    // unless the screen's daemon went away meanwhile (its screen restarted).
+    const bool home = pipewire_socket == settings_.pipewire_socket;
+    bool reuse_video = false;
+    bool reuse_audio = false;
+    if (home) {
+      std::lock_guard lock(recovery_mutex_);
+      reuse_video = parked_video_ && !parked_video_->lost();
+      reuse_audio = parked_audio_ && !parked_audio_->lost();
+    }
     // Outside the lock: opening a capture waits for the PipeWire daemon. A throw
     // leaves the current capture alone; the caller logs it (once per streak, as it
     // asks every second).
-    auto video = factory_.video(pipewire_socket, settings_.screen_node);
-    auto audio = factory_.audio(pipewire_socket, settings_.config.audio_channels);
+    std::unique_ptr<FrameSource> video;
+    std::unique_ptr<AudioSource> audio;
+    if (!reuse_video) {
+      video = factory_.video(pipewire_socket, settings_.screen_node);
+    }
+    if (!reuse_audio) {
+      audio = factory_.audio(pipewire_socket, settings_.config.audio_channels);
+    }
+    // Lost parked captures, closed after the lock is released.
+    std::unique_ptr<FrameSource> stale_video;
+    std::unique_ptr<AudioSource> stale_audio;
     std::lock_guard lock(recovery_mutex_);
     if (stopped()) {
       return false;
+    }
+    if (home) {
+      // Only switch_source empties the parking, and switches are serialised.
+      if (reuse_video) {
+        video = std::move(parked_video_);
+      }
+      if (reuse_audio) {
+        audio = std::move(parked_audio_);
+      }
+      stale_video = std::move(parked_video_);
+      stale_audio = std::move(parked_audio_);
     }
     // Delivered the way a recovery delivers: the workers take them on their next
     // frame, video with an IDR, and a capture lost from now on is recovered on the
     // new screen.
     pending_video_ = std::move(video);
     pending_audio_ = std::move(audio);
+    pending_video_socket_ = pipewire_socket;
+    pending_audio_socket_ = pipewire_socket;
     source_socket_ = pipewire_socket;
     ++source_generation_;
   }
@@ -563,6 +597,8 @@ void Stream::recover() {
       // it (an audio worker still waiting for its ping).
       pending_video_ = std::move(video);
       pending_audio_ = std::move(audio);
+      pending_video_socket_ = socket;
+      pending_audio_socket_ = socket;
       ++source_generation_;
       recovered_at_ = std::chrono::steady_clock::now();
       recovering_ = false;
@@ -589,21 +625,37 @@ void Stream::recover() {
 }
 
 bool Stream::take_video_source(std::uint64_t &generation) {
+  std::unique_ptr<FrameSource> old; // closed after the lock is released
   std::lock_guard lock(recovery_mutex_);
   if (!pending_video_) {
     return false;
   }
+  old = std::move(video_source_);
+  if (leaves_home(video_socket_, pending_video_socket_) && old && !old->lost()) {
+    parked_video_ = std::move(old);
+  }
   video_source_ = std::move(pending_video_);
+  video_socket_ = pending_video_socket_;
   generation = source_generation_;
   return true;
 }
 
 void Stream::take_audio_source(std::uint64_t &generation) {
+  std::unique_ptr<AudioSource> old; // closed after the lock is released
   std::lock_guard lock(recovery_mutex_);
   if (pending_audio_) {
+    old = std::move(audio_source_);
+    if (leaves_home(audio_socket_, pending_audio_socket_) && old && !old->lost()) {
+      parked_audio_ = std::move(old);
+    }
     audio_source_ = std::move(pending_audio_);
+    audio_socket_ = pending_audio_socket_;
     generation = source_generation_;
   }
+}
+
+bool Stream::leaves_home(const std::filesystem::path &from, const std::filesystem::path &to) const {
+  return from == settings_.pipewire_socket && to != settings_.pipewire_socket;
 }
 
 void Stream::run_audio() {
