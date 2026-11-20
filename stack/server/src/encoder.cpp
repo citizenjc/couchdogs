@@ -119,6 +119,38 @@ void attach_device(AVFilterGraph *graph, AVBufferRef *device) {
   }
 }
 
+/// `access_unit` without its filler data NAL units (HEVC type 38). Mesa 25.0's
+/// HEVC encoder writes one in every frame with no rbsp_trailing_bits (as little
+/// as `4c 01`), which libavcodec's bitstream reader rejects, so hevc_metadata
+/// fails the whole unit. Filler only pads for a constant-rate decoder buffer;
+/// a VBR stream (ADR 0017) and Moonlight have no use for it.
+std::vector<uint8_t> without_filler(std::span<const uint8_t> access_unit) {
+  // Where each NAL unit's start code begins, widened by a zero that leads
+  // "00 00 01" so a 4-byte start code goes with its unit.
+  std::vector<std::size_t> starts;
+  for (std::size_t i = 0; i + 2 < access_unit.size(); ++i) {
+    if (access_unit[i] == 0 && access_unit[i + 1] == 0 && access_unit[i + 2] == 1) {
+      starts.push_back(i > 0 && access_unit[i - 1] == 0 ? i - 1 : i);
+      i += 2;
+    }
+  }
+  std::vector<uint8_t> kept;
+  kept.reserve(access_unit.size());
+  const std::size_t first = starts.empty() ? access_unit.size() : starts.front();
+  kept.insert(kept.end(), access_unit.begin(), access_unit.begin() + static_cast<std::ptrdiff_t>(first));
+  for (std::size_t k = 0; k < starts.size(); ++k) {
+    const std::size_t begin = starts[k];
+    const std::size_t end = k + 1 < starts.size() ? starts[k + 1] : access_unit.size();
+    const std::size_t header = begin + (access_unit[begin + 2] == 1 ? 3 : 4);
+    if (header < end && ((access_unit[header] >> 1) & 0x3F) == 38) {
+      continue;
+    }
+    kept.insert(kept.end(), access_unit.begin() + static_cast<std::ptrdiff_t>(begin),
+                access_unit.begin() + static_cast<std::ptrdiff_t>(end));
+  }
+  return kept;
+}
+
 /// The free callback of the AVBufferRef that wraps a captured frame's pixels: it
 /// releases the shared pointer that keeps the capture's copy alive. Keeping a ref
 /// instead of copying the pixels means the encoder pays no second full-frame
@@ -618,7 +650,14 @@ std::vector<uint8_t> VideoEncoder::encode(const Frame &frame, bool force_idr) {
     impl_->check_crop(access_unit);
   }
   if (impl_->crop) {
-    access_unit = impl_->crop->apply(access_unit);
+    // The crop only fixes how the picture is framed: if libavcodec cannot read
+    // a unit, a stream with 8 extra rows beats no stream at all.
+    try {
+      access_unit = impl_->crop->apply(access_unit);
+    } catch (const std::runtime_error &error) {
+      logs::log(logs::warning, "{}; streaming on without the crop", error.what());
+      impl_->crop.reset();
+    }
   }
   return access_unit;
 }
@@ -691,12 +730,13 @@ HevcCrop::HevcCrop(int right, int bottom) : impl_(std::make_unique<Impl>()) {
 HevcCrop::~HevcCrop() = default;
 
 std::vector<uint8_t> HevcCrop::apply(std::span<const uint8_t> access_unit) {
+  const std::vector<uint8_t> unit = without_filler(access_unit);
   AVPacket *packet = impl_->packet;
-  int error = av_new_packet(packet, static_cast<int>(access_unit.size()));
+  int error = av_new_packet(packet, static_cast<int>(unit.size()));
   if (error < 0) {
     throw std::runtime_error(std::format("encoder: no packet for the crop: {}", av_error(error)));
   }
-  std::memcpy(packet->data, access_unit.data(), access_unit.size());
+  std::memcpy(packet->data, unit.data(), unit.size());
   // hevc_metadata gives one unit back for each one in; send moves the packet's
   // data into the filter and receive fills the same packet again.
   error = av_bsf_send_packet(impl_->filter, packet);

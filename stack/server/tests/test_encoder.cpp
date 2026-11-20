@@ -430,6 +430,28 @@ TEST_CASE("HevcCrop makes the 1088 stream show 1080") {
   CHECK(size->height == 1080);
 }
 
+TEST_CASE("HevcCrop drops the driver's filler data, which libavcodec cannot read") {
+  // Filler units as Mesa 25.0 writes them on the host GPU, captured from a real
+  // stream: no rbsp_trailing_bits, sometimes no payload at all. hevc_metadata
+  // failed the whole unit on these ("Failed to read unit 4 (type 38)").
+  std::vector<uint8_t> unit(couchdogs::test::kHevc1088Idr.begin(), couchdogs::test::kHevc1088Idr.end());
+  for (const std::vector<uint8_t> &filler : {std::vector<uint8_t>{0, 0, 0, 1, 0x4c, 0x01, 0xff, 0xff, 0xff, 0xff},
+                                             std::vector<uint8_t>{0, 0, 1, 0x4c, 0x01}}) {
+    unit.insert(unit.end(), filler.begin(), filler.end());
+  }
+  couchdogs::HevcCrop crop(0, 8);
+  const auto cropped = crop.apply(unit);
+  const auto size = couchdogs::hevc_size(cropped);
+  REQUIRE(size);
+  CHECK(size->height == 1080);
+  // No NAL unit of type 38 is left.
+  for (std::size_t i = 0; i + 3 < cropped.size(); ++i) {
+    if (cropped[i] == 0 && cropped[i + 1] == 0 && cropped[i + 2] == 1) {
+      CHECK(((cropped[i + 3] >> 1) & 0x3F) != 38);
+    }
+  }
+}
+
 TEST_CASE("HevcCrop refuses an odd crop for 4:2:0") {
   // hevc_metadata checks the crop unit when it rewrites an SPS, so the refusal
   // may come from either step.
