@@ -45,7 +45,8 @@ def test_every_image_is_built_on_our_base():
 def test_no_upstream_runtime_images_and_no_kodi():
     # Wildlife (Games on Whales) is credited reference, never a runtime image.
     # Credits live in comments (and in Markdown credit lines naming the licence).
-    files = [p for p in IMAGES.rglob("*") if p.is_file()]
+    # __pycache__: test_overlay imports overlay.py from here and leaves bytecode.
+    files = [p for p in IMAGES.rglob("*") if p.is_file() and "__pycache__" not in p.parts]
     assert files
     for path in files:
         for n, line in enumerate(path.read_text().splitlines(), 1):

@@ -266,6 +266,11 @@ class Screens:
         # Screens whose idle deadline has been decided: one opened here (its
         # stream owns it) or one found running at start (armed once).
         self._seen: set[str] = set()
+        # Devices streaming now: opened and not released. A screen of one that
+        # stops by itself is started again (reconcile): Gamescope can crash as
+        # the server's capture leaves it for a join (2026-11-20), and a leave
+        # then had no screen to come back to.
+        self._streaming: set[str] = set()
         # device -> the name a rename is waiting to put on its screen (ADR 0029):
         # applied when the screen is free (no app, nobody streaming from it).
         self._renames: dict[str, str] = {}
@@ -331,6 +336,7 @@ class Screens:
             with self._lock:
                 self._idle_at.pop(device, None)
                 self._left_at.pop(device, None)
+                self._streaming.add(device)
             if not self._wait_ready(device):
                 # Left running for a retry, but if the client gives up nobody
                 # releases it: no screen may stay up forever.
@@ -364,6 +370,7 @@ class Screens:
             now = self.clock()
             self._idle_at[device] = now + self.idle_seconds
             self._left_at[device] = now
+            self._streaming.discard(device)
         log(f"{device}: released, stopping the screen after {self.idle_seconds / 60:g} min unused")
         return {"screen": device}
 
@@ -1108,6 +1115,7 @@ class Screens:
         brings the shell back and keeps padd's front fresh.
         """
         live = self._live()
+        self._revive(live)
         self._drop_stopped_joins(live)
         now = self.clock()
         watched = self._watching()
@@ -1153,6 +1161,37 @@ class Screens:
                 self.runner(device).reconcile()
             except DockerError as e:
                 log(f"{device}: reconcile: {e}")
+
+    def _revive(self, live: list[str]):
+        """Start again the screen of a device still streaming whose screen
+        stopped by itself (Gamescope crashed). Its apps are gone with it, but the
+        device gets its home back, and a leave from a join has somewhere to go:
+        the server keeps asking for the device's own screen and switches once it
+        answers. A join to a stopped screen is not dropped here: the device that
+        joined it is what matters, and _drop_stopped_joins handles the others."""
+        with self._lock:
+            dead = [d for d in self._streaming if d not in live]
+        for device in dead:
+            lock = self._open_lock(device)
+            if not lock.acquire(blocking=False):
+                continue  # an open is starting it now (it may wait for Gamescope)
+            try:
+                with self._lock:
+                    if device not in self._streaming:
+                        continue  # released meanwhile
+                for name in (f"couchdogs-screen-{device}", f"couchdogs-{device}-shell"):
+                    info = self.docker.inspect(name)
+                    if info is None or (info.get("State") or {}).get("Running"):
+                        continue
+                    try:
+                        self.docker.start(name)
+                        log(f"{device}: {name} stopped under a stream, started it again")
+                    except DockerError as e:
+                        log(f"{device}: starting {name} again failed: {e}")
+                with self._lock:
+                    self._runners.pop(device, None)  # its apps went with the screen
+            finally:
+                lock.release()
 
     def _live(self) -> list[str]:
         """Device screens whose screen container runs (found in Docker, so a
@@ -1483,6 +1522,7 @@ class Screens:
         with self._lock:
             self._runners.pop(device, None)
             self._seen.discard(device)
+            self._streaming.discard(device)
         self._leave(device)
         log(f"{device}: idle screen stopped")
 

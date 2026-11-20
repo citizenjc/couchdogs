@@ -2218,3 +2218,25 @@ def test_picture_size_over_http(server, env, tv, docker):
     assert code == 200 and home["picture"]["sizes"] == ["1920x1080", "2560x1440", "3840x2160"]
     assert request(server + "/settings", "POST", {"picture_size": "640x480"})[0] == 400
     assert request(server + f"/screens/{DEVICE}/settings", "POST", {"picture_size": "1920x1080"})[0] in (400, 404)
+
+
+def test_a_screen_that_dies_under_a_stream_is_started_again(screens, docker, clock):
+    # Gamescope crashed as the server's capture left it for a join (2026-11-20):
+    # the device's leave had no screen to come back to.
+    screens.open(DEVICE, 1280, 720, 60)
+    screen, shell = f"couchdogs-screen-{DEVICE}", f"couchdogs-{DEVICE}-shell"
+    docker.containers[screen]["state"] = "exited"
+    screens.reconcile()
+    assert docker.containers[screen]["state"] == "running"
+    assert docker.containers[shell]["state"] == "running"
+
+
+def test_a_released_or_idle_stopped_screen_is_not_started_again(screens, docker, clock):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.release(DEVICE)
+    clock.now += 31 * 60
+    screens.reconcile()  # the idle stop
+    screen = f"couchdogs-screen-{DEVICE}"
+    assert docker.containers[screen]["state"] == "exited"
+    screens.reconcile()
+    assert docker.containers[screen]["state"] == "exited"
