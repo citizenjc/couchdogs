@@ -27,8 +27,9 @@ same module draws the PNGs the server and the viewer show, so all three look
 alike (the overlay draws with cairo, from the same shapes). Animations are
 short and cheap: the pill fades and slides in, a progress meter fills from the
 one start message (the drawer follows the clock, no per-frame messages), and
-the window is unmapped when nothing shows, so Gamescope is never left drawing
-an idle animation. Never more than one window: a newer notice replaces the old.
+the window is unmapped when nothing shows (after one empty frame: Gamescope
+keeps an unmapped overlay's last buffer on screen), so Gamescope is never left
+drawing an idle animation. Never more than one window: a newer notice replaces the old.
 
 Window recipe (found in ADR 0019's spike): a normal window the size of the X
 root, depth 32 RGBA visual, tagged STEAM_OVERLAY = 1 after realize. Gamescope
@@ -65,6 +66,7 @@ FADE_IN = 0.15   # s
 FADE_OUT = 0.20  # s
 SLIDE = 10       # px at 1080p: the pill comes in from the left
 FRAME_MS = 33    # the drawer's tick while something shows
+CLEAR_MS = 150   # an empty frame shows this long before the window unmaps
 FADE_OUT_TAIL = FADE_OUT + 0.05  # how long a finished notice stays mapped
 
 
@@ -445,7 +447,7 @@ def run(sock: socket.socket | None = None) -> int:
     gi.require_version("Gtk", "3.0")
     from gi.repository import GLib, Gtk
 
-    state = {"notice": NONE, "timer": None, "shown": False}
+    state = {"notice": NONE, "timer": None, "shown": False, "cleared": False}
     sock = sock or bind()
 
     win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
@@ -492,10 +494,19 @@ def run(sock: socket.socket | None = None) -> int:
         now = time.monotonic()
         notice = state["notice"]
         if not visible(notice, now):
-            if state["shown"]:
+            if state["shown"] and not state["cleared"]:
+                # Gamescope keeps showing an overlay's last buffer after the
+                # window unmaps (a "Home" pill stayed over the home for good,
+                # 2026-11-20), so the last buffer has to be an empty one: draw
+                # it, give Gamescope a few frames to take it, then unmap.
+                state["cleared"] = True
+                win.queue_draw()
+                state["timer"] = GLib.timeout_add(CLEAR_MS, tick)
+            elif state["shown"]:
                 win.hide()
                 state["shown"] = False
             return False
+        state["cleared"] = False
         if not state["shown"]:
             fit()
             win.show_all()
