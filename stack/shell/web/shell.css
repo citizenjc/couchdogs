@@ -8,8 +8,9 @@
    Tiles and cards are the logo's navy.
    Servo renders this page, so only widely supported CSS: flex, grid,
    transforms, opacity, keyframes. No backdrop-filter, :has() or container
-   queries. Sizes are in vh so the page reads the same from the couch at any
-   TV resolution. */
+   queries. No blurred box-shadow either: Servo draws it as a hard-edged
+   round blob (a card's shadow showed as a dark circle under it). Sizes are
+   in vh so the page reads the same from the couch at any TV resolution. */
 @font-face { font-family: Quicksand; src: url(brand/Quicksand-Bold.ttf); font-weight: 700; }
 :root { color-scheme: dark; --bg: #121318; --tile: #13203D; --focus: #FC7749; --text: #FAF7F2;
         --dogs: #F46A3A; --dim: #A3A6B0; --band: #FAF7F2; --navy: #13203D;
@@ -163,7 +164,7 @@ h1 .dogs { color: var(--dogs); }
 #overlay.open { opacity: 1; transition: opacity .18s ease-out; }
 #overlay.closing { opacity: 0; transition: opacity .16s ease-out, visibility 0s linear .16s; }
 #card { min-width: 56vh; max-width: 80vw; padding: 5vh 6vh; border-radius: 3vh; background: var(--tile);
-        box-shadow: 0 2vh 6vh rgba(0, 0, 0, .5); display: flex; flex-direction: column; align-items: center;
+        border: .2vh solid rgba(250, 247, 242, .08); display: flex; flex-direction: column; align-items: center;
         gap: 2.5vh; animation: pop .2s ease-out; }
 @keyframes fade { from { opacity: 0; } }
 #apps[data-enter="a"], #page[data-enter="a"] { animation: enter-a .2s ease-out; }
