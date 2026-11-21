@@ -35,6 +35,8 @@
 #include <control.hpp>
 #include <helpers/logger.hpp>
 #include <http.hpp>
+#include <mdns_cpp/logger.hpp>
+#include <mdns_cpp/mdns.hpp>
 #include <input_client.hpp>
 #include <padd_client.hpp>
 #include <pair_socket.hpp>
@@ -178,6 +180,28 @@ int serve() {
 
   couchdogs::Http http(state, state_dir, sessions, base_port, base_port - 5);
   http.start();
+
+  // mDNS (as Wolf did): Moonlight lists hosts that announce _nvstream._tcp, so
+  // without this a device had to type the host's address. The server runs on the
+  // host network, so the announcement reaches the LAN. mdns_cpp's loop waits in
+  // select() with no timeout, so stopService() could hang until the next packet:
+  // the thread is detached like Wolf's and ends with the process. Its own log
+  // lines name every querier's address, so they are dropped. A failure costs
+  // discovery only; typing the address still works.
+  std::thread([name = state.hostname, base_port] {
+    try {
+      mdns_cpp::Logger::setLoggerSink([](const std::string &) {});
+      mdns_cpp::mDNS mdns;
+      mdns.setServiceName("_nvstream._tcp.local.");
+      mdns.setServiceHostname(name);
+      mdns.setServicePort(static_cast<std::uint16_t>(base_port));
+      logs::log(logs::info, "[mdns] announcing {} on the LAN", name);
+      mdns.startService(false);
+    } catch (const std::exception &error) {
+      logs::log(logs::warning, "[mdns] no LAN announcement ({}): devices must add the host by address",
+                error.what());
+    }
+  }).detach();
 
   // The TV shell's PIN path (M6b, pair_socket.hpp): a socket in the volume the two
   // containers share, because the shell is on the compose bridge and POST /pin is

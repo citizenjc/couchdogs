@@ -99,6 +99,16 @@ set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(simplewebserver)
 set(BUILD_TESTING ${COUCHDOGS_BUILD_TESTING} CACHE BOOL "" FORCE)
 
+# mDNS: announces _nvstream._tcp so Moonlight finds the server on the LAN by
+# itself, as Wolf did (wolf.cpp starts it the same way). The Games on Whales fork
+# of mdns_cpp that Wolf fetches, pinned here; MIT. Its example programs are off.
+set(MDNS_CPP_BUILD_EXAMPLE OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+        mdns_cpp
+        GIT_REPOSITORY https://github.com/games-on-whales/mdns_cpp.git
+        GIT_TAG 0d57ae3db73d94ab2e7ac0a799a9165c8a221c80)
+FetchContent_MakeAvailable(mdns_cpp)
+
 # The app icon Moonlight asks for on /appasset and the status pill's PNGs
 # (ADR 0033). They are baked into the binary the way Wolf bakes its PIN page, so
 # the runtime image needs no extra file; the icon is generated from
@@ -174,7 +184,7 @@ else()
 endif()
 
 add_executable(couchdogs-server src/main.cpp)
-target_link_libraries(couchdogs-server PRIVATE couchdogs_core)
+target_link_libraries(couchdogs-server PRIVATE couchdogs_core mdns_cpp::mdns_cpp)
 target_compile_options(couchdogs-server PRIVATE -Wall -Wextra)
 
 # --- Tests -------------------------------------------------------------------

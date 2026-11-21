@@ -7,7 +7,7 @@ Couchdogs is built from good parts (ADR 0011). Gamescope drives the TV, our runn
 | Layer | What | Owner |
 |---|---|---|
 | TV | Gamescope as DRM master on HDMI; the shell and one container per app run inside it as X11 clients; the runner puts one in front; padd feeds the pads into the app in front (ADR 0009, 0013). Absent when the host has no TV (ADR 0032): then every screen is a remote device's, and a host pad is ignored | **Couchdogs** (Gamescope from Valve, pads with inputtino) |
-| Remote streaming | Our server (`stack/server/`): Moonlight protocol, a headless Gamescope screen per device from the runner, VAAPI or NVENC encode, pads through padd (ADR 0012, 0015) | **Couchdogs** (protocol code from Wolf, credited) |
+| Remote streaming | Our server (`stack/server/`): Moonlight protocol, announced on the LAN over mDNS so Moonlight lists it by itself, a headless Gamescope screen per device from the runner, VAAPI or NVENC encode, pads through padd (ADR 0012, 0015) | **Couchdogs** (protocol code from Wolf, credited) |
 | Apps | Our own images on our own base (`stack/images/`): ES-DE with emulators, Plex HTPC, Jellyfin Desktop, YouTube (VacuumTube), Steam Big Picture (in its own nested Gamescope, ADR 0021) | Ours, install methods credited to Wildlife (Games on Whales); our config overlays |
 | Shell | Couchdogs home screen, store, pairing screen; on the TV's Gamescope in our Servo kiosk. Each remote device gets a shell of its own on its own screen | **Couchdogs** |
 | Host integration | Restart policies (the TV comes back by itself), Bluetooth pairing backend, Home Assistant hooks (the runner's control API), memory limits | **Couchdogs** |

@@ -54,6 +54,15 @@ Games on Whales (Wolf)
   names Wolf's copied sources include from its own core (`helpers/logger.hpp`,
   `helpers/utils.hpp`, `core/input.hpp`), without boost-log, range-v3 or inputtino.
 
+mdns_cpp (Games on Whales fork)
+-------------------------------
+
+  Not copied: stack/server/CMakeLists.txt fetches it at build time (pinned
+  0d57ae3) and links it into the server binary, which announces the server
+  over mDNS.                              MIT
+
+  Copyright (c) 2020 Carlos Gomes Martinho
+
 Project Nayuki's QR Code generator
 ----------------------------------
 
