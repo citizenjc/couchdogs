@@ -1586,14 +1586,16 @@ def test_a_join_and_a_leave_each_toast_the_shared_screen(screens, docker, pills)
     screens.join(DEVICE, "tv")
     assert toasts(pills) == [("tv", "Handheld joined", 4)]
     screens.go_home(DEVICE)
-    assert toasts(pills)[1:] == [("tv", "Handheld left", 4)]
+    assert sorted(toasts(pills)[1:]) == [(DEVICE, "Left The TV", 4),
+                                         ("tv", "Handheld left", 4)]
 
 
 def test_the_tv_joining_a_device_toasts_that_device(screens, docker, pills):
     screens.open(DEVICE, 1280, 720, 60)
     screens.tv_join(DEVICE)
     screens.tv_go_home()
-    assert toasts(pills) == [(DEVICE, "The TV joined", 4),
+    assert toasts(pills) == [("tv", f"Left {screens._display(DEVICE)}", 4),
+                              (DEVICE, "The TV joined", 4),
                               (DEVICE, "The TV left", 4)]
 
 

@@ -489,7 +489,12 @@ class Screens:
         if screen is not None:
             self._note_left(device, screen)
         self._leave(device)
-        return self._with_joins(device, self.runner(device).go_home())
+        result = self._with_joins(device, self.runner(device).go_home())
+        if screen is not None:
+            # The leaver hears it too: a quick Guide goes Home on release with
+            # no hold meter, so without this nothing said it left.
+            self.toast(device, f"Left {self._display(screen)}")
+        return result
 
     def _note_left(self, home: str, screen: str):
         """Remembers an app still in front on the screen `home` is leaving
@@ -822,6 +827,8 @@ class Screens:
             # (ADR 0033 amendment: every home is equal).
             self._note_left("tv", watched)
         self._tv_back_home(toast=True)
+        if watched is not None:
+            self.toast("tv", f"Left {self._display(watched)}")
         return self.tv_home()
 
     def _tv_back_home(self, toast: bool):
