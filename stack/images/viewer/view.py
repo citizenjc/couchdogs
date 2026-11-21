@@ -10,9 +10,18 @@ server's steps, leaves the ring alone, then fades the ring down to the share
 the server's stream rests it at (DIM_ALPHA, DIM_AFTER_MS after it appeared).
 Without them (no device name) it only runs the pipeline.
 
+The words' seconds count from when Gamescope puts the viewer in front
+(GAMESCOPE_FOCUSED_APP is the runner's COUCHDOGS_APPID), not from start: the
+window maps only with the watched screen's first frame and the runner tags it
+in its 1 s pass, so the TV showed the viewer 2 to 10 s after a join and the
+words had mostly or wholly run out unseen (2026-11-21).
+
     view.py <words-seconds> <gst-launch arguments...>
 """
+import os
+import re
 import signal
+import subprocess
 import sys
 
 # marker.hpp's kMarkerFade and kMarkerFadeSteps (pill.FADE_MS, pill.FADE_STEPS).
@@ -22,6 +31,25 @@ FADE_STEPS = 8
 # (pill.DIM_AFTER_MS, pill.DIM_SHARE), in the same steps.
 DIM_AFTER_MS = 10000
 DIM_ALPHA = 0.4
+# How often to ask whether the viewer is in front, and when to give up and
+# start the words anyway (a TV that never says still ends them).
+FOCUS_POLL_MS = 100
+FOCUS_GIVE_UP_MS = 20000
+
+
+def focused_app(xprop_out: str) -> int | None:
+    """The appid in `xprop -root GAMESCOPE_FOCUSED_APP` output, None if unset."""
+    m = re.search(r"GAMESCOPE_FOCUSED_APP\(CARDINAL\) = (\d+)", xprop_out)
+    return int(m.group(1)) if m else None
+
+
+def in_front(appid: int) -> bool:
+    try:
+        done = subprocess.run(["xprop", "-root", "GAMESCOPE_FOCUSED_APP"],
+                              capture_output=True, text=True, timeout=1)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return focused_app(done.stdout) == appid
 
 
 def fade_alphas(steps: int = FADE_STEPS) -> list[tuple[float, float]]:
@@ -97,10 +125,28 @@ def main(argv: list[str]) -> int:
             GLib.timeout_add(FADE_MS // FADE_STEPS, dim_step)
         return False
 
-    GLib.timeout_add(max(0, int(words * 1000) - FADE_MS), fade_start)
-    # The ring appears where the words end; the server's stream lets it rest
-    # DIM_AFTER_MS from there and then fades it down.
-    GLib.timeout_add(max(0, int(words * 1000) + DIM_AFTER_MS), dim_start)
+    def marker_start():
+        GLib.timeout_add(max(0, int(words * 1000) - FADE_MS), fade_start)
+        # The ring appears where the words end; the server's stream lets it
+        # rest DIM_AFTER_MS from there and then fades it down.
+        GLib.timeout_add(max(0, int(words * 1000) + DIM_AFTER_MS), dim_start)
+
+    appid = int(os.environ.get("COUCHDOGS_APPID") or 0)
+    waited = 0
+
+    def wait_front():
+        nonlocal waited
+        waited += FOCUS_POLL_MS
+        if in_front(appid) or waited >= FOCUS_GIVE_UP_MS:
+            marker_start()
+            return False
+        return True
+
+    if pipeline.get_by_name("pill") is not None:  # no marker: nothing to time
+        if appid:
+            GLib.timeout_add(FOCUS_POLL_MS, wait_front)
+        else:
+            marker_start()
     for sig in (signal.SIGTERM, signal.SIGINT):
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, lambda: (loop.quit(), False)[1])
     if pipeline.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:

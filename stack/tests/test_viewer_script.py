@@ -212,3 +212,22 @@ def test_the_viewer_dims_the_ring_like_the_stream():
     assert len(dims) == pill.FADE_STEPS + 1
     assert dims[-1] == pill.DIM_SHARE
     assert dims == sorted(dims, reverse=True) and all(view.DIM_ALPHA <= a <= 1.0 for a in dims)
+
+
+def test_the_words_wait_for_the_viewer_to_be_in_front():
+    # Owner, 2026-11-21: "the notification saying where we joined is not showing
+    # up on tv". The TV showed the viewer 2 to 10 s after a join, and the words'
+    # three seconds had counted from the viewer's start. They now count from
+    # GAMESCOPE_FOCUSED_APP being the viewer's appid (view.py imports gi only in main).
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(STACK / "images/viewer"))
+    try:
+        import view
+    finally:
+        del sys.path[:1]
+    assert view.focused_app("GAMESCOPE_FOCUSED_APP(CARDINAL) = 1000\n") == 1000
+    assert view.focused_app("GAMESCOPE_FOCUSED_APP:  not found.\n") is None
+    assert view.focused_app("") is None
+    src = (STACK / "images/viewer/view.py").read_text()
+    assert '"COUCHDOGS_APPID"' in src and "wait_front" in src
+    assert "xprop-" in (STACK / "images/viewer/Dockerfile").read_text()

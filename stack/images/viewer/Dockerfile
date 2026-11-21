@@ -10,13 +10,14 @@ FROM couchdogs-base:local
 
 # GStreamer from Fedora 45 (release-repo builds, as the other images) and
 # PipeWire's plugin, which must match the base's pipewire-libs, so it is not
-# pinned. xwininfo reads the TV's root size. python3-gobject runs the pipeline
+# pinned. xwininfo reads the TV's root size; xprop tells view.py when the
+# viewer is in front. python3-gobject runs the pipeline
 # (view.py swaps the marker's pill for its glyph); python3-pillow draws the
 # marker at start; gdkpixbufoverlay (plugins-good) shows it.
 RUN dnf -y install \
         gstreamer1-plugins-base gstreamer1-plugins-good pipewire-gstreamer \
         python3-gobject python3-pillow \
-        xwininfo-1.1.7-2.fc45 \
+        xprop-1.2.8-6.fc45 xwininfo-1.1.7-2.fc45 \
     && dnf clean all
 
 # The pill's one art module (ADR 0033) is beside the screen's overlay, because
