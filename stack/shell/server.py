@@ -23,8 +23,9 @@ calls to the runner's internal API at RUNNER_URL:
                                             (Handheld, Phone, ...), ADR 0029
   POST /api/join   {screen}                 the runner's home state, now joined
   POST /api/left   {app_id?}                answered the card about the app this
-                                            device left in front on the screen
-                                            it joined (ADR 0033 amendment): no
+                                            home left in front on the screen it
+                                            joined (the TV's own home has the
+                                            same card; ADR 0033 amendment): no
                                             app_id dismisses it, one closes that
                                             app there; the runner's home state
   POST /api/unshare {screen}                this screen stops the watcher in
@@ -234,12 +235,13 @@ class RunnerShell:
         return self._runner("POST", "/join", {"screen": screen})
 
     def left(self, app_id: str | None = None) -> dict:
-        """Answer the card about the app this device left in front (ADR 0033
+        """Answer the card about the app this home left in front (ADR 0033
         amendment): no app id dismisses it, one closes that app there.
 
         The path is the same on every home, as unshare's is: a device shell's
         RUNNER_URL ends in /screens/<device>, so this reaches that screen's own
-        route. The runner refuses an app that is not the one it noted.
+        route, and the TV's reaches the bare /left. The runner refuses an app
+        that is not the one it noted for this home.
         """
         return self._runner("POST", "/left", {"app_id": app_id} if app_id else {},
                             timeout=RUNNER_ACTION_TIMEOUT)

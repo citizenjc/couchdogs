@@ -884,6 +884,73 @@ def test_joining_again_takes_the_note_away(screens):
     assert screens.join(DEVICE, OTHER)["left"] is None
 
 
+def test_the_tvs_home_notes_the_app_it_left_on_a_device(screens, tv):
+    # Every home is equal (ADR 0033 amendment): the TV's own Home ends its join
+    # the same way a device's does, so it gets the same card.
+    screens.open(DEVICE, 1280, 720, 60, name="Laptop")
+    screens.runner(DEVICE).launch("es-de")
+    screens.tv_join(DEVICE)
+    home = screens.tv_go_home()
+    assert home["left"] == {"screen": DEVICE, "app_id": "es-de",
+                            "title": "EmulationStation", "screen_name": "Laptop"}
+    # It is the TV's home field, and a poll says the same until it is answered.
+    assert screens.tv_home()["left"] == home["left"]
+    assert screens.left("tv")["left"] is None
+
+
+def test_the_tvs_home_notes_nothing_for_a_screen_showing_its_shell(screens, tv):
+    screens.open(DEVICE, 1280, 720, 60, name="Laptop")
+    screens.tv_join(DEVICE)
+    assert screens.tv_go_home()["left"] is None
+
+
+def test_the_tv_joining_again_takes_its_note_away(screens, tv):
+    screens.open(DEVICE, 1280, 720, 60, name="Laptop")
+    screens.open(OTHER, 1280, 720, 60, name="Phone")
+    screens.runner(DEVICE).launch("es-de")
+    screens.tv_join(DEVICE)
+    screens.tv_go_home()
+    assert screens.tv_join(OTHER)["left"] is None
+
+
+def test_a_stopped_app_takes_the_tvs_note_away(screens, tv, docker):
+    screens.open(DEVICE, 1280, 720, 60, name="Laptop")
+    screens.runner(DEVICE).launch("es-de")
+    screens.tv_join(DEVICE)
+    screens.tv_go_home()
+    docker.containers[f"couchdogs-{DEVICE}-es-de"]["state"] = "exited"
+    screens.reconcile()
+    assert screens.tv_home()["left"] is None
+
+
+def test_the_tv_closes_only_the_app_its_own_note_names(screens, tv, docker):
+    screens.open(DEVICE, 1280, 720, 60, name="Laptop")
+    screens.runner(DEVICE).launch("es-de")
+    screens.tv_join(DEVICE)
+    screens.tv_go_home()
+    with pytest.raises(screens_mod.ScreenError, match="not the one"):
+        screens.left("tv", "plex")
+    assert screens.tv_home()["left"]["app_id"] == "es-de"
+    assert screens.left("tv", "es-de")["left"] is None
+    assert f"couchdogs-{DEVICE}-es-de" not in docker.containers
+
+
+def test_a_device_leave_does_not_touch_the_tvs_own_note(screens, tv, docker):
+    # One note per home: the TV's card is not the handheld's business.
+    screens.open(DEVICE, 1280, 720, 60, name="Laptop")
+    screens.runner(DEVICE).launch("es-de")
+    screens.tv_join(DEVICE)
+    screens.tv_go_home()
+    screens.open(OTHER, 1280, 720, 60, name="Phone")
+    docker.images.add("couchdogs-tube:local")
+    screens.runner(OTHER).launch("tube")  # 1 GB: it fits beside DEVICE's 6 GB
+    screens.join(DEVICE, OTHER)
+    assert screens.go_home(DEVICE)["left"]["app_id"] == "tube"
+    assert screens.tv_home()["left"]["app_id"] == "es-de"
+    assert screens.left(DEVICE, "tube")["left"] is None
+    assert screens.tv_home()["left"]["app_id"] == "es-de"
+
+
 def test_a_stopped_app_takes_the_note_away(screens, docker):
     leave_with_an_app(screens)
     docker.containers[f"couchdogs-{OTHER}-es-de"]["state"] = "exited"
@@ -929,13 +996,31 @@ def test_the_left_card_over_http(server, screens, docker):
     code, home = request(server + f"/screens/{DEVICE}/home", "POST", {})
     assert code == 200 and home["left"]["app_id"] == "es-de"
     assert request(server + f"/screens/{DEVICE}/left", "POST", {"app_id": "plex"}) == (
-        400, {"error": "that app is not the one this device left"})
+        400, {"error": "that app is not the one this home left"})
     assert request(server + f"/screens/{DEVICE}/left", "POST", {"app_id": 5})[0] == 400
     code, home = request(server + f"/screens/{DEVICE}/left", "POST", {"app_id": "es-de"})
     assert code == 200 and home["left"] is None
     assert f"couchdogs-{OTHER}-es-de" not in docker.containers
     # Dismissing again is harmless: a double press must not be an error.
     assert request(server + f"/screens/{DEVICE}/left", "POST", {})[1]["left"] is None
+
+
+def test_the_tvs_left_card_over_http(server, screens, docker):
+    assert request(server + "/screens", "POST", {"device": DEVICE, "width": 1280,
+                                                  "height": 720, "fps": 60})[0] == 200
+    assert request(server + f"/screens/{DEVICE}/launch", "POST", {"app_id": "es-de"})[0] == 200
+    assert request(server + "/join", "POST", {"screen": DEVICE})[0] == 200
+    # The bare paths are the TV's, the same card every home has.
+    code, home = request(server + "/home", "POST", {})
+    assert code == 200 and home["left"]["app_id"] == "es-de"
+    assert request(server + "/home")[1]["left"]["screen"] == DEVICE
+    assert request(server + "/left", "POST", {"app_id": "plex"}) == (
+        400, {"error": "that app is not the one this home left"})
+    assert request(server + "/left", "POST", {"app_id": 5})[0] == 400
+    code, home = request(server + "/left", "POST", {"app_id": "es-de"})
+    assert code == 200 and home["left"] is None
+    assert f"couchdogs-{DEVICE}-es-de" not in docker.containers
+    assert request(server + "/left", "POST", {})[1]["left"] is None
 
 
 def test_a_released_device_says_how_long_its_owner_has_been_away(screens, clock):

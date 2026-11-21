@@ -232,6 +232,11 @@ const probe = `
     // Answered (or the app stopped): the home has no note and no card.
     fresh(null);
     out.leftGone = card;
+    // The TV's own home carries the same card (every home is equal); its
+    // screen is a device, so the sentence uses that device's name.
+    fresh({ screen: "d00000000beef", app_id: "tube", title: "YouTube", screen_name: "Laptop" });
+    out.leftTv = card.title;
+    close();
     return out;
   })()
 `;
@@ -402,3 +407,9 @@ def test_join_again_joins_that_screen(page):
 
 def test_a_home_with_no_note_leaves_no_card(page):
     assert page["leftGone"] is None
+
+
+def test_the_tvs_card_names_the_device_it_left(page):
+    # Every home is equal: the TV's Home off a device screen gets the same card,
+    # and the sentence names that device ("on Laptop", not "on <id>").
+    assert page["leftTv"] == "YouTube is still running on Laptop"

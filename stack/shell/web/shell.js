@@ -1754,13 +1754,14 @@ function askBusy(app, busy) {
   });
 }
 
-// The app this device left in front of the screen it was on: the runner notes
-// it once when its own Home ends a join, and this card offers to close it there
-// or go back to it (ADR 0033 amendment). Nothing is drawn on the other screen,
-// and the people there are not disturbed unless Close it is chosen.
+// The app this home left in front of the screen it was on: the runner notes it
+// once when its own Home ends a join, and this card offers to close it there or
+// go back to it (ADR 0033 amendment). The TV's own home has the same card.
+// Nothing is drawn on the other screen, and the people there are not disturbed
+// unless Close it is chosen.
 let leftShown = null; // the note already shown: a poll must not reopen the card
 function noteLeft(home) {
-  if (!("left" in home)) return; // only a device's own home carries one
+  if (!("left" in home)) return; // an older runner sends none
   const left = home.left;
   if (!left || !left.app_id) {
     leftShown = null; // answered, dismissed, or that app stopped
@@ -1771,7 +1772,7 @@ function noteLeft(home) {
   if (leftShown === id || card) return;
   leftShown = id;
   // "on The TV" would read wrong: its name is "The TV", the sentence wants
-  // what screenName() says for it.
+  // what screenName() says for it. A device screen is its own name either way.
   const where = left.screen === "tv" ? "the TV" : left.screen_name;
   open({
     kind: "menu", left,

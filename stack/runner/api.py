@@ -9,7 +9,10 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       plus "join": the screens the TV can show
                                       [{screen, title, front_title,
                                       away_minutes}], "joined": the device
-                                      the TV shows, or null; "watchers": the
+                                      the TV shows, or null; "left": the app
+                                      the TV left in front on the device screen
+                                      it showed, or null (ADR 0033 amendment);
+                                      "watchers": the
                                       devices joined to the TV, [{screen,
                                       title}]; "joinable": whether others may
                                       join the TV; "tv": true;
@@ -21,7 +24,14 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       10 s (ADR 0037; the home's badge says
                                       "Paused")
   POST /home                          shell in front (Guide, from padd); ends
-                                      showing a device
+                                      showing a device, and notes the app it
+                                      left in front there (ADR 0033 amendment)
+  POST /left {app_id?}                answered the TV's card about that app: no
+                                      app_id dismisses it, one stops that app
+                                      on the device screen named (a frozen one
+                                      is thawed first, ADR 0037). Only the app
+                                      the TV's own note names; answers the
+                                      TV's home
   POST /join {screen}                 the TV shows that device's screen and
                                       its pads play there (M6c step 2)
   POST /unshare {screen}              that device stops watching the TV: the
@@ -110,12 +120,13 @@ A remote device's own screen (M6a, screens.py; the server calls these):
                                       as above, on that screen; home also
                                       ends the device's join
   POST /screens/<device>/left {app_id?}
-                                      answered the card about the app this
-                                      device left in front ("left" above): no
+                                      answered the card about the app a home
+                                      left in front ("left" above; the bare
+                                      path is the TV's, the same card): no
                                       app_id dismisses it, one stops that app
                                       on that screen (a frozen one is thawed
-                                      first, ADR 0037). Only the app this
-                                      device's own note names; answers that
+                                      first, ADR 0037). Only the app that
+                                      home's own note names; answers that
                                       home (ADR 0033 amendment)
   POST /screens/<device>/join {screen}
                                       the device sees and plays on that screen:
@@ -475,12 +486,18 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 return self.household(owner, "/household/" + action)
             if self.path == "/notify":
                 return self.notify_screen(registry(), "tv")
-            if self.path not in ("/launch", "/stop", "/join", "/unshare", "/settings",
+            if self.path not in ("/launch", "/stop", "/join", "/unshare", "/left", "/settings",
                                  "/store/install", "/store/remove"):
                 return self.reply(404, {"error": "not found"})
             body = self.body()
             if body is None:
                 return
+            if self.path == "/left":
+                # The TV's card, the same one every home has: no app_id
+                # dismisses it, the one it names is the one to close.
+                if "app_id" in body and _app_id(body) is None:
+                    return self.reply(400, {"error": 'expected {"app_id": ...}'})
+                return self.call(lambda: registry().left("tv", _app_id(body)))
             if self.path == "/settings":  # the TV's own screen, and the household
                 return self.call(lambda: registry().set_settings("tv", body))
             if self.path == "/join":

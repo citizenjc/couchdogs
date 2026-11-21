@@ -275,10 +275,10 @@ class Screens:
         # Settings > About, built once: it costs a Docker inspect (ADR 0029).
         self._about_view: dict | None = None
         self._joins: dict[str, str] = {}  # device -> the screen it joined
-        # device -> the app it left in front on the screen it joined, said
-        # once on its own home so it can close it or join again (ADR 0033
-        # amendment). One shot: set by a Leave, gone when answered, dismissed,
-        # joined again, or when that app stops.
+        # home (a device's own screen id, or "tv") -> the app it left in front
+        # on the screen it joined, said once on that home so it can close it or
+        # join again (ADR 0033 amendment). One shot: set by a Leave, gone when
+        # answered, dismissed, joined again, or when that app stops.
         self._left: dict[str, dict] = {}
         # "tv" or a device -> (checked at, has a picture)
         self._pictures: dict[str, tuple[float, bool]] = {}
@@ -484,36 +484,36 @@ class Screens:
     def go_home(self, device: str) -> dict:
         """Home on the device (Guide, from padd): leave any join, shell in front."""
         _check(device)
-        self._note_left(device)
+        with self._lock:
+            screen = self._joins.get(device)
+        if screen is not None:
+            self._note_left(device, screen)
         self._leave(device)
         return self._with_joins(device, self.runner(device).go_home())
 
-    def _note_left(self, device: str):
-        """Remembers an app still in front on the screen this device is leaving
-        (ADR 0033 amendment): its own home says so once, with "Close it".
+    def _note_left(self, home: str, screen: str):
+        """Remembers an app still in front on the screen `home` is leaving
+        (ADR 0033 amendment): that home says so once, with "Close it".
 
-        Only an app: a screen showing its shell has nothing to close, and the
-        TV showing another device's picture is not an app of the TV. Read
+        `home` is a device's own screen id or "tv": the runner's map of what
+        each home left. Only an app: a screen showing its shell has nothing to
+        close, and a TV showing another device's picture is not an app. Read
         before the join ends, and never raises: a note is a courtesy, and a
         Home must not fail for it."""
-        with self._lock:
-            screen = self._joins.get(device)
-        if screen is None:
-            return
         try:
             runner = self._screen_runner(screen)
             if runner is None:
                 return
             app_id, title = runner.front(), runner.front_title()
         except DockerError as e:
-            log(f"{device}: cannot say what is in front on {screen}: {e}")
+            log(f"{home}: cannot say what is in front on {screen}: {e}")
             return
         if app_id is None or app_id == VIEWER_APP:
             return
         note = {"screen": screen, "app_id": app_id, "title": title or app_id,
                 "screen_name": self._display(screen)}
         with self._lock:
-            self._left[device] = note
+            self._left[home] = note
 
     def _screen_runner(self, screen: str) -> Runner | None:
         """The runner already holding a screen: the TV's (the household's), or a
@@ -759,6 +759,7 @@ class Screens:
         state = tv.state()
         with self._lock:
             joined_tv = {d for d, s in self._joins.items() if s == "tv"}
+            left = self._left.get("tv")
         offered = []
         for device, labels in sorted(self._live_entries().items(),
                                      key=lambda item: (_title(*item).lower(), item[0])):
@@ -772,8 +773,11 @@ class Screens:
                 offered.append({"screen": device, "title": _title(device, labels),
                                 "front_title": self.runner(device).front_title(),
                                 "away_minutes": self._away_minutes(device)})
-        # "tv": the page's TV-only Settings rows key on it.
+        # "tv": the page's TV-only Settings rows key on it. "left": the app the
+        # TV left in front on the device screen it showed, or null (ADR 0033
+        # amendment: every home has the same card, the TV included).
         return {**state, "join": offered, "joined": self._watching(),
+                "left": left,
                 "watchers": self._watchers("tv"),
                 "joinable": self.settings.joinable("tv"), "tv": True,
                 "picture": self._picture(),
@@ -799,6 +803,10 @@ class Screens:
             # a live one, and the TV's pads go to a running front (ADR 0037).
             self.runner(device).thaw()
             tv.watch(device, self._display(device))
+            with self._lock:
+                # Joined something: the card about what the TV left has nothing
+                # to offer.
+                self._left.pop("tv", None)
         log(f"tv: showing {device}")
         self._send_joins()
         # The device's notice stays out of the picture the TV shows (ADR 0036).
@@ -808,6 +816,11 @@ class Screens:
     def tv_go_home(self) -> dict:
         """Home on the TV (Guide on a TV pad, the page's Back): ends watching."""
         self._no_tv()
+        watched = self._watching()
+        if watched is not None:
+            # The same note a device's own Home leaves, on the TV's own home
+            # (ADR 0033 amendment: every home is equal).
+            self._note_left("tv", watched)
         self._tv_back_home(toast=True)
         return self.tv_home()
 
@@ -841,24 +854,28 @@ class Screens:
         return left
 
     def left(self, device: str, app_id: str | None = None) -> dict:
-        """The card about the app this device left in front on the screen it
-        joined (ADR 0033 amendment): answered.
+        """The card about the app a home left in front on the screen it joined
+        (ADR 0033 amendment): answered. `device` is a device's own screen id or
+        "tv": every home has this card.
 
         No app id: the card was dismissed, and nothing moves anywhere else.
-        With one: stop that app on that screen. Only the app this device's own
+        With one: stop that app on that screen. Only the app that home's own
         note names, so this is no "stop anything anywhere" door. A frozen app
         is stopped by the runner's own stop, which thaws it first (ADR 0037).
         """
-        _check(device)
-        self._known(device)
+        if device == "tv":
+            self._no_tv()
+        else:
+            _check(device)
+            self._known(device)
         with self._lock:
             note = self._left.get(device)
         if note is None:
             if app_id is None:
-                return self.home(device)  # nothing left to dismiss: harmless
-            raise ScreenError("that app is not the one this device left")
+                return self.tv_home() if device == "tv" else self.home(device)
+            raise ScreenError("that app is not the one this home left")
         if app_id is not None and note["app_id"] != app_id:
-            raise ScreenError("that app is not the one this device left")
+            raise ScreenError("that app is not the one this home left")
         if app_id is not None:
             runner = self._screen_runner(note["screen"])
             # A screen that stopped took its apps with it: nothing to stop, and
@@ -868,7 +885,7 @@ class Screens:
         with self._lock:
             if self._left.get(device) is note:
                 del self._left[device]
-        return self.home(device)
+        return self.tv_home() if device == "tv" else self.home(device)
 
     def _drop_stopped_left(self):
         """Forgets a note about an app that stopped (or a screen that went with
@@ -877,23 +894,23 @@ class Screens:
         with self._lock:
             notes = dict(self._left)
         gone = []
-        for device, note in notes.items():
+        for home, note in notes.items():
             runner = self._screen_runner(note["screen"])
             if runner is None:
-                gone.append((device, note))
+                gone.append((home, note))
                 continue
             try:
                 if note["app_id"] not in runner.running():
-                    gone.append((device, note))
+                    gone.append((home, note))
             except DockerError as e:
-                log(f"{device}: cannot list {note['screen']}'s apps: {e}")
+                log(f"{home}: cannot list {note['screen']}'s apps: {e}")
         if not gone:
             return
         with self._lock:
-            for device, note in gone:
+            for home, note in gone:
                 # Only its own: a leave made meanwhile replaced it.
-                if self._left.get(device) is note:
-                    del self._left[device]
+                if self._left.get(home) is note:
+                    del self._left[home]
 
     def _drop_stopped_joins(self, live: list[str]):
         """A join to a device screen that stopped is over: there is no picture

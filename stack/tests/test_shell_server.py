@@ -332,9 +332,9 @@ def test_close_it_sends_that_app_only(http, runner_api):
 
 def test_the_left_route_shows_the_runners_refusal(http, runner_api):
     runner_api["replies"][("POST", "/left")] = (
-        400, {"error": "that app is not the one this device left"})
+        400, {"error": "that app is not the one this home left"})
     assert post(http + "/api/left", {"app_id": "es-de"}) == (
-        400, {"error": "that app is not the one this device left"})
+        400, {"error": "that app is not the one this home left"})
 
 
 @pytest.mark.parametrize("body", [{"app_id": 7}, {"app_id": ""}])
