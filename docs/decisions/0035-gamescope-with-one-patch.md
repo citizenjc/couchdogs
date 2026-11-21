@@ -17,3 +17,5 @@ Not chosen: a newer Gamescope (the version is the behaviour we tested on the TV)
 The screen image build compiles Gamescope once (cached afterwards). A Gamescope version bump means re-checking the patch; drop it once upstream has the fix.
 
 ADR 0036 adds a second patch (`capture-without-overlay.patch`, release `.fc45.couchdogs2`).
+
+A third patch (`pipewire-still-screen.patch`, release `.fc45.couchdogs3`, 2026-11-21): unpatched, a reader that connects to a still screen got no frame until something on it changed (on a still window the first reader got a frame in 0.7 s, later readers none after 10 minutes), so a TV joining an idle device waited 4 to 10 s for a picture. Gamescope now pushes a frame when the stream (re)starts or renegotiates, and at least once a second.

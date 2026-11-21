@@ -1,0 +1,104 @@
+Subject: pipewire: give a new reader a frame on a still screen
+
+Couchdogs patch on Gamescope 3.16.29 (BSD-2-Clause, Valve), applied by
+stack/images/screen/Dockerfile when it rebuilds Fedora's source package.
+Draft for upstream: docs/upstream-drafts/gamescope-pipewire-still-screen.md.
+
+paint_pipewire pushes a frame only when a commit id of the windows it paints
+changed since its last push. Those ids are kept across readers, so a reader
+that connects to a still screen gets no frame until something on the screen
+changes. On a still window the first reader got a frame in 0.7 s and every
+later `pipewiresrc num-buffers=1` reader waited over 10 minutes; a TV joining
+an idle device screen waited 4 to 10 s for its first frame. A new reader now gets a frame as soon as the stream
+(re)starts or its buffers are renegotiated, and every reader gets one at
+least once a second.
+
+diff --git a/src/pipewire.cpp b/src/pipewire.cpp
+index 84e974f..243c78a 100644
+--- a/src/pipewire.cpp
++++ b/src/pipewire.cpp
+@@ -333,6 +333,8 @@ static void stream_handle_state_changed(void *data, enum pw_stream_state old_str
+ 		break;
+ 	case PW_STREAM_STATE_STREAMING:
+ 		state->streaming = true;
++		// A (re)started stream has a reader that has no frame yet.
++		pipewire_stream_generation_bump();
+ 		break;
+ 	case PW_STREAM_STATE_ERROR:
+ 	case PW_STREAM_STATE_UNCONNECTED:
+@@ -459,6 +461,9 @@ static void stream_handle_add_buffer(void *user_data, struct pw_buffer *pw_buffe
+ {
+ 	struct pipewire_state *state = (struct pipewire_state *) user_data;
+ 
++	// New buffers mean the links were renegotiated, usually for a new reader.
++	pipewire_stream_generation_bump();
++
+ 	struct spa_buffer *spa_buffer = pw_buffer->buffer;
+ 	struct spa_data *spa_data = &spa_buffer->datas[0];
+ 
+@@ -758,6 +763,20 @@ uint32_t get_pipewire_stream_node_id(void)
+ 	return pipewire_state.stream_node_id;
+ }
+ 
++// Bumped from the PipeWire thread whenever a reader may be waiting for its
++// first frame; paint_pipewire then pushes one even if nothing changed.
++static std::atomic<uint64_t> s_streamGeneration{ 0 };
++
++void pipewire_stream_generation_bump(void)
++{
++	s_streamGeneration++;
++}
++
++uint64_t pipewire_stream_generation(void)
++{
++	return s_streamGeneration.load();
++}
++
+ bool pipewire_is_streaming()
+ {
+ 	struct pipewire_state *state = &pipewire_state;
+diff --git a/src/pipewire.hpp b/src/pipewire.hpp
+index b4d7e29..9922c29 100644
+--- a/src/pipewire.hpp
++++ b/src/pipewire.hpp
+@@ -59,6 +59,8 @@ bool init_pipewire(void);
+ uint32_t get_pipewire_stream_node_id(void);
+ struct pipewire_buffer *dequeue_pipewire_buffer(void);
+ bool pipewire_is_streaming();
++void pipewire_stream_generation_bump(void);
++uint64_t pipewire_stream_generation(void);
+ void pipewire_destroy_buffer(struct pipewire_buffer *buffer);
+ void push_pipewire_buffer(struct pipewire_buffer *buffer);
+ void nudge_pipewire(void);
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 7252428..e077fbe 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -2942,12 +2942,26 @@ static void paint_pipewire()
+ 	for ( steamcompmgr_win_t *decoration : pFocus->decorationWindows )
+ 		ulDecorationCommitId = ulDecorationCommitId * 31 + window_last_done_commit_id( decoration );
+ 
+-	if ( ulFocusCommitId == s_ulLastFocusCommitId &&
++	// A reader that joins a still screen would get nothing until the next
++	// commit: push a frame when the stream (re)started, and at least once a
++	// second, even if no commit changed.
++	static uint64_t s_ulLastStreamGeneration = 0;
++	static uint64_t s_ulLastPushTime = 0;
++	const uint64_t ulStreamGeneration = pipewire_stream_generation();
++	const uint64_t ulNow = get_time_in_nanos();
++	const bool bMustPush = ulStreamGeneration != s_ulLastStreamGeneration ||
++	                       ulNow - s_ulLastPushTime >= 1'000'000'000ull;
++
++	if ( !bMustPush &&
++	     ulFocusCommitId == s_ulLastFocusCommitId &&
+ 	     ulOverrideCommitId == s_ulLastOverrideCommitId &&
+ 	     ulUnderlayCommitId == s_ulLastUnderlayCommitId &&
+ 	     ulDecorationCommitId == s_ulLastDecorationCommitId )
+ 		return;
+ 
++	s_ulLastStreamGeneration = ulStreamGeneration;
++	s_ulLastPushTime = ulNow;
++
+ 	s_ulLastFocusCommitId = ulFocusCommitId;
+ 	s_ulLastOverrideCommitId = ulOverrideCommitId;
+ 	s_ulLastUnderlayCommitId = ulUnderlayCommitId;
