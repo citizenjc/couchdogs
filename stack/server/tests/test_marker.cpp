@@ -362,13 +362,20 @@ TEST_CASE("the marker draws from the corner and scales with the frame", "[marker
   CHECK(full.at(2, 64) != fill); // the block touches the screen's left edge
 
   // 720p: two thirds of everything, so the pill still covers the logo block.
-  // Checked down one column of the flat-topped pill.
+  // Checked down one column of the flat-topped pill. The art's edge has a
+  // near-clear antialias row above the border that scaling spreads one row
+  // further, so a change of a few levels does not count as the pill.
   TestFrame small(600, 720);
   marker.draw(small.pixels, small.width, small.height, small.stride, couchdogs::MarkerState::on_tv);
+  const auto visible = [&](int y) {
+    const auto pixel = small.at(200, y);
+    return std::ranges::any_of(std::array{0, 1, 2, 3},
+                               [&](int c) { return std::abs(pixel[c] - fill[c]) > 8; });
+  };
   int first = -1;
   int last = -1;
   for (int y = 0; y < small.height; ++y) {
-    if (small.at(200, y) != fill) {
+    if (visible(y)) {
       if (first < 0) {
         first = y;
       }
