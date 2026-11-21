@@ -1075,8 +1075,9 @@ class Screens:
         return run_dir / PILL_SOCKET
 
     def notify(self, screen: str, message: dict) -> bool:
-        """Draw one notice on `screen` (everyone looking at it sees it): the one
-        path for every notice a screen shows (ADR 0033). `message` is a pill
+        """Draw one notice on `screen` (its own output only, never the picture
+        it shares, ADR 0036): the one path for every notice a screen shows
+        (ADR 0033). `message` is a pill
         state - toast, prompt, badge, progress, cancel or clear - and it is
         checked here, because the daemon is another image and a bad datagram
         would only be logged there. Never raises: a notice is a courtesy, and
