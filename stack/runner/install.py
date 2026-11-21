@@ -495,22 +495,56 @@ class Installer:
         self._drop_previous(recipe.id, local, before)
 
     def _pull_progress(self, app_id: str) -> Callable[[dict], None]:
-        """The daemon's layer events as the card's step count.
+        """The daemon's layer events as the card's bar, in bytes.
 
-        `steps` is every layer named so far and `step` the ones finished, the
-        same shape a build reports, so the shell's bar works unchanged.
+        Counting finished layers left the bar still for minutes: an app image
+        is a few small layers and one of gigabytes (Plex: 2.4 GB of 3.4), so
+        the small ones jumped it to 70% and the big one then downloaded and
+        unpacked with nothing moving. Each layer's bytes now count twice, once
+        downloaded and once unpacked, out of every layer's size. A layer's size
+        is known only once its download starts, so the bar stays at 0 until
+        every layer named so far has one or is already done; from then on the
+        whole is fixed and the bar only goes forward. `step` and `steps` are
+        per mille, the same shape a build reports, so the shell is unchanged.
         """
         seen: set[str] = set()
-        done: set[str] = set()
+        done: set[str] = set()  # nothing left to count (pulled, or already here)
+        fetched: set[str] = set()  # downloaded, not yet unpacked
+        total: dict[str, int] = {}
+        down: dict[str, int] = {}
+        unpacked: dict[str, int] = {}
 
         def on_event(event: dict):
             layer, status = event.get("id"), event.get("status") or ""
             if isinstance(layer, str) and layer:
                 seen.add(layer)
-                if status in ("Pull complete", "Already exists"):
+                detail = event.get("progressDetail") or {}
+                size, current = detail.get("total"), detail.get("current")
+                if isinstance(size, int) and size > 0:
+                    total.setdefault(layer, size)
+                if status == "Downloading" and isinstance(current, int):
+                    down[layer] = current
+                elif status == "Download complete":
+                    fetched.add(layer)
+                elif status == "Extracting" and isinstance(current, int):
+                    fetched.add(layer)
+                    unpacked[layer] = current
+                elif status in ("Pull complete", "Already exists"):
                     done.add(layer)
-            self._progress(app_id, {"stage": "pull", "step": len(done),
-                                    "steps": len(seen), "line": status})
+            step = steps = 0
+            if seen and all(l in done or l in fetched or l in total for l in seen):
+                whole = sum(total.values())
+                if whole:
+                    moved = 0
+                    for l, size in total.items():
+                        if l in done:
+                            moved += 2 * size
+                        else:
+                            got = size if l in fetched else min(down.get(l, 0), size)
+                            moved += got + min(unpacked.get(l, 0), size)
+                    step, steps = 1000 * moved // (2 * whole), 1000
+            self._progress(app_id, {"stage": "pull", "step": step,
+                                    "steps": steps, "line": status})
 
         return on_event
 

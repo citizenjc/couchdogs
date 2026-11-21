@@ -487,21 +487,63 @@ def test_a_pull_verifies_then_pulls_by_digest_and_tags(tmp_path):
     assert b.inst.status(pull_app())[0] == "installed"
 
 
-def test_the_pull_progress_is_the_layers_seen_and_done(tmp_path):
+def pull_with(tmp_path, events):
+    """Install by pull, recording the progress after each of these events."""
     b = pulled(tmp_path, labels={install.SOURCE_LABEL: SOURCE})
     seen = []
     real = b.docker.pull
 
     def pull(image, auth=None, on_event=None):
-        on_event({"status": "Downloading", "id": "layer-1"})
-        seen.append(b.inst.status(pull_app()))
+        for event in events:
+            on_event(event)
+            seen.append(b.inst.status(pull_app()))
         real(image, auth, on_event)
 
     b.docker.pull = pull
     b.inst.request(pull_app())
-    state, progress, error = seen[0]
-    assert (state, error) == ("installing", None)
-    assert progress == {"stage": "pull", "step": 0, "steps": 1, "line": "Downloading"}
+    return seen
+
+
+def bar(seen):
+    return [(p["step"], p["steps"]) for _, p, _ in seen]
+
+
+def test_the_pull_progress_waits_for_every_layers_size(tmp_path):
+    seen = pull_with(tmp_path, [
+        {"status": "Pulling fs layer", "id": "small"},
+        {"status": "Pulling fs layer", "id": "big"},
+        {"status": "Downloading", "id": "small", "progressDetail": {"current": 50, "total": 100}},
+    ])
+    assert seen[-1][:2] == ("installing", {"stage": "pull", "step": 0, "steps": 0,
+                                           "line": "Downloading"})
+
+
+def test_the_pull_progress_moves_with_the_bytes_of_a_big_layer(tmp_path):
+    # Plex's shape: a small layer done at once, then one big layer that used
+    # to leave the bar at 50% for minutes.
+    seen = pull_with(tmp_path, [
+        {"status": "Pulling fs layer", "id": "small"},
+        {"status": "Pulling fs layer", "id": "big"},
+        {"status": "Downloading", "id": "small", "progressDetail": {"current": 10, "total": 10}},
+        {"status": "Downloading", "id": "big", "progressDetail": {"current": 0, "total": 990}},
+        {"status": "Pull complete", "id": "small"},
+        {"status": "Downloading", "id": "big", "progressDetail": {"current": 495, "total": 990}},
+        {"status": "Download complete", "id": "big"},
+        {"status": "Extracting", "id": "big", "progressDetail": {"current": 495, "total": 990}},
+        {"status": "Pull complete", "id": "big"},
+    ])
+    steps = bar(seen)
+    assert steps[:3] == [(0, 0), (0, 0), (0, 0)]  # the big layer's size not known yet
+    assert steps[3:] == [(5, 1000), (10, 1000), (257, 1000), (505, 1000), (752, 1000), (1000, 1000)]
+    assert [s for s, _ in steps] == sorted(s for s, _ in steps)
+
+
+def test_a_layer_already_here_counts_as_done(tmp_path):
+    seen = pull_with(tmp_path, [
+        {"status": "Already exists", "id": "base"},
+        {"status": "Downloading", "id": "app", "progressDetail": {"current": 25, "total": 100}},
+    ])
+    assert bar(seen) == [(0, 0), (125, 1000)]
 
 
 def test_a_failed_signature_pulls_nothing_and_keeps_the_old_tag(tmp_path):
