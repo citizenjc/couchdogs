@@ -307,6 +307,43 @@ def test_unshare_needs_a_screen(http, runner_api, body):
     assert runner_api["posts"] == []
 
 
+# --- the app left behind on a screen this device joined (ADR 0033 amendment) --
+
+LEFT_NOTE = {"screen": "tv", "app_id": "plex", "title": "Plex", "screen_name": "The TV"}
+
+
+def test_the_home_carries_the_left_note(http, runner_api):
+    runner_api["replies"][("GET", "/home")] = (200, {**DEVICE_HOME, "left": LEFT_NOTE})
+    status, _, body = get(http + "/api/home")
+    assert status == 200 and json.loads(body)["left"] == LEFT_NOTE
+
+
+def test_dismissing_the_left_card_tells_the_runner(http, runner_api):
+    runner_api["replies"][("POST", "/left")] = (200, DEVICE_HOME)
+    assert post(http + "/api/left", {}) == (200, DEVICE_HOME)
+    assert runner_api["posts"] == [("/left", {})]
+
+
+def test_close_it_sends_that_app_only(http, runner_api):
+    runner_api["replies"][("POST", "/left")] = (200, DEVICE_HOME)
+    assert post(http + "/api/left", {"app_id": "plex"}) == (200, DEVICE_HOME)
+    assert runner_api["posts"] == [("/left", {"app_id": "plex"})]
+
+
+def test_the_left_route_shows_the_runners_refusal(http, runner_api):
+    runner_api["replies"][("POST", "/left")] = (
+        400, {"error": "that app is not the one this home left"})
+    assert post(http + "/api/left", {"app_id": "es-de"}) == (
+        400, {"error": "that app is not the one this home left"})
+
+
+@pytest.mark.parametrize("body", [{"app_id": 7}, {"app_id": ""}])
+def test_a_left_app_id_must_be_a_string(http, runner_api, body):
+    status, reply = post(http + "/api/left", body)
+    assert status == 400 and "app_id" in reply["error"]
+    assert runner_api["posts"] == []
+
+
 # --- the pair socket behind the shell ----------------------------------------
 
 @pytest.fixture

@@ -204,3 +204,22 @@ a fresh frame for each step: the server's pacer repeats the last frame and the
 stream re-marks it when the opacity steps, and the viewer's `pipewiresrc`
 resends its last frame every 40 ms (`keepalive-time`, view.py's step tick),
 which also lets the words' crossfade show on a still screen.
+
+## Amendment (2026-11-21): leaving a joined app
+
+The owner: "there's a gap here. it's the same action to leave apps and leave
+screens. what if I'm on another screen and want to leave an app?" and "I don't
+think we need new screens? we have the center modal for that". A Leave on a
+screen a home joined still lands on that home, as it did. Every home has this
+card, the TV's included: the TV is one screen among devices (the owner). When
+the Leave ended a join to a screen with an app in front (not that screen's
+shell), the runner notes it once for that home and the home opens the usual
+centred card: "<App> is still running on <screen>", with "Close it" (stops that
+app on that screen, a frozen one thawed first, ADR 0037) and "Join again". B
+dismisses it and nothing on the other screen moves, so nobody there is disturbed
+by someone leaving. The note goes when it is answered, dismissed, joined again
+or the app stops, and a poll never reopens the card.
+
+Not chosen: a menu drawn over the joined picture (a screen's notices stay out of
+the picture it shares, ADR 0036, and the people there did not ask), and a new
+page for it.

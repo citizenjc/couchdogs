@@ -465,6 +465,14 @@ class Runner:
             return None
         return ((info.get("Config") or {}).get("Labels") or {}).get(WATCH_LABEL)
 
+    def running(self) -> set[str]:
+        """The app ids running on this screen, frozen ones too (ADR 0037).
+
+        One container list and no image inspect, so a 1 s pass can ask it: the
+        runner's state() is the page's, and lists every installed app.
+        """
+        return set(self._running(self._apps()))
+
     def state(self) -> dict:
         """Apps for the shell's page: the ones installed here. Reads only: the
         page polls it."""
