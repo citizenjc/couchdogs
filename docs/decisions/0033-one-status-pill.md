@@ -149,3 +149,14 @@ by the baked frames and the overlay). The background is the page's charcoal at
 full opacity. The shell's block padding is `calc(32vh / 3)` (6vw at 16:9), so
 the space scales with height like the art. A device's own notice is drawn after
 the join ring and covers it while it shows.
+
+## Amendment (2026-11-21): exactly the block, no prompt
+
+The owner saw notices wider than the logo block, and a prompt with key chips
+that was taller. Now the block is one fixed width on every page (shell.css
+`#where`, 68vh: the longest name, Settings, fits) and every words pill is
+exactly that box, 734.4 by 86.4 at 1080p. Words too long for it are set
+smaller, down to 28 px, then cut with an ellipsis (`pill.fit`, which each
+drawer measures with its own font). The prompt state is gone: nothing sent
+one since ADR 0027 removed the ask, and a question with answers is the shell's
+centred card, not a pill. The pill has three states: toast, badge, progress.

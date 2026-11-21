@@ -158,7 +158,7 @@ def _check_target(screen: str):
 def _notice(message) -> dict | None:
     """A validated pill notice, or None. The same shape the daemon's own
     validation takes (stack/images/screen/overlay.py): a text of at most 200
-    characters, one of the four states, and its timing in bounds."""
+    characters, one of the pill's states, and its timing in bounds."""
     if not isinstance(message, dict):
         return None
     op = message.get("op")
@@ -176,19 +176,6 @@ def _notice(message) -> dict | None:
         if isinstance(text, str) and text.strip():
             return {"op": "toast", "text": text.strip()[:200], "seconds": float(seconds)}
         return None
-    if op == "prompt":
-        text = message.get("text")
-        keys = message.get("keys", [["A", "Yes"], ["B", "No"]])
-        if not isinstance(text, str) or not text.strip() or not isinstance(keys, (list, tuple)):
-            return None
-        chips = []
-        for pair in keys:
-            if (not isinstance(pair, (list, tuple)) or len(pair) != 2
-                    or not all(isinstance(part, str) and part for part in pair)):
-                return None
-            chips.append([pair[0][:8], pair[1][:24]])
-        return {"op": "prompt", "text": text.strip()[:200], "seconds": float(seconds),
-                "keys": chips[:4]}
     if op == "progress":
         label = message.get("label", "Home")
         if not isinstance(label, str) or not label.strip():
@@ -1078,7 +1065,7 @@ class Screens:
         """Draw one notice on `screen` (its own output only, never the picture
         it shares, ADR 0036): the one path for every notice a screen shows
         (ADR 0033). `message` is a pill
-        state - toast, prompt, badge, progress, cancel or clear - and it is
+        state - toast, badge, progress, cancel or clear - and it is
         checked here, because the daemon is another image and a bad datagram
         would only be logged there. Never raises: a notice is a courtesy, and
         what it announces has already happened. True when the daemon took it."""

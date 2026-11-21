@@ -42,7 +42,7 @@ def bound(run_dir):
     [], ["dance"], ["toast"], ["toast", "hi"], ["toast", "", "4"], ["toast", "hi", "0"],
     ["toast", "hi", "-3"], ["toast", "hi", "61"], ["toast", "hi", "abc"],
     ["toast", "hi", "nan"], ["toast", "hi", "inf"], ["toast", "hi", "4", "x"],
-    ["prompt", "q"], ["badge"], ["badge", "nope"], ["progress", "Home"],
+    ["prompt", "q"], ["prompt", "Ask?", "20"], ["badge"], ["badge", "nope"], ["progress", "Home"],
     ["progress", "", "1"], ["progress", "Home", "11"], ["clear", "x"], ["cancel", "x"],
     ["daemon", "x"],
 ])
@@ -55,7 +55,6 @@ def test_bad_arguments_exit_2_without_sending(argv, run_dir):
 def test_the_commands_make_the_daemon_s_messages():
     assert overlay.cli_message(["toast", "Handheld joined", "4"]) == {
         "op": "toast", "text": "Handheld joined", "seconds": 4.0}
-    assert overlay.cli_message(["prompt", "Ask?", "20"])["keys"] == [["A", "Yes"], ["B", "No"]]
     assert overlay.cli_message(["badge", "ring"]) == {"op": "badge", "glyph": "ring"}
     assert overlay.cli_message(["progress", "Home", "1"]) == {
         "op": "progress", "label": "Home", "seconds": 1.0}
@@ -296,7 +295,7 @@ def test_a_still_toast_waits_for_its_fade_out_instead_of_redrawing():
 
 
 class _Extents:
-    width, height, y_bearing = 120.0, 30.0, -24.0
+    width, x_advance, height, y_bearing = 120.0, 122.0, 30.0, -24.0
 
 
 class _Cairo:
@@ -311,7 +310,6 @@ class _Cairo:
 
 @pytest.mark.parametrize("msg", [
     overlay.message("toast", text="Hi", seconds=4),
-    overlay.message("prompt", text="Stop it?", seconds=4, keys=(("A", "Yes"), ("B", "No"))),
     overlay.message("badge", glyph="ring"),
     overlay.message("progress", label="Home", seconds=1),
 ])
@@ -347,3 +345,49 @@ def test_the_words_sit_inside_the_pill(msg):
     ink_bottom = ink_top + _Extents.height
     top = overlay.pill.LOGO_TOP
     assert top <= ink_top and ink_bottom <= top + overlay.pill.LOGO_H
+
+
+def test_a_question_is_not_a_notice():
+    # A question with answers is the shell's centred card, never a pill over
+    # the logo (owner, 2026-11-21; ADR 0027 removed the only prompt).
+    with pytest.raises(ValueError):
+        overlay.message("prompt", text="Stop it?", seconds=4)
+    with pytest.raises(ValueError):
+        overlay.parse(b'{"op": "prompt", "text": "Stop it?", "seconds": 4}')
+
+
+class _Boxes(_Cairo):
+    """Keeps every path's arcs, so a test can see the pill's outline."""
+    def __init__(self, advance):
+        self.advance, self.xs, self.ys, self.sizes = advance, [], [], []
+
+    def set_font_size(self, size):
+        self.size = size
+
+    def text_extents(self, text):
+        e = _Extents()
+        e.x_advance = e.width = self.advance(text, self.size)
+        return e
+
+    def show_text(self, _text):
+        self.sizes.append(self.size)
+
+    def arc(self, x, y, r, _a, _b):
+        self.xs += [x - r, x + r]
+        self.ys += [y - r, y + r]
+
+
+@pytest.mark.parametrize("text", ["Hi", "Hold Guide, Back or Esc for Home", "W" * 80])
+def test_every_words_notice_is_exactly_the_logo_block(text):
+    # Owner, 2026-11-21: "some are bigger than the logo or have different
+    # shapes". Short or long words, the pill is the block: never wider, never
+    # taller; long words get smaller instead.
+    pill = overlay.pill
+    cr = _Boxes(lambda words, size: len(words) * size * 0.6)
+    notice = overlay.apply(overlay.NONE, overlay.message("toast", text=text, seconds=4), 1.0)
+    overlay.draw_pill(cr, 1920, 1080, notice, 1.5, 1.0)
+    assert max(cr.xs) == pytest.approx(pill.LOGO_W)
+    assert min(cr.ys) == pytest.approx(pill.LOGO_TOP)
+    assert max(cr.ys) == pytest.approx(pill.LOGO_TOP + pill.LOGO_H)
+    assert pill.MIN_TEXT_PX <= cr.sizes[-1] <= pill.TEXT_PX
+

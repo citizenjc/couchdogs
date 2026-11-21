@@ -24,7 +24,7 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       TV goes Home as POST /home does, and the
                                       device is told (M6c)
   POST /notify {op, ...}              one status pill notice on that screen
-                                      (ADR 0033): a toast, prompt, badge, progress,
+                                      (ADR 0033): a toast, badge, progress,
                                       cancel or clear, as the pill's drawer takes
                                       it. {} shown false when no drawer is there.
                                       Never an error: a notice is a courtesy

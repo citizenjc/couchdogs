@@ -3,20 +3,18 @@
 
     couchdogs-overlay daemon                      the one long-running drawer
     couchdogs-overlay toast  <text> <seconds>
-    couchdogs-overlay prompt <text> <seconds>
     couchdogs-overlay badge  ring
     couchdogs-overlay progress <label> <seconds>
     couchdogs-overlay cancel | clear
 
 The daemon binds `couchdogs-overlay.sock` in the screen's run directory and
-draws one pill in the shell's logo block, the same place and shape as the
+draws one pill exactly over the shell's logo block, the same place and shape as the
 marker the server blends into a guest's stream. Every notice is one datagram, so there
 is no process per toast: the runner writes a JSON object to the socket (or runs
 this script's command line, which sends the same datagram) and the running GTK
 window updates.
 
     {"op": "toast", "text": "...", "seconds": 4}
-    {"op": "prompt", "text": "...", "seconds": 20, "keys": [["A", "Yes"], ["B", "No"]]}
     {"op": "badge", "glyph": "ring"}
     {"op": "progress", "label": "Home", "seconds": 1.0}
     {"op": "cancel"}          the progress is over; nothing left to show
@@ -48,6 +46,9 @@ A device screen (SCREEN_BACKEND=headless) maps no window: each frame of the
 pill goes to `couchdogs-overlay.frame` in the run directory (encode_frame),
 replaced in one rename and removed when nothing shows, and the server blends
 it into that device's own stream.
+
+A question with answers is not a notice: it is one of the shell's centred
+cards. ADR 0027 removed the only prompt over an app, so there is no prompt op.
 
 GTK is imported only inside run(), so the state machine, the validation and the
 socket can be tested where GTK is not installed.
@@ -113,22 +114,13 @@ def _seconds(value, most):
     return seconds if 0 < seconds <= most else None
 
 
-def message(op, text="", seconds=0.0, glyph="ring", keys=(), label=""):
+def message(op, text="", seconds=0.0, glyph="ring", label=""):
     """One notice as the datagram's dict, already validated. KeyError or
     ValueError when it is not one, so a caller (and the tests) hear it."""
     if op == "toast":
         if not isinstance(text, str) or not text or _seconds(seconds, MAX_SECONDS) is None:
             raise ValueError("a toast needs text and seconds")
         return {"op": "toast", "text": text, "seconds": float(seconds)}
-    if op == "prompt":
-        if not isinstance(text, str) or not text or _seconds(seconds, MAX_SECONDS) is None:
-            raise ValueError("a prompt needs text and seconds")
-        chips = []
-        for key, name in keys:
-            if not isinstance(key, str) or not isinstance(name, str) or not key:
-                raise ValueError("a prompt's keys are pairs of strings")
-            chips.append([key, name])
-        return {"op": "prompt", "text": text, "seconds": float(seconds), "keys": chips}
     if op == "badge":
         pill.glyph_shapes(glyph)  # unknown glyphs are refused
         return {"op": "badge", "glyph": glyph}
@@ -148,27 +140,22 @@ def parse(data) -> dict:
     parsed = json.loads(data)
     if not isinstance(parsed, dict):
         raise ValueError("a notice is a JSON object")
-    op = parsed.get("op")
-    keys = parsed.get("keys", ())
-    if not isinstance(keys, (list, tuple)):
-        raise ValueError("keys is a list of pairs")
-    return message(op, text=parsed.get("text", ""), seconds=parsed.get("seconds", 0),
-                   glyph=parsed.get("glyph", "ring"), keys=keys, label=parsed.get("label", ""))
+    return message(parsed.get("op"), text=parsed.get("text", ""), seconds=parsed.get("seconds", 0),
+                   glyph=parsed.get("glyph", "ring"), label=parsed.get("label", ""))
 
 
 class Notice:
-    """What shows, and since when. `until` is when a toast or prompt ends (it
+    """What shows, and since when. `until` is when a toast ends (it
     fades out just before); a progress notice fills until its start plus its
     duration and then goes, unless the runner cancels it sooner."""
 
-    __slots__ = ("kind", "text", "glyph", "keys", "label", "started", "duration", "until")
+    __slots__ = ("kind", "text", "glyph", "label", "started", "duration", "until")
 
-    def __init__(self, kind="none", text="", glyph="ring", keys=(), label="",
+    def __init__(self, kind="none", text="", glyph="ring", label="",
                  started=0.0, duration=0.0, until=None):
         self.kind = kind
         self.text = text
         self.glyph = glyph
-        self.keys = tuple(tuple(k) for k in keys)
         self.label = label
         self.started = started
         self.duration = duration
@@ -193,9 +180,6 @@ def apply(notice: Notice, msg: dict, now: float) -> Notice:
     if op == "toast":
         return Notice("toast", text=msg["text"], started=now,
                       until=now + msg["seconds"])
-    if op == "prompt":
-        return Notice("prompt", text=msg["text"], keys=msg.get("keys", ()), started=now,
-                      until=now + msg["seconds"])
     if op == "badge":
         return Notice("badge", glyph=msg.get("glyph", "ring"), started=now)
     if op == "progress":
@@ -212,8 +196,7 @@ def progress(notice: Notice, now: float) -> float:
 
 
 def alpha(notice: Notice, now: float) -> float:
-    """The pill's opacity: fades in, stays, fades out before a toast or prompt
-    ends. A badge and a progress stay fully opaque until they go."""
+    """The pill's opacity: fades in, stays, fades out before a toast ends. A badge and a progress stay fully opaque until they go."""
     if notice.kind == "none":
         return 0.0
     fade_in = min(1.0, (now - notice.started) / FADE_IN) if FADE_IN > 0 else 1.0
@@ -432,6 +415,16 @@ def fill_pill(cr, box, scale, dx):
     cr.fill()
 
 
+def fit_words(cr, words, px, scale):
+    """`words` and their size in screen px, fitted to the block with this
+    drawer's own font (pill.fit, measured at 1080p)."""
+    def measure(text, size):
+        cr.set_font_size(size * scale)
+        return cr.text_extents(text).x_advance / scale
+    words, size = pill.fit(words, px, measure)
+    return words, size * scale
+
+
 def draw_words(cr, words, size, x, centre_y):
     """`words` from `x`, their visible ink centred on `centre_y`. cairo's
     y_bearing is the (negative) distance from the baseline up to the ink's
@@ -445,8 +438,8 @@ def draw_words(cr, words, size, x, centre_y):
 def draw_pill(cr, w, h, notice, now, scale):
     """The notice in the logo block's place, scaled to a screen `h` tall: the
     same shapes and numbers as the server's baked art (pill.py), drawn here
-    with cairo. A words notice takes the whole block's shape, opaque, so the
-    logo under it never shows through; the badge is the round pill centred in
+    with cairo. A words notice is exactly the block's shape, opaque, so the
+    logo under it never shows through, and its words shrink to fit it; the badge is the round pill centred in
     the block's space left of the dog mark."""
     cr.select_font_face(pill.FONT_FAMILY, 0, 1)  # normal slant, bold weight
     dx = slide(notice, now) * scale
@@ -459,17 +452,15 @@ def draw_pill(cr, w, h, notice, now, scale):
         draw_glyph(cr, notice.glyph, glyph_x, glyph_y, glyph)
         return
     if notice.kind == "progress":
-        cr.set_font_size(pill.PROGRESS_TEXT_PX * scale)
-        words_w = cr.text_extents(notice.label).width / scale
-        box, fade, fill = pill.progress_shape(progress(notice, now), words_w)
+        box, fade, fill = pill.progress_shape(progress(notice, now))
         fill_pill(cr, box, scale, dx)
         draw_glyph(cr, pill.BADGE_GLYPH, glyph_x, glyph_y, glyph)
         if fade <= 0:
             return
         if notice.label:
+            words, size = fit_words(cr, notice.label, pill.PROGRESS_TEXT_PX, scale)
             cr.set_source_rgba(*_rgba(pill.WHITE, fade))
-            draw_words(cr, notice.label, pill.PROGRESS_TEXT_PX * scale, text_x,
-                       (pill.BADGE_CY - 8) * scale)
+            draw_words(cr, words, size, text_x, (pill.BADGE_CY - 8) * scale)
         x1 = (box[2] - pill.PAD_RIGHT) * scale + dx
         y1 = (box[3] - pill.PAD_BOTTOM) * scale
         y0 = y1 - pill.TRACK_H * scale
@@ -483,33 +474,13 @@ def draw_pill(cr, w, h, notice, now, scale):
                 cr.set_source_rgba(*_rgba(pill.ORANGE, fade))
                 cr.fill()
         return
-    # A toast or a prompt: the block's shape, as wide as its words need.
-    cr.set_font_size(pill.TEXT_PX * scale)
-    body_w = cr.text_extents(notice.text).width / scale
-    chips = []
-    if notice.kind == "prompt":
-        cr.set_font_size(26 * scale)
-        for key, label in notice.keys:
-            chips.append((f"{key} {label}", cr.text_extents(f"{key} {label}").width / scale + 36))
-        body_w = max(body_w, sum(c[1] for c in chips) + 16 * max(0, len(chips) - 1))
-    # A prompt's key chips sit under its words: a taller block, the only one.
-    height = pill.LOGO_H + (48 if chips else 0)
-    fill_pill(cr, pill.tab_box(pill.tab_width(body_w), height), scale, dx)
+    # A toast: the block's shape, its words fitted inside.
+    fill_pill(cr, pill.tab_box(), scale, dx)
     draw_glyph(cr, "screen", glyph_x, glyph_y, glyph)
     if notice.text:
+        words, size = fit_words(cr, notice.text, pill.TEXT_PX, scale)
         cr.set_source_rgba(*_rgba(pill.WHITE))
-        draw_words(cr, notice.text, pill.TEXT_PX * scale, text_x, pill.BADGE_CY * scale)
-    cx = text_x
-    cy = (pill.LOGO_TOP + pill.LOGO_H - 8) * scale
-    for words, chip_w in chips:
-        rounded(cr, cx, cy, chip_w * scale, 40 * scale, 20 * scale)
-        cr.set_source_rgba(*_rgba(pill.WHITE, 0.18))
-        cr.fill()
-        cr.set_source_rgba(*_rgba(pill.WHITE))
-        cr.set_font_size(26 * scale)
-        cr.move_to(cx + 18 * scale, cy + 28 * scale)
-        cr.show_text(words)
-        cx += (chip_w + 16) * scale
+        draw_words(cr, words, size, text_x, pill.BADGE_CY * scale)
 
 
 def render(notice, now, w, h):
@@ -729,7 +700,6 @@ def run(sock: socket.socket | None = None) -> int:
 USAGE = {
     "daemon": "couchdogs-overlay daemon",
     "toast": "couchdogs-overlay toast <text> <seconds>",
-    "prompt": "couchdogs-overlay prompt <text> <seconds>",
     "badge": "couchdogs-overlay badge ring",
     "progress": "couchdogs-overlay progress <label> <seconds>",
     "cancel": "couchdogs-overlay cancel",
@@ -753,9 +723,6 @@ def cli_message(argv):
     try:
         if op == "toast" and len(argv) == 3:
             return message("toast", text=argv[1], seconds=argv[2])
-        if op == "prompt" and len(argv) == 3:
-            return message("prompt", text=argv[1], seconds=argv[2],
-                           keys=(("A", "Yes"), ("B", "No")))
         if op == "badge" and len(argv) == 2:
             return message("badge", glyph=argv[1])
         if op == "progress" and len(argv) == 3:

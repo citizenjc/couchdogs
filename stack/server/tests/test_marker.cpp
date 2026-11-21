@@ -294,13 +294,14 @@ TEST_CASE("a hold picks the frame that matches its elapsed time", "[marker]") {
 
 TEST_CASE("the baked art is the logo block's pills, ring and hold frames", "[marker]") {
   // Drawn from the screen's corner (pill.py): the words pill is the shell's
-  // logo block (ends 108 px down at 1080p, at least 732 wide), the badge a
-  // 72 px ring centred in the block's space left of the dog mark.
+  // logo block exactly (ends 108 px down at 1080p, 68vh = 735 wide, whatever
+  // the words), the badge a 72 px ring centred in the block's space left of
+  // the dog mark.
   const auto &art = couchdogs::marker_art();
-  CHECK(art.on_tv.width == 732);
+  CHECK(art.on_tv.width == 735);
   CHECK(art.on_tv.height == 108);
   CHECK(art.on_screen.height == 108);
-  CHECK(art.on_screen.width >= art.on_tv.width);
+  CHECK(art.on_screen.width == art.on_tv.width);
   CHECK(art.badge.width == 94);
   CHECK(art.badge.height == 101);
   // One frame per step of a hold, the first the badge itself.

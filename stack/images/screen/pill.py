@@ -1,17 +1,20 @@
 """The status pill's art: one definition of the look, every drawer uses it (ADR 0033).
 
-A notice on a screen is one pill on the home's logo block, in one of four
+A notice on a screen is one pill on the home's logo block, in one of three
 states:
 
     toast     words, a few seconds
-    prompt    words and key chips (the shell's pairing card keeps its own art)
     badge     one glyph, the join ring, while joined
     progress  a hold filling up (the ring grows into its words)
 
+A question with answers is never a pill: it is one of the shell's centred
+cards (ADR 0027 removed the only prompt over an app).
+
 Where it sits is the logo block at the home's top left (stack/shell/web/shell.css,
-#where): a notice with words takes that block's whole shape (flush with the
-left edge, the block's height, its round right end, at least its width), opaque,
-so it covers the logo instead of mixing with it; the badge is a round 72 px pill
+#where): a notice with words takes exactly that block's shape (flush with the
+left edge, its height, its width, its round right end), opaque, so it covers
+the logo instead of mixing with it, and never grows past it: words too long
+for the block are set smaller, then cut with an ellipsis; the badge is a round 72 px pill
 centred in the block's space left of the dog mark, and the glyph of every words
 pill sits at that same centre, so the ring never moves when words grow out of it.
 Every art image is drawn on a canvas whose top left is the screen's top left,
@@ -41,12 +44,13 @@ import os
 
 # --- Geometry, at a 1080p screen height --------------------------------------
 ART_HEIGHT = 1080      # the height every size below is drawn for (marker.hpp)
-# The home's logo block (shell.css #where): 8vh tall in the 12vh header, its
-# dog mark 32vh/3 in from the left edge. A test checks these against the CSS.
+# The home's logo block (shell.css #where): 8vh tall in the 12vh header, 68vh
+# wide whatever the page's name, its dog mark 32vh/3 in from the left edge. A
+# test checks these against the CSS.
 LOGO_TOP = 21.6
 LOGO_H = 86.4
 LOGO_SPACE = 115.2     # the block's space left of the dog mark
-LOGO_W = 732           # a notice's least width: the widest block (Settings, 724)
+LOGO_W = 734.4         # 68vh: every notice with words is exactly this wide
 BADGE_CX = LOGO_SPACE / 2           # the badge and every glyph centre here
 BADGE_CY = LOGO_TOP + LOGO_H / 2
 TEXT_X = LOGO_SPACE    # the words start where the dog mark does
@@ -54,11 +58,12 @@ PILL_H = 72            # the badge's diameter
 BORDER = 4
 PAD_RIGHT = 36         # after the words, inside the round end
 GLYPH = 56             # the 64-unit glyph drawn at 56 px
-TEXT_PX = 40           # toast and prompt words
+TEXT_PX = 40           # toast words
 PROGRESS_TEXT_PX = 34  # progress words: the meter shares the pill
+MIN_TEXT_PX = 28       # long words shrink to this, then lose their end to "…"
+WORDS_W = LOGO_W - TEXT_X - PAD_RIGHT  # the room for words inside the block
 PAD_BOTTOM = 16        # the meter's bottom above the block's bottom
 TRACK_H = 8
-TRACK_MIN = 72         # narrowest meter, so a short label still shows a bar
 PROGRESS_STEPS = 30    # frames the server bakes and picks from (marker.hpp)
 FADE_MS = 320          # the words crossfade into the ring in their last 320 ms
 FADE_STEPS = 8         # ... in this many steps (marker.hpp, the viewer's view.py)
@@ -172,16 +177,26 @@ def badge_box():
     return (BADGE_CX - r, BADGE_CY - r, BADGE_CX + r, BADGE_CY + r, r, r)
 
 
-def tab_box(width, height=LOGO_H):
-    """The logo block's shape, `width` from the screen's left edge (taller
-    for a prompt's key chips: the round end keeps the block's radius)."""
-    return (-BORDER, LOGO_TOP, width, LOGO_TOP + height, 0.0, LOGO_H / 2)
+def tab_box():
+    """The logo block's shape: from past the screen's left edge to LOGO_W,
+    the block's height and round right end. Every words pill is this box."""
+    return (-BORDER, LOGO_TOP, LOGO_W, LOGO_TOP + LOGO_H, 0.0, LOGO_H / 2)
 
 
-def tab_width(body_w):
-    """A words pill's width for `body_w` of words: never narrower than the
-    logo block, so the notice covers it whole."""
-    return max(LOGO_W, TEXT_X + body_w + PAD_RIGHT)
+def fit(words, size, measure, room=WORDS_W, least=MIN_TEXT_PX):
+    """`words` and the font size that fit `room` px at 1080p: `size` when they
+    fit, else the largest size down to `least` that does, else `least` with
+    the end cut to "…". `measure(text, size)` is the drawer's own width at
+    1080p, so Pillow and cairo each fit with their own font."""
+    if measure(words, size) <= room:
+        return words, size
+    for smaller in range(int(size) - 1, int(least) - 1, -1):
+        if measure(words, smaller) <= room:
+            return words, smaller
+    cut = words
+    while cut and measure(cut.rstrip() + "…", least) > room:
+        cut = cut[:-1]
+    return cut.rstrip() + "…", least
 
 
 def between(a, b, t):
@@ -189,16 +204,15 @@ def between(a, b, t):
     return tuple(x + (y - x) * t for x, y in zip(a, b))
 
 
-def progress_shape(t, words_w):
-    """A hold `t` (0 to 1) of the way through, for `words_w` px of label at
-    1080p: the pill's box, the words' and meter's opacity, and the meter's
+def progress_shape(t):
+    """A hold `t` (0 to 1) of the way through: the pill's box, the words' and meter's opacity, and the meter's
     fill. Every drawer of a hold (the baked art, the overlay) takes these, so
     they grow, fade and fill alike. The pill is out of the badge in the first
     third; the words and the meter then share the rest, so the words never
     arrive before the pill can hold them and a plain tap never flashes a
     "Leave" it was not going to do."""
     t = _clamp01(t)
-    full = tab_box(tab_width(max(words_w * 1.05, TRACK_MIN)))
+    full = tab_box()
     grow = _ease(min(1.0, t / 0.35))
     box = between(badge_box(), full, grow) if grow < 1 else full
     return box, _clamp01((t - 0.35) / 0.20), _clamp01((t - 0.35) / 0.65)
@@ -212,13 +226,25 @@ def inset(box, by):
 # --- Pillow rendering --------------------------------------------------------
 
 def _words(font_path, size, words):
-    """The words' font, their width and the offsets that centre the visible box
-    on the pill: Quicksand's caps and lowercase do not fill ascent/descent
-    evenly, so getbbox is what centres them."""
+    """The words fitted to the block (`fit`), their font at SS, and the
+    offsets that centre the visible box on the pill: Quicksand's caps and
+    lowercase do not fill ascent/descent evenly, so getbbox is what centres
+    them."""
     from PIL import ImageFont
-    font = ImageFont.truetype(font_file(font_path), size)
+    path = font_file(font_path)
+    fonts = {}
+
+    def measure(text, px):
+        if px not in fonts:
+            fonts[px] = ImageFont.truetype(path, px * SS)
+        left, _, right, _ = fonts[px].getbbox(text)
+        return (right - left) / SS
+
+    words, px = fit(words, size, measure)
+    measure(words, px)
+    font = fonts[px]
     left, top, right, bottom = font.getbbox(words)
-    return font, right - left, left, top, bottom
+    return words, font, left, top, bottom
 
 
 def _draw_glyph(draw, name, x, y, size):
@@ -279,8 +305,8 @@ def _glyph_at_centre(draw, name):
 def render_words(words, glyph="screen", font_path=None, text_px=TEXT_PX):
     """The words pill at ART_HEIGHT: the logo block's shape with the glyph in
     the badge's place, then `words` (a PNG for the server and the viewer)."""
-    font, words_w, left, top, bottom = _words(font_path, text_px * SS, words)
-    box = tab_box(tab_width(words_w / SS))
+    words, font, left, top, bottom = _words(font_path, text_px, words)
+    box = tab_box()
     image, draw = _canvas(box)
     _pill(draw, box)
     _glyph_at_centre(draw, glyph)
@@ -303,8 +329,8 @@ def render_progress(t, words=LEAVE_WORDS, font_path=None):
     the badge, and by t=1 the ring has grown into the logo block's shape with
     the words and the meter full. The server bakes PROGRESS_STEPS of these and
     picks the one that matches the hold's elapsed time."""
-    font, words_w, left, top, bottom = _words(font_path, PROGRESS_TEXT_PX * SS, words)
-    box, fade, fill = progress_shape(t, words_w / SS)
+    words, font, left, top, bottom = _words(font_path, PROGRESS_TEXT_PX, words)
+    box, fade, fill = progress_shape(t)
     image, draw = _canvas(box)
     _pill(draw, box)
     _glyph_at_centre(draw, BADGE_GLYPH)
@@ -352,10 +378,10 @@ def pen_offset(size, scale):
 __all__ = [
     "ART_HEIGHT", "LOGO_TOP", "LOGO_H", "LOGO_SPACE", "LOGO_W", "BADGE_CX", "BADGE_CY", "TEXT_X",
     "PILL_H", "BORDER", "PAD_RIGHT", "GLYPH",
-    "TEXT_PX", "PROGRESS_TEXT_PX", "PAD_BOTTOM", "TRACK_H", "TRACK_MIN", "PROGRESS_STEPS",
+    "TEXT_PX", "PROGRESS_TEXT_PX", "MIN_TEXT_PX", "WORDS_W", "PAD_BOTTOM", "TRACK_H", "PROGRESS_STEPS",
     "SS", "WHITE", "ORANGE", "BG", "TRACK", "FONT_FAMILY", "FONT_WEIGHT", "FONT_FILE",
     "GLYPH_SHAPES", "BADGE_GLYPH", "JOINED_WORDS", "TV_WORDS", "LEAVE_WORDS", "HOME_WORDS",
-    "font_file", "glyph_shapes", "glyph_color", "layout", "badge_box", "tab_box", "tab_width",
+    "font_file", "glyph_shapes", "glyph_color", "layout", "badge_box", "tab_box", "fit",
     "between", "inset", "progress_shape", "render_words", "render_badge",
     "render_progress", "render_progress_frames", "at_height", "pen_offset",
 ]
