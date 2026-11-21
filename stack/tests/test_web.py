@@ -507,6 +507,52 @@ def test_allowed_names_come_from_web_url_and_web_hosts():
     assert web.allowed_hosts({}) == set()
 
 
+# --- Get the app (M8) -----------------------------------------------------------------
+
+def _serve(static, runner, pair_socket, **kwargs):
+    shell = server.RunnerShell({"RUNNER_URL": runner["url"], "PAIR_SOCKET": pair_socket[1]})
+    srv = web.make_server(shell, static, "127.0.0.1", 0, **kwargs)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        yield Web(srv.server_address[1], None)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_get_the_app_links_the_launcher(runner, pair_socket):
+    # The Devices card gets a Get the app block above the pair hint; with
+    # nothing set the launcher link goes to our own releases page.
+    page = (STACK / "web" / "static" / "index.html").read_text()
+    assert page.index("Get the app") < page.index('id="pair-hint"')
+    assert 'href="https://moonlight-stream.org"' in page
+    for lan in _serve(STACK / "web" / "static", runner, pair_socket):
+        resp, body = lan.call("GET", "/")
+        assert resp.status == 200
+        assert 'href="https://github.com/citizenjc/couchdogs/releases/latest"' in body.decode()
+
+
+def test_launcher_url_comes_from_the_environment(runner, pair_socket, tmp_path):
+    # An install can point the launcher link at its own builds; the URL is
+    # escaped into the href attribute, whatever it contains.
+    static = tmp_path / "static"
+    static.mkdir()
+    (static / "index.html").write_text('<a href="__LAUNCHER_RELEASES_URL__">launcher</a>')
+    env = {"LAUNCHER_RELEASES_URL": "https://example.com/dl</a>"}
+    for lan in _serve(static, runner, pair_socket, launcher_url=web.launcher_url(env)):
+        resp, body = lan.call("GET", "/")
+        assert resp.status == 200
+        assert 'href="https://example.com/dl&lt;/a&gt;"' in body.decode()
+    assert web.launcher_url({}) == "https://github.com/citizenjc/couchdogs/releases/latest"
+
+
+def test_launcher_url_is_only_a_web_link():
+    default = "https://github.com/citizenjc/couchdogs/releases/latest"
+    assert web.launcher_url({"LAUNCHER_RELEASES_URL": "javascript:alert(1)"}) == default
+    assert web.launcher_url({"LAUNCHER_RELEASES_URL": "  "}) == default
+    assert web.launcher_url({"LAUNCHER_RELEASES_URL": "http://builds.lan/couchdogs/"}) == "http://builds.lan/couchdogs/"
+
+
 def test_store_icon_needs_signing_in_and_relays_the_type(lan):
     # ADR 0030: icons come from the runner's verified cache through this page.
     resp, _body = lan.call("GET", "/api/store/icon/plex", headers={})

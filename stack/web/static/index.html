@@ -73,6 +73,13 @@
       <section id="devices">
         <h2>Devices</h2>
         <p id="devices-empty">No device has paired yet.</p>
+        <!-- Get the app (M8): computers and handhelds get the launcher, phones
+             stock Moonlight. Above the pair hint, so a new household finds the
+             launcher before it needs the hint. The launcher URL placeholder is
+             filled in from the environment by web.py. -->
+        <h3>Get the app</h3>
+        <p class="note">Computer or handheld: install <a href="https://moonlight-stream.org">Moonlight</a>, then the <a href="__LAUNCHER_RELEASES_URL__">Couchdogs launcher</a>; it opens straight into your home.</p>
+        <p class="note">Phone or tablet: Moonlight from the app store finds this machine by itself. On Android, long-press Couchdogs and choose Create shortcut.</p>
         <p id="pair-hint">To add one, add this machine in Moonlight on the device and tap it.</p>
         <ul id="devices-list"></ul>
       </section>

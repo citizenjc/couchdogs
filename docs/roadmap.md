@@ -80,7 +80,7 @@ An install with no TV (ADR 0032): setup detects that nothing is connected, asks,
 
 ## M8: Moonlight that opens into Couchdogs
 
-A Couchdogs launcher for Windows, macOS and Linux finds the server on the LAN, pairs through stock Moonlight and then opens straight into the Couchdogs home; Moonlight itself stays stock and still reaches plain Sunshine and Wolf hosts. The server announces itself over mDNS (done) and marks itself in serverinfo (ADR 0039, [design](superpowers/specs/2026-11-21-m8-launcher-design.md)).
+Built. The server announces itself over mDNS, its serverinfo marks it with a `<Couchdogs>` element before pairing, and the launcher (`client/launcher/`, ADR 0039, [design](superpowers/specs/2026-11-21-m8-launcher-design.md)) finds Couchdogs hosts on the LAN, pairs through stock Moonlight and opens straight into the Couchdogs home; Moonlight itself stays stock and still reaches plain Sunshine and Wolf hosts. CI builds the launcher for Windows, macOS and Linux on `launcher-v*` tags (`.github/workflows/launcher.yml`) and the LAN page links it (Get the app). Left to the owner: the laptop and handheld checks (first run, pairing, opening on every start), so ADR 0039 stays Proposed until then.
 
 ## Before going public
 
