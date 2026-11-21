@@ -19,7 +19,7 @@ script is its command line, and writes:
 
 The art is drawn for a 1080p screen and every drawer scales it to its own
 height, so the pill keeps its share of the picture: each PNG is drawn from the
-screen's top left corner, so it sits in the shell's logo block (the badge 72 px
+screen's top left corner, so it sits in the shell's logo block (the badge 48 px
 round at 1080p, a words pill the block's 86 px tall shape), two thirds of that
 at 720p. It supersamples 4x
 and downscales, so the border and the text stay smooth.

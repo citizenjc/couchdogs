@@ -57,7 +57,7 @@ def test_pipeline_scales_to_the_tv_root(bin_dir):
     args = r.stdout.splitlines()
     assert args[0] == "PIPEWIRE_REMOTE=/run/watch/pipewire-0"
     # The runner's first argument is how long the marker's words stay up.
-    assert args[1] == "5"
+    assert args[1] == "3"
     assert "add-borders=true" in args
     assert "video/x-raw,width=1920,height=1080,pixel-aspect-ratio=1/1" in args
     assert "ximagesink" in args and "sync=false" in args
@@ -151,7 +151,7 @@ def test_the_marker_script_draws_the_viewers_pill(tmp_path):
     assert r.returncode == 0, r.stderr
     pill = image.open(tmp_path / "pill.png")
     glyph = image.open(tmp_path / "glyph.png")
-    assert pill.size[1] == 72 and glyph.size == (63, 67)
+    assert pill.size[1] == 72 and glyph.size == (55, 59)
     assert pill.size[0] > pill.size[1] * 3
 
 
@@ -173,3 +173,23 @@ def test_the_viewer_crossfades_the_words_into_the_ring_like_the_stream():
     pills = [a for a, _ in alphas]
     assert pills == sorted(pills, reverse=True) and 0 < pills[0] < 1
     assert all(abs(a + b - 1.0) < 1e-9 for a, b in alphas)
+
+
+def test_the_viewer_dims_the_ring_like_the_stream():
+    # Owner, 2026-11-21: the ring is smaller and fades down after a while. The
+    # viewer takes the same wait, share and steps as marker.hpp (pill's), so the
+    # TV's ring and a device's rest alike; view.py imports gi only in main.
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(STACK / "images/screen"))
+    sys.path.insert(0, str(STACK / "images/viewer"))
+    try:
+        import pill
+        import view
+    finally:
+        del sys.path[:2]
+    assert (view.DIM_AFTER_MS, view.DIM_ALPHA) == (pill.DIM_AFTER_MS, pill.DIM_SHARE)
+    assert round(255 * view.DIM_ALPHA) == pill.layout()["dim_opacity"]
+    dims = view.dim_alphas()
+    assert len(dims) == pill.FADE_STEPS + 1
+    assert dims[-1] == pill.DIM_SHARE
+    assert dims == sorted(dims, reverse=True) and all(view.DIM_ALPHA <= a <= 1.0 for a in dims)

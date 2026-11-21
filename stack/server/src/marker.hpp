@@ -7,12 +7,16 @@
 // pill in the shell's logo block (the badge centred in the space left of the
 // dog mark, words in the block's own shape over it), with states:
 //
-//   on_tv       the words "On the TV" for five seconds after the stream switched
+//   on_tv       the words "On the TV" for three seconds after the stream switched
 //               to the TV, then the badge
 //   on_screen   the words "On another screen" the same way, for any other screen
 //               a device joined
 //   badge       the join ring alone while the device keeps watching another
-//               screen: the ring means "joined" everywhere in Couchdogs
+//               screen: the ring means "joined" everywhere in Couchdogs. It is
+//               a small pill (48 px at 1080p) and it fades down to a share of
+//               its opacity kMarkerDimAfter after it appears, so a device that
+//               keeps watching another screen is not reminded all evening; a
+//               hold brings it back to full opacity while it fills.
 //   progress    a hold filling up: the ring grows into "Leave" and its meter
 //               fills. The frames are baked by the art module (kLeaveFrames);
 //               the stream picks the one matching the hold's elapsed time, so
@@ -42,7 +46,7 @@ inline constexpr int kMarkerArtHeight = 1080;
 
 /// How long after a device switched screens the words stay up. Long enough to
 /// read from the couch, short enough not to sit on the picture.
-inline constexpr std::chrono::milliseconds kMarkerWords{5000};
+inline constexpr std::chrono::milliseconds kMarkerWords{3000};
 
 /// How long the words take to fade into the badge, ending where the words end,
 /// and in how many steps. Each step is one more blended copy of the picture, so
@@ -54,6 +58,15 @@ inline constexpr int kMarkerFadeSteps = 8;
 /// How many baked frames one progress state has (pill.PROGRESS_STEPS). The
 /// stream picks one by the hold's elapsed time; a Python test checks the count.
 inline constexpr int kLeaveFrames = 30;
+
+/// How long the ring rests at full opacity after it appears, and the opacity it
+/// then fades down to and keeps (pill.DIM_AFTER_MS and pill.DIM_SHARE, about
+/// 40%). The fade down takes kMarkerFade in kMarkerFadeSteps steps, like the
+/// words' crossfade, so a still picture is re-marked a few times and then never
+/// again: a ring no brighter than this needs no per-frame work. A hold shows at
+/// full opacity, and a hold's end starts the wait again.
+inline constexpr std::chrono::milliseconds kMarkerDimAfter{10000};
+inline constexpr int kMarkerDimOpacity = 102;
 
 /// One image in memory: 8-bit BGRA with straight (not premultiplied) alpha, the
 /// layout the PNGs decode to and the frames carry. `stride` is bytes per row.
@@ -114,6 +127,14 @@ int marker_fade_step(std::chrono::milliseconds since_switch,
 int leave_frame(std::chrono::milliseconds elapsed, std::chrono::milliseconds duration,
                 int frames = kLeaveFrames);
 
+/// The ring's opacity `since_ring` after it appeared (or after a hold ended):
+/// 255 until kMarkerDimAfter, then kMarkerFade in kMarkerFadeSteps steps down to
+/// kMarkerDimOpacity, then that. Only the values change, never per frame, so the
+/// stream's copy of the marked frame stays valid between steps. Pure.
+int marker_dim_opacity(std::chrono::milliseconds since_ring,
+                       std::chrono::milliseconds after = kMarkerDimAfter,
+                       std::chrono::milliseconds fade = kMarkerFade, int steps = kMarkerFadeSteps);
+
 /// How long the mouse pointer stays on a device's stream after its last move,
 /// click or scroll (ADR 0028). Shorter than Gamescope's own 10 s: a pointer left
 /// over a video is in the way, and the next move brings it back at once.
@@ -160,9 +181,11 @@ public:
   /// Blends `state`'s art into a frame's pixels, scaled to the frame. Every
   /// PNG is drawn from the frame's top left corner (pill.py), so it goes at 0, 0. `progress_frame` is -1 for no hold, else a
   /// frame index: a hold replaces the state's art with the growing pill.
-  /// `fade_step` (marker_fade_step) crossfades the words into the badge.
+  /// `fade_step` (marker_fade_step) crossfades the words into the badge, and
+  /// `opacity` (marker_dim_opacity) fades the resting ring down: a hold and its
+  /// words are drawn at 255.
   void draw(std::span<std::uint8_t> pixels, int width, int height, int stride,
-            MarkerState state, int progress_frame = -1, int fade_step = -1);
+            MarkerState state, int progress_frame = -1, int fade_step = -1, int opacity = 255);
 
   /// Blends the mouse pointer with its tip at pixel (x, y) of the frame, scaled
   /// to the frame like the pill. Gamescope's PipeWire capture carries no pointer

@@ -175,3 +175,13 @@ baked art take; the left end stays square against the screen's edge, and the
 badge stays a circle, a hold interpolating from that circle's radius to the
 block's. The shell's `#where` block carries the same 1.5vh, so the block and a
 notice over it read as one of the shell's own boxes.
+
+## Amendment (2026-11-21): a smaller ring that dims
+
+The owner: the "we are on another screen" indicator is a bit too big and should
+fade out a bit after a while. The joiner's words now show for 3 s (was 5), the
+badge is a 48 px ring (was 72, its glyph 37 px so the ring keeps its share of the
+circle), and 10 s after the ring appears it fades down to 40% of its opacity in
+the crossfade's 8 steps and stays there. A hold is drawn at full opacity, and its
+cancel starts the 10 s again. Both drawers do it: the server's stream marker and
+the TV's viewer.

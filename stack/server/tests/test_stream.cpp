@@ -482,20 +482,21 @@ TEST_CASE("the marker's pill becomes the glyph after its words' time", "[stream]
   CHECK(stream.switch_source("/run/couchdogs-tv/pipewire-0", true, true));
   REQUIRE(parts.video->wait_for_calls(2, 2s));
   const auto fill = std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20};
-  // The pill: above its words is marked, and the ring's place too.
+  // The pill: above its words is marked, and the ring's circle too.
   REQUIRE(parts.video->picture().has_value());
   CHECK(parts.video->picture()->pixel(60, 12) != fill);
-  // The ring's left stroke (centre 19, 22 at 360p, radius 12).
-  CHECK(parts.video->picture()->pixel(8, 21) != fill);
+  // Inside the badge's circle (centre 19, 22 at 360p, radius 8): its charcoal.
+  CHECK(parts.video->picture()->pixel(20, 22) != fill);
 
   std::this_thread::sleep_for(300ms);
   const auto before = parts.video->calls();
   REQUIRE(parts.video->wait_for_calls(before + 2, 2s));
-  // The ring alone: the rest of the block is the picture again, the ring stays.
+  // The ring alone: the rest of the block is the picture again, the badge stays.
   REQUIRE(parts.video->picture().has_value());
   CHECK(parts.video->picture()->pixel(60, 12) == fill);
-  // The ring's left stroke (centre 19, 22 at 360p, radius 12).
-  CHECK(parts.video->picture()->pixel(8, 21) != fill);
+  // A 48 px badge at 1080p is 16 px across at 360p: x = 8 is the picture again.
+  CHECK(parts.video->picture()->pixel(8, 21) == fill);
+  CHECK(parts.video->picture()->pixel(20, 22) != fill);
   CHECK_FALSE(stream.failed());
   stream.stop();
 }
@@ -516,7 +517,8 @@ TEST_CASE("a hold grows the join ring into Leave in the guest's stream", "[strea
   CHECK(stream.switch_source("/run/couchdogs-tv/pipewire-0", true, true));
   REQUIRE(parts.video->wait_for_calls(3, 2s));
   const auto fill = std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20};
-  // The ring alone ends at x = 31 at 360p: x = 40 is past it, in the picture.
+  // The ring alone ends at x = 27 at 360p (a 48 px badge): x = 40 is past it,
+  // in the picture.
   REQUIRE(parts.video->picture().has_value());
   CHECK(parts.video->picture()->pixel(40, 12) == fill);
 
@@ -524,7 +526,7 @@ TEST_CASE("a hold grows the join ring into Leave in the guest's stream", "[strea
   // one message (the stream picks a frame by the clock).
   stream.set_leave_hold(true, 500ms);
   // Long enough into the hold for the pill to have grown past x = 40 (the
-  // ring alone ends at x = 31 at 360p).
+  // ring alone ends at x = 27 at 360p).
   const auto before = parts.video->calls();
   REQUIRE(parts.video->wait_for_calls(before + 15, 2s));
   CHECK(parts.video->picture()->pixel(40, 12) != fill);

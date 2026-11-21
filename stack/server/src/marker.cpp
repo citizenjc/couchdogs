@@ -270,6 +270,28 @@ int leave_frame(std::chrono::milliseconds elapsed, std::chrono::milliseconds dur
   return std::clamp(frame, 0, frames - 1);
 }
 
+int marker_dim_opacity(std::chrono::milliseconds since_ring, std::chrono::milliseconds after,
+                       std::chrono::milliseconds fade, int steps) {
+  if (since_ring < after) {
+    return 255;
+  }
+  if (steps <= 0 || fade.count() <= 0) {
+    return kMarkerDimOpacity;
+  }
+  const auto into = since_ring - after;
+  if (into >= fade) {
+    return kMarkerDimOpacity;
+  }
+  // The same shares as the crossfade (steps + 1 parts), so the ring is one step
+  // further down each time and the resting opacity is the frame after the last
+  // step. Only the steps change, so the stream re-marks a still picture a few
+  // times and then not at all.
+  const auto step = static_cast<int>(into.count() * steps / fade.count()) + 1;
+  const auto share = static_cast<double>(step) / (steps + 1);
+  return static_cast<int>(
+      std::lround(255.0 - (255.0 - kMarkerDimOpacity) * std::min(1.0, share)));
+}
+
 const MarkerArt &marker_art() {
   // Decoded once for the process: every stream that shows another screen blends
   // the same art, and a decode per launch would be wasted work.
@@ -334,10 +356,17 @@ const MarkerImage *Marker::leave_for(int frame, int frame_height) {
 }
 
 void Marker::draw(std::span<std::uint8_t> pixels, int width, int height, int stride,
-                  MarkerState state, int progress_frame, int fade_step) {
+                  MarkerState state, int progress_frame, int fade_step, int opacity) {
   const auto *image = progress_frame >= 0 ? leave_for(progress_frame, height)
                                           : art_for(state, height);
   if (image == nullptr) {
+    return;
+  }
+  opacity = std::clamp(opacity, 0, 255);
+  // The resting ring is dimmed, and a crossfade at the same time would have to
+  // scale its own two opacities as well, so every blend goes through here.
+  const auto at = [opacity](int alpha) { return alpha * opacity / 255; };
+  if (opacity == 0) {
     return;
   }
   const bool words = state == MarkerState::on_tv || state == MarkerState::on_screen;
@@ -346,14 +375,14 @@ void Marker::draw(std::span<std::uint8_t> pixels, int width, int height, int str
     // the badge alone, which is the frame after the fade.
     const double share = static_cast<double>(std::min(fade_step, kMarkerFadeSteps - 1) + 1) / (kMarkerFadeSteps + 1);
     const int badge = static_cast<int>(std::lround(255.0 * share));
-    blend_bgra(pixels, stride, width, height, *image, 0, 0, 255 - badge);
+    blend_bgra(pixels, stride, width, height, *image, 0, 0, at(255 - badge));
     // art_for keeps a copy per state, so the words' pointer stays valid.
     if (const auto *ring = art_for(MarkerState::badge, height)) {
-      blend_bgra(pixels, stride, width, height, *ring, 0, 0, badge);
+      blend_bgra(pixels, stride, width, height, *ring, 0, 0, at(badge));
     }
     return;
   }
-  blend_bgra(pixels, stride, width, height, *image, 0, 0);
+  blend_bgra(pixels, stride, width, height, *image, 0, 0, opacity);
 }
 
 void Marker::draw_pointer(std::span<std::uint8_t> pixels, int width, int height, int stride, int x, int y) {

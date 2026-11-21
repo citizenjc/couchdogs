@@ -316,7 +316,7 @@ bool Stream::switch_source(const std::filesystem::path &pipewire_socket, bool jo
   }
   // After the captures, so a switch that threw above leaves the device marked the
   // way it was (still its own screen). Also when the socket did not change: the
-  // runner can answer the same socket with another screen id, and the five
+  // runner can answer the same socket with another screen id, and the three
   // seconds of words must still start.
   set_shown(joined, on_tv);
   return moved;
@@ -333,6 +333,7 @@ void Stream::set_shown(bool joined, bool on_tv) {
     // A different screen: the words start again, and a hold that was filling as
     // the device left has done its job.
     shown_at_ = std::chrono::steady_clock::now();
+    ring_at_ = shown_at_ + settings_.marker_words;
     leave_hold_ = false;
     // Another screen has its own pointer somewhere this stream never saw: the
     // drawn one waits for the device's next mouse input there.
@@ -390,6 +391,11 @@ void Stream::set_leave_hold(bool down, std::chrono::milliseconds duration) {
     leave_at_ = std::chrono::steady_clock::now();
     leave_duration_ = duration.count() > 0 ? duration : std::chrono::milliseconds{1000};
   } else {
+    // The ring dims again kMarkerDimAfter after the hold is cancelled, not
+    // straight back to the dim it had before it.
+    if (leave_hold_) {
+      ring_at_ = std::chrono::steady_clock::now();
+    }
     leave_hold_ = false;
   }
 }
@@ -401,6 +407,7 @@ Frame Stream::marked(const Frame &frame, std::chrono::steady_clock::time_point n
   MarkerState state = MarkerState::none;
   int progress = -1;
   int fade = -1;
+  int dim = 255;
   int pointer_x = -1;
   int pointer_y = -1;
   {
@@ -422,12 +429,18 @@ Frame Stream::marked(const Frame &frame, std::chrono::steady_clock::time_point n
       // hold still "down" well after that lost its cancel (padd restarted, a
       // datagram dropped), and must not leave a full "Leave" on the picture.
       leave_hold_ = false;
+      ring_at_ = now;
     }
     if (joined_ && leave_hold_) {
       // The hold is drawn locally, from one message: the frame follows the
       // clock, so no per-frame notice travels anywhere.
       progress = leave_frame(held, leave_duration_, kLeaveFrames);
     }
+    // The ring dims kMarkerDimAfter after it appeared, or after a hold ended
+    // (ring_at_). A hold is never dimmed: it fills at full opacity. Only the
+    // steps change, so the marked copy below is reused between them.
+    dim = marker_dim_opacity(
+        std::chrono::duration_cast<std::chrono::milliseconds>(now - ring_at_));
   }
   // The device's own notice ("Laptop joined", a prompt) and the join pill both
   // sit in the logo block's place; the notice is drawn last, so while it shows
@@ -443,12 +456,14 @@ Frame Stream::marked(const Frame &frame, std::chrono::steady_clock::time_point n
     marked_state_ = MarkerState::none;
     marked_progress_ = -1;
     marked_fade_ = -1;
+    marked_dim_ = -1;
     marked_pointer_x_ = -1;
     marked_pointer_y_ = -1;
     marked_notice_ = 0;
     return frame;
   }
   if (marked_frame_ && marked_state_ == state && marked_progress_ == progress && marked_fade_ == fade &&
+      marked_dim_ == dim &&
       marked_pointer_x_ == pointer_x && marked_pointer_y_ == pointer_y && marked_notice_ == notice_seq &&
       marked_from_.get() == frame.data.get() &&
       marked_height_ == frame.height && marked_width_ == frame.width && marked_stride_ == frame.stride) {
@@ -465,7 +480,8 @@ Frame Stream::marked(const Frame &frame, std::chrono::steady_clock::time_point n
   // The capture's buffer is shared with the pacer and possibly another stream of
   // the same screen (capture.hpp): never blend into it.
   *marked_frame_ = *frame.data;
-  marker_.draw(*marked_frame_, frame.width, frame.height, frame.stride, state, progress, fade);
+  marker_.draw(*marked_frame_, frame.width, frame.height, frame.stride, state, progress, fade,
+               progress >= 0 ? 255 : dim);
   if (notice) {
     int x = 0;
     int y = 0;
@@ -483,6 +499,7 @@ Frame Stream::marked(const Frame &frame, std::chrono::steady_clock::time_point n
   marked_state_ = state;
   marked_progress_ = progress;
   marked_fade_ = fade;
+  marked_dim_ = dim;
   marked_pointer_x_ = pointer_x;
   marked_pointer_y_ = pointer_y;
   marked_notice_ = notice_seq;

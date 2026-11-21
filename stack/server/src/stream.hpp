@@ -125,7 +125,7 @@ struct StreamSettings {
   /// How long the "On the TV" pill keeps its words after the stream switched to
   /// another screen (marker.hpp). A stream that never shows another screen never
   /// draws it, so this costs nothing on a device's own screen; a test shortens it
-  /// rather than waiting five seconds.
+  /// rather than waiting three seconds.
   std::chrono::milliseconds marker_words{kMarkerWords};
   /// How long the drawn mouse pointer stays after the device's last mouse move,
   /// click or scroll (marker.hpp); a test shortens it.
@@ -360,6 +360,10 @@ private:
   bool leave_hold_ = false;
   std::chrono::steady_clock::time_point leave_at_{};
   std::chrono::milliseconds leave_duration_{1000};
+  /// When the ring appeared (the words' end) or, after a hold, when the hold
+  /// ended: the ring dims kMarkerDimAfter after this (marker_dim_opacity), and
+  /// a hold shows at full opacity meanwhile.
+  std::chrono::steady_clock::time_point ring_at_{};
   /// How long past its duration a hold with no cancel still shows (marked()).
   static constexpr std::chrono::milliseconds kLeaveHoldGrace{1000};
   /// The pointer (pointer_to): where, as fractions of the screen, and when the
@@ -387,6 +391,8 @@ private:
   /// The progress frame the marked copy was built with, -1 for no hold.
   int marked_progress_ = -1;
   int marked_fade_ = -1;
+  /// The ring's opacity the marked copy was drawn with (255 at full).
+  int marked_dim_ = -1;
   /// The pointer's pixel the marked copy was drawn with, -1 for none.
   int marked_pointer_x_ = -1;
   int marked_pointer_y_ = -1;

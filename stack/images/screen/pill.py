@@ -14,9 +14,13 @@ Where it sits is the logo block at the home's top left (stack/shell/web/shell.cs
 #where): a notice with words takes exactly that block's shape (flush with the
 left edge, its height, its width, its round right end), opaque, so it covers
 the logo instead of mixing with it, and never grows past it: words too long
-for the block are set smaller, then cut with an ellipsis; the badge is a round 72 px pill
+for the block are set smaller, then cut with an ellipsis; the badge is a round 48 px pill
 centred in the block's space left of the dog mark, and the glyph of every words
 pill sits at that same centre, so the ring never moves when words grow out of it.
+The join ring is a quieter indicator than a notice: it is smaller than it was
+(48 px, owner 2026-11-21) and each drawer fades it down to DIM_SHARE of its
+opacity DIM_AFTER_MS after it appears, so a device that keeps watching another
+screen is not reminded of it all evening.
 Every art image is drawn on a canvas whose top left is the screen's top left,
 so a drawer places it at (0, 0) and the offsets scale with the art.
 
@@ -59,10 +63,13 @@ LOGO_R = 16.2
 BADGE_CX = LOGO_SPACE / 2           # the badge and every glyph centre here
 BADGE_CY = LOGO_TOP + LOGO_H / 2
 TEXT_X = LOGO_SPACE    # the words start where the dog mark does
-PILL_H = 72            # the badge's diameter
+PILL_H = 48            # the badge's diameter (owner: 48, was 72, 2026-11-21)
 BORDER = 4
 PAD_RIGHT = 36         # after the words, inside the round end
-GLYPH = 56             # the 64-unit glyph drawn at 56 px
+GLYPH = 56             # the 64-unit glyph drawn at 56 px in a words pill
+BADGE_GLYPH_PX = 37    # ... and at 37 px in the badge: 56 * 48 / 72, the share of
+                       # the 72 px badge the glyph was drawn for, so the ring keeps
+                       # the same size relative to the circle it sits in
 TEXT_PX = 40           # toast words
 PROGRESS_TEXT_PX = 34  # progress words: the meter shares the pill
 MIN_TEXT_PX = 28       # long words shrink to this, then lose their end to "…"
@@ -72,6 +79,10 @@ TRACK_H = 8
 PROGRESS_STEPS = 30    # frames the server bakes and picks from (marker.hpp)
 FADE_MS = 320          # the words crossfade into the ring in their last 320 ms
 FADE_STEPS = 8         # ... in this many steps (marker.hpp, the viewer's view.py)
+DIM_AFTER_MS = 10000   # the ring rests at full opacity this long after it appears
+DIM_SHARE = 0.4        # then it fades down to this share, over FADE_MS/FADE_STEPS
+                       # steps too, and stays there (marker.hpp, view.py). Steps, not
+                       # frames, for the same reason as the crossfade
 SS = 4                 # supersample, then downscale: smooth edges and text
 
 # --- Colours (the home screen's palette) -------------------------------------
@@ -163,6 +174,8 @@ def layout():
         "progress_steps": PROGRESS_STEPS,
         "fade_ms": FADE_MS,
         "fade_steps": FADE_STEPS,
+        "dim_after_ms": DIM_AFTER_MS,
+        "dim_opacity": round(255 * DIM_SHARE),
     }
 
 
@@ -190,6 +203,14 @@ def tab_box():
     """The logo block's shape: from past the screen's left edge to LOGO_W,
     the block's height and its round right end. Every words pill is this box."""
     return (-BORDER, LOGO_TOP, LOGO_W, LOGO_TOP + LOGO_H, 0.0, LOGO_R)
+
+
+def glyph_px(box):
+    """The glyph's size in `box`: the badge's 37 px, growing to a words pill's
+    56 px as a hold grows the pill out of the badge, so a hold's frame 0 is the
+    badge itself and the ring never jumps."""
+    share = _clamp01(((box[3] - box[1]) - PILL_H) / (LOGO_H - PILL_H))
+    return BADGE_GLYPH_PX + (GLYPH - BADGE_GLYPH_PX) * share
 
 
 def fit(words, size, measure, room=WORDS_W, least=MIN_TEXT_PX):
@@ -315,9 +336,9 @@ def _downscale(image):
     return image.resize((image.width // SS, image.height // SS), Image.LANCZOS)
 
 
-def _glyph_at_centre(draw, name):
-    half = GLYPH / 2
-    _draw_glyph(draw, name, (BADGE_CX - half) * SS, (BADGE_CY - half) * SS, GLYPH * SS)
+def _glyph_at_centre(draw, name, size):
+    half = size / 2
+    _draw_glyph(draw, name, (BADGE_CX - half) * SS, (BADGE_CY - half) * SS, size * SS)
 
 
 def render_words(words, glyph="screen", font_path=None, text_px=TEXT_PX):
@@ -327,18 +348,18 @@ def render_words(words, glyph="screen", font_path=None, text_px=TEXT_PX):
     box = tab_box()
     image, draw = _canvas(box)
     _pill(draw, box)
-    _glyph_at_centre(draw, glyph)
+    _glyph_at_centre(draw, glyph, GLYPH)
     draw.text((TEXT_X * SS - left, BADGE_CY * SS - (top + bottom) / 2), words, font=font, fill=WHITE)
     return _downscale(image)
 
 
 def render_badge(glyph=BADGE_GLYPH):
-    """The badge at ART_HEIGHT: a round pill with one glyph, no words,
+    """The badge at ART_HEIGHT: a small round pill with one glyph, no words,
     centred in the logo block's space left of the dog mark."""
     box = badge_box()
     image, draw = _canvas(box)
     _pill(draw, box)
-    _glyph_at_centre(draw, glyph)
+    _glyph_at_centre(draw, glyph, glyph_px(box))
     return _downscale(image)
 
 
@@ -351,7 +372,7 @@ def render_progress(t, words=LEAVE_WORDS, font_path=None):
     box, fade, fill = progress_shape(t)
     image, draw = _canvas(box)
     _pill(draw, box)
-    _glyph_at_centre(draw, BADGE_GLYPH)
+    _glyph_at_centre(draw, BADGE_GLYPH, glyph_px(box))
     if fade > 0:
         alpha = round(WHITE[3] * fade)
         draw.text((TEXT_X * SS - left, (BADGE_CY - 8) * SS - (top + bottom) / 2),
@@ -394,11 +415,12 @@ def pen_offset(size, scale):
 
 __all__ = [
     "ART_HEIGHT", "LOGO_TOP", "LOGO_H", "LOGO_SPACE", "LOGO_W", "LOGO_R", "BADGE_CX", "BADGE_CY", "TEXT_X",
-    "PILL_H", "BORDER", "PAD_RIGHT", "GLYPH",
+    "PILL_H", "BORDER", "PAD_RIGHT", "GLYPH", "BADGE_GLYPH_PX",
     "TEXT_PX", "PROGRESS_TEXT_PX", "MIN_TEXT_PX", "WORDS_W", "PAD_BOTTOM", "TRACK_H", "PROGRESS_STEPS",
+    "DIM_AFTER_MS", "DIM_SHARE",
     "SS", "WHITE", "ORANGE", "BG", "TRACK", "FONT_FAMILY", "FONT_WEIGHT", "FONT_FILE",
     "GLYPH_SHAPES", "BADGE_GLYPH", "JOINED_WORDS", "TV_WORDS", "LEAVE_WORDS", "HOME_WORDS",
-    "font_file", "glyph_shapes", "glyph_color", "layout", "badge_box", "tab_box", "fit",
+    "font_file", "glyph_shapes", "glyph_color", "layout", "badge_box", "tab_box", "glyph_px", "fit",
     "between", "inset", "track_color", "progress_shape", "render_words", "render_badge",
     "render_progress", "render_progress_frames", "at_height", "pen_offset",
 ]
