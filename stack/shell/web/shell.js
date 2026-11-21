@@ -991,6 +991,8 @@ function settingsRows() {
   // on every screen (ADR 0033). It only explains, so it has no value that
   // would read like something to switch.
   rows.push({ key: "controls", label: "Controls", value: "", more: true });
+  // The household's Bluetooth (ADR 0038): the host's adapter, from any home.
+  if (shared.household) rows.push({ key: "bluetooth", label: "Bluetooth", value: "", more: true });
   if (shared.household) rows.push({ key: "code", label: "Sign-in code", value: "", more: true });
   if (shared.household) {
     rows.push({ key: "group", label: "Group apps by kind", value: onOff(prefs.groupByKind) });
@@ -1064,6 +1066,7 @@ function settingsPlay() {
   if (row.key === "devices") return loadDevices(true);
   if (row.key === "join") return setJoinable(!shared.joinable);
   if (row.key === "controls") return openControls();
+  if (row.key === "bluetooth") return openBluetooth();
   if (row.key === "code") return openCode();
   if (row.key === "group") return setHousehold({ group_by_kind: !prefs.groupByKind }, "Cannot change it");
   if (row.key === "clock") return setHousehold({ clock: prefs.clock === "12h" ? "24h" : "12h" }, "Cannot change it");
@@ -1201,6 +1204,84 @@ function renameDevice(device, name) {
 function forgetDevice(device) {
   api("/api/devices/forget", { id: device.id }).then(() => loadDevices(true),
     (e) => fail("Cannot forget " + device.name, e));
+}
+
+// --- Bluetooth (ADR 0038) ------------------------------------------------------
+
+// The card lists paired devices and the pads, remotes and keyboards in pairing
+// mode nearby. It asks the runner to look while it is open (a scan lasts a
+// minute, so it asks again every 30 s) and reads the list every 2 s, keeping
+// the selection on the same device as rows come and go.
+const BT_POLL_MS = 2000;
+const BT_SCAN_MS = 30000;
+const BT_KINDS = { pad: "Controller", remote: "Remote", keyboard: "Keyboard", mouse: "Mouse",
+                   tablet: "Tablet", input: "Input device" };
+
+function openBluetooth() {
+  api("/api/bluetooth", { op: "scan" }).then((answer) => {
+    if (!settingsPage || card) return; // B left while the request was out
+    open({ kind: "menu", bt: { scanned: Date.now() }, title: "Bluetooth",
+           text: "Put a controller, remote or keyboard in pairing mode: it shows here.",
+           items: [], sel: 0 });
+    btDraw(answer);
+  }, (e) => { if (settingsPage && !card) message("Cannot reach Bluetooth", e.message); });
+}
+
+function btNote(device) {
+  const kind = BT_KINDS[device.kind] || "Device";
+  if (device.state === "pairing") return kind + ", pairing...";
+  if (device.paired) return kind + (device.connected ? ", connected" : ", paired") + ". A to forget";
+  if (device.state) return "Could not pair: " + device.state + ". A to try again";
+  return kind + ". A to pair";
+}
+
+function btDraw(answer) {
+  if (!card || !card.bt) return;
+  const was = (card.items[card.sel] || {}).address;
+  const items = [];
+  if (!answer.available) {
+    items.push({ label: answer.problem || "No Bluetooth on this machine", run: () => {} });
+  } else {
+    for (const device of answer.devices || []) {
+      items.push({
+        label: device.name, note: btNote(device), address: device.address,
+        keep: !device.paired,
+        run: device.paired ? () => btForgetCard(device)
+          : () => api("/api/bluetooth", { op: "pair", address: device.address })
+            .then(btDraw, (e) => fail("Cannot pair " + device.name, e)),
+      });
+    }
+    if (!items.length) items.push({ label: "Looking for devices...", run: () => {}, keep: true });
+  }
+  items.push({ label: "Close", run: () => {} });
+  card.items = items;
+  const again = items.findIndex((item) => was && item.address === was);
+  card.sel = again >= 0 ? again : Math.min(card.sel, items.length - 1);
+  drawItems();
+  clearTimeout(card.timer);
+  card.timer = setTimeout(btPoll, BT_POLL_MS);
+}
+
+function btPoll() {
+  if (!card || !card.bt) return;
+  const mine = card;
+  const scan = Date.now() - mine.bt.scanned >= BT_SCAN_MS;
+  if (scan) mine.bt.scanned = Date.now();
+  api("/api/bluetooth", scan ? { op: "scan" } : undefined).then(
+    (answer) => { if (card === mine) btDraw(answer); },
+    () => { if (card === mine) mine.timer = setTimeout(btPoll, BT_POLL_MS); });
+}
+
+// Forget asks first and starts on Keep, like a paired device's card.
+function btForgetCard(device) {
+  open({
+    kind: "menu", title: "Forget " + device.name + "?",
+    text: "It must pair again, from its own pairing button.",
+    items: [{ label: "Forget", run: () => api("/api/bluetooth", { op: "forget", address: device.address })
+                .then(() => openBluetooth(), (e) => fail("Cannot forget " + device.name, e)) },
+            { label: "Keep", run: () => openBluetooth() }],
+    sel: 1,
+  });
 }
 
 // --- First run: the wizard (M7c) ---------------------------------------------

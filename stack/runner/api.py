@@ -44,6 +44,13 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       Never an error: a notice is a courtesy
   POST /volume {change}               up, down or mute: the TV's own sound
                                       (ADR 0038), shown in the TV's pill
+  GET  /bluetooth                     {available, problem, scanning, devices:
+                                      [{address, name, kind, paired, connected,
+                                      state}]}: the household's Bluetooth
+                                      through the host's BlueZ (ADR 0038)
+  POST /bluetooth {op, address?}      scan (look for a minute), pair or forget
+                                      a listed device; the list after it.
+                                      Also under /screens/<device>/bluetooth
   POST /settings {joinable}           true | false: "Others can join this screen"
                                       (ADR 0027); off ends the joins there.
                                       {group_by_kind} and {clock: "24h"|"12h"}
@@ -198,6 +205,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from dockerapi import Docker, DockerError
 from focus import Screen
 import storeindex
+from bluetooth import Bluetooth
 from install import DEFAULT_STATE_DIR, InstallError, Installer
 from runner import (APPS_DIR, HouseholdConflict, PaddClient, Runner, RunnerBusy, RunnerError, StoreBusy,
                     WrongCode, log, tv_on)
@@ -222,6 +230,8 @@ SCREEN_PATH = re.compile(
 # A device shell's icon request: its RUNNER_URL ends in /screens/<device>, and
 # the icons are the household's, so the device part only has to be there.
 SCREEN_ICON_PATH = re.compile(r"^/screens/[^/]+/store/icon/(.+)$")
+# Bluetooth is the household's: any home's Settings card reaches the same one.
+BLUETOOTH_PATH = re.compile(r"^(?:/screens/[^/]+)?/bluetooth$")
 # A device shell's household calls (its RUNNER_URL ends in /screens/<device>).
 SCREEN_HOUSEHOLD_PATH = re.compile(r"^/screens/([^/]+)/household(?:/(code|wizard|signout))?$")
 
@@ -419,7 +429,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.call(lambda: registry.remove_app(device, app_id))
 
 
-def make_api(runner: Runner, host: str, port: int, screens: Screens | None = None) -> ThreadingHTTPServer:
+def make_api(runner: Runner, host: str, port: int, screens: Screens | None = None,
+             bluetooth: Bluetooth | None = None) -> ThreadingHTTPServer:
     # Built on first use, so a caller that only has a runner still serves the
     # TV paths (tests); main() passes the real one.
     state = {"screens": screens}
@@ -444,6 +455,8 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 return self.store_icon(icon.group(1))
             if self.path == "/typing":
                 return self.call(lambda: registry().typing_screens())
+            if BLUETOOTH_PATH.match(self.path):
+                return self.bluetooth_call(lambda: bluetooth.view())
             if self.path == "/household":
                 return self.call(runner.household_view)
             household = SCREEN_HOUSEHOLD_PATH.match(self.path)
@@ -461,6 +474,30 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 device = match.group(1)
                 return self.call(lambda: registry().store(device))
             self.reply(404, {"error": "not found"})
+
+        def bluetooth_call(self, fn):
+            if bluetooth is None:
+                return self.reply(200, {"available": False, "problem": "no Bluetooth on this machine",
+                                        "scanning": False, "devices": []})
+            try:
+                self.reply(200, fn())
+            except ValueError as e:  # a bad or unknown address
+                self.reply(400, {"error": str(e)})
+            except LookupError as e:  # BlueZ said no
+                self.reply(409, {"error": str(e)})
+
+        def bluetooth_post(self):
+            body = self.body()
+            if body is None:
+                return
+            op, address = body.get("op"), body.get("address")
+            if op == "scan":
+                return self.bluetooth_call(lambda: bluetooth.scan())
+            if op == "pair":
+                return self.bluetooth_call(lambda: bluetooth.pair(address))
+            if op == "forget":
+                return self.bluetooth_call(lambda: bluetooth.forget(address))
+            self.reply(400, {"error": 'expected {"op": "scan" | "pair" | "forget"}'})
 
         def store_icon(self, raw: str):
             """An icon the verified index lists: the id, never a path."""
@@ -502,6 +539,8 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 return self.household(owner, "/household/" + action)
             if self.path == "/notify":
                 return self.notify_screen(registry(), "tv")
+            if BLUETOOTH_PATH.match(self.path):
+                return self.bluetooth_post()
             if self.path == "/volume":
                 body = self.body()
                 if body is None:
@@ -712,9 +751,16 @@ def main():
                      args=(threading.Event(),), daemon=True,
                      name="store-retry").start()
     runner.storeindex.start_refresh(force=True)
+    # The household's Bluetooth (ADR 0038): pairing toasts go to the TV, the
+    # one screen a remote or pad on the host drives.
+    bluetooth = Bluetooth(notify=lambda text: screens.notify(
+        "tv", {"op": "toast", "text": text, "seconds": 4}),
+        auto=env.get("BLUETOOTH_AUTOPAIR", "1") != "0")
+    threading.Thread(target=bluetooth.forever, args=(threading.Event(),), daemon=True,
+                     name="bluetooth").start()
     port = int(env.get("RUNNER_PORT", "8980"))
     log(f"api: listening on 0.0.0.0:{port}")
-    make_api(runner, "0.0.0.0", port, screens).serve_forever()
+    make_api(runner, "0.0.0.0", port, screens, bluetooth).serve_forever()
 
 
 if __name__ == "__main__":

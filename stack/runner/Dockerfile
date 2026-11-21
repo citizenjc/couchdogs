@@ -26,7 +26,8 @@ RUN curl -fsSLo /usr/local/bin/cosign \
         | sha256sum -c - \
     && chmod 0755 /usr/local/bin/cosign
 ENV STORE_PUBKEY=/app/store.pub
-RUN pip install --no-cache-dir PyYAML==6.0.3
+# jeepney: the host's system D-Bus for Bluetooth (ADR 0038), pure Python.
+RUN pip install --no-cache-dir PyYAML==6.0.3 jeepney==0.9.0
 COPY runner/*.py runner/store.pub /app/
 COPY rom-aliases /couchdogs/rom-aliases
 # The store builds a redistribute: false app from the index's cached folder

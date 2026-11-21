@@ -400,6 +400,7 @@ DOCKER_ROOT=$(keep DOCKER_ROOT /var/lib/docker)
 STORE_INDEX=$(keep STORE_INDEX "")
 SHELL_MEM_LIMIT=$(keep SHELL_MEM_LIMIT 2g)
 SCREEN_IDLE_MINUTES=$(keep SCREEN_IDLE_MINUTES 30)
+BLUETOOTH_AUTOPAIR=$(keep BLUETOOTH_AUTOPAIR 1)
 WEB_PORT=$(keep WEB_PORT 8970)
 WEB_URL=$(keep WEB_URL "")
 # Detected every time, never kept: what the screens show when WEB_URL is empty.

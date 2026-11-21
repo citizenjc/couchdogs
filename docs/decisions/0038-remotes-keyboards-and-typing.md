@@ -1,6 +1,6 @@
 # 0038: TV remotes, keyboards and typing
 
-- Status: Proposed (owner's direction, 2026-11-21; parts 1, 3 and 5 built, the rest not yet)
+- Status: Proposed (owner's direction, 2026-11-21; parts 1, 2, 3 and 5 built, part 4 not yet)
 - Date: 2026-11-21
 
 ## Context
@@ -28,3 +28,7 @@ padd grabs every USB or Bluetooth node that is not a pad and sends its keys, but
 ## Amendment (2026-11-21): how part 3 works
 
 padd keeps a host node's volume keys from the app and posts `POST /volume {change: up|down|mute}` to the runner, which runs `pactl` in the TV's screen on its default sink (the HDMI sink every TV app and the join viewer play into): 5% a step, never past 100% (PipeWire's software gain clips there), up or down unmutes. The pill shows a `level` notice: the words and the hold's meter standing at the level, which stays in place while a key repeats. Always the TV's sound, also while the TV shows a device, since the sound plays on the TV. A device's own keys stay on the device.
+
+## Amendment (2026-11-21): how part 2 works
+
+The runner keeps one jeepney connection to the host's system bus (BlueZ ties discovery to the connection that started it). Settings has a Bluetooth row on every home with household rows: the card asks for a scan, lists paired devices and the near, named pads, remotes and keyboards, pairs with A (BlueZ's own Just Works pairing, no agent: a keyboard that wants a code typed is refused with those words) and forgets after a confirm. Auto-pair runs only while nothing that drives a screen is connected, takes the nearest named device whose Icon, Class, Appearance or HID service says pad, remote or keyboard, and tries each address once per 10 min, so a neighbour's laptop or headphones are never taken and a refusal does not loop. Pairs are trusted and connected, so they come back by themselves. `BLUETOOTH_AUTOPAIR=0` turns auto-pair off.

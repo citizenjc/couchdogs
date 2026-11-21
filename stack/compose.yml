@@ -204,8 +204,16 @@ services:
       # empty (this container is on a bridge and cannot see it).
       HOST_ADDRESS: ${HOST_ADDRESS:-}
       WEB_HOSTS: ${WEB_HOSTS:-}
+      # Bluetooth (ADR 0038): the host's bluetoothd over its system bus. With
+      # no Bluetooth pad, remote or keyboard connected the runner pairs the
+      # first one it finds in pairing mode; BLUETOOTH_AUTOPAIR=0 turns that off.
+      DBUS_SYSTEM_BUS_ADDRESS: unix:path=/run/host-dbus/system_bus_socket
+      BLUETOOTH_AUTOPAIR: ${BLUETOOTH_AUTOPAIR:-1}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      # The host's system bus, for bluetoothd only. Read-only is fine: a
+      # socket is connected to, never written as a file.
+      - /run/dbus:/run/host-dbus:ro
       - tv-x11:/tmp/.X11-unix
       # The TV screen's run directory, for its pill socket (ADR 0033): the
       # runner sends one datagram per notice there instead of a process per

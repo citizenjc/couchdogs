@@ -797,3 +797,31 @@ def test_notify_reaches_the_runner_as_a_toast(http, runner_api):
     assert runner_api["posts"][-1] == ("/notify", {"op": "toast", "text": "Signed in", "seconds": 4.0})
     assert post(http + "/api/notify", {"text": ""})[0] == 400
     assert post(http + "/api/notify", {"text": "Hi", "seconds": 61})[0] == 400
+
+
+# --- Bluetooth (ADR 0038) -------------------------------------------------------
+
+def test_bluetooth_list_and_ops_reach_the_runner(shell_url, runner_api):
+    listing = {"available": True, "problem": None, "scanning": True, "devices": []}
+    runner_api["replies"][("GET", "/bluetooth")] = (200, listing)
+    runner_api["replies"][("POST", "/bluetooth")] = (200, listing)
+    status, _, body = get(shell_url + "/api/bluetooth")
+    assert status == 200 and json.loads(body) == listing
+    assert post(shell_url + "/api/bluetooth", {"op": "scan", "address": "ignored"}) == (200, listing)
+    assert post(shell_url + "/api/bluetooth", {"op": "pair", "address": "AA:BB:CC:DD:EE:01"}) == (200, listing)
+    assert post(shell_url + "/api/bluetooth", {"op": "forget", "address": "AA:BB:CC:DD:EE:01"}) == (200, listing)
+    assert runner_api["posts"] == [
+        ("/bluetooth", {"op": "scan"}),
+        ("/bluetooth", {"op": "pair", "address": "AA:BB:CC:DD:EE:01"}),
+        ("/bluetooth", {"op": "forget", "address": "AA:BB:CC:DD:EE:01"}),
+    ]
+
+
+def test_bluetooth_refusals(shell_url, runner_api):
+    for body in ({"op": "pair"}, {"op": "forget", "address": 5}, {"op": "nope"}, "x"):
+        assert post(shell_url + "/api/bluetooth", body)[0] == 400
+    assert runner_api["posts"] == []
+    # The runner's own refusal comes back with its status and words.
+    runner_api["replies"][("POST", "/bluetooth")] = (409, {"error": "Bluetooth would not forget it"})
+    assert post(shell_url + "/api/bluetooth", {"op": "forget", "address": "AA:BB:CC:DD:EE:01"}) == (
+        409, {"error": "Bluetooth would not forget it"})

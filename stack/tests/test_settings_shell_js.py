@@ -293,6 +293,7 @@ def test_the_page_has_the_rows_the_owner_asked_for(page):
         ["Devices", ""],  # the count is the server's, and it has not answered yet
         ["Others can join this screen", "On"],
         ["Controls", ""],
+        ["Bluetooth", ""],
         ["Sign-in code", ""],
         ["Group apps by kind", "Off"],
         ["Clock", "24-hour"],
@@ -307,6 +308,7 @@ def test_a_device_home_has_the_household_rows_and_its_own_name(page):
         ["Devices", ""],
         ["Others can join this screen", "On"],
         ["Controls", ""],
+        ["Bluetooth", ""],
         ["Sign-in code", ""],
         ["Group apps by kind", "Off"],
         ["Clock", "24-hour"],

@@ -334,6 +334,7 @@ def test_the_settings_page_holds_the_households_options(page):
         ["Devices", ""],  # no answer yet: the count is the server's
         ["Others can join this screen", "On"],
         ["Controls", ""],  # every home, ADR 0033: explains, no value to switch
+        ["Bluetooth", ""],  # the household's adapter, ADR 0038
         ["Sign-in code", ""],
         ["Group apps by kind", "Off"],
         ["Clock", "24-hour"],
@@ -355,7 +356,7 @@ def test_a_device_shell_gets_its_own_row_and_the_households(page):
     # A paired device is the household's too (ADR 0029 as amended), and a
     # household may have no TV: the devices and the sign-in code are on every home.
     assert [row[0] for row in page["deviceSettings"]["rows"]] == [
-        "Devices", "Others can join this screen", "Controls", "Sign-in code", "Group apps by kind",
+        "Devices", "Others can join this screen", "Controls", "Bluetooth", "Sign-in code", "Group apps by kind",
         "Clock", "About"]
 
 

@@ -1,0 +1,374 @@
+"""The household's Bluetooth through the host's BlueZ (ADR 0038 part 2), against
+a fake bus: listing, discovery, auto-pair rules, pairing and forgetting, and
+the runner API's /bluetooth paths."""
+
+import pytest
+
+import api
+import bluetooth as bt
+from test_runner_api import FakeRunner, FakeScreens, request, serve
+
+ADAPTER = "/org/bluez/hci0"
+PAD = "AA:BB:CC:DD:EE:01"
+REMOTE = "AA:BB:CC:DD:EE:02"
+PHONE = "AA:BB:CC:DD:EE:03"
+MOUSE = "AA:BB:CC:DD:EE:04"
+
+
+def v(sig, value):
+    return (sig, value)
+
+
+def device(address, name=None, icon=None, paired=False, connected=False, rssi=-60,
+           klass=None, appearance=None, uuids=None):
+    props = {"Address": v("s", address), "Adapter": v("o", ADAPTER),
+             "Alias": v("s", name or address.replace(":", "-")),
+             "Paired": v("b", paired), "Connected": v("b", connected)}
+    if name:
+        props["Name"] = v("s", name)
+    if icon:
+        props["Icon"] = v("s", icon)
+    if rssi is not None:
+        props["RSSI"] = v("n", rssi)
+    if klass is not None:
+        props["Class"] = v("u", klass)
+    if appearance is not None:
+        props["Appearance"] = v("q", appearance)
+    if uuids is not None:
+        props["UUIDs"] = v("as", uuids)
+    return props
+
+
+class FakeBus:
+    """A BlueZ that answers GetManagedObjects from `objects` and records calls.
+    Shared by every connection the code opens, like the real bus."""
+
+    def __init__(self):
+        self.objects = {ADAPTER: {bt.ADAPTER: {"Powered": v("b", True), "Discovering": v("b", False)}}}
+        self.calls = []
+        self.fail = {}  # method -> BusError
+        self.closed = 0
+
+    def add(self, address, **kw):
+        path = f"{ADAPTER}/dev_{address.replace(':', '_')}"
+        self.objects[path] = {bt.DEVICE: device(address, **kw)}
+        return path
+
+    def managed(self):
+        if "GetManagedObjects" in self.fail:
+            raise self.fail["GetManagedObjects"]
+        return self.objects
+
+    def call(self, path, interface, method, signature="", body=(), timeout=5.0):
+        self.calls.append((path, method, body))
+        if method in self.fail:
+            raise self.fail[method]
+        adapter = self.objects[ADAPTER][bt.ADAPTER]
+        if method == "StartDiscovery":
+            adapter["Discovering"] = v("b", True)
+        elif method == "StopDiscovery":
+            adapter["Discovering"] = v("b", False)
+        elif method == "Pair":
+            self.objects[path][bt.DEVICE]["Paired"] = v("b", True)
+        elif method == "Connect":
+            self.objects[path][bt.DEVICE]["Connected"] = v("b", True)
+        elif method == "RemoveDevice":
+            del self.objects[body[0]]
+        return ()
+
+    def set(self, path, interface, name, signature, value):
+        self.calls.append((path, "Set", (name, value)))
+
+    def close(self):
+        self.closed += 1
+
+    def methods(self):
+        return [m for _, m, _ in self.calls]
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+@pytest.fixture
+def bus():
+    return FakeBus()
+
+
+@pytest.fixture
+def clock():
+    return Clock()
+
+
+def make(bus, clock, **kw):
+    toasts = []
+    jobs = []
+    blue = bt.Bluetooth(notify=toasts.append, bus_factory=lambda: bus, clock=clock,
+                        start=jobs.append, **kw)
+    blue.toasts, blue.jobs_run = toasts, jobs
+    return blue
+
+
+def run_jobs(blue):
+    while blue.jobs_run:
+        blue.jobs_run.pop(0)()
+
+
+def test_kinds():
+    assert bt.kind_of(device(PAD, icon="input-gaming")) == "pad"
+    assert bt.kind_of(device(PAD, icon="input-keyboard")) == "keyboard"
+    assert bt.kind_of(device(PAD, icon="input-mouse")) == "mouse"
+    # Classic peripheral, minor "remote control".
+    assert bt.kind_of(device(PAD, klass=0x00050C)) == "remote"
+    assert bt.kind_of(device(PAD, appearance=0x0180)) == "remote"
+    assert bt.kind_of(device(PAD, uuids=["00001812-0000-1000-8000-00805F9B34FB"])) == "input"
+    assert bt.kind_of(device(PAD, icon="phone", klass=0x5A020C)) is None
+
+
+def test_names_are_cleaned():
+    assert bt.clean_name("Pad\x00\x1b[31m" + "x" * 80) == ("Pad[31m" + "x" * 80)[:bt.NAME_MAX]
+    assert bt.clean_name(None) == ""
+
+
+def test_auto_pairs_the_nearest_input_device_when_nothing_is_connected(bus, clock):
+    far = bus.add(PAD, name="Far pad", icon="input-gaming", rssi=-80)
+    near = bus.add(REMOTE, name="Remote", klass=0x00050C, rssi=-40)
+    bus.add(PHONE, name="Phone", icon="phone", rssi=-30)
+    bus.add(MOUSE, name="Mouse", icon="input-mouse", rssi=-20)
+    blue = make(bus, clock)
+    blue.tick()
+    assert "StartDiscovery" in bus.methods()
+    assert len(blue.jobs_run) == 1
+    run_jobs(blue)
+    assert (near, "Pair", ()) in bus.calls
+    assert (near, "Set", ("Trusted", True)) in bus.calls
+    assert (near, "Connect", ()) in bus.calls
+    assert not any(c[0] == far and c[1] == "Pair" for c in bus.calls)
+    assert blue.toasts == ["Paired Remote"]
+    # Now something drives the home: discovery stops, no more auto-pair.
+    blue.tick()
+    assert bus.methods()[-1] == "StopDiscovery"
+    assert blue.jobs_run == []
+
+
+def test_no_auto_pair_while_a_pad_is_connected(bus, clock):
+    bus.add(PAD, name="Pad", icon="input-gaming", paired=True, connected=True)
+    bus.add(REMOTE, name="Remote", klass=0x00050C)
+    blue = make(bus, clock)
+    blue.tick()
+    assert blue.jobs_run == []
+    assert "StartDiscovery" not in bus.methods()
+
+
+def test_no_auto_pair_for_unnamed_or_out_of_range_or_when_off(bus, clock):
+    bus.add(PAD, icon="input-gaming")  # no Name: only an address
+    bus.add(REMOTE, name="Remote", klass=0x00050C, rssi=None)  # cached, not answering now
+    blue = make(bus, clock)
+    blue.tick()
+    assert blue.jobs_run == []
+    bus.add(REMOTE, name="Remote", klass=0x00050C)
+    off = make(bus, clock, auto=False)
+    off.tick()
+    assert off.jobs_run == []
+    assert "StartDiscovery" in bus.methods()  # the first one's auto discovery
+
+
+def test_a_failed_auto_pair_waits_ten_minutes(bus, clock):
+    bus.add(PAD, name="Pad", icon="input-gaming")
+    bus.fail["Pair"] = bt.BusError("x", "org.bluez.Error.AuthenticationFailed")
+    blue = make(bus, clock)
+    blue.tick()
+    run_jobs(blue)
+    assert blue.toasts == ["Could not pair Pad"]
+    assert blue.view()["devices"][0]["state"] == "it wants a code typed on it"
+    clock.now += 60
+    blue.tick()
+    assert blue.jobs_run == []
+    clock.now += bt.AUTO_RETRY_SECONDS
+    blue.tick()
+    assert len(blue.jobs_run) == 1
+
+
+def test_scan_keeps_discovery_on_for_a_minute_then_stops(bus, clock):
+    bus.add(PAD, name="Pad", icon="input-gaming", paired=True, connected=True)
+    blue = make(bus, clock)
+    view = blue.scan()
+    assert view["scanning"] is True
+    assert bus.methods().count("StartDiscovery") == 1
+    clock.now += 30
+    blue.tick()
+    assert bus.methods().count("StartDiscovery") == 1
+    clock.now += bt.SCAN_SECONDS
+    blue.tick()
+    assert bus.methods()[-1] == "StopDiscovery"
+
+
+def test_view_lists_paired_and_nearby_input_devices_only(bus, clock):
+    bus.add(PAD, name="Pad", icon="input-gaming", paired=True, connected=True, rssi=None)
+    bus.add(REMOTE, name="Remote", klass=0x00050C)
+    bus.add(PHONE, name="Phone", icon="phone")
+    bus.add(MOUSE, icon="input-keyboard")  # unnamed: not listed
+    blue = make(bus, clock, auto=False)
+    blue.tick()
+    view = blue.view()
+    assert view["available"] is True
+    assert [(d["name"], d["kind"], d["paired"], d["connected"]) for d in view["devices"]] == [
+        ("Pad", "pad", True, True), ("Remote", "remote", False, False)]
+
+
+def test_pair_from_the_page(bus, clock):
+    path = bus.add(REMOTE, name="Remote", klass=0x00050C)
+    blue = make(bus, clock, auto=False)
+    blue.tick()
+    view = blue.pair(REMOTE.lower())
+    assert view["devices"][0]["state"] == "pairing"
+    blue.pair(REMOTE)  # a second press while it pairs starts nothing new
+    assert len(blue.jobs_run) == 1
+    run_jobs(blue)
+    assert (path, "Pair", ()) in bus.calls
+    assert blue.toasts == ["Paired Remote"]
+    blue.tick()
+    with pytest.raises(ValueError):
+        blue.pair(REMOTE)  # already paired
+
+
+def test_pair_tolerates_already_exists_and_a_failed_connect(bus, clock):
+    path = bus.add(REMOTE, name="Remote", klass=0x00050C)
+    bus.fail["Pair"] = bt.BusError("x", "org.bluez.Error.AlreadyExists")
+    bus.fail["Connect"] = bt.BusError("x", "org.bluez.Error.Failed")
+    blue = make(bus, clock, auto=False)
+    blue.tick()
+    blue.pair(REMOTE)
+    run_jobs(blue)
+    assert (path, "Set", ("Trusted", True)) in bus.calls
+    assert blue.toasts == ["Paired Remote"]
+    assert blue.jobs == {}
+
+
+def test_bad_or_unknown_addresses_are_refused(bus, clock):
+    blue = make(bus, clock)
+    blue.tick()
+    for address in (None, "", "nope", "AA:BB:CC:DD:EE", "../../x", PAD):
+        with pytest.raises(ValueError):
+            blue.pair(address)
+        with pytest.raises(ValueError):
+            blue.forget(address)
+
+
+def test_forget_removes_and_is_not_auto_paired_back(bus, clock):
+    path = bus.add(PAD, name="Pad", icon="input-gaming", paired=True)
+    blue = make(bus, clock)
+    blue.tick()
+    view = blue.forget(PAD)
+    assert (ADAPTER, "RemoveDevice", (path,)) in bus.calls
+    assert view["devices"] == []
+    # The pad is still in pairing mode nearby: auto-pair leaves it alone.
+    bus.add(PAD, name="Pad", icon="input-gaming")
+    blue.tick()
+    assert blue.jobs_run == []
+
+
+def test_forget_refused_by_bluez(bus, clock):
+    bus.add(PAD, name="Pad", icon="input-gaming", paired=True)
+    bus.fail["RemoveDevice"] = bt.BusError("x", "org.bluez.Error.DoesNotExist")
+    blue = make(bus, clock)
+    blue.tick()
+    with pytest.raises(LookupError):
+        blue.forget(PAD)
+
+
+def test_no_bus_is_not_available_and_retries_later(clock):
+    tries = []
+
+    def factory():
+        tries.append(1)
+        raise bt.BusError("no system bus (FileNotFoundError)")
+
+    blue = bt.Bluetooth(bus_factory=factory, clock=clock, start=lambda fn: None)
+    blue.tick()
+    blue.tick()
+    assert len(tries) == 1
+    view = blue.view()
+    assert view["available"] is False and view["problem"] == "no Bluetooth on this machine"
+    clock.now += bt.RECONNECT_SECONDS + 1
+    blue.tick()
+    assert len(tries) == 2
+
+
+def test_no_adapter(bus, clock):
+    del bus.objects[ADAPTER]
+    blue = make(bus, clock)
+    blue.tick()
+    assert blue.view() == {"available": False, "problem": "no Bluetooth adapter",
+                           "scanning": False, "devices": []}
+
+
+def test_a_lost_bus_starts_over(bus, clock):
+    bus.add(PAD, name="Pad", icon="input-gaming", paired=True, connected=True)
+    blue = make(bus, clock)
+    blue.scan()
+    assert blue.scanning_by_us
+    bus.fail["GetManagedObjects"] = bt.BusError("gone", "gone")
+    blue.tick()
+    assert blue.bus is None and not blue.scanning_by_us and bus.closed == 1
+    del bus.fail["GetManagedObjects"]
+    clock.now += bt.RECONNECT_SECONDS + 1
+    blue.tick()
+    assert blue.scanning_by_us
+    assert bus.methods().count("StartDiscovery") == 2
+
+
+# --- the API ----------------------------------------------------------------
+
+
+@pytest.fixture
+def api_url(bus, clock):
+    fake = FakeRunner()
+    blue = make(bus, clock, auto=False)
+    bus.add(REMOTE, name="Remote", klass=0x00050C)
+    srv = api.make_api(fake, "127.0.0.1", 0, FakeScreens(fake), blue)
+    yield serve(srv), blue
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_api_lists_scans_pairs_and_forgets(api_url, bus):
+    url, blue = api_url
+    blue.tick()
+    code, body = request(url + "/bluetooth")
+    assert code == 200 and body["devices"][0]["name"] == "Remote"
+    code, body = request(url + "/screens/d0123456789ab/bluetooth", "POST", {"op": "scan"})
+    assert code == 200 and body["scanning"] is True
+    code, body = request(url + "/bluetooth", "POST", {"op": "pair", "address": REMOTE})
+    assert code == 200 and body["devices"][0]["state"] == "pairing"
+    run_jobs(blue)
+    blue.tick()
+    code, body = request(url + "/bluetooth", "POST", {"op": "forget", "address": REMOTE})
+    assert code == 200 and body["devices"] == []
+
+
+def test_api_errors(api_url, bus):
+    url, blue = api_url
+    blue.tick()
+    assert request(url + "/bluetooth", "POST", {"op": "dance"})[0] == 400
+    assert request(url + "/bluetooth", "POST", {"op": "pair", "address": "x"})[0] == 400
+    bus.add(PAD, name="Pad", icon="input-gaming", paired=True)
+    blue.tick()
+    bus.fail["RemoveDevice"] = bt.BusError("x", "org.bluez.Error.Failed")
+    assert request(url + "/bluetooth", "POST", {"op": "forget", "address": PAD})[0] == 409
+
+
+def test_api_without_bluetooth():
+    fake = FakeRunner()
+    srv = api.make_api(fake, "127.0.0.1", 0, FakeScreens(fake))
+    url = serve(srv)
+    try:
+        code, body = request(url + "/bluetooth")
+        assert code == 200 and body["available"] is False
+    finally:
+        srv.shutdown()
+        srv.server_close()

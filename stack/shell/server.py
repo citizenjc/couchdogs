@@ -218,6 +218,13 @@ class RunnerShell:
     def devices(self) -> dict:
         return {"devices": self.pair.devices()}
 
+    # Bluetooth (ADR 0038): the household's, through the runner, 1:1.
+    def bluetooth(self) -> dict:
+        return self._runner("GET", "/bluetooth", relay_all=True)
+
+    def bluetooth_op(self, body: dict) -> dict:
+        return self._runner("POST", "/bluetooth", body, relay_all=True)
+
     def rename_device(self, id: str, name: str) -> dict:
         return self.pair.rename(id, name)
 
@@ -440,6 +447,8 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
                 return self.api(shell.household)
             if path == "/api/devices":
                 return self.api(shell.devices)
+            if path == "/api/bluetooth":
+                return self.api(shell.bluetooth)
             try:
                 file = (root / path.lstrip("/")).resolve()
                 if file.is_dir():
@@ -467,7 +476,7 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
                              "/api/settings", "/api/devices/rename", "/api/devices/forget",
                              "/api/store/install", "/api/store/remove",
                              "/api/household/code", "/api/household/signout",
-                             "/api/household/wizard"):
+                             "/api/household/wizard", "/api/bluetooth"):
                 return self.reply(404, {"error": "not found"})
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
@@ -481,6 +490,14 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
                         or not 0 < seconds <= 60):
                     return self.reply(400, {"error": 'expected {"text": "...", "seconds": 4}'})
                 return self.api(lambda: shell.notify(text.strip()[:200], float(seconds)))
+            if self.path == "/api/bluetooth":
+                op = body.get("op") if isinstance(body, dict) else None
+                address = body.get("address") if isinstance(body, dict) else None
+                if op not in ("scan", "pair", "forget") or (
+                        op != "scan" and not isinstance(address, str)):
+                    return self.reply(400, {"error": 'expected {"op": "scan" | "pair" | "forget", "address"}'})
+                wanted = {"op": op} if op == "scan" else {"op": op, "address": address}
+                return self.api(lambda: shell.bluetooth_op(wanted))
             if self.path == "/api/household/code":
                 seen = body.get("last_login") if isinstance(body, dict) else None
                 return self.api(lambda: shell.code(seen))
