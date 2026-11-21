@@ -32,6 +32,14 @@ def test_env_example_lists_all_vars():
     assert used <= listed, used - listed
 
 
+
+def test_web_gets_the_settings_web_py_reads():
+    # web.py reads these from its own environment: without them a page opened
+    # by name answers 421 and the Get the app link ignores the override.
+    env = COMPOSE["services"]["web"]["environment"]
+    for name in ("WEB_URL", "WEB_HOSTS", "LAUNCHER_RELEASES_URL"):
+        assert name in env, name
+
 BUILD = yaml.safe_load((STACK / "compose.build.yml").read_text())
 BUILD_SERVICES_BY_NAME = BUILD["services"]
 PREFIXED = "${IMAGE_PREFIX-ghcr.io/citizenjc/}couchdogs-"

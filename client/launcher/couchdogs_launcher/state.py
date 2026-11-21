@@ -30,11 +30,16 @@ def load(path) -> dict:
     name = data.get("server_name")
     address = data.get("address")
     moonlight = data.get("moonlight")
+    # Empty values count as missing: an empty address would be streamed to,
+    # an empty argv would have no program to start.
     if not (
         isinstance(name, str)
+        and name
         and isinstance(address, str)
+        and address
         and isinstance(moonlight, list)
-        and all(isinstance(part, str) for part in moonlight)
+        and moonlight
+        and all(isinstance(part, str) and part for part in moonlight)
     ):
         return {}
     return {"server_name": name, "address": address, "moonlight": moonlight}

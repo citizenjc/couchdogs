@@ -264,6 +264,11 @@ services:
       - "${WEB_PORT:-8970}:8970"
     environment:
       RUNNER_URL: http://runner:8980
+      # web.py reads these itself: the names the page answers to (421 for any
+      # other name) and the Get the app link.
+      WEB_URL: ${WEB_URL:-}
+      WEB_HOSTS: ${WEB_HOSTS:-}
+      LAUNCHER_RELEASES_URL: ${LAUNCHER_RELEASES_URL:-}
     depends_on: [runner]
     volumes:
       - pair-sock:/run/couchdogs-pair

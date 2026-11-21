@@ -39,6 +39,18 @@ def test_load_wrong_types_is_no_saved_server(tmp_path):
     assert state.load(path) == {}
 
 
+def test_load_empty_values_is_no_saved_server(tmp_path):
+    path = tmp_path / "couchdogs-launcher.json"
+    for data in (
+        {"server_name": "", "address": "192.0.2.10", "moonlight": ["moonlight"]},
+        {"server_name": "n", "address": "", "moonlight": ["moonlight"]},
+        {"server_name": "n", "address": "a", "moonlight": []},
+        {"server_name": "n", "address": "a", "moonlight": [""]},
+    ):
+        path.write_text(json.dumps(data), encoding="utf-8")
+        assert state.load(path) == {}
+
+
 def test_load_round_trip(tmp_path):
     path = tmp_path / "couchdogs-launcher.json"
     state.save(path, SAVED)

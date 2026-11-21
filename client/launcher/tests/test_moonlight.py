@@ -83,6 +83,31 @@ def test_is_paired_unreachable_host_fails():
     assert moonlight.is_paired(["moonlight"], "192.0.2.99", run=run) is False
 
 
+def test_list_exit_statuses_from_listapps_cpp():
+    # moonlight-qt app/cli/listapps.cpp: 0 apps listed, 1 paired but the app
+    # list failed, -1 not paired (255 on Linux and macOS, -1 on Windows).
+    assert moonlight.list_says_paired(0) is True
+    assert moonlight.list_says_paired(1) is True
+    assert moonlight.list_says_paired(255) is False
+    assert moonlight.list_says_paired(-1) is False
+
+
+def test_find_moonlight_windows_without_programfiles(monkeypatch):
+    # The fallback is the absolute C:\Program Files, not the drive-relative
+    # C:Program Files.
+    monkeypatch.delenv("PROGRAMFILES", raising=False)
+    exe = os.path.join("C:\\Program Files", "Moonlight Game Streaming", "Moonlight.exe")
+    assert moonlight.find_moonlight("windows", exists=fake_exists({exe})) == [exe]
+
+
+def test_from_picked_opens_a_macos_bundle(tmp_path):
+    bundle = tmp_path / "Moonlight.app"
+    bundle.mkdir()
+    assert moonlight.from_picked(str(bundle)) == str(bundle / "Contents" / "MacOS" / "Moonlight")
+    exe = tmp_path / "Moonlight.exe"
+    assert moonlight.from_picked(str(exe)) == str(exe)
+
+
 def test_new_pin_is_four_digits():
     pin = moonlight.new_pin()
     assert isinstance(pin, str)

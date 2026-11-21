@@ -35,7 +35,9 @@ def find_moonlight(
     re-checked with `exists(mo[0])` before use, so an update that moved or
     removed it falls back to the "Install Moonlight first" screen."""
     if system == "windows":
-        program_files = os.environ.get("PROGRAMFILES", os.path.join("C:", "Program Files"))
+        # The fallback keeps the backslash: os.path.join("C:", ...) would be the
+        # drive-relative "C:Program Files".
+        program_files = os.environ.get("PROGRAMFILES", "C:\\Program Files")
         candidate = os.path.join(program_files, "Moonlight Game Streaming", "Moonlight.exe")
         return [candidate] if exists(candidate) else None
     if system == "darwin":
@@ -60,6 +62,10 @@ def list_cmd(mo: list[str], address: str) -> list[str]:
 
 
 def pair_cmd(mo: list[str], address: str, pin: str) -> list[str]:
+    """`pair` opens Moonlight's own pairing window and exits 0 whether the
+    pairing worked or not (moonlight-qt app/gui/CliPair.qml quits with 0 when
+    its success or error dialog closes), so its exit status says nothing:
+    the caller asks `list` afterwards."""
     return mo + ["pair", address, "--pin", pin]
 
 
@@ -67,22 +73,38 @@ def stream_cmd(mo: list[str], address: str, app: str = "Couchdogs") -> list[str]
     return mo + ["stream", address, app]
 
 
-def is_paired(mo: list[str], address: str, run=subprocess.run) -> bool:
-    """Whether Moonlight is paired with the host at `address`, from `list`.
+def list_says_paired(code: int) -> bool:
+    """Whether a `list` exit status means the host is paired.
 
-    Moonlight reports "not paired" as a failing exit status with "has not been
-    paired" on stderr (moonlight-qt src/app/cli/listapps.cpp: it exits -1 in
-    the PS_PAIRED else-branch), and a paired host as exit 0. A host that
-    cannot be reached fails the same way, so both read as "not paired" here;
-    the discovery side is what tells an unreachable host from a missing one.
+    From moonlight-qt app/cli/listapps.cpp: exit 0 is paired with the app list
+    printed; exit 1 is paired but the app list request threw; a host that is
+    not paired exits -1 ("has not been paired" on stderr, translated, so only
+    the status is used), as does a host that cannot be reached within its
+    30 s search. -1 reads as 255 on Linux and macOS and as -1 on Windows.
+    The caller only asks hosts that just answered /serverinfo, so -1 means
+    "not paired" in practice.
     """
+    return code in (0, 1)
+
+
+def is_paired(mo: list[str], address: str, run=subprocess.run) -> bool:
+    """Whether Moonlight is paired with the host at `address`, from `list`
+    (see list_says_paired)."""
     result = run(
         list_cmd(mo, address),
         capture_output=True,
         text=True,
         check=False,
     )
-    return result.returncode == 0
+    return list_says_paired(result.returncode)
+
+
+def from_picked(path: str) -> str:
+    """The executable inside a hand-picked Moonlight. On macOS the file dialog
+    returns the Moonlight.app bundle, a folder that cannot be started."""
+    if path.endswith(".app") and os.path.isdir(path):
+        return os.path.join(path, "Contents", "MacOS", "Moonlight")
+    return path
 
 
 def new_pin() -> str:

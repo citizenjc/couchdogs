@@ -18,6 +18,10 @@ Window {
     title: "Couchdogs"
     color: "#0e1116"
 
+    // Back from a stream: take the keyboard again, or arrows and Esc would
+    // go to whatever window had it during the stream.
+    onVisibleChanged: if (visible) { raise(); requestActivate() }
+
     function afterAction(index) {
         switch (index) {
         case 0: launcher.reconnect(); break
@@ -30,6 +34,10 @@ Window {
     Loader {
         id: screen
         anchors.fill: parent
+        // A Loader is a focus scope: without this, a screen's own
+        // focus: true never becomes active focus, and Esc / B would do
+        // nothing on the countdown and PIN screens.
+        focus: true
         sourceComponent: {
             switch (launcher.state) {
             case "no_moonlight": return noMoonlightScreen
@@ -44,6 +52,13 @@ Window {
     }
 
     Component { id: blank; Item {} }
+
+    // Qt buttons click on Space only; the pad's A arrives as Return.
+    component PadButton: Button {
+        font.pixelSize: 28
+        Keys.onReturnPressed: clicked()
+        Keys.onEnterPressed: clicked()
+    }
 
     // --- Install Moonlight first ------------------------------------------
 
@@ -66,12 +81,29 @@ Window {
                 horizontalAlignment: Text.AlignHCenter
                 Layout.alignment: Qt.AlignHCenter
             }
-            Button {
-                text: "Choose Moonlight..."
-                font.pixelSize: 28
+            RowLayout {
+                spacing: 16
                 Layout.alignment: Qt.AlignHCenter
-                onClicked: moonlightDialog.open()
-                Component.onCompleted: forceActiveFocus()
+                PadButton {
+                    id: chooseButton
+                    text: "Choose Moonlight..."
+                    onClicked: moonlightDialog.open()
+                    KeyNavigation.right: getButton
+                    Component.onCompleted: forceActiveFocus()
+                }
+                PadButton {
+                    id: getButton
+                    text: "Get Moonlight"
+                    onClicked: Qt.openUrlExternally("https://moonlight-stream.org")
+                    KeyNavigation.left: chooseButton
+                }
+            }
+            Text {
+                text: launcher.message
+                color: "#9aa4b2"
+                font.pixelSize: 22
+                visible: launcher.message !== ""
+                Layout.alignment: Qt.AlignHCenter
             }
         }
     }
@@ -128,6 +160,10 @@ Window {
                     if (currentIndex >= 0)
                         launcher.pickServer(currentIndex)
                 }
+                // Down past the last server (or with none) reaches the
+                // address field; after the list had its turn at the key.
+                KeyNavigation.down: addressField
+                KeyNavigation.priority: KeyNavigation.AfterItem
                 Component.onCompleted: currentIndex = count > 0 ? 0 : -1
                 onCountChanged: {
                     if (currentIndex < 0 && count > 0)
@@ -145,11 +181,17 @@ Window {
                     placeholderText: "Address"
                     color: "white"
                     font.pixelSize: 26
+                    onAccepted: launcher.addByAddress(text)
+                    KeyNavigation.up: serverList
+                    KeyNavigation.down: addButton
                 }
-                Button {
+                PadButton {
+                    id: addButton
                     text: "Add by address"
                     font.pixelSize: 26
                     onClicked: launcher.addByAddress(addressField.text)
+                    KeyNavigation.up: addressField
+                    KeyNavigation.left: addressField
                 }
             }
             Component.onCompleted: serverList.forceActiveFocus()
@@ -177,6 +219,14 @@ Window {
                     text: "Approve it on the TV, on any Couchdogs home, or on the LAN page. Press B or Esc to go back."
                     color: "#9aa4b2"
                     font.pixelSize: 22
+                }
+                // For the mouse; not focused, so A on the PIN screen does
+                // not back out by accident.
+                Button {
+                    text: "Back"
+                    font.pixelSize: 24
+                    focusPolicy: Qt.NoFocus
+                    onClicked: launcher.back()
                 }
             }
         }
@@ -263,12 +313,24 @@ Window {
                 Layout.maximumWidth: 800
                 wrapMode: Text.Wrap
             }
-            Button {
-                text: "Try again"
-                font.pixelSize: 28
+            RowLayout {
+                spacing: 16
                 Layout.alignment: Qt.AlignHCenter
-                onClicked: launcher.retry()
-                Component.onCompleted: forceActiveFocus()
+                PadButton {
+                    id: retryButton
+                    text: "Try again"
+                    onClicked: launcher.retry()
+                    KeyNavigation.right: errorBackButton
+                    Keys.onEscapePressed: launcher.back()
+                    Component.onCompleted: forceActiveFocus()
+                }
+                PadButton {
+                    id: errorBackButton
+                    text: "Back"
+                    onClicked: launcher.back()
+                    KeyNavigation.left: retryButton
+                    Keys.onEscapePressed: launcher.back()
+                }
             }
         }
     }

@@ -90,7 +90,13 @@ LAUNCHER_PLACEHOLDER = "__LAUNCHER_RELEASES_URL__"
 
 
 def launcher_url(env) -> str:
-    return env.get("LAUNCHER_RELEASES_URL") or DEFAULT_LAUNCHER_URL
+    # Only a web link: escaping keeps the value inside the href, but a
+    # javascript: (or any other scheme) value would still run or misfire
+    # when a household member taps it.
+    url = (env.get("LAUNCHER_RELEASES_URL") or "").strip()
+    if url.lower().startswith(("https://", "http://")):
+        return url
+    return DEFAULT_LAUNCHER_URL
 
 
 def host_ok(header: str | None, names: set[str]) -> bool:

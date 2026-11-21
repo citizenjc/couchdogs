@@ -85,3 +85,44 @@ def test_refresh_address_keeps_saved_when_not_found():
 def test_refresh_address_keeps_saved_on_empty_browse():
     saved = discovery.Server("Living room", "192.0.2.10", 47989)
     assert discovery.refresh_address(saved, []) == saved
+
+
+def test_probe_broken_http_is_not_a_server():
+    import http.client
+
+    def fetch(url):
+        raise http.client.RemoteDisconnected("closed")
+
+    assert discovery.probe("192.0.2.14", fetch=fetch) is None
+
+
+def test_probe_typed_garbage_is_not_a_server():
+    # "Add by address" passes what was typed; a value that makes no URL is
+    # "nobody answered", not a crash of the probe thread.
+    assert discovery.probe("my box") is None
+
+
+def test_browse_cancels_its_browser(monkeypatch):
+    # Review: the zeroconf browse leaves no thread behind.
+    import threading
+    import zeroconf
+
+    calls = []
+
+    class FakeZeroconf:
+        def close(self):
+            calls.append("close")
+
+    class FakeBrowser:
+        def __init__(self, zc, type_, listener):
+            calls.append(type_)
+
+        def cancel(self):
+            calls.append("cancel")
+
+    monkeypatch.setattr(zeroconf, "Zeroconf", FakeZeroconf)
+    monkeypatch.setattr(zeroconf, "ServiceBrowser", FakeBrowser)
+    before = threading.active_count()
+    assert discovery.browse(seconds=0) == []
+    assert calls == ["_nvstream._tcp.local.", "cancel", "close"]
+    assert threading.active_count() == before

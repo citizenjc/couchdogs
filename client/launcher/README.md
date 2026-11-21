@@ -10,7 +10,7 @@ The launcher drives [stock Moonlight](https://moonlight-stream.org)'s command li
 
 ## Getting it
 
-CI builds it on every `launcher-v*` tag; the packages are attached to that tag's release (Windows zip, macOS dmg, Linux AppImage). The Linux AppImage is the one to add to Steam on a handheld. To build from source instead:
+CI builds it on every `launcher-v*` tag; the packages are attached to that tag's release (Windows zip, macOS dmg for Apple silicon Macs, Linux AppImage). The Linux AppImage is the one to add to Steam on a handheld. To build from source instead:
 
 ```
 cd client/launcher
@@ -22,9 +22,9 @@ The app icon (`icons/`) is rendered from `brand/couchdogs-icon.svg`.
 
 ## First open
 
-The builds are unsigned, so each OS warns once. Windows SmartScreen: "More info", then "Run anyway". macOS Gatekeeper: right-click (or Control-click) Couchdogs.app, choose Open, then Open again; or run `xattr -d com.apple.quarantine /Applications/Couchdogs.app` once. Linux: `chmod +x Couchdogs-linux-x86_64.AppImage`.
+The builds are unsigned, so each OS warns once. Windows SmartScreen: "More info", then "Run anyway". macOS Gatekeeper: open Couchdogs.app once, then System Settings, Privacy & Security, "Open Anyway" (on macOS 14 and older, Control-click it and choose Open also works); or run `xattr -d com.apple.quarantine /Applications/Couchdogs.app` once. Linux: `chmod +x Couchdogs-linux-x86_64.AppImage`.
 
-The launcher remembers its server in `couchdogs-launcher.json` in your config folder (Windows `%APPDATA%`, macOS `~/Library/Application Support`, Linux `~/.config`): the server's name and address and the Moonlight to run. Nothing else is stored. If the server's address changes, the launcher finds it again by name over mDNS.
+The launcher remembers its server in `couchdogs-launcher.json` in its config folder (Windows `%LOCALAPPDATA%\couchdogs-launcher\couchdogs-launcher`, macOS `~/Library/Application Support/couchdogs-launcher`, Linux `~/.config/couchdogs-launcher`): the server's name and address and the Moonlight to run. Nothing else is stored. If the server's address changes, the launcher finds it again by name over mDNS. Pairing opens Moonlight's own pair window with the same PIN the launcher shows; the launcher then asks Moonlight whether it worked.
 
 ## Development
 
@@ -46,4 +46,4 @@ The launcher follows this repository's licence (open question 5 in the roadmap).
 | Reading gamepads | [PySDL2](https://github.com/py-sdl/py-sdl2) | zlib |
 | The SDL2 libraries PySDL2 loads | [pysdl2-dll](https://github.com/py-sdl/py-sdl2-dll) | MIT, bundling SDL2 (zlib) |
 | The packaged build | [PyInstaller](https://pyinstaller.org) | GPL-2.0 with a bootloader exception, used unmodified as a build tool |
-| The Linux package | [appimagetool](https://github.com/AppImage/appimagetool) 1.9.1, [AppImageKit](https://github.com/AppImage/AppImageKit) runtime | MIT |
+| The Linux package | [appimagetool](https://github.com/AppImage/appimagetool) 1.9.1 and the [type2-runtime](https://github.com/AppImage/type2-runtime) it embeds | MIT |

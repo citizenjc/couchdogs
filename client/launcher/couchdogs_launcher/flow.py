@@ -18,9 +18,10 @@ States and how they are reached:
                   stream that fails at once cannot loop.
     error         a pair attempt failed: the reason and Try again.
 
-app.py checks pairing itself (``moonlight.is_paired``) and reports through
-``paired(ok, reason)``, which covers both that check and the outcome of the
-pair command: both say whether this launcher may stream from the server.
+app.py checks pairing itself (Moonlight's ``list``, read with
+``moonlight.list_says_paired``) and reports through ``paired(ok, reason)``:
+for a picked server, for the saved one during the countdown, and after the
+pair command (whose own exit status says nothing, so ``list`` is asked again).
 """
 
 from . import discovery, moonlight

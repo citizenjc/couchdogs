@@ -546,6 +546,13 @@ def test_launcher_url_comes_from_the_environment(runner, pair_socket, tmp_path):
     assert web.launcher_url({}) == "https://github.com/citizenjc/couchdogs/releases/latest"
 
 
+def test_launcher_url_is_only_a_web_link():
+    default = "https://github.com/citizenjc/couchdogs/releases/latest"
+    assert web.launcher_url({"LAUNCHER_RELEASES_URL": "javascript:alert(1)"}) == default
+    assert web.launcher_url({"LAUNCHER_RELEASES_URL": "  "}) == default
+    assert web.launcher_url({"LAUNCHER_RELEASES_URL": "http://builds.lan/couchdogs/"}) == "http://builds.lan/couchdogs/"
+
+
 def test_store_icon_needs_signing_in_and_relays_the_type(lan):
     # ADR 0030: icons come from the runner's verified cache through this page.
     resp, _body = lan.call("GET", "/api/store/icon/plex", headers={})
