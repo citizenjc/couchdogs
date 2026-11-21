@@ -1,26 +1,26 @@
-"""The join ring's PNGs: the server's baked art and the viewer's ring.
+"""The status pill's PNGs: the server's baked art and the viewer's "On <device>".
 
 The look lives in one module, `stack/images/screen/pill.py` (ADR 0033): the
 geometry, colours, glyphs and fonts of the one pill every notice uses. This
 script is its command line, and writes:
 
   * into this folder, run with no arguments (the server bakes these):
-      join-badge.png        the ring, while joined
+      on-tv-pill.png        "On the TV"
+      on-screen-pill.png    "On another screen"
+      join-badge.png        the ring alone, while joined
       leave-00.png ... leave-29.png   a hold filling up: the ring growing into
                                       "Leave" with its meter
       pointer.png           the mouse pointer a device's stream draws
                             (Gamescope's PipeWire capture has none, ADR 0028)
   * for the viewer (stack/images/viewer/view.sh runs it at start):
-      make_marker.py --height 720 --out DIR
-    writes glyph.png, the ring, for a screen `--height` tall.
-
-No words: the joined screen's own toast says who joined (runner `join()`), so
-a second pill with words said the same thing twice (owner, 2026-11-20).
+      make_marker.py --words "On Phone" --glyph handheld --height 720 \
+                     --font F --out DIR
+    writes pill.png and glyph.png for a screen `--height` tall.
 
 The art is drawn for a 1080p screen and every drawer scales it to its own
 height, so the pill keeps its share of the picture: the margin is 12 px and
-the ring 72 px tall at 1080p, two thirds of that at 720p. It supersamples 4x
-and downscales, so the border stays smooth.
+the pill 72 px tall at 1080p, two thirds of that at 720p. It supersamples 4x
+and downscales, so the border and the text stay smooth.
 
     uv run --no-project --with pillow python stack/server/brand/make_marker.py
 
@@ -78,6 +78,11 @@ def render_pointer():
 def server_art(out):
     """The server's baked PNGs, at the server's 1080p frame height."""
     made = []
+    for name, words in (("on-tv-pill.png", pill.TV_WORDS),
+                        ("on-screen-pill.png", pill.JOINED_WORDS)):
+        image = pill.render_words(words)
+        image.save(os.path.join(out, name))
+        made.append((name, image.size))
     badge = pill.render_badge()
     badge.save(os.path.join(out, "join-badge.png"))
     made.append(("join-badge.png", badge.size))
@@ -94,14 +99,20 @@ def server_art(out):
 
 
 def viewer(argv):
-    """--height H --out DIR: the ring for a screen H tall, as glyph.png in DIR."""
+    """--words W --glyph tv|handheld --height H --font F --out DIR: the pill and
+    the badge alone for a screen H tall, as pill.png and glyph.png in DIR."""
     p = argparse.ArgumentParser(prog="make_marker.py")
+    p.add_argument("--words", required=True)
+    p.add_argument("--glyph", choices=sorted(pill.GLYPH_SHAPES), default="screen")
     p.add_argument("--height", type=int, default=pill.ART_HEIGHT)
+    p.add_argument("--font", default=None)
     p.add_argument("--out", required=True)
     a = p.parse_args(argv)
-    ring = pill.at_height(pill.render_badge(), a.height)
-    ring.save(os.path.join(a.out, "glyph.png"))
-    print(f"glyph.png {ring.size[0]}x{ring.size[1]}")
+    words = pill.at_height(pill.render_words(a.words, a.glyph, a.font), a.height)
+    alone = pill.at_height(pill.render_badge(), a.height)
+    words.save(os.path.join(a.out, "pill.png"))
+    alone.save(os.path.join(a.out, "glyph.png"))
+    print(f"pill.png {words.size[0]}x{words.size[1]}, glyph.png {alone.size[0]}x{alone.size[1]}")
 
 
 def main():

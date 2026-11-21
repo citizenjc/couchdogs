@@ -85,12 +85,12 @@ def font_file(path=None):
 #   ("rect", x0, y0, x1, y1, radius, colour)   a rounded rectangle
 #   ("ring", cx, cy, radius, width, colour)     an annulus (the join ring)
 GLYPH_SHAPES = {
-    # A display: the overlay's toasts.
+    # A display, for "On the TV" and "On another screen": the words say which.
     "screen": [
         ("rect", 6, 10, 58, 44, 4, "white"),
         ("rect", 11, 15, 53, 39, 1.5, "orange"),
     ],
-    # A handheld's body, in the same style.
+    # The viewer's "On <device>": the same style, a handheld's body.
     "handheld": [
         ("rect", 2, 16, 62, 48, 12, "white"),
         ("rect", 18, 21, 46, 43, 1.5, "orange"),
@@ -102,6 +102,8 @@ GLYPH_SHAPES = {
 }
 COLORS = {"white": WHITE, "orange": ORANGE}
 BADGE_GLYPH = "ring"
+JOINED_WORDS = "On another screen"
+TV_WORDS = "On the TV"
 LEAVE_WORDS = "Leave"
 HOME_WORDS = "Home"
 
@@ -291,7 +293,7 @@ __all__ = [
     "ART_HEIGHT", "MARGIN", "PILL_H", "BORDER", "PAD_LEFT", "PAD_RIGHT", "GAP", "GLYPH",
     "TEXT_PX", "PROGRESS_TEXT_PX", "PAD_BOTTOM", "TRACK_H", "TRACK_MIN", "PROGRESS_STEPS",
     "SS", "WHITE", "ORANGE", "BG", "TRACK", "FONT_FAMILY", "FONT_WEIGHT", "FONT_FILE",
-    "GLYPH_SHAPES", "BADGE_GLYPH", "LEAVE_WORDS", "HOME_WORDS",
+    "GLYPH_SHAPES", "BADGE_GLYPH", "JOINED_WORDS", "TV_WORDS", "LEAVE_WORDS", "HOME_WORDS",
     "font_file", "glyph_shapes", "glyph_color", "layout", "render_words", "render_badge",
     "render_progress", "render_progress_frames", "at_height", "pen_offset",
 ]

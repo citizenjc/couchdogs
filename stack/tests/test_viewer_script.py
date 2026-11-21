@@ -27,11 +27,11 @@ def bin_dir(tmp_path: Path) -> Path:
         '#!/bin/bash\necho "PIPEWIRE_REMOTE=$PIPEWIRE_REMOTE"\nprintf "%s\\n" "$@"\n')
     (d / "view-run").chmod(0o755)
     # python3 stands in for the marker script: it logs its arguments and writes
-    # the ring's PNG into --out (FAIL_MARKER=1 makes it fail).
+    # the two PNGs into --out (FAIL_MARKER=1 makes it fail).
     (d / "python3").write_text(
         '#!/bin/bash\necho "marker: $*" >&2\n[[ -z "${FAIL_MARKER:-}" ]] || exit 1\n'
         'while [[ $# -gt 0 ]]; do [[ $1 == --out ]] && out=$2; shift; done\n'
-        'touch "$out/glyph.png"\n')
+        'touch "$out/pill.png" "$out/glyph.png"\n')
     (d / "python3").chmod(0o755)
     return d
 
@@ -44,7 +44,8 @@ def fake_root(bin_dir: Path, text: str | None):
 
 def run(bin_dir: Path, **env: str) -> subprocess.CompletedProcess:
     base = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "WATCH_PIPEWIRE": "/run/watch/pipewire-0",
-            "VIEW_WAIT": "1", "VIEW_RUN": str(bin_dir / "view-run"), "VIEW_MARKER": "/m/make_marker.py"}
+            "VIEW_WAIT": "1", "VIEW_RUN": str(bin_dir / "view-run"), "VIEW_MARKER": "/m/make_marker.py",
+            "VIEW_FONT": "/f/Quicksand-Bold.ttf"}
     return subprocess.run(["bash", str(VIEW)], env={**base, **env},
                           capture_output=True, text=True, timeout=10)
 
@@ -55,7 +56,7 @@ def test_pipeline_scales_to_the_tv_root(bin_dir):
     assert r.returncode == 0, r.stderr
     args = r.stdout.splitlines()
     assert args[0] == "PIPEWIRE_REMOTE=/run/watch/pipewire-0"
-    # The runner's first argument is the quiet time before the ring fades in.
+    # The runner's first argument is how long the marker's words stay up.
     assert args[1] == "5"
     assert "add-borders=true" in args
     assert "video/x-raw,width=1920,height=1080,pixel-aspect-ratio=1/1" in args
@@ -88,33 +89,32 @@ def test_needs_the_watched_socket(bin_dir):
     assert "WATCH_PIPEWIRE" in r.stderr
 
 
-def test_the_tv_marks_the_joined_screen_with_the_ring(bin_dir):
+def test_the_tv_says_whose_screen_it_shows(bin_dir):
     fake_root(bin_dir, ROOT_1080)
     r = run(bin_dir, WATCH_NAME="João's handheld")
     assert r.returncode == 0, r.stderr
     args = r.stdout.splitlines()
-    # The same ring a device that joined another screen sees, from the same
-    # script, drawn for the TV's height; no words (the watched screen's own
-    # toast says who joined) and so no name.
-    assert "marker: /m/make_marker.py --height 1080 --out " in r.stderr
-    assert "João" not in r.stderr
+    # The same marker a device on the TV sees, from the same script: the
+    # handheld glyph and the device's name, drawn for the TV's height.
+    assert ("marker: /m/make_marker.py --words On João's handheld --glyph handheld "
+            "--height 1080 --font /f/Quicksand-Bold.ttf --out ") in r.stderr
     caps = args.index("video/x-raw,width=1920,height=1080,pixel-aspect-ratio=1/1")
     # Drawn after the scale, so it sits in the TV picture's corner at TV size,
-    # hidden until view.py fades it in.
-    assert args.count("gdkpixbufoverlay") == 1
-    assert caps < args.index("name=glyph") < args.index("ximagesink")
+    # the pill first and the glyph hidden until view.py swaps them.
+    assert args.count("gdkpixbufoverlay") == 2
+    assert caps < args.index("name=pill") < args.index("name=glyph") < args.index("ximagesink")
+    assert any(a.startswith("location=") and a.endswith("/pill.png") for a in args)
     assert any(a.startswith("location=") and a.endswith("/glyph.png") for a in args)
     assert "alpha=0" in args
-    # At the marker's 12 px margin from the top left at 1080p, the corner the
-    # watched screen's own pill uses.
-    assert "offset-x=12" in args and "offset-y=12" in args
-    # No text element: textoverlay was the giant label and a freeze.
+    # Top left at the marker's 12 px margin at 1080p.
+    assert args.count("offset-x=12") == 2 and args.count("offset-y=12") == 2
+    # No text element any more: textoverlay was the giant label and a freeze.
     assert "textoverlay" not in args
 
 
 def test_marker_scales_with_the_tv(bin_dir):
     fake_root(bin_dir, ROOT_1080.replace("1920", "1280").replace("1080", "720"))
-    r = run(bin_dir)
+    r = run(bin_dir, WATCH_NAME="Phone")
     assert r.returncode == 0, r.stderr
     assert "--height 720" in r.stderr
     assert "offset-x=8" in r.stdout.splitlines()
@@ -130,28 +130,33 @@ def test_no_marker_art_still_shows_the_picture(bin_dir):
     assert "gdkpixbufoverlay" not in args and "ximagesink" in args
 
 
-def test_no_name_still_gets_the_ring(bin_dir):
+def test_no_name_no_label(bin_dir):
     fake_root(bin_dir, ROOT_1080)
     r = run(bin_dir)
     assert r.returncode == 0, r.stderr
-    assert r.stdout.splitlines().count("gdkpixbufoverlay") == 1
+    assert "gdkpixbufoverlay" not in r.stdout.splitlines()
+    assert "marker:" not in r.stderr
 
 
-def test_the_marker_script_draws_the_viewers_ring(tmp_path):
-    # The real script, as the viewer runs it: the ring alone, scaled to the
-    # TV's height (72 px at 1080p, 48 at 720p).
+def test_the_marker_script_draws_the_viewers_pill(tmp_path):
+    # The real script, as the viewer runs it: one pill and one glyph, the
+    # marker's height scaled to the TV's (72 px at 1080p, 48 at 720p).
     image = pytest.importorskip("PIL.Image")
     script = STACK / "server/brand/make_marker.py"
-    r = subprocess.run([sys.executable, str(script), "--height", "720", "--out", str(tmp_path)],
+    font = STACK / "shell/web/brand/Quicksand-Bold.ttf"
+    r = subprocess.run([sys.executable, str(script), "--words", "On Phone", "--glyph", "handheld",
+                        "--height", "720", "--font", str(font), "--out", str(tmp_path)],
                        capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stderr
-    assert image.open(tmp_path / "glyph.png").size == (48, 48)
-    assert not (tmp_path / "pill.png").exists()
+    pill = image.open(tmp_path / "pill.png")
+    glyph = image.open(tmp_path / "glyph.png")
+    assert pill.size[1] == 48 and glyph.size == (48, 48)
+    assert pill.size[0] > pill.size[1] * 3
 
 
-def test_the_viewer_fades_the_ring_in_like_the_stream():
+def test_the_viewer_crossfades_the_words_into_the_ring_like_the_stream():
     # The same steps as the server's marker (pill.FADE_MS, pill.FADE_STEPS), so
-    # the TV's ring and a device's fade alike; view.py imports gi only in main.
+    # the TV's pill and a device's fade alike; view.py imports gi only in main.
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(STACK / "images/screen"))
     sys.path.insert(0, str(STACK / "images/viewer"))
@@ -163,5 +168,7 @@ def test_the_viewer_fades_the_ring_in_like_the_stream():
     assert (view.FADE_MS, view.FADE_STEPS) == (pill.FADE_MS, pill.FADE_STEPS)
     alphas = view.fade_alphas()
     assert len(alphas) == pill.FADE_STEPS + 1
-    assert alphas[-1] == 1.0
-    assert alphas == sorted(alphas) and 0 < alphas[0] < 1
+    assert alphas[-1] == (0.0, 1.0)
+    pills = [a for a, _ in alphas]
+    assert pills == sorted(pills, reverse=True) and 0 < pills[0] < 1
+    assert all(abs(a + b - 1.0) < 1e-9 for a, b in alphas)

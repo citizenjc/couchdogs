@@ -3,9 +3,9 @@
 # pipeline that shows a device screen on the TV. The runner starts it
 # (stack/runner/viewer.py); it runs as retro like any app.
 #
-# Built from stack/ (`-f images/viewer/Dockerfile`), like the runner: the join
-# ring is drawn by the server's own marker script, so both sides of a join look
-# alike.
+# Built from stack/ (`-f images/viewer/Dockerfile`), like the runner: the
+# "On <device>" marker is drawn by the server's own marker script with the home
+# screen's font, so both sides of a join look alike.
 FROM couchdogs-base:local
 
 # GStreamer from Fedora 45 (release-repo builds, as the other images) and
@@ -23,5 +23,7 @@ RUN dnf -y install \
 # the screen image is built from stack/images/screen alone; the viewer copies it
 # next to make_marker.py, which imports it.
 COPY server/brand/make_marker.py images/screen/pill.py images/viewer/view.py /usr/local/lib/couchdogs/
+# Quicksand Bold, SIL OFL 1.1 (its licence travels with it).
+COPY shell/web/brand/Quicksand-Bold.ttf shell/web/brand/OFL.txt /usr/local/share/couchdogs/
 COPY images/viewer/view.sh /usr/local/bin/couchdogs-view
 CMD ["/usr/local/bin/couchdogs-view"]

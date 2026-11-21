@@ -114,3 +114,14 @@ then the ring alone at the top left margin, the corner the joined screen's own
 pill uses once its toast is gone. A hold still grows the ring into "Leave",
 also during the quiet time. The words PNGs and the one-row-lower offset are
 gone; the art module keeps the glyphs the overlay uses.
+
+## Amendment (2026-11-21): no join toast, the joiner's pill speaks
+
+The joined screen's "<device> joined" toast was in the joiner's own picture
+(the stream is that screen, notices included), so a laptop read "Laptop
+joined" and the TV, watching a device, read "The TV joined". The runner no
+longer toasts a join (a leave still toasts: the leaver is gone from that
+picture). The stream marker and the TV's viewer draw their words again ("On
+the TV", "On another screen", "On <device>") for 5 s, fading into the ring,
+now top left at the margin since no join toast holds the first row. The
+joined screen's people see who watches on its Join page.

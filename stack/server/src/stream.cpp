@@ -408,8 +408,8 @@ Frame Stream::marked(const Frame &frame, std::chrono::steady_clock::time_point n
       pointer_y = std::min(frame.height - 1, static_cast<int>(pointer_y_ * frame.height));
     }
     const auto since = std::chrono::duration_cast<std::chrono::milliseconds>(now - shown_at_);
-    state = marker_state(joined_, since, settings_.marker_quiet);
-    fade = marker_fade_step(since, settings_.marker_quiet);
+    state = marker_state(joined_, on_tv_, since, settings_.marker_words);
+    fade = marker_fade_step(since, settings_.marker_words);
     const auto held = std::chrono::duration_cast<std::chrono::milliseconds>(now - leave_at_);
     if (leave_hold_ && held > leave_duration_ + kLeaveHoldGrace) {
       // The action fires at the hold's end and padd cancels just before it; a

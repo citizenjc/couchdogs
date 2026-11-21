@@ -121,11 +121,11 @@ struct StreamSettings {
     /// How long the screen may stay unreachable before the stream gives up.
     std::chrono::milliseconds screen_give_up{60000};
   } recovery;
-  /// How long after a switch to a joined screen the join ring stays away, so
-  /// the joined screen's own toast speaks first (marker.hpp). A stream that
-  /// never shows another screen never draws it, so this costs nothing on a
-  /// device's own screen; a test shortens it rather than waiting five seconds.
-  std::chrono::milliseconds marker_quiet{kMarkerQuiet};
+  /// How long the "On the TV" pill keeps its words after the stream switched to
+  /// another screen (marker.hpp). A stream that never shows another screen never
+  /// draws it, so this costs nothing on a device's own screen; a test shortens it
+  /// rather than waiting five seconds.
+  std::chrono::milliseconds marker_words{kMarkerWords};
   /// How long the drawn mouse pointer stays after the device's last mouse move,
   /// click or scroll (marker.hpp); a test shortens it.
   std::chrono::milliseconds pointer_idle{kPointerIdle};

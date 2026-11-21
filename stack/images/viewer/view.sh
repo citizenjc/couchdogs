@@ -38,26 +38,32 @@ width=${size%x*}
 height=${size#*x}
 echo "view: showing $WATCH_PIPEWIRE at ${width}x${height}" >&2
 
-# The join ring while the TV shows another screen: the same ring a device that
-# joined another screen sees (ADR 0033, stack/server/src/marker.hpp), drawn by
-# the same script (stack/server/brand/make_marker.py) from the same art module
-# (stack/images/screen/pill.py). Nothing for $quiet_seconds s, while the watched
-# screen's own toast says the TV joined (no words of our own: two pills said
-# one thing, owner 2026-11-20), then the ring fades in, top left at the 12 px
-# margin (1080p), like the server's. The server blends its ring into a
-# device's stream; the viewer has no server in its path, so it overlays the PNG
-# here and view.py fades it in.
+# "On <device>" while the TV shows another screen: the same status pill a device
+# that joined the TV sees (ADR 0033, stack/server/src/marker.hpp), drawn by the
+# same script (stack/server/brand/make_marker.py) from the same art module
+# (stack/images/screen/pill.py) with the handheld glyph and the device's name:
+# the pill for $words_seconds s, then the join ring alone, top left at the
+# 12 px margin (1080p), like the server's. The watched screen gets no "joined"
+# toast: it would show here too, naming the TV on the TV (owner, 2026-11-21). The server blends its pill into a device's stream; the
+# viewer has no server in its path, so it overlays the PNGs here and view.py
+# swaps them.
 marker=${VIEW_MARKER:-/usr/local/lib/couchdogs/make_marker.py}
 run=${VIEW_RUN:-/usr/local/lib/couchdogs/view.py}
-quiet_seconds=5
+font=${VIEW_FONT:-/usr/local/share/couchdogs/Quicksand-Bold.ttf}
+words_seconds=5
 label=()
-art=$(mktemp -d)
-if python3 "$marker" --height "$height" --out "$art" >&2; then
-    margin=$(( height * 12 / 1080 ))
-    label=(! gdkpixbufoverlay name=glyph "location=$art/glyph.png"
-           "offset-x=$margin" "offset-y=$margin" alpha=0)
-else
-    echo "view: no marker art, showing the picture without it" >&2
+if [[ -n "${WATCH_NAME:-}" ]]; then
+    art=$(mktemp -d)
+    if python3 "$marker" --words "On $WATCH_NAME" --glyph handheld --height "$height" \
+            --font "$font" --out "$art" >&2; then
+        margin=$(( height * 12 / 1080 ))
+        label=(! gdkpixbufoverlay name=pill "location=$art/pill.png"
+               "offset-x=$margin" "offset-y=$margin"
+               ! gdkpixbufoverlay name=glyph "location=$art/glyph.png"
+               "offset-x=$margin" "offset-y=$margin" alpha=0)
+    else
+        echo "view: no marker art, showing the picture without it" >&2
+    fi
 fi
 
 export PIPEWIRE_REMOTE=$WATCH_PIPEWIRE
@@ -70,7 +76,7 @@ export PIPEWIRE_REMOTE=$WATCH_PIPEWIRE
 # sink's QoS, once from a textoverlay label). Stamping each frame with the
 # time it was read gives them rising timestamps. qos=false stays: sync=false
 # draws each frame as it comes, so QoS has nothing to add.
-exec "$run" "$quiet_seconds" \
+exec "$run" "$words_seconds" \
     pipewiresrc target-object=gamescope always-copy=true do-timestamp=true \
     ! queue max-size-buffers=2 leaky=downstream \
     ! videoconvert ! videoscale add-borders=true \
