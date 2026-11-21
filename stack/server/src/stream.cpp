@@ -191,7 +191,13 @@ StreamFactory real_stream_factory() {
 // --- One stream ---------------------------------------------------------------
 
 Stream::Stream(StreamSettings settings, RtpPorts &ports, StreamFactory factory)
-    : settings_(std::move(settings)), ports_(ports), factory_(std::move(factory)) {}
+    : settings_(std::move(settings)), ports_(ports), factory_(std::move(factory)) {
+  if (!settings_.pipewire_socket.empty()) {
+    // The screen's run directory holds its PipeWire socket and its overlay's
+    // frame file side by side (stack/images/screen/entry.sh).
+    notice_.emplace(settings_.pipewire_socket.parent_path() / kNoticeFileName);
+  }
+}
 
 Stream::~Stream() { stop(); }
 
@@ -423,7 +429,12 @@ Frame Stream::marked(const Frame &frame, std::chrono::steady_clock::time_point n
       progress = leave_frame(held, leave_duration_, kLeaveFrames);
     }
   }
-  if (state == MarkerState::none && progress < 0 && pointer_x < 0) {
+  // The device's own notice ("Laptop joined", a prompt) takes the first row,
+  // the screen's notice row; the join pill is a row below it (marker.cpp), so
+  // both show.
+  const NoticeFrame *notice = notice_ ? notice_->poll() : nullptr;
+  const std::uint64_t notice_seq = notice ? notice_->seq() : 0;
+  if (state == MarkerState::none && progress < 0 && pointer_x < 0 && !notice) {
     // Nothing to draw (its own screen, pointer idle): the copy is not needed
     // again until the next mark, which must not reuse it, since the capture may
     // now hand out a buffer at the address the last one had.
@@ -434,10 +445,11 @@ Frame Stream::marked(const Frame &frame, std::chrono::steady_clock::time_point n
     marked_fade_ = -1;
     marked_pointer_x_ = -1;
     marked_pointer_y_ = -1;
+    marked_notice_ = 0;
     return frame;
   }
   if (marked_frame_ && marked_state_ == state && marked_progress_ == progress && marked_fade_ == fade &&
-      marked_pointer_x_ == pointer_x && marked_pointer_y_ == pointer_y &&
+      marked_pointer_x_ == pointer_x && marked_pointer_y_ == pointer_y && marked_notice_ == notice_seq &&
       marked_from_.get() == frame.data.get() &&
       marked_height_ == frame.height && marked_width_ == frame.width && marked_stride_ == frame.stride) {
     // The same captured picture and the same art as last tick: the copy from then
@@ -454,6 +466,13 @@ Frame Stream::marked(const Frame &frame, std::chrono::steady_clock::time_point n
   // the same screen (capture.hpp): never blend into it.
   *marked_frame_ = *frame.data;
   marker_.draw(*marked_frame_, frame.width, frame.height, frame.stride, state, progress, fade);
+  if (notice) {
+    int x = 0;
+    int y = 0;
+    if (const auto *image = notice_->scaled_for(frame.width, frame.height, x, y)) {
+      blend_bgra(*marked_frame_, frame.stride, frame.width, frame.height, *image, x, y);
+    }
+  }
   if (pointer_x >= 0) {
     // Over the pill, as a pointer is over everything on a screen.
     marker_.draw_pointer(*marked_frame_, frame.width, frame.height, frame.stride, pointer_x, pointer_y);
@@ -466,6 +485,7 @@ Frame Stream::marked(const Frame &frame, std::chrono::steady_clock::time_point n
   marked_fade_ = fade;
   marked_pointer_x_ = pointer_x;
   marked_pointer_y_ = pointer_y;
+  marked_notice_ = notice_seq;
   marked_height_ = frame.height;
   marked_width_ = frame.width;
   marked_stride_ = frame.stride;

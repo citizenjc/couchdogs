@@ -171,6 +171,7 @@ GLib.timeout_add = lambda *a: 0
 GLib.unix_signal_add = lambda *a: 0
 Gtk = MagicMock()
 Gtk.main = lambda: None
+Gdk = MagicMock()
 '''
 
 
@@ -195,6 +196,72 @@ def test_the_daemon_comes_up_and_goes_down_without_a_display(tmp_path, monkeypat
             pass
     # The `docker exec` fallback still sets the screen's own display.
     assert os.environ["DISPLAY"] == ":0" and os.environ["GDK_BACKEND"] == "x11"
+
+
+def test_a_device_screen_s_daemon_clears_a_stale_frame(tmp_path, monkeypatch, run_dir):
+    # A frame left by a daemon that died would stay in the device's stream for
+    # good: the headless daemon removes it at start (and at exit).
+    stub = tmp_path / "stub"
+    (stub / "gi").mkdir(parents=True)
+    (stub / "gi/__init__.py").write_text(STUB_GI)
+    (stub / "gi/repository.py").write_text(STUB_REPO)
+    monkeypatch.syspath_prepend(str(stub))
+    monkeypatch.setenv("SCREEN_BACKEND", "headless")
+    (run_dir / overlay.FRAME_NAME).write_bytes(b"old")
+    sock = overlay.bind(run_dir / overlay.SOCKET_NAME)
+    try:
+        assert overlay.run(sock) == 0
+    finally:
+        sock.close()
+    assert not (run_dir / overlay.FRAME_NAME).exists()
+
+
+def test_only_a_device_screen_writes_frames(monkeypatch):
+    monkeypatch.delenv("SCREEN_BACKEND", raising=False)
+    assert not overlay.headless()
+    monkeypatch.setenv("SCREEN_BACKEND", "drm")
+    assert not overlay.headless()
+    monkeypatch.setenv("SCREEN_BACKEND", "headless")
+    assert overlay.headless()
+
+
+def test_a_frame_round_trips_through_its_layout():
+    pixels = bytes(range(256)) * 2  # 2 rows of 256 bytes: 60 px wide, stride 256
+    data = overlay.encode_frame(1920, 1080, 12, 14, 60, 2, 256, pixels + b"extra")
+    assert data[:8] == b"CDNOTE01" and len(data) == overlay.FRAME_HEADER.size + 512
+    frame = overlay.decode_frame(data)
+    assert frame == {"root": (1920, 1080), "at": (12, 14), "size": (60, 2),
+                     "stride": 256, "pixels": pixels}
+
+
+def test_the_frame_header_is_the_one_the_server_reads():
+    # 40 bytes, little endian: stack/server/src/notice_frame.hpp has the same.
+    assert overlay.FRAME_HEADER.size == 40
+    header = (STACK / "server/src/notice_frame.hpp").read_text()
+    assert '"CDNOTE01"' in header and "kNoticeHeaderSize = 40" in header
+    assert overlay.FRAME_NAME in header
+
+
+@pytest.mark.parametrize("args", [
+    (0, 1080, 0, 0, 1, 1, 4, b"\0" * 4),        # no root
+    (1920, 1080, 0, 0, 0, 1, 4, b"\0" * 4),     # empty pill
+    (1920, 1080, 0, 0, 9000, 1, 36000, b""),     # absurd size
+    (1920, 1080, 0, 0, 2, 1, 4, b"\0" * 8),     # stride shorter than a row
+    (1920, 1080, 0, 0, 1, 2, 4, b"\0" * 4),     # pixels missing
+])
+def test_a_bad_frame_is_refused(args):
+    with pytest.raises(ValueError):
+        overlay.encode_frame(*args)
+
+
+def test_publish_replaces_and_unpublish_removes(run_dir):
+    overlay.publish(b"one")
+    overlay.publish(b"two")
+    assert overlay.frame_path().read_bytes() == b"two"
+    assert not (run_dir / (overlay.FRAME_NAME + ".tmp")).exists()
+    overlay.unpublish()
+    overlay.unpublish()  # nothing there: fine
+    assert not overlay.frame_path().exists()
 
 
 def test_the_pill_module_is_the_one_art_source():

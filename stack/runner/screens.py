@@ -396,13 +396,15 @@ class Screens:
         else:
             self._joinable_device(device, screen)
         with self._lock:
+            changed = self._joins.get(device) != screen
             self._joins[device] = screen
         log(f"{device}: joined {self._display(screen)}")
         self._send_joins()
-        # No "<device> joined" toast on that screen: the joiner streams its
-        # picture, notices included, so the joiner would read its own name
-        # (owner, 2026-11-21). The joiner's own pill says where it is
-        # (marker.hpp); that screen's people see who watches on its Join page.
+        # After the locks are released: the toast is an exec. The joiner never
+        # reads its own name: a screen's notices stay out of the picture it
+        # shares (ADR 0036). The joiner's own pill says where it is.
+        if changed:  # a double press in the shell must not announce twice
+            self.toast(screen, f"{self._display(device)} joined")
         return self.home(device)
 
     def _joinable_device(self, device: str, target: str):
@@ -720,8 +722,8 @@ class Screens:
             tv.watch(device, self._display(device))
         log(f"tv: showing {device}")
         self._send_joins()
-        # No "The TV joined" toast on the device: the TV shows that picture and
-        # would read its own name; the viewer's pill says "On <device>" there.
+        # The device's notice stays out of the picture the TV shows (ADR 0036).
+        self.toast(device, f"{TV_NAME} joined")
         return self.tv_home()
 
     def tv_go_home(self) -> dict:

@@ -742,9 +742,8 @@ def test_a_device_joins_another_device(screens, docker, padd, pills):
     assert screens.source(DEVICE) == {"screen": OTHER,
                                       "pipewire": f"{SOCKET}/{OTHER}/run/pipewire-0"}
     assert joins_sent(padd)[-1] == {DEVICE: OTHER}
-    # No toast on that screen: the joiner sees its picture, and would read
-    # "Handheld joined" on the Handheld itself.
-    assert toasts(pills) == []
+    # The players on that screen are told who came in.
+    assert toasts(pills) == [(OTHER, "Handheld joined", 4)]
 
 
 def test_two_devices_may_join_each_other(screens, padd):
@@ -1353,21 +1352,20 @@ def toasts(pills):
     return pills.toasts()
 
 
-def test_only_a_leave_toasts_the_shared_screen(screens, docker, pills):
-    # A join toast would be in the joiner's own picture ("Handheld joined" on
-    # the Handheld); a leave's is not, the leaver is gone from that picture.
+def test_a_join_and_a_leave_each_toast_the_shared_screen(screens, docker, pills):
     screens.open(DEVICE, 1280, 720, 60, name="Handheld")
     screens.join(DEVICE, "tv")
-    assert toasts(pills) == []
+    assert toasts(pills) == [("tv", "Handheld joined", 4)]
     screens.go_home(DEVICE)
-    assert toasts(pills) == [("tv", "Handheld left", 4)]
+    assert toasts(pills)[1:] == [("tv", "Handheld left", 4)]
 
 
-def test_the_tv_joining_a_device_toasts_only_its_leave(screens, docker, pills):
+def test_the_tv_joining_a_device_toasts_that_device(screens, docker, pills):
     screens.open(DEVICE, 1280, 720, 60)
     screens.tv_join(DEVICE)
     screens.tv_go_home()
-    assert toasts(pills) == [(DEVICE, "The TV left", 4)]
+    assert toasts(pills) == [(DEVICE, "The TV joined", 4),
+                              (DEVICE, "The TV left", 4)]
 
 
 def test_signing_out_every_browser_toasts_every_other_home(server, screens, docker, pills):
@@ -1402,19 +1400,17 @@ def test_a_toast_is_one_json_datagram_with_the_text_as_data(screens, pills):
     # screen's pill daemon reads.
     screens.open(DEVICE, 1280, 720, 60, name="Bob's; rm -rf /")
     screens.join(DEVICE, "tv")
-    screens.go_home(DEVICE)
     notices = pills.wait("tv")
-    assert notices[-1] == ("tv", {"op": "toast", "text": "Bob's; rm -rf / left", "seconds": 4})
+    assert notices[-1] == ("tv", {"op": "toast", "text": "Bob's; rm -rf / joined", "seconds": 4})
 
 
-def test_a_failing_toast_is_logged_and_the_leave_still_succeeds(env, docker, padd, clock, tv, capsys):
+def test_a_failing_toast_is_logged_and_the_join_still_succeeds(env, docker, padd, clock, tv, capsys):
     # No pill socket at all (an older screen image, or the daemon restarting):
-    # the notice is lost, the leave it announces is not.
+    # the notice is lost, the join it announces is not.
     s = screens_mod.Screens(env, docker, padd, clock=clock, tv=tv, spawn=lambda fn: fn())
     s.open(DEVICE, 1280, 720, 60)
     assert s.join(DEVICE, "tv")["joined"] == "tv"
-    assert s.go_home(DEVICE)["joined"] is None
-    assert s.source(DEVICE)["screen"] == DEVICE
+    assert s.source(DEVICE)["screen"] == "tv"
     assert "no pill" in capsys.readouterr().err
 
 

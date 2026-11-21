@@ -15,3 +15,5 @@ Not chosen: a newer Gamescope (the version is the behaviour we tested on the TV)
 ## Consequences
 
 The screen image build compiles Gamescope once (cached afterwards). A Gamescope version bump means re-checking the patch; drop it once upstream has the fix.
+
+ADR 0036 adds a second patch (`capture-without-overlay.patch`, release `.fc45.couchdogs2`).

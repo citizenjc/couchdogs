@@ -43,8 +43,8 @@ echo "view: showing $WATCH_PIPEWIRE at ${width}x${height}" >&2
 # same script (stack/server/brand/make_marker.py) from the same art module
 # (stack/images/screen/pill.py) with the handheld glyph and the device's name:
 # the pill for $words_seconds s, then the join ring alone, top left at the
-# 12 px margin (1080p), like the server's. The watched screen gets no "joined"
-# toast: it would show here too, naming the TV on the TV (owner, 2026-11-21). The server blends its pill into a device's stream; the
+# 12 px margin (1080p), like the server's. The watched screen's own notices
+# ("The TV joined") never reach this picture (ADR 0036). The server blends its pill into a device's stream; the
 # viewer has no server in its path, so it overlays the PNGs here and view.py
 # swaps them.
 marker=${VIEW_MARKER:-/usr/local/lib/couchdogs/make_marker.py}

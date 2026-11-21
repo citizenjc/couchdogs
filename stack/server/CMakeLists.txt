@@ -200,6 +200,7 @@ add_executable(server_tests
         tests/test_key_hold.cpp
         tests/test_marker.cpp
         tests/test_moonlight.cpp
+        tests/test_notice_frame.cpp
         tests/test_pacer.cpp
         tests/test_pair_socket.cpp
         tests/test_packetizer.cpp

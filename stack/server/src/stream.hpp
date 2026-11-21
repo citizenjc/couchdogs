@@ -34,6 +34,7 @@
 #include <capture.hpp>
 #include <encoder.hpp>
 #include <marker.hpp>
+#include <notice_frame.hpp>
 #include <pacer.hpp>
 #include <packetizer.hpp>
 #include <rtsp.hpp>
@@ -389,9 +390,18 @@ private:
   /// The pointer's pixel the marked copy was drawn with, -1 for none.
   int marked_pointer_x_ = -1;
   int marked_pointer_y_ = -1;
+  /// The device's own notice the marked copy was drawn with (NoticeReader::seq),
+  /// 0 for none.
+  std::uint64_t marked_notice_ = 0;
   int marked_height_ = 0;
   int marked_width_ = 0;
   int marked_stride_ = 0;
+  /// The device's own screen's notices (ADR 0036): the toasts and prompts its
+  /// overlay would have drawn on its screen, kept out of the picture so a guest
+  /// that joined this screen never sees them, and blended into this stream
+  /// alone. Always the stream's own screen, also while it shows another one.
+  /// Empty when the stream has no screen socket (tests). Video worker only.
+  std::optional<NoticeReader> notice_;
 };
 
 } // namespace couchdogs

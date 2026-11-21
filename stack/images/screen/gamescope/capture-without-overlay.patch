@@ -1,0 +1,41 @@
+Subject: steamcompmgr: keep the overlay out of the PipeWire capture
+
+Couchdogs patch on Gamescope 3.16.29 (BSD-2-Clause, Valve), applied by
+stack/images/screen/Dockerfile when it rebuilds Fedora's source package.
+Ours alone (ADR 0036): not offered upstream, since Steam relies on the
+overlay being in the capture.
+
+paint_pipewire paints the focused app's overlay window (the one tagged
+STEAM_OVERLAY) into the capture when the consumer asked for no app id.
+Couchdogs draws a screen's notices in that window, and a guest who joins
+the screen streams its capture, so the guest saw the screen's notices
+(a laptop that joined the TV read "Laptop joined"). The overlay now stays
+on the screen's own output only.
+
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -2968,8 +2968,14 @@
+ 	steamcompmgr_win_t *fit = pFocus->overrideWindow;
+ 	paint_window( pFocus, pFocus->focusWindow, pFocus->focusWindow, &frameInfo, nullptr, 0, 1.0f, fit );
+ 
++	// Couchdogs: the overlay (its notices) is never part of the capture. A
++	// screen's notices belong to that screen's own output: the TV draws them on
++	// HDMI, and a device's stream gets its own from the server, so a guest that
++	// joins this screen never sees them.
++	const bool bCaptureOverlay = false;
++
+ 	// Leave room for the overlay painted below.
+-	const int nReservedLayers = ( !ulFocusAppId && pFocus->overlayWindow && pFocus->overlayWindow->opacity ) ? 1 : 0;
++	const int nReservedLayers = ( bCaptureOverlay && !ulFocusAppId && pFocus->overlayWindow && pFocus->overlayWindow->opacity ) ? 1 : 0;
+ 
+ 	if ( !pFocus->focusWindow->isSteamStreamingClient )
+ 		paint_override_underlays( pFocus, pFocus->focusWindow, &frameInfo, nullptr, nReservedLayers );
+@@ -2990,7 +2996,7 @@
+ 		}
+ 	}
+ 
+-	if ( !ulFocusAppId && pFocus->overlayWindow && pFocus->overlayWindow->opacity )
++	if ( bCaptureOverlay && !ulFocusAppId && pFocus->overlayWindow && pFocus->overlayWindow->opacity )
+ 	{
+ 		paint_window( pFocus, pFocus->overlayWindow, pFocus->overlayWindow, &frameInfo, nullptr, PaintWindowFlag::DrawBorders | PaintWindowFlag::NoFilter |
+ 				( cv_overlay_unmultiplied_alpha ? PaintWindowFlag::CoverageMode : 0 )  );

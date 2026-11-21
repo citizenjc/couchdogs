@@ -40,6 +40,15 @@ and never resized our window, so with GTK's fullscreen() it stayed at GTK's
 default 200x200 and every pill came out upscaled about five times (seen on
 the TV, 2026-11-19).
 
+Where a notice shows (ADR 0036): a screen's notices belong to that screen's
+own output only. The TV maps the window above, and HDMI shows it; our
+Gamescope build keeps the overlay out of the PipeWire capture, so a device
+that joined the TV never reads the TV's notices (it read "Laptop joined").
+A device screen (SCREEN_BACKEND=headless) maps no window: each frame of the
+pill goes to `couchdogs-overlay.frame` in the run directory (encode_frame),
+replaced in one rename and removed when nothing shows, and the server blends
+it into that device's own stream.
+
 GTK is imported only inside run(), so the state machine, the validation and the
 socket can be tested where GTK is not installed.
 """
@@ -48,6 +57,7 @@ import math
 import os
 import signal
 import socket
+import struct
 import sys
 from pathlib import Path
 
@@ -58,6 +68,14 @@ import pill  # noqa: E402
 MAX_SECONDS = 60
 MAX_PROGRESS = 10
 SOCKET_NAME = "couchdogs-overlay.sock"
+# A device screen's notices, for the server to blend into that device's own
+# stream (ADR 0036): no window there, so nothing reaches the capture a guest
+# watches. The server reads the same layout (stack/server/src/notice_frame.hpp).
+FRAME_NAME = "couchdogs-overlay.frame"
+FRAME_MAGIC = b"CDNOTE01"
+# magic, root width, root height, x, y, width, height, stride, reserved
+FRAME_HEADER = struct.Struct("<8sIIiiIIII")
+FRAME_MAX_SIDE = 8192
 MAX_DATAGRAM = 4096
 # The fallback for `docker exec`, which does not see the XDG_RUNTIME_DIR the
 # screen entrypoint exports.
@@ -76,6 +94,10 @@ def run_dir() -> Path:
 
 def socket_path() -> Path:
     return run_dir() / SOCKET_NAME
+
+
+def frame_path() -> Path:
+    return run_dir() / FRAME_NAME
 
 
 # --- The notice state machine (pure: no GTK, no clock) -----------------------
@@ -295,6 +317,53 @@ def send(msg: dict, path: Path | None = None) -> bool:
         return False
 
 
+# --- The frame file (a device screen's notices) -------------------------------
+
+def encode_frame(root_w, root_h, x, y, width, height, stride, pixels) -> bytes:
+    """One notice frame: the header, then `height` rows of `stride` bytes of
+    cairo ARGB32 (premultiplied B, G, R, A in memory) for the pill's box at
+    (x, y) on a root `root_w` x `root_h`. Pure, so the layout is tested here."""
+    for name, value in (("root width", root_w), ("root height", root_h),
+                        ("width", width), ("height", height)):
+        if not 0 < value <= FRAME_MAX_SIDE:
+            raise ValueError(f"{name} {value} is out of range")
+    if stride < width * 4:
+        raise ValueError(f"stride {stride} is shorter than a row")
+    size = stride * height
+    if len(pixels) < size:
+        raise ValueError(f"{len(pixels)} bytes of pixels, {size} needed")
+    return FRAME_HEADER.pack(FRAME_MAGIC, root_w, root_h, x, y, width, height,
+                             stride, 0) + bytes(pixels[:size])
+
+
+def decode_frame(data: bytes) -> dict:
+    """encode_frame's inverse (the server has its own; this one is for tests
+    and for a person looking at a frame file)."""
+    magic, root_w, root_h, x, y, width, height, stride, _ = FRAME_HEADER.unpack_from(data)
+    if magic != FRAME_MAGIC:
+        raise ValueError("not a notice frame")
+    start = FRAME_HEADER.size
+    return {"root": (root_w, root_h), "at": (x, y), "size": (width, height),
+            "stride": stride, "pixels": data[start:start + stride * height]}
+
+
+def publish(data: bytes, path: Path | None = None) -> None:
+    """Replace the frame file in one rename: the server never reads half a
+    frame."""
+    path = path or frame_path()
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+def unpublish(path: Path | None = None) -> None:
+    """No notice: no file. The server then draws nothing of ours."""
+    try:
+        (path or frame_path()).unlink()
+    except FileNotFoundError:
+        pass
+
+
 # --- Drawing with cairo (inside the daemon) ----------------------------------
 
 def rounded(cr, x, y, w, h, r):
@@ -417,27 +486,69 @@ def draw_pill(cr, w, h, notice, now, scale):
             cr.fill()
 
 
+def render(notice, now, w, h):
+    """The pill as it shows now, cut to its own box: (x, y, image) with the
+    fade baked into the image's alpha, or None when nothing shows. The TV's
+    window and a device's frame file both take this image, so a notice looks
+    the same on HDMI and in a stream."""
+    import cairo
+    opacity = alpha(notice, now)
+    if opacity <= 0:
+        return None
+    recording = cairo.RecordingSurface(cairo.CONTENT_COLOR_ALPHA, None)
+    draw_pill(cairo.Context(recording), w, h, notice, now, h / pill.ART_HEIGHT)
+    ink_x, ink_y, ink_w, ink_h = recording.ink_extents()
+    left, top = math.floor(ink_x), math.floor(ink_y)
+    width = max(1, math.ceil(ink_x + ink_w) - left)
+    height = max(1, math.ceil(ink_y + ink_h) - top)
+    image = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height)
+    cr = cairo.Context(image)
+    cr.set_source_surface(recording, -left, -top)
+    cr.paint_with_alpha(opacity)
+    image.flush()
+    return left, top, image
+
+
 def paint(cr, w, h, notice, now):
     """The whole frame: transparent, then the pill with its animation."""
     import cairo
     cr.set_operator(cairo.OPERATOR_CLEAR)
     cr.paint()
     cr.set_operator(cairo.OPERATOR_OVER)
-    opacity = alpha(notice, now)
-    if opacity <= 0:
+    shown = render(notice, now, w, h)
+    if shown is None:
         return
-    scale = h / pill.ART_HEIGHT
-    cr.push_group()
-    draw_pill(cr, w, h, notice, now, scale)
-    cr.pop_group_to_source()
-    cr.paint_with_alpha(opacity)
+    x, y, image = shown
+    cr.set_source_surface(image, x, y)
+    cr.paint()
+
+
+def frame_bytes(notice, now, w, h) -> bytes | None:
+    """The frame file's contents for a root `w` x `h`, or None for no notice."""
+    shown = render(notice, now, w, h)
+    if shown is None:
+        return None
+    x, y, image = shown
+    return encode_frame(w, h, x, y, image.get_width(), image.get_height(),
+                        image.get_stride(), image.get_data())
 
 
 # --- The daemon --------------------------------------------------------------
 
+def headless() -> bool:
+    """A device's screen (SCREEN_BACKEND=headless, inherited from the screen's
+    entrypoint): its notices go to the frame file, not to a window."""
+    return os.environ.get("SCREEN_BACKEND", "drm") == "headless"
+
+
 def run(sock: socket.socket | None = None) -> int:
-    """Bind the socket, show the window and answer notices until SIGTERM.
-    Imports GTK here, so everything above is testable without a display."""
+    """Bind the socket, show notices and answer them until SIGTERM. Imports
+    GTK here, so everything above is testable without a display.
+
+    The TV (drm) maps a window over the app: HDMI shows it, and the patched
+    Gamescope leaves it out of the capture a guest watches (ADR 0036). A
+    device screen (headless) maps nothing: its notices are frames in the frame
+    file, which the server blends into that device's own stream only."""
     os.environ.setdefault("DISPLAY", ":0")
     os.environ.setdefault("GDK_BACKEND", "x11")
     import subprocess
@@ -445,56 +556,86 @@ def run(sock: socket.socket | None = None) -> int:
 
     import gi
     gi.require_version("Gtk", "3.0")
-    from gi.repository import GLib, Gtk
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gdk, GLib, Gtk
 
     state = {"notice": NONE, "timer": None, "shown": False, "cleared": False}
     sock = sock or bind()
+    to_file = headless()
 
-    win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
-    win.set_title("couchdogs-overlay")
-    win.set_decorated(False)
-    win.set_accept_focus(False)  # focus stays on the app
-    visual = win.get_screen().get_rgba_visual()
-    if visual is not None:
-        win.set_visual(visual)
-    win.set_app_paintable(True)
+    def root_size():
+        root = Gdk.Screen.get_default().get_root_window()
+        return root.get_width(), root.get_height()
 
-    def fit():
-        """The window at the root's size and corner, logged when it changes."""
-        root = win.get_screen().get_root_window()
-        size = (root.get_width(), root.get_height())
-        win.move(0, 0)
-        win.resize(*size)
+    def log_size(size):
         if state.get("size") != size:
             state["size"] = size
-            print(f"couchdogs-overlay: window {size[0]}x{size[1]}", file=sys.stderr, flush=True)
+            where = "frames" if to_file else "window"
+            print(f"couchdogs-overlay: {where} {size[0]}x{size[1]}", file=sys.stderr, flush=True)
 
-    def on_draw(widget, cr):
-        paint(cr, widget.get_allocated_width(), widget.get_allocated_height(),
-              state["notice"], time.monotonic())
-        return False
+    if to_file:
+        # A frame left by a daemon that died would stay in the stream for good.
+        unpublish()
+        win = None
+    else:
+        win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
+        win.set_title("couchdogs-overlay")
+        win.set_decorated(False)
+        win.set_accept_focus(False)  # focus stays on the app
+        visual = win.get_screen().get_rgba_visual()
+        if visual is not None:
+            win.set_visual(visual)
+        win.set_app_paintable(True)
 
-    win.connect("draw", on_draw)
+        def on_draw(widget, cr):
+            paint(cr, widget.get_allocated_width(), widget.get_allocated_height(),
+                  state["notice"], time.monotonic())
+            return False
 
-    def tag(_widget):
-        # Gamescope draws windows tagged STEAM_OVERLAY above the app. The tag
-        # goes on after realize, when the window has its XID.
-        xid = win.get_window().get_xid()
-        subprocess.run(["xprop", "-id", str(xid), "-f", "STEAM_OVERLAY", "32c",
-                        "-set", "STEAM_OVERLAY", "1"], check=False)
+        win.connect("draw", on_draw)
 
-    win.connect("realize", tag)
-    win.realize()
+        def tag(_widget):
+            # Gamescope draws windows tagged STEAM_OVERLAY above the app. The
+            # tag goes on after realize, when the window has its XID.
+            xid = win.get_window().get_xid()
+            subprocess.run(["xprop", "-id", str(xid), "-f", "STEAM_OVERLAY", "32c",
+                            "-set", "STEAM_OVERLAY", "1"], check=False)
+
+        win.connect("realize", tag)
+        win.realize()
+
+    def fit():
+        """The window at the root's size and corner."""
+        size = root_size()
+        win.move(0, 0)
+        win.resize(*size)
+        log_size(size)
+
+    def publish_now(now):
+        size = root_size()
+        log_size(size)
+        data = frame_bytes(state["notice"], now, *size)
+        try:
+            if data is None:
+                unpublish()
+            else:
+                publish(data)
+        except OSError as e:
+            print(f"couchdogs-overlay: no frame: {e}", file=sys.stderr, flush=True)
 
     def tick():
         """One animation step: redraw, hide when the notice is over, and wake
-        again only when the pill next moves (next_frame), so Gamescope has no
-        idle or still frames to draw."""
+        again only when the pill next moves (next_frame), so Gamescope (or the
+        server) has no idle or still frames to take."""
         state["timer"] = None
         now = time.monotonic()
         notice = state["notice"]
         if not visible(notice, now):
-            if state["shown"] and not state["cleared"]:
+            if to_file:
+                if state["shown"]:
+                    unpublish()
+                    state["shown"] = False
+            elif state["shown"] and not state["cleared"]:
                 # Gamescope keeps showing an overlay's last buffer after the
                 # window unmaps (a "Home" pill stayed over the home for good,
                 # 2026-11-20), so the last buffer has to be an empty one: draw
@@ -507,11 +648,15 @@ def run(sock: socket.socket | None = None) -> int:
                 state["shown"] = False
             return False
         state["cleared"] = False
-        if not state["shown"]:
-            fit()
-            win.show_all()
+        if to_file:
+            publish_now(now)
             state["shown"] = True
-        win.queue_draw()
+        else:
+            if not state["shown"]:
+                fit()
+                win.show_all()
+                state["shown"] = True
+            win.queue_draw()
         wait = next_frame(notice, now)
         if wait is not None:
             state["timer"] = GLib.timeout_add(max(1, round(wait * 1000)), tick)
@@ -546,6 +691,8 @@ def run(sock: socket.socket | None = None) -> int:
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, lambda: Gtk.main_quit() or False)
     Gtk.main()
     sock.close()
+    if to_file:
+        unpublish()
     return 0
 
 

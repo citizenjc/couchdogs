@@ -125,3 +125,7 @@ picture). The stream marker and the TV's viewer draw their words again ("On
 the TV", "On another screen", "On <device>") for 5 s, fading into the ring,
 now top left at the margin since no join toast holds the first row. The
 joined screen's people see who watches on its Join page.
+
+## Amendment (2026-11-21): join toasts are back
+
+ADR 0036 keeps every screen's notices out of the picture it shares, so the joined screen toasts "<device> joined" again (the TV joining a device: "The TV joined" there) and the joiner never reads it. The joiner's pill keeps its words.
