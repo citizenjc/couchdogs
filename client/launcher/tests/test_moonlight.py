@@ -26,8 +26,9 @@ def test_find_moonlight_macos_prefers_applications():
     assert moonlight.find_moonlight("darwin", exists=fake_exists({exe})) == [exe]
 
 
-def test_find_moonlight_macos_user_applications():
-    exe = os.path.expanduser("~/Applications/Moonlight.app/Contents/MacOS/Moonlight")
+def test_find_moonlight_macos_user_applications(monkeypatch):
+    monkeypatch.setenv("HOME", "/Users/me")
+    exe = "/Users/me/Applications/Moonlight.app/Contents/MacOS/Moonlight"
     assert moonlight.find_moonlight("darwin", exists=fake_exists({exe})) == [exe]
 
 

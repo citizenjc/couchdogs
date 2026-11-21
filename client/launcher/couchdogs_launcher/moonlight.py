@@ -10,6 +10,7 @@ follow moonlight-qt's CLI parsers (src/app/cli/commandlineparser.cpp):
 """
 
 import os
+import posixpath
 import secrets
 import shutil
 import subprocess
@@ -41,8 +42,9 @@ def find_moonlight(
         candidate = os.path.join(program_files, "Moonlight Game Streaming", "Moonlight.exe")
         return [candidate] if exists(candidate) else None
     if system == "darwin":
-        for base in ("/Applications", os.path.expanduser("~/Applications")):
-            candidate = os.path.join(base, "Moonlight.app", "Contents", "MacOS", "Moonlight")
+        # posixpath: macOS paths, so the tests give the same answer on any OS.
+        for base in ("/Applications", posixpath.expanduser("~/Applications")):
+            candidate = posixpath.join(base, "Moonlight.app", "Contents", "MacOS", "Moonlight")
             if exists(candidate):
                 return [candidate]
         return None
