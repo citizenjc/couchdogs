@@ -175,3 +175,16 @@ baked art take; the left end stays square against the screen's edge, and the
 badge stays a circle, a hold interpolating from that circle's radius to the
 block's. The shell's `#where` block carries the same 1.5vh, so the block and a
 notice over it read as one of the shell's own boxes.
+
+## Amendment (2026-11-21): app switches fade, glyphs centred, fresh device screens
+
+The hint's icon sat high because one glyph was drawn high: `screen` now spans
+15..49 of its box, centred like the others, and a test holds every glyph to it.
+Gamescope's `--fade-out-duration` cannot fade our app switches: with `-e`
+(steam mode, which `screen/entry.sh` needs) no window has an appID, so
+`win_has_game_id` is false (steamcompmgr.cpp 5803, 3995, 5474), and
+`paint_pipewire` paints one window at full opacity, once per commit (2969).
+So app switches still cut. A device opening its screen with an older image
+than its tag, no app on it, and nobody streaming or watching it (the rename's
+rule for free, so a keepalive never blacks out a live stream) now gets the
+screen and shell made again.

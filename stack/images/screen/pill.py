@@ -117,9 +117,12 @@ def font_file(path=None):
 #   ("ring", cx, cy, radius, width, colour)     an annulus (the join ring)
 GLYPH_SHAPES = {
     # A display, for "On the TV" and "On another screen": the words say which.
+    # Its box is 6..58 by 15..49, centred on 32 like every glyph: it used to sit
+    # at 10..44, so its icon read 5 px high beside the words at 1080p (owner,
+    # 2026-11-21).
     "screen": [
-        ("rect", 6, 10, 58, 44, 4, "white"),
-        ("rect", 11, 15, 53, 39, 1.5, "orange"),
+        ("rect", 6, 15, 58, 49, 4, "white"),
+        ("rect", 11, 20, 53, 44, 1.5, "orange"),
     ],
     # The viewer's "On <device>": the same style, a handheld's body.
     "handheld": [

@@ -166,7 +166,44 @@ def test_a_reconnect_replaces_a_shell_on_an_old_image(screens, docker):
     assert ("stop", f"couchdogs-screen-{DEVICE}", 15) not in docker.calls
 
 
-def test_a_running_screen_on_an_old_image_is_kept(screens, docker):
+def test_a_running_screen_on_an_old_image_keeps_an_app_s_display(screens, docker, capsys):
+    # A screen somebody plays on is left alone: making it again would take the
+    # app's display away. Today's behaviour, with one line saying why.
+    screens.open(DEVICE, 1280, 720, 60)
+    docker.add(f"couchdogs-es-de-{DEVICE}", app_labels("es-de", 1000, screen=DEVICE))
+    docker.images.add("couchdogs-screen:local")
+    docker.image_ids["couchdogs-screen:local"] = "sha256:new"
+    docker.calls.clear()
+    screens.open(DEVICE, 1280, 720, 60)
+    assert docker.named("create") == [] and docker.named("stop") == []
+    assert capsys.readouterr().err.count("but an app runs on it: kept") == 1
+
+
+def test_a_free_running_screen_on_an_old_image_is_made_again(screens, docker, capsys):
+    # Owner, 2026-11-21: a device that reconnected before the idle stop kept its
+    # screen on an old image for hours, so the hold pill still drew with the old
+    # styling. Nothing runs on it here, so only its home is lost, and the device
+    # is opening it now.
+    screens.open(DEVICE, 1280, 720, 60)
+    screen = f"couchdogs-screen-{DEVICE}"
+    shell = f"couchdogs-{DEVICE}-shell"
+    docker.images.add("couchdogs-screen:local")
+    docker.image_ids["couchdogs-screen:local"] = "sha256:new"
+    screens.release(DEVICE)  # the device left; it reconnects before the idle stop
+    docker.calls.clear()
+    screens.open(DEVICE, 1280, 720, 60)
+    # The shell goes first, then the screen: nothing on it loses its display.
+    assert [c[1] for c in docker.named("stop")] == [shell, screen]
+    assert [c[1] for c in docker.named("create")] == [screen, shell]
+    assert docker.containers[screen]["image"] == "sha256:new"
+    assert docker.containers[shell]["state"] == "running"
+    assert capsys.readouterr().err.count("making it and its shell again") == 1
+
+
+def test_a_keepalive_never_remakes_a_screen_under_its_stream(screens, docker):
+    # The server's five-minute keepalive posts /screens while the device still
+    # streams its home: an old image waits for the device to leave, or the
+    # stream would go black under it.
     screens.open(DEVICE, 1280, 720, 60)
     docker.images.add("couchdogs-screen:local")
     docker.image_ids["couchdogs-screen:local"] = "sha256:new"

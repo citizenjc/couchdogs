@@ -311,7 +311,11 @@ class Screens:
             (self.root / device / "x11").mkdir(parents=True, exist_ok=True)
             (self.root / device / "run").mkdir(parents=True, exist_ok=True)
             self._rename_screen(device, title)
-            self._ensure(*self._screen_spec(device, width, height, fps, title, test))
+            body = self._screen_spec(device, width, height, fps, title, test)
+            # A running screen on an older image than its tag is made again
+            # here when nothing runs on it (this is under the open lock).
+            self._refresh_screen(device, *body)
+            self._ensure(*body)
             self._ensure(*self._shell_spec(device), replace_old=True)
             # Builds the per-screen runner (front recovery) once the shell
             # exists: it may exec into the screen, which is now running.
@@ -1442,14 +1446,58 @@ class Screens:
             self._runners.pop(device, None)
             self._renames.pop(device, None)
 
+    def _refresh_screen(self, device: str, name: str, body: dict) -> None:
+        """Make a running screen and its shell again when the screen runs an
+        older image than its tag, no app does, its owner had left and nobody
+        else watches it.
+
+        `_ensure` keeps a running screen, because the apps on it would lose
+        their display; a screen nobody plays on has only its home to lose, and
+        the device is opening it now. Without this a device that reconnects
+        before the idle stop kept an old Gamescope and an old overlay for
+        hours, and its hold pill drew with the old styling (owner, 2026-11-21).
+        With an app running, today's behaviour: it stays until it stops.
+
+        Stopped and removed, not restarted: `_ensure` then makes both fresh, so
+        they are the image its tag names. Called under the device's open lock.
+        """
+        info = self.docker.inspect(name)
+        if info is None or not (info.get("State") or {}).get("Running"):
+            return  # nothing to keep: _ensure makes or starts it
+        if not self._old_image(info, body):
+            return
+        if any(entry.get("State") == "running" and "couchdogs.app" in (entry.get("Labels") or {})
+               for entry in self.docker.list({"couchdogs.screen": device})):
+            log(f"{device}: {name} runs an older {body['Image']}, but an app runs on it: kept")
+            return
+        # The rename's rule for "free" (_rename_screen): the server's keepalive
+        # also posts /screens, so a device still streaming its home must keep
+        # it, and so must a device joined to it or the TV showing it. Read
+        # before open() pops `_left_at`.
+        tv_watching = self._watching() == device
+        with self._lock:
+            in_use = device not in self._left_at
+            watched = tv_watching or device in self._joins.values()
+        if in_use or watched:
+            return
+        log(f"{device}: {name} runs an older {body['Image']}, making it and its shell again")
+        for old in (f"couchdogs-{device}-shell", name):
+            if self.docker.inspect(old) is not None:
+                self.docker.stop(old, 15)
+                self.docker.remove(old)
+                self.padd.forget(old)
+        with self._lock:
+            self._runners.pop(device, None)  # its front was read from the old one
+
     def _ensure(self, name: str, body: dict, replace_old: bool = False):
         """Create the container, or start the stopped one, so a restarted
         runner reuses the screen and its volumes (they live outside it).
 
         One on an older image than its tag is made again when it is stopped,
         or when `replace_old` says it can go while running (the shell: its
-        loop and padd attach to a new one). A running screen is never
-        replaced: the apps on it would lose their display."""
+        loop and padd attach to a new one). A running screen is never replaced
+        here: the apps on it would lose their display (`_refresh_screen` is the
+        one place that can, and only for a screen with no app on it)."""
         info = self.docker.inspect(name)
         running = info is not None and (info.get("State") or {}).get("Running")
         if info is not None and (replace_old or not running) and self._old_image(info, body):

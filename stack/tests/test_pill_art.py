@@ -45,6 +45,30 @@ def test_every_state_has_the_words_or_the_glyph_it_shows():
     assert set(pill.GLYPH_SHAPES) >= {"screen", "handheld", "ring"}
 
 
+def test_every_glyph_is_centred_in_its_64_unit_box():
+    # The owner saw the icon and the words of a hint out of line (2026-11-21):
+    # the "screen" glyph sat at 10..44, so its centre was 27 and the icon drew
+    # 5 px above the words' centre at 1080p. Every glyph's shapes stay centred
+    # on 32, across as well as down, so a drawer can place them by their box.
+    for name, shapes in pill.GLYPH_SHAPES.items():
+        tops, bottoms, lefts, rights = [], [], [], []
+        for shape in shapes:
+            if shape[0] == "rect":
+                _, x0, y0, x1, y1, _radius, _color = shape
+                lefts.append(x0)
+                rights.append(x1)
+                tops.append(y0)
+                bottoms.append(y1)
+            else:  # a ring: an annulus round (cx, cy)
+                _, cx, cy, radius, _width, _color = shape
+                lefts.append(cx - radius)
+                rights.append(cx + radius)
+                tops.append(cy - radius)
+                bottoms.append(cy + radius)
+        assert (min(tops) + max(bottoms)) / 2 == pytest.approx(32, abs=1), name
+        assert (min(lefts) + max(rights)) / 2 == pytest.approx(32, abs=1), name
+
+
 def test_the_baked_art_is_the_states_the_server_draws():
     assert (BRAND / "on-tv-pill.png").is_file()
     assert (BRAND / "on-screen-pill.png").is_file()
