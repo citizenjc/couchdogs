@@ -197,6 +197,13 @@ h1 .dogs { color: var(--dogs); }
 /* "This app can use": the household folders, devices and any relaxed sandbox. */
 #card .uses { display: flex; flex-direction: column; gap: .3vh; max-width: 60vh; }
 #card .use { margin: 0; color: var(--dim); font-size: 2.3vh; text-align: center; }
+/* A store card with that list: the card itself on the left, the list beside it
+   behind a thin rule, so the card stays as tall as one without it. */
+#card.wide { flex-direction: row; align-items: center; gap: 5vh; }
+#card.wide .main { display: flex; flex-direction: column; align-items: center; gap: 2.5vh; min-width: 50vh; }
+#card.wide .uses { gap: 1vh; width: 46vh; padding-left: 5vh; border-left: .2vh solid rgba(250, 247, 242, .1); }
+#card.wide .use { text-align: left; }
+#card.wide .uses .what { margin-bottom: .6vh; }
 /* The store's own line: no token, not set up, not reachable, refused. */
 #card .note { margin: 0; max-width: 60vh; color: var(--focus); font-size: 2.3vh; text-align: center; }
 #card .items { display: flex; flex-direction: column; gap: 1.2vh; align-self: stretch; margin-top: 1vh; }

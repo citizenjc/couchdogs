@@ -457,12 +457,14 @@ function open(next) {
   parts.push(el("h2", "", card.title));
   if (card.text) parts.push(el("p", "text", card.text));
   if (card.meta) parts.push(el("p", "meta", card.meta));
-  // What the app can reach, read from the recipe (ADR 0030).
+  // What the app can reach, read from the recipe (ADR 0030). Beside the rest,
+  // not under it: Plex's and Jellyfin's five lines (two of them about the
+  // sandbox) stacked under the about line made a card taller than the TV.
+  let side = null;
   if (card.uses && card.uses.length) {
-    const list = el("div", "uses");
-    list.append(el("p", "what", "This app can use"));
-    card.uses.forEach((line) => list.append(el("p", "use", line)));
-    parts.push(list);
+    side = el("div", "uses");
+    side.append(el("p", "what", "This app can use"));
+    card.uses.forEach((line) => side.append(el("p", "use", line)));
   }
   // The store's own line (no token, not reachable): shown on its cards too.
   if (card.note) parts.push(el("p", "note", card.note));
@@ -526,7 +528,14 @@ function open(next) {
     list.id = "items";
     parts.push(list);
   }
-  box.replaceChildren(...parts);
+  box.className = side ? "wide" : "";
+  if (side) {
+    const main = el("div", "main");
+    main.append(...parts);
+    box.replaceChildren(main, side);
+  } else {
+    box.replaceChildren(...parts);
+  }
   if (card.items) drawItems();
   // Re-adding the class restarts the fade, also when one card replaces another.
   $("overlay").className = "";
