@@ -266,7 +266,7 @@ def test_publish_replaces_and_unpublish_removes(run_dir):
 def test_the_pill_module_is_the_one_art_source():
     # The overlay's cairo drawing takes every size and colour from pill.py; the
     # numbers the server repeats are checked against it by test_pill_art.
-    assert pill.PILL_H == 72 and pill.LOGO_H == overlay.pill.LOGO_H
+    assert pill.PILL_H == 48 and pill.LOGO_H == overlay.pill.LOGO_H
     assert pill.glyph_shapes("ring")[0][0] == "ring"
 
 

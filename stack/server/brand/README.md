@@ -22,12 +22,13 @@ out squashed). It is generated from `brand/couchdogs-boxart.svg` (written by
 
 What the server blends into one guest's stream (ADR 0033):
 
-- `on-tv-pill.png` (288x72): "On the TV" with the screen glyph, for five
+- `on-tv-pill.png` (735x108): "On the TV" with the screen glyph, for three
   seconds after the stream switched to the TV.
 - `on-screen-pill.png`: the same pill with "On another screen", for a device
   that joined another device's screen.
-- `join-badge.png` (72x72): the join ring alone, while a device keeps watching
-  another screen.
+- `join-badge.png` (82x89): the join ring alone, while a device keeps watching
+  another screen: a 48 px ring that fades down to about 40% opacity ten seconds
+  after it appears and stays there (a hold shows it at full opacity).
 - `leave-00.png` ... `leave-29.png`: a hold's progress, one frame per step from
   the ring to "Leave" with its meter full. The stream picks the frame that
   matches the hold's elapsed time, so the animation is the drawer's own.
@@ -38,7 +39,7 @@ What the server blends into one guest's stream (ADR 0033):
 
 All are drawn for a 1080p frame and the server scales them to the frame's
 height. Each is drawn from the frame's top left corner, so it lands in the
-shell's logo block (ADR 0033, amended 2026-11-21): the badge a 72 px circle left
+shell's logo block (ADR 0033, amended 2026-11-21): the badge a 48 px circle left
 of the dog mark, a words pill the block's own 86 px tall shape, two thirds of
 that at 720p. The Quicksand Bold the words are set in is credited in
 [README](../../../README.md#credits).

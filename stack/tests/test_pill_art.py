@@ -26,12 +26,21 @@ def test_the_server_header_repeats_the_art_s_module_numbers():
     values = pill.layout()
     for name, key in (("kMarkerArtHeight", "art_height"),
                       ("kLeaveFrames", "progress_steps"),
-                      ("kMarkerFadeSteps", "fade_steps")):
+                      ("kMarkerFadeSteps", "fade_steps"),
+                      ("kMarkerDimOpacity", "dim_opacity")):
         found = re.search(rf"{name}\s*=\s*(\d+)", header)
         assert found, name
         assert int(found.group(1)) == values[key], name
     fade = re.search(r"kMarkerFade\{(\d+)\}", header)
     assert fade and int(fade.group(1)) == values["fade_ms"]
+    # The ring's wait before it dims is the stream's ``words`` setting's
+    # neighbour: three seconds of words, ten before the ring rests dimmed.
+    dim = re.search(r"kMarkerDimAfter\{(\d+)\}", header)
+    assert dim and int(dim.group(1)) == values["dim_after_ms"]
+    assert values["dim_after_ms"] == pill.DIM_AFTER_MS
+    assert values["dim_opacity"] == round(255 * pill.DIM_SHARE)
+    words = re.search(r"kMarkerWords\{(\d+)\}", header)
+    assert words and int(words.group(1)) == 3000
 
 
 def test_every_state_has_the_words_or_the_glyph_it_shows():
@@ -84,7 +93,9 @@ def test_the_baked_art_is_the_states_the_server_draws():
 def test_the_pill_sits_in_the_shell_s_logo_block():
     # What every drawer does: the art is drawn for 1080p and scaled (ADR 0033).
     assert pill.ART_HEIGHT == 1080
-    assert pill.PILL_H == 72
+    # The ring is a small pill now (owner, 2026-11-21: 48, was 72), centred in
+    # the block's space like the words' glyph.
+    assert pill.PILL_H == 48
     # The shell's #where block: 8vh tall, centred in the 12vh header (so 2vh
     # from the top), its left padding 32vh / 3 (shell.css). The badge centres
     # in that padding, the words tab is exactly the block, which is one fixed
@@ -115,6 +126,12 @@ def test_the_pill_sits_in_the_shell_s_logo_block():
     left, top, _right, bottom, r1, r2 = pill.badge_box()
     assert left >= 0 and top >= pill.LOGO_TOP and bottom <= pill.LOGO_TOP + pill.LOGO_H
     assert r1 == r2 == pill.PILL_H / 2  # the badge stays a circle
+    # The glyph shrinks with the badge, so the ring keeps its share of the
+    # circle, and grows back to a words pill's as a hold grows the pill.
+    assert pill.BADGE_GLYPH_PX == pytest.approx(pill.GLYPH * 48 / 72, abs=1)
+    assert pill.glyph_px(pill.badge_box()) == pill.BADGE_GLYPH_PX
+    assert pill.glyph_px(pill.tab_box()) == pill.GLYPH
+    assert pill.BADGE_GLYPH_PX < pill.glyph_px(pill.progress_shape(0.2)[0]) < pill.GLYPH
 
 
 def test_the_meter_s_rest_is_opaque_at_any_fade():
@@ -138,6 +155,17 @@ def test_the_meter_s_rest_is_opaque_at_any_fade():
     _box, fade, _fill = pill.progress_shape(0.4)
     assert 0 < fade < 1
     assert pill.render_progress(0.4).getpixel((x, y)) == pill.track_color(fade)
+
+
+def test_the_ring_rests_dimmed_after_its_wait():
+    # The owner, 2026-11-21: a join's ring is a quieter indicator than a notice.
+    # The numbers every drawer fades it by are the art module's: a share of full
+    # opacity, reached over the crossfade's steps after a wait (marker.hpp,
+    # view.py), with both drawers taking them from `layout`.
+    assert pill.DIM_AFTER_MS == 10000
+    assert 0.3 <= pill.DIM_SHARE <= 0.5
+    assert pill.layout()["dim_opacity"] == round(255 * pill.DIM_SHARE)
+    assert pill.PROGRESS_STEPS == 30  # a smaller badge, but the same hold frames
 
 
 def test_the_progress_frames_are_drawn_from_the_badge_to_the_full_pill():

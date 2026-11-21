@@ -42,22 +42,31 @@ echo "view: showing $WATCH_PIPEWIRE at ${width}x${height}" >&2
 # that joined the TV sees (ADR 0033, stack/server/src/marker.hpp), drawn by the
 # same script (stack/server/brand/make_marker.py) from the same art module
 # (stack/images/screen/pill.py) with the handheld glyph and the device's name:
-# the pill for $words_seconds s, then the join ring alone, in the logo block's
-# place like the server's (the PNGs are drawn from the frame's top left). The watched screen's own notices
+# the pill for $words_seconds s (three, kMarkerWords), then the join ring alone
+# in the logo block's place like the server's (the PNGs are drawn from the
+# frame's top left), which view.py fades down to the share the server's stream
+# rests it at. The watched screen's own notices
 # ("The TV joined") never reach this picture (ADR 0036). The server blends its pill into a device's stream; the
 # viewer has no server in its path, so it overlays the PNGs here and view.py
 # swaps them.
 marker=${VIEW_MARKER:-/usr/local/lib/couchdogs/make_marker.py}
 run=${VIEW_RUN:-/usr/local/lib/couchdogs/view.py}
 font=${VIEW_FONT:-/usr/local/share/couchdogs/Quicksand-Bold.ttf}
-words_seconds=5
+words_seconds=3
 label=()
+keepalive=()
 if [[ -n "${WATCH_NAME:-}" ]]; then
     art=$(mktemp -d)
     if python3 "$marker" --words "On $WATCH_NAME" --glyph handheld --height "$height" \
             --font "$font" --out "$art" >&2; then
         label=(! gdkpixbufoverlay name=pill "location=$art/pill.png"
                ! gdkpixbufoverlay name=glyph "location=$art/glyph.png" alpha=0)
+        # Gamescope sends a frame only when the screen changes, and an overlay's
+        # new alpha shows only on the next frame through it: on a still screen
+        # (a home left alone) the words would never fade and the ring never dim.
+        # pipewiresrc resends the last frame after this many ms without one, the
+        # tick of view.py's steps (FADE_MS / FADE_STEPS), so each step is drawn.
+        keepalive=(keepalive-time=40)
     else
         echo "view: no marker art, showing the picture without it" >&2
     fi
@@ -74,7 +83,7 @@ export PIPEWIRE_REMOTE=$WATCH_PIPEWIRE
 # time it was read gives them rising timestamps. qos=false stays: sync=false
 # draws each frame as it comes, so QoS has nothing to add.
 exec "$run" "$words_seconds" \
-    pipewiresrc target-object=gamescope always-copy=true do-timestamp=true \
+    pipewiresrc target-object=gamescope always-copy=true do-timestamp=true "${keepalive[@]}" \
     ! queue max-size-buffers=2 leaky=downstream \
     ! videoconvert ! videoscale add-borders=true \
     ! "video/x-raw,width=$width,height=$height,pixel-aspect-ratio=1/1" \

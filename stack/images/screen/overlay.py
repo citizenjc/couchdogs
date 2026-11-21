@@ -443,18 +443,22 @@ def draw_pill(cr, w, h, notice, now, scale):
     the block's space left of the dog mark."""
     cr.select_font_face(pill.FONT_FAMILY, 0, 1)  # normal slant, bold weight
     dx = slide(notice, now) * scale
-    glyph = pill.GLYPH * scale
-    glyph_x = pill.BADGE_CX * scale - glyph / 2 + dx
-    glyph_y = pill.BADGE_CY * scale - glyph / 2
     text_x = pill.TEXT_X * scale + dx
     if notice.kind == "badge":
         fill_pill(cr, pill.badge_box(), scale, dx)
-        draw_glyph(cr, notice.glyph, glyph_x, glyph_y, glyph)
+        # The glyph shrinks with the badge (pill.glyph_px): a smaller ring.
+        size = pill.glyph_px(pill.badge_box()) * scale
+        draw_glyph(cr, notice.glyph, pill.BADGE_CX * scale - size / 2 + dx,
+                   pill.BADGE_CY * scale - size / 2, size)
         return
     if notice.kind == "progress":
         box, fade, fill = pill.progress_shape(progress(notice, now))
         fill_pill(cr, box, scale, dx)
-        draw_glyph(cr, pill.BADGE_GLYPH, glyph_x, glyph_y, glyph)
+        # ... and grows back to a words pill's glyph as the hold grows the pill,
+        # so the first frame of a hold is the badge the ring was.
+        size = pill.glyph_px(box) * scale
+        draw_glyph(cr, pill.BADGE_GLYPH, pill.BADGE_CX * scale - size / 2 + dx,
+                   pill.BADGE_CY * scale - size / 2, size)
         if fade <= 0:
             return
         if notice.label:
@@ -478,7 +482,9 @@ def draw_pill(cr, w, h, notice, now, scale):
         return
     # A toast: the block's shape, its words fitted inside.
     fill_pill(cr, pill.tab_box(), scale, dx)
-    draw_glyph(cr, "screen", glyph_x, glyph_y, glyph)
+    glyph = pill.GLYPH * scale
+    draw_glyph(cr, "screen", pill.BADGE_CX * scale - glyph / 2 + dx,
+               pill.BADGE_CY * scale - glyph / 2, glyph)
     if notice.text:
         words, size = fit_words(cr, notice.text, pill.TEXT_PX, scale)
         cr.set_source_rgba(*_rgba(pill.WHITE))

@@ -188,3 +188,19 @@ So app switches still cut. A device opening its screen with an older image
 than its tag, no app on it, and nobody streaming or watching it (the rename's
 rule for free, so a keepalive never blacks out a live stream) now gets the
 screen and shell made again.
+
+## Amendment (2026-11-21): a smaller ring that dims
+
+The owner: the "we are on another screen" indicator is a bit too big and should
+fade out a bit after a while. The joiner's words now show for 3 s (was 5), the
+badge is a 48 px ring (was 72, its glyph 37 px so the ring keeps its share of the
+circle), and 10 s after the ring appears it fades down to 40% of its opacity in
+the crossfade's 8 steps and stays there. A hold is drawn at full opacity, and its
+cancel starts the 10 s again. Both drawers do it: the server's stream marker and
+the TV's viewer.
+
+Gamescope sends a frame only when its screen changes, so a still picture needs
+a fresh frame for each step: the server's pacer repeats the last frame and the
+stream re-marks it when the opacity steps, and the viewer's `pipewiresrc`
+resends its last frame every 40 ms (`keepalive-time`, view.py's step tick),
+which also lets the words' crossfade show on a still screen.

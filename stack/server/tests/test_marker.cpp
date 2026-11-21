@@ -208,15 +208,15 @@ TEST_CASE("the pill shows its words, then the join ring, and nothing on its own 
   // Not joined: a device's own screen is never marked.
   CHECK(couchdogs::marker_state(false, false, 0ms) == couchdogs::MarkerState::none);
   CHECK(couchdogs::marker_state(false, true, 0ms) == couchdogs::MarkerState::none);
-  // Joined to the TV: "On the TV" for five seconds, then the ring.
+  // Joined to the TV: "On the TV" for three seconds, then the ring.
   CHECK(couchdogs::marker_state(true, true, 0ms) == couchdogs::MarkerState::on_tv);
-  CHECK(couchdogs::marker_state(true, true, 4999ms) == couchdogs::MarkerState::on_tv);
-  CHECK(couchdogs::marker_state(true, true, 5000ms) == couchdogs::MarkerState::badge);
+  CHECK(couchdogs::marker_state(true, true, 2999ms) == couchdogs::MarkerState::on_tv);
+  CHECK(couchdogs::marker_state(true, true, 3000ms) == couchdogs::MarkerState::badge);
   CHECK(couchdogs::marker_state(true, true, 3600s) == couchdogs::MarkerState::badge);
   // Joined to another device's screen: its own words, then the same ring.
   CHECK(couchdogs::marker_state(true, false, 0ms) == couchdogs::MarkerState::on_screen);
-  CHECK(couchdogs::marker_state(true, false, 5000ms) == couchdogs::MarkerState::badge);
-  // The five seconds are the stream's setting, so a test does not wait for them.
+  CHECK(couchdogs::marker_state(true, false, 3000ms) == couchdogs::MarkerState::badge);
+  // The three seconds are the stream's setting, so a test does not wait for them.
   CHECK(couchdogs::marker_state(true, true, 200ms, 150ms) == couchdogs::MarkerState::badge);
   CHECK(couchdogs::marker_state(true, true, 100ms, 150ms) == couchdogs::MarkerState::on_tv);
 }
@@ -292,18 +292,82 @@ TEST_CASE("a hold picks the frame that matches its elapsed time", "[marker]") {
   CHECK(couchdogs::leave_frame(50ms, 0ms) == 0);
 }
 
+TEST_CASE("the ring rests at full brightness, then dims and stays dim", "[marker]") {
+  using couchdogs::kMarkerDimAfter;
+  using couchdogs::kMarkerDimOpacity;
+  using couchdogs::kMarkerFade;
+  using couchdogs::marker_dim_opacity;
+  // Full until the wait is over: the ring the join left there stays as it is.
+  CHECK(marker_dim_opacity(-5s) == 255);
+  CHECK(marker_dim_opacity(0ms) == 255);
+  CHECK(marker_dim_opacity(kMarkerDimAfter - 1ms) == 255);
+  // Then down in the crossfade's steps, one part at a time, to its rest.
+  CHECK(marker_dim_opacity(kMarkerDimAfter) < 255);
+  CHECK(marker_dim_opacity(kMarkerDimAfter) > kMarkerDimOpacity);
+  CHECK(marker_dim_opacity(kMarkerDimAfter + kMarkerFade / 2) < marker_dim_opacity(kMarkerDimAfter));
+  CHECK(marker_dim_opacity(kMarkerDimAfter + kMarkerFade) == kMarkerDimOpacity);
+  CHECK(marker_dim_opacity(kMarkerDimAfter + 3600s) == kMarkerDimOpacity);
+  // About 40%: visible, not loud.
+  CHECK(kMarkerDimOpacity > 64);
+  CHECK(kMarkerDimOpacity < 160);
+  // One step per ninth of the fade, each dimmer than the last and none of them
+  // the rest yet; the rest is the value after the last step, as the words'
+  // crossfade's next frame is the ring alone.
+  int last = 256;
+  for (int step = 0; step < couchdogs::kMarkerFadeSteps; ++step) {
+    const auto opacity =
+        marker_dim_opacity(kMarkerDimAfter + kMarkerFade / couchdogs::kMarkerFadeSteps * step);
+    CHECK(opacity < last);
+    last = opacity;
+  }
+  CHECK(last > kMarkerDimOpacity);
+  // A wait of none and a fade of none are the resting ring at once.
+  CHECK(marker_dim_opacity(1ms, 0ms, 0ms) == kMarkerDimOpacity);
+  CHECK(marker_dim_opacity(kMarkerDimAfter, kMarkerDimAfter, 0ms) == kMarkerDimOpacity);
+}
+
+TEST_CASE("a dimmed badge blends less of the ring into the picture", "[marker]") {
+  couchdogs::Marker marker(couchdogs::marker_art());
+  // A point on the ring itself, right of its hole and inside the badge.
+  const int x = 66;
+  const int y = 65;
+  const auto away = [](const TestFrame &frame, int px, int py) {
+    int sum = 0;
+    for (int c = 0; c < 3; ++c) {
+      sum += std::abs(static_cast<int>(frame.at(px, py)[c]) - 0x20);
+    }
+    return sum;
+  };
+  TestFrame full(320, 1080);
+  marker.draw(full.pixels, full.width, full.height, full.stride, couchdogs::MarkerState::badge);
+  TestFrame resting(320, 1080);
+  marker.draw(resting.pixels, resting.width, resting.height, resting.stride,
+              couchdogs::MarkerState::badge, -1, -1, couchdogs::kMarkerDimOpacity);
+  REQUIRE(away(full, x, y) > 0);
+  CHECK(away(resting, x, y) > 0); // still there, just quieter
+  CHECK(away(full, x, y) > away(resting, x, y));
+  // A hold is drawn at full opacity whatever the ring was resting at.
+  TestFrame hold(320, 1080);
+  marker.draw(hold.pixels, hold.width, hold.height, hold.stride,
+              couchdogs::MarkerState::badge, couchdogs::kLeaveFrames - 1);
+  TestFrame hold_dim(320, 1080);
+  marker.draw(hold_dim.pixels, hold_dim.width, hold_dim.height, hold_dim.stride,
+              couchdogs::MarkerState::badge, couchdogs::kLeaveFrames - 1, -1, 255);
+  CHECK(hold.pixels == hold_dim.pixels);
+}
+
 TEST_CASE("the baked art is the logo block's pills, ring and hold frames", "[marker]") {
   // Drawn from the screen's corner (pill.py): the words pill is the shell's
   // logo block exactly (ends 108 px down at 1080p, 68vh = 735 wide, whatever
-  // the words), the badge a 72 px ring centred in the block's space left of
-  // the dog mark.
+  // the words), the badge a small 48 px ring centred in the block's space left
+  // of the dog mark (owner, 2026-11-21: it was 72).
   const auto &art = couchdogs::marker_art();
   CHECK(art.on_tv.width == 735);
   CHECK(art.on_tv.height == 108);
   CHECK(art.on_screen.height == 108);
   CHECK(art.on_screen.width == art.on_tv.width);
-  CHECK(art.badge.width == 94);
-  CHECK(art.badge.height == 101);
+  CHECK(art.badge.width == 82);
+  CHECK(art.badge.height == 89);
   // One frame per step of a hold, the first the badge itself.
   REQUIRE(art.leave.size() == static_cast<std::size_t>(couchdogs::kLeaveFrames));
   CHECK(art.leave.front().width == art.badge.width);
@@ -339,12 +403,12 @@ TEST_CASE("the baked art is the logo block's pills, ring and hold frames", "[mar
   CHECK(words);
 
   // The badge is a circle centred at (57.6, 64.8): its middle row meets the
-  // border at x 22, and its hole is the opaque charcoal.
-  const auto *edge = art.badge.row(64) + 22 * 4;
+  // border at x 34 and its hole is the opaque charcoal.
+  const auto *edge = art.badge.row(65) + 34 * 4;
   CHECK(edge[2] > 240);
   CHECK(edge[3] == 255);
-  CHECK(art.badge.row(64)[10 * 4 + 3] == 0);
-  const auto *hole = art.badge.row(64) + 57 * 4;
+  CHECK(art.badge.row(65)[10 * 4 + 3] == 0);
+  const auto *hole = art.badge.row(65) + 57 * 4;
   CHECK(hole[2] == 18);
   CHECK(hole[3] == 255);
 }
