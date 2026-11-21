@@ -96,7 +96,8 @@ class FakeDocker:
         if c is None:
             return None
         return {"Name": "/" + name, "Config": {"Labels": dict(c["labels"])},
-                "State": {"Status": c["state"], "Running": c["state"] == "running",
+                "State": {"Status": c["state"], "Running": c["state"] in ("running", "paused"),
+                          "Paused": c["state"] == "paused",
                           "ExitCode": c.get("exit_code", 0)},
                 "Image": c.get("image"),
                 "HostConfig": {"Memory": c["memory"]}}
@@ -132,6 +133,14 @@ class FakeDocker:
     def stop(self, name, timeout=15):
         self.calls.append(("stop", name, timeout))
         self.containers[name]["state"] = "exited"
+
+    def pause(self, name):
+        self.calls.append(("pause", name))
+        self.containers[name]["state"] = "paused"
+
+    def unpause(self, name):
+        self.calls.append(("unpause", name))
+        self.containers[name]["state"] = "running"
 
     def remove(self, name, **kw):
         self.calls.append(("remove", name, kw))
@@ -338,7 +347,7 @@ def test_state_has_no_side_effects(r):
     apps = {a["id"]: a for a in first["apps"]}
     assert apps["es-de"] == {"id": "es-de", "title": "EmulationStation",
                              "icon": "/api/store/icon/es-de", "kind": "play",
-                             "running": True, "front": True, "shown": False}
+                             "running": True, "paused": False, "front": True, "shown": False}
     assert apps["plex"]["running"] is False and apps["plex"]["front"] is False
     assert "broken" not in apps
     # A broken recipe from the index is named by its app id, not a file.
@@ -1452,3 +1461,132 @@ def test_a_pull_app_shows_installed_only_on_the_index_source(r, env):
     mark_installed(r, "es-de", "couchdogs-es-de:local")
     es = {a["id"]: a for a in r.store()["apps"]}["es-de"]
     assert es["state"] == "installed"
+
+
+# --- Freezing the apps nobody can see (ADR 0037) ----------------------------
+
+def frozen(r, name="couchdogs-tv-es-de"):
+    return r.docker.containers[name]["state"] == "paused"
+
+
+def tile(r, app_id):
+    return {a["id"]: a for a in r.state()["apps"]}[app_id]
+
+
+class StateAtFront(FakePadd):
+    """Notes the container's state each time padd is told it is in front: padd
+    plugs the pads with docker exec, which Docker refuses on a frozen app."""
+
+    def __init__(self, docker, name):
+        super().__init__()
+        self.docker, self.name, self.state_at_front = docker, name, []
+
+    def front(self, screen, container, gesture, pads="all"):
+        if container == self.name:
+            self.state_at_front.append(self.docker.containers[container]["state"])
+        super().front(screen, container, gesture, pads)
+
+
+def test_an_app_alone_behind_the_shell_is_frozen_after_10_s(r):
+    r.someone_looks = lambda: False
+    r.launch("es-de")
+    r.go_home()
+    r.reconcile()
+    r.clock.now += runner_mod.FREEZE_AFTER - 1
+    r.reconcile()
+    assert frozen(r) is False  # Home and straight back must cost nothing
+    r.clock.now += 1
+    r.reconcile()
+    assert frozen(r) is True
+    assert r.docker.named("pause") == [("pause", "couchdogs-tv-es-de")]
+    # It is still a running app: only frozen.
+    assert tile(r, "es-de")["running"] is True and tile(r, "es-de")["paused"] is True
+
+
+def test_a_screen_somebody_looks_at_is_never_frozen(r):
+    # The hook screens.py sets: a stream, a join or the TV viewing it.
+    r.someone_looks = lambda: True
+    r.launch("es-de")
+    r.go_home()
+    r.clock.now += 10 * runner_mod.FREEZE_AFTER
+    r.reconcile()
+    assert frozen(r) is False and r.docker.named("pause") == []
+
+
+def test_a_frozen_app_is_unfrozen_before_it_is_in_front_and_before_padd(r):
+    r.someone_looks = lambda: False
+    r.launch("es-de")
+    r.go_home()
+    r.reconcile()  # the 1 s pass that sees it behind
+    r.clock.now += runner_mod.FREEZE_AFTER
+    r.reconcile()
+    assert frozen(r)
+    # padd plugs a pad into the front app with docker exec: the app must be
+    # running again before padd hears the front.
+    r.padd = StateAtFront(r.docker, "couchdogs-tv-es-de")
+    assert r.launch("es-de") == {"front": "es-de"}
+    assert r.padd.state_at_front == ["running"]
+    assert r.docker.named("unpause") == [("unpause", "couchdogs-tv-es-de")]
+    assert tile(r, "es-de")["paused"] is False
+
+
+def test_a_frozen_app_is_unfrozen_before_it_is_stopped(r):
+    r.someone_looks = lambda: False
+    r.launch("es-de")
+    r.go_home()
+    r.reconcile()
+    r.clock.now += runner_mod.FREEZE_AFTER
+    r.reconcile()
+    assert frozen(r)
+    r.stop("es-de")
+    # Docker refuses stop and remove on a frozen container, so unpause first.
+    order = [c[0] for c in r.docker.calls if c[:2] in (("unpause", "couchdogs-tv-es-de"),
+                                                       ("stop", "couchdogs-tv-es-de"))]
+    assert order == ["unpause", "stop"]
+    assert "couchdogs-tv-es-de" not in r.docker.containers
+
+
+def test_a_restarted_runner_finds_a_frozen_app_in_front_and_unfreezes_it(r, env):
+    # The front comes from the screen's baselayer, the freeze from Docker:
+    # nothing in memory survives the restart.
+    docker, screen, padd, clock = r.docker, r.screen, r.padd, r.clock
+    docker.add("couchdogs-tv-es-de", app_labels("es-de", 1000), state="paused")
+    screen.base = 1000
+    again = runner_mod.Runner(env, docker, screen, padd, clock=clock)
+    again.installer = r.installer
+    assert again.front() == "es-de"
+    assert frozen(again) is False  # padd gets the pads in
+    assert tile(again, "es-de")["paused"] is False
+
+
+def test_a_restarted_runner_keeps_a_frozen_app_frozen_until_needed(r, env):
+    docker, screen, padd, clock = r.docker, r.screen, r.padd, r.clock
+    docker.add("couchdogs-tv-es-de", app_labels("es-de", 1000), state="paused")
+    screen.base = SHELL_APPID
+    again = runner_mod.Runner(env, docker, screen, padd, clock=clock)
+    again.installer = r.installer
+    again.someone_looks = lambda: False
+    again.reconcile()
+    assert frozen(again) is True  # nobody is looking: leave it as it was
+    assert tile(again, "es-de")["running"] is True and tile(again, "es-de")["paused"] is True
+    again.launch("es-de")  # a launch is what wakes it
+    assert frozen(again) is False and again.front() == "es-de"
+
+
+def test_the_app_in_front_is_never_frozen(r):
+    # Only apps behind the front are frozen: the one on screen is what the
+    # person is playing.
+    r.someone_looks = lambda: False
+    r.launch("plex")
+    r.clock.now += runner_mod.FREEZE_AFTER
+    r.reconcile()
+    assert frozen(r, "couchdogs-tv-plex") is False
+
+
+def test_a_frozen_container_is_recognised_from_the_list(r):
+    # Docker reports "paused" in State; the Status line says it too. Either
+    # way the app is frozen, not gone.
+    assert runner_mod.is_paused({"State": "paused"})
+    assert runner_mod.is_paused({"State": "running", "Status": "Up 2 hours (Paused)"})
+    assert not runner_mod.is_paused({"State": "running", "Status": "Up 1 second"})
+    assert not runner_mod.is_paused({"State": "exited"})

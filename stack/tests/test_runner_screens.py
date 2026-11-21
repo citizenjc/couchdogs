@@ -2242,3 +2242,69 @@ def test_a_released_or_idle_stopped_screen_is_not_started_again(screens, docker,
     assert docker.containers[screen]["state"] == "exited"
     screens.reconcile()
     assert docker.containers[screen]["state"] == "exited"
+
+
+# --- Freezing the apps nobody can see (ADR 0037) ----------------------------
+
+def test_a_streamed_screen_freezes_its_apps_only_once_its_owner_leaves(screens, docker, clock):
+    name = f"couchdogs-{DEVICE}-es-de"
+    screens.open(DEVICE, 1280, 720, 60)
+    runner = screens.runner(DEVICE)
+    runner.launch("es-de")
+    runner.go_home()
+    # Its owner streams that screen: somebody is looking at it.
+    screens.reconcile()  # the pass that sees it behind the shell
+    clock.now += runner_mod.FREEZE_AFTER + 1
+    screens.reconcile()
+    assert docker.containers[name]["state"] == "running"
+
+    screens.release(DEVICE)
+    screens.reconcile()  # nobody looks at it now
+    clock.now += runner_mod.FREEZE_AFTER + 1
+    screens.reconcile()
+    assert docker.containers[name]["state"] == "paused"
+    assert ("pause", name) in docker.calls
+
+    # The idle stop has to wake it first: Docker refuses stop on a frozen app.
+    clock.now += screens.idle_seconds + 1
+    screens.reconcile()
+    ops = [c[0] for c in docker.calls
+           if c[0] in ("unpause", "stop") and c[1] == name]
+    assert ops == ["unpause", "stop"]
+    assert name not in docker.containers
+
+
+def test_a_joined_screen_unfreezes_its_apps_and_keeps_them_running(screens, docker, clock):
+    name = f"couchdogs-{OTHER}-es-de"
+    screens.open(DEVICE, 1280, 720, 60)  # the device that joins
+    screens.open(OTHER, 1280, 720, 60)  # the screen it looks at
+    runner = screens.runner(OTHER)
+    runner.launch("es-de")
+    runner.go_home()
+    screens.release(OTHER)
+    screens.reconcile()  # nobody looks at it now
+    clock.now += runner_mod.FREEZE_AFTER + 1
+    screens.reconcile()
+    assert docker.containers[name]["state"] == "paused"
+
+    # Somebody sees that screen from now on: it must not be frozen.
+    screens.join(DEVICE, OTHER)
+    assert docker.containers[name]["state"] == "running"
+    clock.now += runner_mod.FREEZE_AFTER + 1
+    screens.reconcile()
+    assert docker.containers[name]["state"] == "running"  # kept running
+
+
+def test_the_tv_is_watched_only_while_a_device_joins_or_it_views_one(screens, docker):
+    # The TV has no stream of its own: a device joined to it, or the viewer,
+    # is what makes its picture wanted (ADR 0037).
+    screens.open(DEVICE, 1280, 720, 60)
+    assert screens._looked_at("tv") is False
+    screens.join(DEVICE, "tv")
+    assert screens._looked_at("tv") is True
+    screens.go_home(DEVICE)
+    assert screens._looked_at("tv") is False
+    screens.release(DEVICE)
+    assert screens._looked_at(DEVICE) is False  # nobody streams it any more
+    screens.tv_join(DEVICE)  # the TV shows that screen now
+    assert screens._looked_at(DEVICE) is True

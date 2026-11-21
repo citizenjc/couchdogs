@@ -1,7 +1,7 @@
 """A small Docker Engine API client over the daemon's unix socket.
 
-Only what the runner needs to start, stop and look at app containers, on
-the standard library (no docker-py in the runner image). Containers are
+Only what the runner needs to start, stop, freeze and look at app containers,
+on the standard library (no docker-py in the runner image). Containers are
 removed without their volumes, ever: app data and saves live in them or in
 bind mounts, and the runner must never delete user data.
 """
@@ -166,6 +166,18 @@ class Docker:
         # 304: already stopped. The HTTP wait covers the grace period plus the kill.
         self._request("POST", f"/containers/{quote(name)}/stop?t={timeout}",
                       timeout=timeout + TIMEOUT, ok=(204, 304))
+
+    def pause(self, name: str):
+        """Freezes every process in the container (the cgroup freezer, ADR 0037).
+
+        The daemon refuses it (500) for a container that is already paused or
+        not running, so the runner reads the container's state first.
+        """
+        self._request("POST", f"/containers/{quote(name)}/pause", ok=(204,))
+
+    def unpause(self, name: str):
+        """Lets a frozen container run again; refused (500) unless it is paused."""
+        self._request("POST", f"/containers/{quote(name)}/unpause", ok=(204,))
 
     def restart(self, name: str, timeout: int = STOP_GRACE):
         # Stop (with the grace) and start again; the HTTP wait covers both.

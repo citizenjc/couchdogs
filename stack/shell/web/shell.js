@@ -84,18 +84,18 @@ const WIZARD_PAGES = ["welcome", "watch", "play", "phone", "install"];
 const GAMES_NOTE = "Games come from the games folder set with ./couchdogs setup.";
 // The last tile on every home; it is not an app, it opens the store page.
 const STORE_TILE = { id: "store", store: true, icon: "icons/store.svg", title: "Store",
-                     running: false, front: false, shown: false };
+                     running: false, paused: false, front: false, shown: false };
 // The very last tile on every home (ADR 0029): it is not an app, it opens the
 // Settings page, where every home's options live.
 const SETTINGS_TILE = { id: "settings", settingsPage: true, icon: "icons/settings.svg",
-                        title: "Settings", running: false, front: false, shown: false };
+                        title: "Settings", running: false, paused: false, front: false, shown: false };
 // What a device may be, picked on the PIN card and when renaming one (ADR 0029).
 const DEVICE_KINDS = ["Handheld", "Phone", "Tablet", "Laptop", "PC"];
 // The one Join tile on every home (ADR 0025), just before the Store and only
 // while there is a screen to join or someone watching this screen; it is not
 // an app, it opens the Join page.
 const JOIN_TILE = { id: "join", joinPage: true, icon: "icons/join.svg", title: "Join",
-                    running: false, front: false, shown: false };
+                    running: false, paused: false, front: false, shown: false };
 // The screens this home can join, from the last GET /api/home. One tile for
 // all of them: a tile per screen filled the home once two screens were up.
 let joinList = [];
@@ -371,7 +371,9 @@ function homeTile(app, i) {
   if (stopping.has(app.id)) {
     tile.append(el("span", "badge", "Stopping"), el("span", "ring"));
   } else if (app.running) {
-    tile.append(el("span", "badge", "Running"));
+    // A frozen app (nobody watching its screen, ADR 0037) is still running: it
+    // opens where it was, after a resumed start.
+    tile.append(el("span", "badge", app.paused ? "Paused" : "Running"));
   } else if (app.badge) {
     tile.append(el("span", "badge", String(app.badge))); // screens to join
   }

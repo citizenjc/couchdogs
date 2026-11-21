@@ -62,7 +62,8 @@ from dockerapi import Docker, DockerError
 from focus import TIMEOUT, Screen
 from install import Installer
 from sizes import ConfigError, parse_size
-from runner import NAME_LABEL, TV_SCREEN, Runner, RunnerError, _web_address, _web_port, log, tv_on
+from runner import (NAME_LABEL, RUNNING_STATES, TV_SCREEN, Runner, RunnerError,
+                    _web_address, _web_port, is_paused, log, tv_on)
 from images import core_image
 from settings import CLOCKS, PICTURE_SIZES, Settings
 from spec import PAIR_DIR, PAIR_VOLUME, RUN_DIR, SCREENS_VOLUME, gpu_requests, volume_mount
@@ -273,6 +274,7 @@ class Screens:
         self.tv = tv
         if tv is not None:
             tv.on_shown = lambda: self.hint("tv")
+            tv.someone_looks = lambda: self._looked_at("tv")
         self.tv_present = tv_on(env)
         # One installer for the whole household: an image belongs to the house,
         # not to a screen, so a device's store sees the TV's queue. The TV's
@@ -386,6 +388,8 @@ class Screens:
             changed = self._joins.get(device) != screen
             self._joins[device] = screen
         log(f"{device}: joined {self._display(screen)}")
+        # Somebody watches that screen now: its frozen apps run again (ADR 0037).
+        (self._household_runner() if screen == "tv" else self.runner(screen)).thaw()
         self._send_joins()
         # After the locks are released: the toast is an exec. The joiner never
         # reads its own name: a screen's notices stay out of the picture it
@@ -663,6 +667,20 @@ class Screens:
             log(f"tv: {e}")
             return None
 
+    def _looked_at(self, screen: str) -> bool:
+        """Whether somebody sees `screen` now (ADR 0037 decides freezing on it):
+        its owner's stream showing that screen (not one it joined), a device
+        that joined it, or the TV showing it.
+
+        The TV itself has no stream of its own: only a joined device or the
+        viewer makes its picture wanted.
+        """
+        with self._lock:
+            joined = screen in self._joins.values()
+            own_stream = (screen != "tv" and screen in self._streaming
+                          and screen not in self._joins)
+        return joined or own_stream or self._watching() == screen
+
     def tv_home(self) -> dict:
         """The TV shell's page: its apps, and the device screens it can show."""
         self._no_tv()
@@ -708,6 +726,8 @@ class Screens:
                 raise ScreenUnavailable("that screen has no picture now")
             tv.watch(device, self._display(device))
         log(f"tv: showing {device}")
+        # The TV shows that screen now: its frozen apps run again (ADR 0037).
+        self.runner(device).thaw()
         self._send_joins()
         # The device's notice stays out of the picture the TV shows (ADR 0036).
         self.toast(device, f"{TV_NAME} joined")
@@ -810,6 +830,7 @@ class Screens:
                         installer=self.installer)
         runner.join_ok = lambda on, d=device: self._join_ok(d, on)
         runner.on_shown = lambda d=device: self.hint(d)
+        runner.someone_looks = lambda d=device: self._looked_at(d)
         with self._lock:
             # Two opens at once may both build one: they read the same Docker
             # state, and the first one stays the one padd hears from.
@@ -1396,7 +1417,8 @@ class Screens:
                 self._renames.pop(device, None)  # the new name is on the screen
             return
         running = bool((info.get("State") or {}).get("Running"))
-        running_app = any(entry.get("State") == "running" and "couchdogs.app" in (entry.get("Labels") or {})
+        running_app = any(entry.get("State") in RUNNING_STATES
+                          and "couchdogs.app" in (entry.get("Labels") or {})
                           for entry in self.docker.list({"couchdogs.screen": device}))
         # Outside the lock: it asks Docker. A screen the TV shows is watched even
         # after its owner left (N4).
@@ -1500,9 +1522,13 @@ class Screens:
         """
         apps = self.docker.list({"couchdogs.screen": device})
         for entry in apps:
-            if entry.get("State") != "running" or "couchdogs.app" not in (entry.get("Labels") or {}):
+            if entry.get("State") not in RUNNING_STATES or "couchdogs.app" not in (entry.get("Labels") or {}):
                 continue
             name = _name(entry)
+            if is_paused(entry):
+                # Docker refuses stop on a frozen app: let it run, then stop it
+                # (ADR 0037). Its config is written on the way out as always.
+                self.docker.unpause(name)
             self.docker.stop(name, 15)
             self.docker.remove(name)
             self.padd.forget(name)
