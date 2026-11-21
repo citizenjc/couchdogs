@@ -531,6 +531,22 @@ TEST_CASE("serverinfo advertises H264 and HEVC, not AV1", "[HTTP]") {
   REQUIRE_THAT(reply.body, ContainsSubstring("<MaxLumaPixelsHEVC>1869449984</MaxLumaPixelsHEVC>"));
 }
 
+TEST_CASE("serverinfo carries the Couchdogs marker", "[HTTP]") {
+  TestServer server;
+  auto client = server.pair("launcher");
+  server.start();
+
+  // The launcher asks over plain HTTP before it is paired, and again over
+  // HTTPS once it is; both answers have to say this is a Couchdogs server.
+  auto http = http_get(server.http->http_port(), "/serverinfo");
+  REQUIRE(http.status == 200);
+  REQUIRE(xml_value(http.body, "root.Couchdogs") == "1");
+
+  auto https = https_get(server.http->https_port(), "/serverinfo", client);
+  REQUIRE(https.status == 200);
+  REQUIRE(xml_value(https.body, "root.Couchdogs") == "1");
+}
+
 TEST_CASE("applist has one app Couchdogs id 2", "[HTTP]") {
   TestServer server;
   auto client = server.pair("handheld");

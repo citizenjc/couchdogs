@@ -918,18 +918,23 @@ struct Http::Impl {
 
   XML server_info(const std::string &host_ip, bool secure, const std::string &device) {
     const bool busy = secure && sessions.running(device);
-    return moonlight::serverinfo(busy,
-                                 busy ? kAppIdNumber : 0,
-                                 https->bound_port(),
-                                 http->bound_port(),
-                                 state.uniqueid,
-                                 state.hostname,
-                                 mac,
-                                 host_ip,
-                                 display_modes(),
-                                 secure ? 1 : 0,
-                                 /*support_hevc=*/true,
-                                 /*support_av1=*/false);
+    XML xml = moonlight::serverinfo(busy,
+                                   busy ? kAppIdNumber : 0,
+                                   https->bound_port(),
+                                   http->bound_port(),
+                                   state.uniqueid,
+                                   state.hostname,
+                                   mac,
+                                   host_ip,
+                                   display_modes(),
+                                   secure ? 1 : 0,
+                                   /*support_hevc=*/true,
+                                   /*support_av1=*/false);
+    // The launcher asks /serverinfo before pairing to tell a Couchdogs host
+    // from a plain Sunshine or Wolf one. Moonlight ignores elements it does
+    // not know, so this changes nothing for it.
+    xml.put("root.Couchdogs", 1);
+    return xml;
   }
 
   State &state;
