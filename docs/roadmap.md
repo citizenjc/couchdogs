@@ -78,9 +78,9 @@ Status: merged and used (the runner and server read `DATA_DIR` and `LIBRARY_DIR`
 
 An install with no TV (ADR 0032): setup detects that nothing is connected, asks, writes `TV=off` and still picks the GPU by its render node; `compose.no-tv.yml` leaves `screen-tv` and the TV's shell out, the runner skips the blank-home watchdog, the TV picture check and every join to the TV (its own home answers 404), and padd ignores a pad plugged into the host. The household (store, wizard, devices, sign-in code, settings) works from a device's home; with a TV nothing changes (`TV` defaults to `on`). Built with tests on both paths; not yet run on a real host without a TV. A first run's wizard and the household's pages open from any device's home.
 
-## M8: Moonlight fork
+## M8: Moonlight that opens into Couchdogs
 
-No-PIN pairing and "join the TV" before connecting; still reaches plain Sunshine and Wolf hosts.
+Moonlight opens straight into the Couchdogs home ("Open on start" per host, Windows, macOS and Linux builds in CI) and still reaches plain Sunshine and Wolf hosts; the server announces itself over mDNS (ADR 0039).
 
 ## Before going public
 
