@@ -573,6 +573,9 @@ function cardInput(action) {
   } else if (action === "ok") {
     pick();
   } else if (action === "back" || action === "menu") {
+    // The card about what is running where this device left is only answered
+    // here: nothing moves on the other screen unless "Close it" is picked.
+    if (card.left) closeLeft(card.left, false);
     close();
   }
 }
@@ -1751,6 +1754,43 @@ function askBusy(app, busy) {
   });
 }
 
+// The app this device left in front of the screen it was on: the runner notes
+// it once when its own Home ends a join, and this card offers to close it there
+// or go back to it (ADR 0033 amendment). Nothing is drawn on the other screen,
+// and the people there are not disturbed unless Close it is chosen.
+let leftShown = null; // the note already shown: a poll must not reopen the card
+function noteLeft(home) {
+  if (!("left" in home)) return; // only a device's own home carries one
+  const left = home.left;
+  if (!left || !left.app_id) {
+    leftShown = null; // answered, dismissed, or that app stopped
+    if (card && card.left) close();
+    return;
+  }
+  const id = left.screen + ":" + left.app_id;
+  if (leftShown === id || card) return;
+  leftShown = id;
+  // "on The TV" would read wrong: its name is "The TV", the sentence wants
+  // what screenName() says for it.
+  const where = left.screen === "tv" ? "the TV" : left.screen_name;
+  open({
+    kind: "menu", left,
+    title: left.title + " is still running on " + where,
+    text: "Close it there, or join it again.",
+    items: [{ label: "Close it", run: () => closeLeft(left, true) },
+            { label: "Join again", run: () => join(left.screen) }],
+    sel: 0,
+  });
+}
+
+// The card's answer, through the runner: it clears its note either way, so the
+// next poll (or a reload) does not ask again.
+function closeLeft(left, stop) {
+  api("/api/left", stop ? { app_id: left.app_id } : {}).then(update, (e) => {
+    if (stop) fail(left.title + " did not stop", e);
+  });
+}
+
 function cancelStart() {
   cancelled = card.app.id;
   close();
@@ -1874,6 +1914,9 @@ function update(home) {
   // watcher stopped) has nothing left to show.
   if (joinPage && !groups.length) closeJoin();
   else render();
+  // The app this device left in front on the screen it joined: one card, once
+  // (ADR 0033 amendment).
+  noteLeft(home);
   // Broken recipes and similar: each one a card once, when no other card is
   // open; other apps still work.
   const fresh = (home.errors || []).filter((text) => !errorsSeen.has(text));

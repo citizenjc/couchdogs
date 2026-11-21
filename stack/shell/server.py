@@ -10,6 +10,8 @@ calls to the runner's internal API at RUNNER_URL:
                                             "join"?: [{screen, title, front_title,
                                                        away_minutes}],
                                             "joined"?: screen|null,
+                                            "left"?: {screen, app_id, title,
+                                                       screen_name}|null,
                                             "watchers"?: [{screen, title}]}
   POST /api/launch {app_id, confirm_stop?}  {"started"} | {"front"} | {"needs_stop": [ids]}
                                             (ask, then send again with confirm_stop: true)
@@ -20,6 +22,11 @@ calls to the runner's internal API at RUNNER_URL:
                                             name is the PIN card's pick
                                             (Handheld, Phone, ...), ADR 0029
   POST /api/join   {screen}                 the runner's home state, now joined
+  POST /api/left   {app_id?}                answered the card about the app this
+                                            device left in front on the screen
+                                            it joined (ADR 0033 amendment): no
+                                            app_id dismisses it, one closes that
+                                            app there; the runner's home state
   POST /api/unshare {screen}                this screen stops the watcher in
                                             `screen` ("tv" or a device) watching
                                             it: the runner's home state, now
@@ -225,6 +232,17 @@ class RunnerShell:
     def join(self, screen: str) -> dict:
         """Join `screen` ("tv" or another device's): the runner's home, joined."""
         return self._runner("POST", "/join", {"screen": screen})
+
+    def left(self, app_id: str | None = None) -> dict:
+        """Answer the card about the app this device left in front (ADR 0033
+        amendment): no app id dismisses it, one closes that app there.
+
+        The path is the same on every home, as unshare's is: a device shell's
+        RUNNER_URL ends in /screens/<device>, so this reaches that screen's own
+        route. The runner refuses an app that is not the one it noted.
+        """
+        return self._runner("POST", "/left", {"app_id": app_id} if app_id else {},
+                            timeout=RUNNER_ACTION_TIMEOUT)
 
     def unshare(self, screen: str) -> dict:
         """Stop `screen` ("tv" or a device) watching this one; the runner's home.
@@ -443,7 +461,7 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
             if self.path == "/api/home":  # no body needed
                 return self.api(shell.go_home)
             if self.path not in ("/api/launch", "/api/stop", "/api/pair", "/api/join",
-                             "/api/unshare", "/api/notify",
+                             "/api/unshare", "/api/left", "/api/notify",
                              "/api/settings", "/api/devices/rename", "/api/devices/forget",
                              "/api/store/install", "/api/store/remove",
                              "/api/household/code", "/api/household/signout",
@@ -500,6 +518,12 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
                 if not isinstance(screen, str) or not screen:
                     return self.reply(400, {"error": 'expected {"screen": "tv"}'})
                 return self.api(lambda: shell.join(screen))
+            if self.path == "/api/left":
+                # No app id: the card was dismissed. One: close it there.
+                app_id = body.get("app_id") if isinstance(body, dict) else None
+                if app_id is not None and (not isinstance(app_id, str) or not app_id):
+                    return self.reply(400, {"error": 'expected {"app_id": "..."}'})
+                return self.api(lambda: shell.left(app_id))
             if self.path == "/api/unshare":
                 # M6c: this screen stops a watcher. Either screen answers 400
                 # for a malformed "tv" or device id, as /api/join does.
