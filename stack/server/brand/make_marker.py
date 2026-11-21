@@ -18,8 +18,10 @@ script is its command line, and writes:
     writes pill.png and glyph.png for a screen `--height` tall.
 
 The art is drawn for a 1080p screen and every drawer scales it to its own
-height, so the pill keeps its share of the picture: the margin is 12 px and
-the pill 72 px tall at 1080p, two thirds of that at 720p. It supersamples 4x
+height, so the pill keeps its share of the picture: each PNG is drawn from the
+screen's top left corner, so it sits in the shell's logo block (the badge 72 px
+round at 1080p, a words pill the block's 86 px tall shape), two thirds of that
+at 720p. It supersamples 4x
 and downscales, so the border and the text stay smooth.
 
     uv run --no-project --with pillow python stack/server/brand/make_marker.py

@@ -23,7 +23,7 @@ MARKER_HPP = STACK / "server" / "src" / "marker.hpp"
 def test_the_server_header_repeats_the_art_s_module_numbers():
     header = MARKER_HPP.read_text()
     values = pill.layout()
-    for name, key in (("kMarkerArtHeight", "art_height"), ("kMarkerMargin", "margin"),
+    for name, key in (("kMarkerArtHeight", "art_height"),
                       ("kLeaveFrames", "progress_steps"),
                       ("kMarkerFadeSteps", "fade_steps")):
         found = re.search(rf"{name}\s*=\s*(\d+)", header)
@@ -56,14 +56,25 @@ def test_the_baked_art_is_the_states_the_server_draws():
     assert not (BRAND / "on-tv-glyph.png").exists()
 
 
-def test_the_margin_and_pill_height_scale_with_the_screen():
+def test_the_pill_sits_in_the_shell_s_logo_block():
     # What every drawer does: the art is drawn for 1080p and scaled (ADR 0033).
     assert pill.ART_HEIGHT == 1080
-    assert pill.MARGIN == 12
     assert pill.PILL_H == 72
-    # 720p: two thirds, the same share of the picture.
-    assert round(pill.PILL_H * 720 / pill.ART_HEIGHT) == 48
-    assert round(pill.MARGIN * 720 / pill.ART_HEIGHT) == 8
+    # The shell's #where block: 8vh tall, centred in the 12vh header (so 2vh
+    # from the top), its left padding 32vh / 3 (shell.css). The badge centres
+    # in that padding, the words tab covers the whole block.
+    css = (STACK / "shell/web/shell.css").read_text()
+    where = css[css.index("#where {"):]
+    where = where[:where.index("}")]
+    assert "--top-h: 12vh" in css and "height: 8vh" in where
+    assert "calc(32vh / 3)" in where
+    assert pill.LOGO_TOP == pytest.approx(1080 * 0.02)
+    assert pill.LOGO_H == pytest.approx(1080 * 0.08)
+    assert pill.LOGO_SPACE == pytest.approx(1080 * 0.32 / 3)
+    assert pill.BADGE_CX == pytest.approx(pill.LOGO_SPACE / 2)
+    assert pill.BADGE_CY == pytest.approx(pill.LOGO_TOP + pill.LOGO_H / 2)
+    left, top, _right, bottom, _r1, _r2 = pill.badge_box()
+    assert left >= 0 and top >= pill.LOGO_TOP and bottom <= pill.LOGO_TOP + pill.LOGO_H
 
 
 def test_the_progress_frames_are_drawn_from_the_badge_to_the_full_pill():
@@ -76,7 +87,7 @@ def test_the_progress_frames_are_drawn_from_the_badge_to_the_full_pill():
     assert first.size == badge.size
     assert first.tobytes() == badge.tobytes()
     # The last frame is the words pill, wider than the badge.
-    assert last.height == pill.PILL_H and last.width > badge.width
+    assert last.height == round(pill.LOGO_TOP + pill.LOGO_H) and last.width > badge.width
     # Frames grow: the drawer can pick one by time and see the ring become the
     # words with the meter filling.
     widths = [image.open(BRAND / f"leave-{i:02d}.png").width for i in range(pill.PROGRESS_STEPS)]

@@ -43,7 +43,8 @@ another (padd tells each directly; the source poll is once a second and a hold
 is one second). A lost cancel never sticks: the overlay drops a progress at its
 end, the stream a second after it. Guide on a "short" front (Home on release
 however early) shows no progress: a bar left half full would say the release
-cancels Home. A lone Back is held back there too, so it keeps its bar. Animation is opacity and transform only, the
+cancels Home. A lone Back is held back there too, so it keeps its bar.
+Animation is opacity and transform only, the
 overlay draws only while the pill moves and unmaps its window when idle, so
 Gamescope is never left drawing.
 
@@ -128,4 +129,23 @@ joined screen's people see who watches on its Join page.
 
 ## Amendment (2026-11-21): join toasts are back
 
-ADR 0036 keeps every screen's notices out of the picture it shares, so the joined screen toasts "<device> joined" again (the TV joining a device: "The TV joined" there) and the joiner never reads it. The joiner's pill keeps its words.
+ADR 0036 keeps every screen's notices out of the picture it shares, so the
+joined screen toasts "<device> joined" again (the TV joining a device: "The TV
+joined" there) and the joiner never reads it. The joiner's pill keeps its
+words.
+
+## Amendment (2026-11-21): the pill lives in the logo block
+
+The owner asked for the pill to line up with the shell's logo block, the join
+ring centred in the block's space left of the dog mark, and a notice to take
+the whole block's shape while it shows, opaque, so the logo under it no longer
+shows through its words. Every drawer now places the art from the screen's top
+left (no margin): the badge is a 72 px circle at the centre of that space
+(57.6, 64.8 at 1080p), and a words pill (toast, prompt, "On the TV", a hold's
+"Leave") is the block's shape, flush with the left edge, 86.4 px tall from
+21.6, at least as wide as the widest block, its words where the dog mark
+starts. A hold grows the badge into that shape (`pill.progress_shape`, shared
+by the baked frames and the overlay). The background is the page's charcoal at
+full opacity. The shell's block padding is `calc(32vh / 3)` (6vw at 16:9), so
+the space scales with height like the art. A device's own notice is drawn after
+the join ring and covers it while it shows.

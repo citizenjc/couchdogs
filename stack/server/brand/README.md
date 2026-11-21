@@ -37,8 +37,10 @@ What the server blends into one guest's stream (ADR 0033):
   in `make_marker.py`.
 
 All are drawn for a 1080p frame and the server scales them to the frame's
-height: the margin is 12 px and the pill 72 px tall at 1080p, two thirds of that
-at 720p. The Quicksand Bold the words are set in is credited in
+height. Each is drawn from the frame's top left corner, so it lands in the
+shell's logo block (ADR 0033, amended 2026-11-21): the badge a 72 px circle left
+of the dog mark, a words pill the block's own 86 px tall shape, two thirds of
+that at 720p. The Quicksand Bold the words are set in is credited in
 [README](../../../README.md#credits).
 
     uv run --no-project --with pillow python stack/server/brand/make_marker.py

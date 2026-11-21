@@ -292,37 +292,42 @@ TEST_CASE("a hold picks the frame that matches its elapsed time", "[marker]") {
   CHECK(couchdogs::leave_frame(50ms, 0ms) == 0);
 }
 
-TEST_CASE("the baked art is the mockup's pills, ring and hold frames", "[marker]") {
+TEST_CASE("the baked art is the logo block's pills, ring and hold frames", "[marker]") {
+  // Drawn from the screen's corner (pill.py): the words pill is the shell's
+  // logo block (ends 108 px down at 1080p, at least 732 wide), the badge a
+  // 72 px ring centred in the block's space left of the dog mark.
   const auto &art = couchdogs::marker_art();
-  CHECK(art.on_tv.width == 288);
-  CHECK(art.on_tv.height == 72);
-  CHECK(art.on_screen.height == 72);
-  CHECK(art.on_screen.width > art.on_tv.width); // "On another screen" is longer
-  CHECK(art.badge.width == 72);
-  CHECK(art.badge.height == 72);
+  CHECK(art.on_tv.width == 732);
+  CHECK(art.on_tv.height == 108);
+  CHECK(art.on_screen.height == 108);
+  CHECK(art.on_screen.width >= art.on_tv.width);
+  CHECK(art.badge.width == 94);
+  CHECK(art.badge.height == 101);
   // One frame per step of a hold, the first the badge itself.
   REQUIRE(art.leave.size() == static_cast<std::size_t>(couchdogs::kLeaveFrames));
-  CHECK(art.leave.front().width == 72);
+  CHECK(art.leave.front().width == art.badge.width);
   CHECK(art.leave.back().width > art.leave.front().width);
 
-  // The pill's left edge at mid height is the focus orange, opaque.
-  const auto *border = art.on_tv.row(36);
+  // The pill's bottom edge is the focus orange, opaque.
+  const auto *border = art.on_tv.row(107) + 300 * 4;
   CHECK(border[0] == 73);
   CHECK(border[1] == 119);
   CHECK(border[2] == 252);
   CHECK(border[3] == 255);
+  // Nothing above the block.
+  CHECK(art.on_tv.row(10)[300 * 4 + 3] == 0);
 
-  // Its background is rgba(18, 19, 24, 0.85), which is B 24, G 19, R 18 in BGRA:
-  // sampled between the glyph and the words. A unit off is the downscale's.
-  const auto *background = art.on_tv.row(8) + 70 * 4;
-  CHECK(background[0] == Catch::Approx(24).margin(2));
-  CHECK(background[1] == Catch::Approx(19).margin(2));
-  CHECK(background[2] == Catch::Approx(18).margin(2));
-  CHECK(background[3] == Catch::Approx(217).margin(3));
-  // The words are the warm white, so the pill really carries its text.
+  // Its background is the charcoal, opaque so the logo under it never shows
+  // through: B 24, G 19, R 18 in BGRA, sampled left of the glyph.
+  const auto *background = art.on_tv.row(30) + 10 * 4;
+  CHECK(background[0] == 24);
+  CHECK(background[1] == 19);
+  CHECK(background[2] == 18);
+  CHECK(background[3] == 255);
+  // The words are the warm white, right of the block's left space.
   bool words = false;
-  for (int y = 20; y < 52 && !words; ++y) {
-    for (int x = 80; x < art.on_tv.width - 20; ++x) {
+  for (int y = 30; y < 100 && !words; ++y) {
+    for (int x = 115; x < art.on_tv.width - 40; ++x) {
       const auto *pixel = art.on_tv.row(y) + x * 4;
       if (pixel[3] == 255 && pixel[0] > 230 && pixel[1] > 230 && pixel[2] > 230) {
         words = true;
@@ -332,45 +337,46 @@ TEST_CASE("the baked art is the mockup's pills, ring and hold frames", "[marker]
   }
   CHECK(words);
 
-  // The badge is a circle: 72 wide, and its middle row starts with the border.
-  const auto *middle = art.badge.row(36);
-  CHECK(middle[0] == 73);
-  CHECK(middle[3] == 255);
-  // The ring's hole is the charcoal, not the border orange: the middle of the
-  // badge is inside the annulus.
-  const auto *hole = art.badge.row(36) + 36 * 4;
-  CHECK(hole[3] == 217);
+  // The badge is a circle centred at (57.6, 64.8): its middle row meets the
+  // border at x 22, and its hole is the opaque charcoal.
+  const auto *edge = art.badge.row(64) + 22 * 4;
+  CHECK(edge[2] > 240);
+  CHECK(edge[3] == 255);
+  CHECK(art.badge.row(64)[10 * 4 + 3] == 0);
+  const auto *hole = art.badge.row(64) + 57 * 4;
+  CHECK(hole[2] == 18);
+  CHECK(hole[3] == 255);
 }
 
-TEST_CASE("the marker draws at the margin and scales with the frame", "[marker]") {
+TEST_CASE("the marker draws from the corner and scales with the frame", "[marker]") {
   couchdogs::Marker marker(couchdogs::marker_art());
+  const std::array<std::uint8_t, 4> fill{0x20, 0x20, 0x20, 0x20};
 
-  // 1080p: the art at its drawn size, 12 px in from the top left.
-  TestFrame full(320, 1080);
+  // 1080p: the art at its drawn size, the block from 21.6 to 108 px down.
+  TestFrame full(800, 1080);
   marker.draw(full.pixels, full.width, full.height, full.stride, couchdogs::MarkerState::on_tv);
-  CHECK(full.at(12 + 40, 11) == std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20});
-  CHECK(full.at(12 + 40, 12 + 72 + 1) == std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20});
-  CHECK(full.at(12 + 40, 12 + 36)[3] == 0x20); // inside the pill: blended, X kept
-  CHECK(full.at(12 + 40, 12 + 36) != std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20});
+  CHECK(full.at(300, 12) == fill);
+  CHECK(full.at(300, 110) == fill);
+  CHECK(full.at(300, 64)[3] == 0x20); // inside the pill: blended, X kept
+  CHECK(full.at(300, 64) != fill);
+  CHECK(full.at(2, 64) != fill); // the block touches the screen's left edge
 
-  // 720p: two thirds of the size and of the margin, so the pill still reads the
-  // same against the picture. Checked on the pill, whose flat top makes its
-  // extent a clean measurement (the glyph alone is a circle).
-  TestFrame small(200, 720);
+  // 720p: two thirds of everything, so the pill still covers the logo block.
+  // Checked down one column of the flat-topped pill.
+  TestFrame small(600, 720);
   marker.draw(small.pixels, small.width, small.height, small.stride, couchdogs::MarkerState::on_tv);
   int first = -1;
   int last = -1;
   for (int y = 0; y < small.height; ++y) {
-    // x = 48 is past the rounded left cap (a semicircle of radius 24 at x = 8).
-    if (small.at(48, y) != std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20}) {
+    if (small.at(200, y) != fill) {
       if (first < 0) {
         first = y;
       }
       last = y;
     }
   }
-  CHECK(first == 8);             // 12 * 720 / 1080
-  CHECK(last - first + 1 == 48); // 72 * 720 / 1080, the art's own height
+  CHECK(first == Catch::Approx(14).margin(1)); // 21.6 * 720 / 1080
+  CHECK(last == 71);                           // 108 * 720 / 1080, the art's own height
 
   // Nothing for a device on its own screen.
   TestFrame untouched(64, 64);

@@ -4,7 +4,8 @@
 // (stack/images/screen/pill.py).
 //
 // Ours, not copied: Wolf drew nothing into a stream. The owner's design is one
-// pill, top left at the marker's 12 px margin (1080p), with states:
+// pill in the shell's logo block (the badge centred in the space left of the
+// dog mark, words in the block's own shape over it), with states:
 //
 //   on_tv       the words "On the TV" for five seconds after the stream switched
 //               to the TV, then the badge
@@ -21,7 +22,8 @@
 // picture, and a stream on its own screen passes its frames through untouched.
 //
 // The art is baked into the binary from brand/*.png (drawn at a 1080p frame
-// height, see brand/make_marker.py) and scaled to the frame here.
+// height from the frame's top left corner, see brand/make_marker.py) and scaled
+// to the frame here.
 
 #pragma once
 
@@ -48,10 +50,6 @@ inline constexpr std::chrono::milliseconds kMarkerWords{5000};
 /// pill.FADE_STEPS in the art module; the TV's viewer uses the same pair.
 inline constexpr std::chrono::milliseconds kMarkerFade{320};
 inline constexpr int kMarkerFadeSteps = 8;
-
-/// How far the pill sits from the frame's top left corner at kMarkerArtHeight.
-/// pill.MARGIN in the art module.
-inline constexpr int kMarkerMargin = 12;
 
 /// How many baked frames one progress state has (pill.PROGRESS_STEPS). The
 /// stream picks one by the hold's elapsed time; a Python test checks the count.
@@ -159,8 +157,8 @@ public:
   /// height or frame.
   const MarkerImage *leave_for(int frame, int frame_height);
 
-  /// Blends `state`'s art into a frame's pixels at the margin from the top left
-  /// corner, scaled to the frame. `progress_frame` is -1 for no hold, else a
+  /// Blends `state`'s art into a frame's pixels, scaled to the frame. Every
+  /// PNG is drawn from the frame's top left corner (pill.py), so it goes at 0, 0. `progress_frame` is -1 for no hold, else a
   /// frame index: a hold replaces the state's art with the growing pill.
   /// `fade_step` (marker_fade_step) crossfades the words into the badge.
   void draw(std::span<std::uint8_t> pixels, int width, int height, int stride,

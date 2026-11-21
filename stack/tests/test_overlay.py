@@ -267,7 +267,7 @@ def test_publish_replaces_and_unpublish_removes(run_dir):
 def test_the_pill_module_is_the_one_art_source():
     # The overlay's cairo drawing takes every size and colour from pill.py; the
     # numbers the server repeats are checked against it by test_pill_art.
-    assert pill.PILL_H == 72 and pill.MARGIN == overlay.pill.MARGIN
+    assert pill.PILL_H == 72 and pill.LOGO_H == overlay.pill.LOGO_H
     assert pill.glyph_shapes("ring")[0][0] == "ring"
 
 
@@ -345,5 +345,5 @@ def test_the_words_sit_inside_the_pill(msg):
     (_text, (_x, baseline)), = cr.words
     ink_top = baseline + _Extents.y_bearing
     ink_bottom = ink_top + _Extents.height
-    top = overlay.pill.MARGIN
-    assert top <= ink_top and ink_bottom <= top + overlay.pill.PILL_H
+    top = overlay.pill.LOGO_TOP
+    assert top <= ink_top and ink_bottom <= top + overlay.pill.LOGO_H

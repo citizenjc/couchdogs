@@ -106,8 +106,9 @@ def test_the_tv_says_whose_screen_it_shows(bin_dir):
     assert any(a.startswith("location=") and a.endswith("/pill.png") for a in args)
     assert any(a.startswith("location=") and a.endswith("/glyph.png") for a in args)
     assert "alpha=0" in args
-    # Top left at the marker's 12 px margin at 1080p.
-    assert args.count("offset-x=12") == 2 and args.count("offset-y=12") == 2
+    # The art is drawn from the screen's corner (the logo block's place), so
+    # no offsets.
+    assert not any(a.startswith("offset-") for a in args)
     # No text element any more: textoverlay was the giant label and a freeze.
     assert "textoverlay" not in args
 
@@ -117,8 +118,7 @@ def test_marker_scales_with_the_tv(bin_dir):
     r = run(bin_dir, WATCH_NAME="Phone")
     assert r.returncode == 0, r.stderr
     assert "--height 720" in r.stderr
-    assert "offset-x=8" in r.stdout.splitlines()
-    assert "offset-y=8" in r.stdout.splitlines()
+    assert not any(a.startswith("offset-") for a in r.stdout.splitlines())
 
 
 def test_no_marker_art_still_shows_the_picture(bin_dir):
@@ -139,8 +139,9 @@ def test_no_name_no_label(bin_dir):
 
 
 def test_the_marker_script_draws_the_viewers_pill(tmp_path):
-    # The real script, as the viewer runs it: one pill and one glyph, the
-    # marker's height scaled to the TV's (72 px at 1080p, 48 at 720p).
+    # The real script, as the viewer runs it: one pill and one glyph, drawn
+    # from the screen's corner and scaled to the TV's height (the logo block
+    # ends 108 px down at 1080p, 72 at 720p).
     image = pytest.importorskip("PIL.Image")
     script = STACK / "server/brand/make_marker.py"
     font = STACK / "shell/web/brand/Quicksand-Bold.ttf"
@@ -150,7 +151,7 @@ def test_the_marker_script_draws_the_viewers_pill(tmp_path):
     assert r.returncode == 0, r.stderr
     pill = image.open(tmp_path / "pill.png")
     glyph = image.open(tmp_path / "glyph.png")
-    assert pill.size[1] == 48 and glyph.size == (48, 48)
+    assert pill.size[1] == 72 and glyph.size == (63, 67)
     assert pill.size[0] > pill.size[1] * 3
 
 

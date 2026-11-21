@@ -429,9 +429,9 @@ Frame Stream::marked(const Frame &frame, std::chrono::steady_clock::time_point n
       progress = leave_frame(held, leave_duration_, kLeaveFrames);
     }
   }
-  // The device's own notice ("Laptop joined", a prompt) takes the first row,
-  // the screen's notice row; the join pill is a row below it (marker.cpp), so
-  // both show.
+  // The device's own notice ("Laptop joined", a prompt) and the join pill both
+  // sit in the logo block's place; the notice is drawn last, so while it shows
+  // it covers the join ring, as a toast covers the logo on its own screen.
   const NoticeFrame *notice = notice_ ? notice_->poll() : nullptr;
   const std::uint64_t notice_seq = notice ? notice_->seq() : 0;
   if (state == MarkerState::none && progress < 0 && pointer_x < 0 && !notice) {

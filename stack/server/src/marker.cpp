@@ -340,23 +340,20 @@ void Marker::draw(std::span<std::uint8_t> pixels, int width, int height, int str
   if (image == nullptr) {
     return;
   }
-  const auto margin = std::max(1, static_cast<int>(std::lround(
-                                     static_cast<double>(kMarkerMargin) * height / kMarkerArtHeight)));
-  const auto top = margin;
   const bool words = state == MarkerState::on_tv || state == MarkerState::on_screen;
   if (progress_frame < 0 && words && fade_step >= 0) {
     // Step 0 is a little faded already and the last step a little short of
     // the badge alone, which is the frame after the fade.
     const double share = static_cast<double>(std::min(fade_step, kMarkerFadeSteps - 1) + 1) / (kMarkerFadeSteps + 1);
     const int badge = static_cast<int>(std::lround(255.0 * share));
-    blend_bgra(pixels, stride, width, height, *image, margin, top, 255 - badge);
+    blend_bgra(pixels, stride, width, height, *image, 0, 0, 255 - badge);
     // art_for keeps a copy per state, so the words' pointer stays valid.
     if (const auto *ring = art_for(MarkerState::badge, height)) {
-      blend_bgra(pixels, stride, width, height, *ring, margin, top, badge);
+      blend_bgra(pixels, stride, width, height, *ring, 0, 0, badge);
     }
     return;
   }
-  blend_bgra(pixels, stride, width, height, *image, margin, top);
+  blend_bgra(pixels, stride, width, height, *image, 0, 0);
 }
 
 void Marker::draw_pointer(std::span<std::uint8_t> pixels, int width, int height, int stride, int x, int y) {

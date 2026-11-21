@@ -422,7 +422,7 @@ TEST_CASE("a stream on the TV marks its frames and its own screen does not", "[s
   couchdogs::RtpPorts ports(0, 0);
   fake::Parts parts;
   // A frame tall enough for the marker to be readable at it: 360p draws the pill
-  // 96 x 24 at 4 px from the corner (marker.hpp scales the 1080p art).
+  // 244 x 36 from the corner (marker.hpp scales the 1080p art).
   parts.frame_width = 640;
   parts.frame_height = 360;
   couchdogs::StreamSettings stream_settings = settings();
@@ -439,7 +439,7 @@ TEST_CASE("a stream on the TV marks its frames and its own screen does not", "[s
   REQUIRE(parts.video->picture().has_value());
   CHECK(parts.video->picture()->pixel(60, 12) == fill);
 
-  // Joined the TV: the pill, at the margin from the top left corner. The TV's
+  // Joined the TV: the pill, in the logo block's place top left. The TV's
   // own notices are not in its capture (ADR 0036), so the first row is free.
   const auto before = parts.video->calls();
   CHECK(stream.switch_source("/run/couchdogs-tv/pipewire-0", true, true));
@@ -447,13 +447,13 @@ TEST_CASE("a stream on the TV marks its frames and its own screen does not", "[s
   REQUIRE(parts.video->wait_for_calls(before + 3, 2s));
   const auto joined = parts.video->picture();
   REQUIRE(joined.has_value());
-  // (60, 12) is inside the pill, past the glyph and in the words' half.
+  // (60, 12) is inside the pill, past the glyph, above the words.
   CHECK(joined->pixel(60, 12) != fill);
   CHECK(joined->pixel(60, 40) == fill); // below the pill: the picture
   // Outside the pill the picture is the capture's: the marker is drawn into the
   // guest's stream only, never into the screen.
   CHECK(joined->pixel(600, 300) == fill);
-  CHECK(joined->pixel(2, 2) == fill);
+  CHECK(joined->pixel(2, 2) == fill); // above the block
 
   // Back on its own screen: nothing drawn again, the frame is the capture's.
   const auto second = parts.video->calls();
@@ -482,20 +482,20 @@ TEST_CASE("the marker's pill becomes the glyph after its words' time", "[stream]
   CHECK(stream.switch_source("/run/couchdogs-tv/pipewire-0", true, true));
   REQUIRE(parts.video->wait_for_calls(2, 2s));
   const auto fill = std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20};
-  // The pill: the words' half is marked, and the glyph's corner too.
+  // The pill: above its words is marked, and the ring's place too.
   REQUIRE(parts.video->picture().has_value());
   CHECK(parts.video->picture()->pixel(60, 12) != fill);
-  // The ring's stroke, not its hole: the badge is the join ring.
-  CHECK(parts.video->picture()->pixel(12, 16) != fill);
+  // The ring's left stroke (centre 19, 22 at 360p, radius 12).
+  CHECK(parts.video->picture()->pixel(8, 21) != fill);
 
   std::this_thread::sleep_for(300ms);
   const auto before = parts.video->calls();
   REQUIRE(parts.video->wait_for_calls(before + 2, 2s));
-  // The glyph alone: the words' half is back to the picture, the glyph stays.
+  // The ring alone: the rest of the block is the picture again, the ring stays.
   REQUIRE(parts.video->picture().has_value());
   CHECK(parts.video->picture()->pixel(60, 12) == fill);
-  // The ring's stroke, not its hole: the badge is the join ring.
-  CHECK(parts.video->picture()->pixel(12, 16) != fill);
+  // The ring's left stroke (centre 19, 22 at 360p, radius 12).
+  CHECK(parts.video->picture()->pixel(8, 21) != fill);
   CHECK_FALSE(stream.failed());
   stream.stop();
 }
@@ -516,7 +516,7 @@ TEST_CASE("a hold grows the join ring into Leave in the guest's stream", "[strea
   CHECK(stream.switch_source("/run/couchdogs-tv/pipewire-0", true, true));
   REQUIRE(parts.video->wait_for_calls(3, 2s));
   const auto fill = std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20};
-  // The ring alone is 24 px wide at 360p: x = 40 is past it, in the picture.
+  // The ring alone ends at x = 31 at 360p: x = 40 is past it, in the picture.
   REQUIRE(parts.video->picture().has_value());
   CHECK(parts.video->picture()->pixel(40, 12) == fill);
 
@@ -524,7 +524,7 @@ TEST_CASE("a hold grows the join ring into Leave in the guest's stream", "[strea
   // one message (the stream picks a frame by the clock).
   stream.set_leave_hold(true, 500ms);
   // Long enough into the hold for the pill to have grown past x = 40 (the
-  // ring alone is only 24 px wide at 360p).
+  // ring alone ends at x = 31 at 360p).
   const auto before = parts.video->calls();
   REQUIRE(parts.video->wait_for_calls(before + 15, 2s));
   CHECK(parts.video->picture()->pixel(40, 12) != fill);

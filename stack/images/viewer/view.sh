@@ -42,8 +42,8 @@ echo "view: showing $WATCH_PIPEWIRE at ${width}x${height}" >&2
 # that joined the TV sees (ADR 0033, stack/server/src/marker.hpp), drawn by the
 # same script (stack/server/brand/make_marker.py) from the same art module
 # (stack/images/screen/pill.py) with the handheld glyph and the device's name:
-# the pill for $words_seconds s, then the join ring alone, top left at the
-# 12 px margin (1080p), like the server's. The watched screen's own notices
+# the pill for $words_seconds s, then the join ring alone, in the logo block's
+# place like the server's (the PNGs are drawn from the frame's top left). The watched screen's own notices
 # ("The TV joined") never reach this picture (ADR 0036). The server blends its pill into a device's stream; the
 # viewer has no server in its path, so it overlays the PNGs here and view.py
 # swaps them.
@@ -56,11 +56,8 @@ if [[ -n "${WATCH_NAME:-}" ]]; then
     art=$(mktemp -d)
     if python3 "$marker" --words "On $WATCH_NAME" --glyph handheld --height "$height" \
             --font "$font" --out "$art" >&2; then
-        margin=$(( height * 12 / 1080 ))
         label=(! gdkpixbufoverlay name=pill "location=$art/pill.png"
-               "offset-x=$margin" "offset-y=$margin"
-               ! gdkpixbufoverlay name=glyph "location=$art/glyph.png"
-               "offset-x=$margin" "offset-y=$margin" alpha=0)
+               ! gdkpixbufoverlay name=glyph "location=$art/glyph.png" alpha=0)
     else
         echo "view: no marker art, showing the picture without it" >&2
     fi

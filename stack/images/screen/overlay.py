@@ -9,8 +9,8 @@
     couchdogs-overlay cancel | clear
 
 The daemon binds `couchdogs-overlay.sock` in the screen's run directory and
-draws one pill at the top left, at the same 12 px margin (1080p) as the marker
-the server blends into a guest's stream. Every notice is one datagram, so there
+draws one pill in the shell's logo block, the same place and shape as the
+marker the server blends into a guest's stream. Every notice is one datagram, so there
 is no process per toast: the runner writes a JSON object to the socket (or runs
 this script's command line, which sends the same datagram) and the running GTK
 window updates.
@@ -237,7 +237,7 @@ def visible(notice: Notice, now: float) -> bool:
 
 
 def slide(notice: Notice, now: float) -> float:
-    """The pill's horizontal offset at 1080p: slides in from the margin's left
+    """The pill's horizontal offset at 1080p: slides in from the left
     and out to it again, on a smooth curve."""
     if notice.kind == "none":
         return 0.0
@@ -405,85 +405,111 @@ def text_width(cr, size, words):
     return cr.text_extents(words).width
 
 
-def draw_pill(cr, w, h, notice, now, scale):
-    """The pill at (margin, margin), scaled to a screen `h` tall: the same look
-    the server's baked art has, drawn here with cairo."""
-    margin = pill.MARGIN * scale
-    pill_h = pill.PILL_H * scale
-    border = max(1.0, pill.BORDER * scale)
-    glyph = pill.GLYPH * scale
-    pad_left = pill.PAD_LEFT * scale
-    pad_right = pill.PAD_RIGHT * scale
-    gap = pill.GAP * scale
-    text_px = pill.PROGRESS_TEXT_PX * scale if notice.kind == "progress" else pill.TEXT_PX * scale
-    cr.select_font_face(pill.FONT_FAMILY, 0, 1)  # normal slant, bold weight
-    words = notice.label if notice.kind == "progress" else notice.text
-    words_w = text_width(cr, text_px, words)
-    track_min = pill.TRACK_MIN * scale
-    inner = words_w if notice.kind != "progress" else max(words_w, track_min)
-    chip_w = 0.0
-    if notice.kind == "prompt":
-        chip_w = sum(text_width(cr, 26 * scale, f"{k} {v}") + 36 * scale for k, v in notice.keys)
-        chip_w += 16 * scale * max(0, len(notice.keys) - 1)
-    body_w = max(inner, chip_w)
-    # A prompt needs the key chips under its words: a taller pill, the only one.
-    height = pill_h + (52 * scale if notice.kind == "prompt" else 0)
-    # The badge is the round pill the stream shows, not a words pill with
-    # nothing in it: it must look the same on the screen and in a stream.
-    width = height if notice.kind == "badge" else pad_left + glyph + gap + body_w + pad_right
-    text_h = pill_h
-    x = margin + slide(notice, now) * scale
-    y = margin
-    rounded(cr, x, y, width, height, height / 2)
-    cr.set_source_rgba(*_rgba(pill.BG))
-    cr.fill_preserve()
-    cr.set_line_width(border)
+def box_path(cr, box, scale, dx=0.0):
+    """A pill.py box (left, top, right, bottom, left radius, right radius at
+    1080p) as a cairo path, scaled and moved `dx` px to the right."""
+    left, top, right, bottom, rl, rr = (v * scale for v in box)
+    left += dx
+    right += dx
+    rr = max(0.0, min(rr, (right - left) / 2, (bottom - top) / 2))
+    rl = max(0.0, min(rl, rr))
+    cr.new_sub_path()
+    cr.arc(right - rr, top + rr, rr, -math.pi / 2, 0)
+    cr.arc(right - rr, bottom - rr, rr, 0, math.pi / 2)
+    cr.arc(left + rl, bottom - rl, rl, math.pi / 2, math.pi)
+    cr.arc(left + rl, top + rl, rl, math.pi, 3 * math.pi / 2)
+    cr.close_path()
+
+
+def fill_pill(cr, box, scale, dx):
+    # As pill.py's _pill: the box in orange, then the box made smaller in the
+    # opaque background, so the border is exact and nothing under shows.
+    box_path(cr, box, scale, dx)
     cr.set_source_rgba(*_rgba(pill.ORANGE))
-    cr.stroke()
-    glyph_name = notice.glyph if notice.kind == "badge" else "screen"
-    glyph_x = x + ((width - glyph) / 2 if notice.kind == "badge" else pad_left)
-    draw_glyph(cr, glyph_name, glyph_x, y + (height - glyph) / 2, glyph)
-    text_x = x + pad_left + glyph + gap
-    cr.set_font_size(text_px)
+    cr.fill()
+    box_path(cr, pill.inset(box, max(1.0, pill.BORDER * scale) / scale), scale, dx)
+    cr.set_source_rgba(*_rgba(pill.BG))
+    cr.fill()
+
+
+def draw_words(cr, words, size, x, centre_y):
+    """`words` from `x`, their visible ink centred on `centre_y`. cairo's
+    y_bearing is the (negative) distance from the baseline up to the ink's
+    top, so the baseline is the ink's top minus it."""
+    cr.set_font_size(size)
     extents = cr.text_extents(words)
-    # The visible ink box centred in the pill, as make_marker does. cairo's
-    # y_bearing is the (negative) distance from the baseline up to the ink's
-    # top, so the baseline is the box's top minus it (plus would draw the
-    # words a whole line above the pill).
-    top = y + (text_h - extents.height) / 2
+    cr.move_to(x, centre_y - extents.height / 2 - extents.y_bearing)
+    cr.show_text(words)
+
+
+def draw_pill(cr, w, h, notice, now, scale):
+    """The notice in the logo block's place, scaled to a screen `h` tall: the
+    same shapes and numbers as the server's baked art (pill.py), drawn here
+    with cairo. A words notice takes the whole block's shape, opaque, so the
+    logo under it never shows through; the badge is the round pill centred in
+    the block's space left of the dog mark."""
+    cr.select_font_face(pill.FONT_FAMILY, 0, 1)  # normal slant, bold weight
+    dx = slide(notice, now) * scale
+    glyph = pill.GLYPH * scale
+    glyph_x = pill.BADGE_CX * scale - glyph / 2 + dx
+    glyph_y = pill.BADGE_CY * scale - glyph / 2
+    text_x = pill.TEXT_X * scale + dx
+    if notice.kind == "badge":
+        fill_pill(cr, pill.badge_box(), scale, dx)
+        draw_glyph(cr, notice.glyph, glyph_x, glyph_y, glyph)
+        return
     if notice.kind == "progress":
-        top -= 2 * scale
-    if words:
-        cr.set_source_rgba(*_rgba(pill.WHITE))
-        cr.move_to(text_x, top - extents.y_bearing)
-        cr.show_text(words)
-    if notice.kind == "prompt":
-        cx = text_x
-        cy = y + pill_h + 6 * scale
-        for key, label in notice.keys:
-            cr.set_font_size(26 * scale)
-            w_chip = cr.text_extents(f"{key} {label}").width + 36 * scale
-            rounded(cr, cx, cy, w_chip, 40 * scale, 20 * scale)
-            cr.set_source_rgba(*_rgba(pill.WHITE, 0.18))
-            cr.fill()
-            cr.set_source_rgba(*_rgba(pill.WHITE))
-            cr.move_to(cx + 18 * scale, cy + 28 * scale)
-            cr.show_text(f"{key} {label}")
-            cx += w_chip + 16 * scale
-    if notice.kind == "progress":
-        fraction = progress(notice, now)
-        x0 = text_x
-        x1 = x + width - pad_right
-        y1 = y + height - pill.PAD_BOTTOM * scale
+        cr.set_font_size(pill.PROGRESS_TEXT_PX * scale)
+        words_w = cr.text_extents(notice.label).width / scale
+        box, fade, fill = pill.progress_shape(progress(notice, now), words_w)
+        fill_pill(cr, box, scale, dx)
+        draw_glyph(cr, pill.BADGE_GLYPH, glyph_x, glyph_y, glyph)
+        if fade <= 0:
+            return
+        if notice.label:
+            cr.set_source_rgba(*_rgba(pill.WHITE, fade))
+            draw_words(cr, notice.label, pill.PROGRESS_TEXT_PX * scale, text_x,
+                       (pill.BADGE_CY - 8) * scale)
+        x1 = (box[2] - pill.PAD_RIGHT) * scale + dx
+        y1 = (box[3] - pill.PAD_BOTTOM) * scale
         y0 = y1 - pill.TRACK_H * scale
         radius = (y1 - y0) / 2
-        rounded(cr, x0, y0, max(0.0, x1 - x0), y1 - y0, radius)
-        cr.set_source_rgba(*_rgba(pill.TRACK))
-        cr.fill()
-        if fraction > 0:
-            rounded(cr, x0, y0, max(0.0, (x1 - x0) * fraction), y1 - y0, radius)
-            cr.set_source_rgba(*_rgba(pill.ORANGE))
+        if x1 > text_x:
+            rounded(cr, text_x, y0, x1 - text_x, y1 - y0, radius)
+            cr.set_source_rgba(*_rgba(pill.TRACK, fade))
             cr.fill()
+            if fill > 0:
+                rounded(cr, text_x, y0, (x1 - text_x) * fill, y1 - y0, radius)
+                cr.set_source_rgba(*_rgba(pill.ORANGE, fade))
+                cr.fill()
+        return
+    # A toast or a prompt: the block's shape, as wide as its words need.
+    cr.set_font_size(pill.TEXT_PX * scale)
+    body_w = cr.text_extents(notice.text).width / scale
+    chips = []
+    if notice.kind == "prompt":
+        cr.set_font_size(26 * scale)
+        for key, label in notice.keys:
+            chips.append((f"{key} {label}", cr.text_extents(f"{key} {label}").width / scale + 36))
+        body_w = max(body_w, sum(c[1] for c in chips) + 16 * max(0, len(chips) - 1))
+    # A prompt's key chips sit under its words: a taller block, the only one.
+    height = pill.LOGO_H + (48 if chips else 0)
+    fill_pill(cr, pill.tab_box(pill.tab_width(body_w), height), scale, dx)
+    draw_glyph(cr, "screen", glyph_x, glyph_y, glyph)
+    if notice.text:
+        cr.set_source_rgba(*_rgba(pill.WHITE))
+        draw_words(cr, notice.text, pill.TEXT_PX * scale, text_x, pill.BADGE_CY * scale)
+    cx = text_x
+    cy = (pill.LOGO_TOP + pill.LOGO_H - 8) * scale
+    for words, chip_w in chips:
+        rounded(cr, cx, cy, chip_w * scale, 40 * scale, 20 * scale)
+        cr.set_source_rgba(*_rgba(pill.WHITE, 0.18))
+        cr.fill()
+        cr.set_source_rgba(*_rgba(pill.WHITE))
+        cr.set_font_size(26 * scale)
+        cr.move_to(cx + 18 * scale, cy + 28 * scale)
+        cr.show_text(words)
+        cx += (chip_w + 16) * scale
 
 
 def render(notice, now, w, h):
@@ -498,7 +524,9 @@ def render(notice, now, w, h):
     recording = cairo.RecordingSurface(cairo.CONTENT_COLOR_ALPHA, None)
     draw_pill(cairo.Context(recording), w, h, notice, now, h / pill.ART_HEIGHT)
     ink_x, ink_y, ink_w, ink_h = recording.ink_extents()
-    left, top = math.floor(ink_x), math.floor(ink_y)
+    # A words pill starts past the screen's left edge (only its top, right
+    # and bottom border show), so the cut stops at the screen.
+    left, top = max(0, math.floor(ink_x)), max(0, math.floor(ink_y))
     width = max(1, math.ceil(ink_x + ink_w) - left)
     height = max(1, math.ceil(ink_y + ink_h) - top)
     image = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height)

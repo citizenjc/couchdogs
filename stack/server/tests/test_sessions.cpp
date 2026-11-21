@@ -629,9 +629,8 @@ TEST_CASE("the source poll moves a stream to the screen its device joined", "[se
   manager.runner.set_source("dtest", couchdogs::ScreenInfo{"tv", tv});
   REQUIRE(wait_until([&] { return manager.parts.opened_sockets().back() == tv; }));
 
-  // And the guest's picture is marked "On the TV" (marker.hpp): the pill, at the
-  // mockup's margin from the top left (4 px at 360p, the pill 24 tall), past
-  // the glyph.
+  // And the guest's picture is marked "On the TV" (marker.hpp): the pill in
+  // the logo block's place top left (7 to 36 px down at 360p), past the glyph.
   const auto fill = std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20};
   const auto marker = [&] {
     const auto picture = manager.parts.video->picture();
