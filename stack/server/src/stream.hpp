@@ -361,7 +361,7 @@ private:
   std::chrono::steady_clock::time_point leave_at_{};
   std::chrono::milliseconds leave_duration_{1000};
   /// When the ring appeared (the words' end) or, after a hold, when the hold
-  /// ended: the ring dims kMarkerDimAfter after this (marker_dim_opacity), and
+  /// ended (or the words' end, if that is later): the ring dims kMarkerDimAfter after this (marker_dim_opacity), and
   /// a hold shows at full opacity meanwhile.
   std::chrono::steady_clock::time_point ring_at_{};
   /// How long past its duration a hold with no cancel still shows (marked()).

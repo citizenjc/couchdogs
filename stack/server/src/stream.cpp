@@ -392,9 +392,10 @@ void Stream::set_leave_hold(bool down, std::chrono::milliseconds duration) {
     leave_duration_ = duration.count() > 0 ? duration : std::chrono::milliseconds{1000};
   } else {
     // The ring dims again kMarkerDimAfter after the hold is cancelled, not
-    // straight back to the dim it had before it.
+    // straight back to the dim it had before it. A hold cancelled while the
+    // words still show leaves the wait to start where the ring appears.
     if (leave_hold_) {
-      ring_at_ = std::chrono::steady_clock::now();
+      ring_at_ = std::max(std::chrono::steady_clock::now(), shown_at_ + settings_.marker_words);
     }
     leave_hold_ = false;
   }
@@ -429,7 +430,7 @@ Frame Stream::marked(const Frame &frame, std::chrono::steady_clock::time_point n
       // hold still "down" well after that lost its cancel (padd restarted, a
       // datagram dropped), and must not leave a full "Leave" on the picture.
       leave_hold_ = false;
-      ring_at_ = now;
+      ring_at_ = std::max(now, shown_at_ + settings_.marker_words);
     }
     if (joined_ && leave_hold_) {
       // The hold is drawn locally, from one message: the frame follows the

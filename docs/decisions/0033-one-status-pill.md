@@ -185,3 +185,9 @@ circle), and 10 s after the ring appears it fades down to 40% of its opacity in
 the crossfade's 8 steps and stays there. A hold is drawn at full opacity, and its
 cancel starts the 10 s again. Both drawers do it: the server's stream marker and
 the TV's viewer.
+
+Gamescope sends a frame only when its screen changes, so a still picture needs
+a fresh frame for each step: the server's pacer repeats the last frame and the
+stream re-marks it when the opacity steps, and the viewer's `pipewiresrc`
+resends its last frame every 40 ms (`keepalive-time`, view.py's step tick),
+which also lets the words' crossfade show on a still screen.

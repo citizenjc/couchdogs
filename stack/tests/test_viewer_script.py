@@ -111,6 +111,23 @@ def test_the_tv_says_whose_screen_it_shows(bin_dir):
     assert not any(a.startswith("offset-") for a in args)
     # No text element any more: textoverlay was the giant label and a freeze.
     assert "textoverlay" not in args
+    # Gamescope sends no frame while the screen is still, and the overlays'
+    # alpha shows only on a frame: the picture's source resends its last one
+    # at view.py's step tick, so the words fade and the ring dims on a still
+    # home too (the server's pacer does the same for a device's stream).
+    video = args.index("target-object=gamescope")
+    assert "keepalive-time=40" in args[video:args.index("!", video)]
+    assert args.count("keepalive-time=40") == 1
+
+
+def test_the_viewer_s_keepalive_is_its_step_tick():
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(STACK / "images/viewer"))
+    try:
+        import view
+    finally:
+        del sys.path[:1]
+    assert f"keepalive-time={view.FADE_MS // view.FADE_STEPS}" in VIEW.read_text()
 
 
 def test_marker_scales_with_the_tv(bin_dir):
@@ -136,6 +153,8 @@ def test_no_name_no_label(bin_dir):
     assert r.returncode == 0, r.stderr
     assert "gdkpixbufoverlay" not in r.stdout.splitlines()
     assert "marker:" not in r.stderr
+    # Nothing to fade, so a still screen is not drawn again and again.
+    assert not any(a.startswith("keepalive-time") for a in r.stdout.splitlines())
 
 
 def test_the_marker_script_draws_the_viewers_pill(tmp_path):
