@@ -264,3 +264,25 @@ def test_restart_waits_for_the_grace(daemon):
     daemon["docker"].restart("couchdogs-screen-tv-1")
     (method, path, _), = daemon["requests"]
     assert (method, path) == ("POST", "/v1.43/containers/couchdogs-screen-tv-1/restart?t=15")
+
+
+def test_pause_and_unpause_post_to_the_container(daemon):
+    daemon["routes"][("POST", "/v1.43/containers/a/pause")] = (204, b"")
+    daemon["routes"][("POST", "/v1.43/containers/a/unpause")] = (204, b"")
+    daemon["docker"].pause("a")
+    daemon["docker"].unpause("a")
+    assert [(r[0], r[1]) for r in daemon["requests"]] == [
+        ("POST", "/v1.43/containers/a/pause"),
+        ("POST", "/v1.43/containers/a/unpause"),
+    ]
+
+
+def test_unpause_of_a_running_container_raises(daemon):
+    # The daemon refuses unpause on a container that is not paused (and pause
+    # on one that already is): the runner reads the state first, and an error
+    # is logged rather than lost.
+    daemon["routes"][("POST", "/v1.43/containers/a/unpause")] = (
+        500, {"message": "Container a is not paused"})
+    with pytest.raises(dockerapi.DockerError) as e:
+        daemon["docker"].unpause("a")
+    assert e.value.status == 500 and "not paused" in e.value.message

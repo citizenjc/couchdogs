@@ -2279,3 +2279,179 @@ def test_a_released_or_idle_stopped_screen_is_not_started_again(screens, docker,
     assert docker.containers[screen]["state"] == "exited"
     screens.reconcile()
     assert docker.containers[screen]["state"] == "exited"
+
+
+# --- Freezing the apps nobody can see (ADR 0037) ----------------------------
+
+def state_of(docker, screen, app="es-de"):
+    return docker.containers[f"couchdogs-{screen}-{app}"]["state"]
+
+
+def frozen_in_front(screens, docker, clock, screen):
+    """es-de in front of `screen`, its device gone, frozen out of sight."""
+    screens.open(screen, 1280, 720, 60)
+    screens.runner(screen).launch("es-de")
+    screens.release(screen)
+    screens.reconcile()  # the pass that sees nobody looking
+    clock.now += runner_mod.FREEZE_AFTER
+    screens.reconcile()
+    assert state_of(docker, screen) == "paused"
+
+
+class WhenUnpaused(Docker):
+    """Notes `what()` at each unpause: what the rest of the house could see then."""
+
+    def __init__(self, root, what):
+        super().__init__(root)
+        self.what, self.seen_at_unpause = what, []
+
+    def unpause(self, name):
+        self.seen_at_unpause.append((name, self.what()))
+        super().unpause(name)
+
+
+def test_an_app_behind_the_front_is_frozen_even_while_its_device_streams(screens, docker, clock):
+    # Seen is the app in front, not the screen: YouTube left behind the home
+    # must not play on while its owner browses the home (the owner's ruling).
+    screens.open(DEVICE, 1280, 720, 60)
+    runner = screens.runner(DEVICE)
+    runner.launch("es-de")
+    runner.go_home()
+    screens.reconcile()
+    clock.now += runner_mod.FREEZE_AFTER - 1
+    screens.reconcile()
+    assert state_of(docker, DEVICE) == "running"  # Home and straight back costs nothing
+    clock.now += 1
+    screens.reconcile()
+    assert state_of(docker, DEVICE) == "paused"
+    assert runner.state()["apps"][0]["paused"] is True
+
+
+def test_the_app_in_front_of_a_streamed_screen_runs(screens, docker, clock):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.runner(DEVICE).launch("es-de")
+    for _ in range(3):
+        clock.now += runner_mod.FREEZE_AFTER
+        screens.reconcile()
+    assert state_of(docker, DEVICE) == "running"
+
+
+def test_the_app_in_front_of_a_screen_its_device_left_is_frozen_and_stopped_awake(
+        screens, docker, clock):
+    frozen_in_front(screens, docker, clock, DEVICE)
+    # The idle stop wakes it first: it writes its config on the way out, and
+    # Docker removes it.
+    clock.now += screens.idle_seconds + 1
+    screens.reconcile()
+    name = f"couchdogs-{DEVICE}-es-de"
+    assert [c[0] for c in docker.calls if c[0] in ("unpause", "stop") and c[1] == name] == [
+        "unpause", "stop"]
+    assert name not in docker.containers
+
+
+def test_the_device_coming_back_thaws_its_front_before_the_stream(screens, docker, clock):
+    frozen_in_front(screens, docker, clock, DEVICE)
+    # open() answers the server before it starts the stream: the first frame is
+    # a live one, and padd plugs the device's pads into a running app.
+    screens.open(DEVICE, 1280, 720, 60)
+    assert state_of(docker, DEVICE) == "running"
+    clock.now += runner_mod.FREEZE_AFTER
+    screens.reconcile()
+    assert state_of(docker, DEVICE) == "running"
+
+
+def test_a_join_thaws_the_front_before_the_join_exists(env, padd, clock, tv):
+    screens = None
+    docker = WhenUnpaused(Path(env["SCREENS_DIR"]), lambda: dict(screens._joins))
+    tv.docker = docker
+    screens = screens_mod.Screens(env, docker, padd, clock=clock, sleep=clock.sleep,
+                                  spawn=lambda fn: fn(), budget_lock=tv._budget_lock, tv=tv)
+    screens.open(DEVICE, 1280, 720, 60)
+    frozen_in_front(screens, docker, clock, OTHER)
+    screens.join(DEVICE, OTHER)
+    # The server's source poll shows that screen as soon as the join exists.
+    assert docker.seen_at_unpause == [(f"couchdogs-{OTHER}-es-de", {})]
+    for _ in range(3):
+        clock.now += runner_mod.FREEZE_AFTER
+        screens.reconcile()
+    assert state_of(docker, OTHER) == "running"  # seen while DEVICE looks
+    screens.go_home(DEVICE)
+    screens.reconcile()
+    clock.now += runner_mod.FREEZE_AFTER
+    screens.reconcile()
+    assert state_of(docker, OTHER) == "paused"  # nobody looks again
+
+
+def test_the_tv_showing_a_screen_thaws_its_front_before_the_viewer(env, padd, clock, tv):
+    screens = None
+    docker = WhenUnpaused(Path(env["SCREENS_DIR"]), lambda: VIEWER in docker.containers)
+    tv.docker = docker
+    screens = screens_mod.Screens(env, docker, padd, clock=clock, sleep=clock.sleep,
+                                  spawn=lambda fn: fn(), budget_lock=tv._budget_lock, tv=tv)
+    frozen_in_front(screens, docker, clock, DEVICE)
+    screens.tv_join(DEVICE)
+    assert docker.seen_at_unpause == [(f"couchdogs-{DEVICE}-es-de", False)]
+    clock.now += runner_mod.FREEZE_AFTER
+    screens.reconcile()
+    assert state_of(docker, DEVICE) == "running"
+
+
+def test_a_stopped_share_thaws_the_joiner_s_own_front_first(screens, docker, clock):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.runner(DEVICE).launch("es-de")
+    screens.open(OTHER, 1280, 720, 60)
+    screens.join(DEVICE, OTHER)
+    screens.reconcile()
+    clock.now += runner_mod.FREEZE_AFTER
+    screens.reconcile()
+    # DEVICE's stream shows OTHER: its own screen is out of sight.
+    assert state_of(docker, DEVICE) == "paused"
+    screens.unshare(OTHER, DEVICE)
+    assert state_of(docker, DEVICE) == "running"
+
+
+def test_a_restarted_runner_knows_a_device_streams_from_its_source_poll(screens, docker, clock):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.runner(DEVICE).launch("es-de")
+    with screens._lock:
+        screens._streaming.clear()  # a restart forgets who streams
+    for _ in range(5):
+        screens.source(DEVICE)  # the server asks every second while it streams
+        clock.now += 3
+        screens.reconcile()
+    assert state_of(docker, DEVICE) == "running"
+    clock.now += runner_mod.FREEZE_AFTER  # the polls stopped: the stream ended
+    screens.reconcile()
+    clock.now += runner_mod.FREEZE_AFTER
+    screens.reconcile()
+    assert state_of(docker, DEVICE) == "paused"
+
+
+def test_the_tv_s_own_front_is_always_seen(screens, tv, docker, clock):
+    tv.launch("es-de")
+    for _ in range(3):
+        clock.now += runner_mod.FREEZE_AFTER
+        screens.reconcile()
+        tv.reconcile()
+    assert state_of(docker, "tv") == "running"
+    tv.go_home()
+    tv.reconcile()
+    clock.now += runner_mod.FREEZE_AFTER
+    tv.reconcile()
+    assert state_of(docker, "tv") == "paused"
+    # A device joining the TV sees its front (the home), not what is behind it.
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.join(DEVICE, "tv")
+    tv.reconcile()
+    assert state_of(docker, "tv") == "paused"
+
+
+def test_the_idle_stop_goes_on_when_its_app_was_woken_meanwhile(screens, docker, clock):
+    frozen_in_front(screens, docker, clock, DEVICE)
+    name = f"couchdogs-{DEVICE}-es-de"
+    entry = docker.list({"couchdogs.screen": DEVICE})
+    docker.unpause(name)  # woken between the list and the stop
+    docker.list = lambda filters=None, **kw: entry  # the stop still reads it frozen
+    clock.now += screens.idle_seconds + 1
+    screens._stop(DEVICE)
+    assert name not in docker.containers
