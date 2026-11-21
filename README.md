@@ -79,6 +79,11 @@ Back up `DATA_DIR` and you have every pairing, setting and save. Move any folder
 1. With a TV, Gamescope takes it and the home screen comes up on it; our server answers remote Moonlight devices ([docs/architecture.md](docs/architecture.md)). With no TV (`TV=off`) those two services are not in the stack at all: every home is a remote device's own, and the first device that connects meets the first-run wizard.
 2. Pair a remote Moonlight device (phone, handheld): add the host in Moonlight. The TV's home screen shows a "Pair <name>?" card; type the PIN the device shows with the pad (Up/Down change a digit, Left/Right move, A sends). Without a TV, run `./couchdogs pair` on the host: it lists the devices waiting and asks for the PIN (or `./couchdogs pair 1234`, or `./couchdogs pair ID 1234` when several wait).
 3. Sign in to the LAN page (pairing and the store from a phone or laptop) with a six-digit code: open Settings on any Couchdogs screen and pick Sign-in code, or with no screen at all run `./couchdogs code` on the host. The code changes every minute and only works while a screen (or that command) shows one. The page is at `http://<host address>:8970` (`WEB_PORT` in `.env`) and uses plain HTTP on the LAN (ADR 0022, ADR 0031).
+4. A remote, keyboard or mouse: pair it in Settings, Bluetooth (with nothing connected yet, a remote or pad in pairing mode pairs by itself within a few seconds), or plug it into the host. Its keys reach the app in front, its volume keys change the box's sound, and a number pad types letters by multi-tap (ADR 0038). A phone can type into any screen from the LAN page's Type box.
+
+### Remotes
+
+There is no HDMI-CEC: the TV's own power, volume and input come from a remote that learns the TV's IR codes. A BOXPUT BPR3S (Bluetooth, with a number pad) is the suggested remote: its Power, Volume and Input keys send IR, the rest goes over Bluetooth. IR learning copies NEC remotes reliably; Samsung and LG are known to work only on those four keys, and other brands are not confirmed, so check that learning works within the return window. The cheapest option, an MX3 air mouse, needs a 2.4 GHz USB dongle (no Bluetooth) and is built less well.
 
 ### Moving from Wolf
 
