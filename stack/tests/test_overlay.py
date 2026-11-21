@@ -44,7 +44,8 @@ def bound(run_dir):
     ["toast", "hi", "nan"], ["toast", "hi", "inf"], ["toast", "hi", "4", "x"],
     ["prompt", "q"], ["prompt", "Ask?", "20"], ["badge"], ["badge", "nope"], ["progress", "Home"],
     ["progress", "", "1"], ["progress", "Home", "11"], ["clear", "x"], ["cancel", "x"],
-    ["daemon", "x"],
+    ["daemon", "x"], ["level", "Volume", "0.5"], ["level", "Volume", "1.5", "2"],
+    ["level", "", "0.5", "2"], ["level", "Volume", "x", "2"],
 ])
 def test_bad_arguments_exit_2_without_sending(argv, run_dir):
     with pytest.raises(SystemExit) as e:
@@ -58,6 +59,8 @@ def test_the_commands_make_the_daemon_s_messages():
     assert overlay.cli_message(["badge", "ring"]) == {"op": "badge", "glyph": "ring"}
     assert overlay.cli_message(["progress", "Home", "1"]) == {
         "op": "progress", "label": "Home", "seconds": 1.0}
+    assert overlay.cli_message(["level", "Volume", "0.4", "2"]) == {
+        "op": "level", "label": "Volume", "value": 0.4, "seconds": 2.0}
     assert overlay.cli_message(["cancel"]) == {"op": "cancel"}
     assert overlay.cli_message(["clear"]) == {"op": "clear"}
     assert overlay.cli_message(["daemon"]) == {"op": "daemon"}
@@ -113,6 +116,21 @@ def test_progress_fills_from_one_message_and_cancel_takes_it_away():
     assert overlay.alpha(notice, now + 0.5) == 1.0     # a meter does not fade while it fills
     assert overlay.settled(notice, now + 1)            # full: the drawer can stop
     assert overlay.apply(notice, overlay.message("cancel"), now + 0.4).kind == "none"
+
+
+def test_a_level_stays_put_while_its_key_repeats():
+    # Each volume press sends a level: a pill that slid in again per press
+    # would flicker while a key is held.
+    now = 20.0
+    first = overlay.apply(overlay.NONE, overlay.message("level", label="Volume", value=0.5, seconds=2), now)
+    again = overlay.apply(first, overlay.message("level", label="Volume", value=0.55, seconds=2), now + 1)
+    assert again.started == now and again.value == 0.55 and again.until == now + 3
+    assert overlay.alpha(again, now + 1.9) == 1.0
+    later = overlay.apply(again, overlay.message("level", label="Muted", value=0, seconds=2), now + 9)
+    assert later.started == now + 9  # the last one had gone: slide in again
+    toast = overlay.apply(overlay.NONE, overlay.message("toast", text="Hi", seconds=4), now)
+    assert overlay.apply(toast, overlay.message("level", label="Volume", value=0.5, seconds=2),
+                         now + 1).started == now + 1
 
 
 def test_the_pill_slides_in_and_out():
@@ -312,6 +330,7 @@ class _Cairo:
     overlay.message("toast", text="Hi", seconds=4),
     overlay.message("badge", glyph="ring"),
     overlay.message("progress", label="Home", seconds=1),
+    overlay.message("level", label="Volume", value=0.3, seconds=2),
 ])
 def test_every_state_draws(msg):
     notice = overlay.apply(overlay.NONE, msg, 1.0)
@@ -333,6 +352,7 @@ class _Recorder(_Cairo):
 @pytest.mark.parametrize("msg", [
     overlay.message("toast", text="Hi", seconds=4),
     overlay.message("progress", label="Home", seconds=1),
+    overlay.message("level", label="Volume", value=0.3, seconds=2),
 ])
 def test_the_words_sit_inside_the_pill(msg):
     # Seen on the TV: every notice's words a line above its pill (the

@@ -150,6 +150,16 @@ TV_HINT_TEXT = "Hold Guide for Home"
 HINT_SECONDS = 6
 # The notice's own bound, as the daemon checks it too.
 NOTICE_SECONDS = 60
+# The TV's own volume (ADR 0038 part 3): a remote's volume keys move the TV
+# screen's default sink, the HDMI sink every TV app and the join viewer play
+# into, by this many percent a press. No higher than 100%: past it PipeWire
+# amplifies in software and clips.
+VOLUME_STEP = 5
+VOLUME_CHANGES = ("up", "down", "mute")
+VOLUME_SECONDS = 2.0
+# pactl talks to the TV screen's pipewire-pulse; like pw-cli (TV_NODE) it needs
+# the runtime dir the TV's entry only exports for its own processes.
+TV_PACTL = ["env", f"XDG_RUNTIME_DIR={RUN_DIR}", "pactl"]
 
 
 def clean_name(raw) -> str | None:
@@ -244,7 +254,34 @@ def _notice(message) -> dict | None:
             return None
         return {"op": "progress", "label": label.strip()[:40],
                 "seconds": min(float(seconds), 10.0)}
+    if op == "level":
+        label, value = message.get("label"), message.get("value")
+        if (not isinstance(label, str) or not label.strip()
+                or not isinstance(value, (int, float)) or isinstance(value, bool)):
+            return None
+        return {"op": "level", "label": label.strip()[:40],
+                "value": min(1.0, max(0.0, float(value))), "seconds": float(seconds)}
     return None
+
+
+def _volume_state(volume_out: str, mute_out: str) -> tuple[int, bool] | None:
+    """pactl's `get-sink-volume` and `get-sink-mute` answers as (percent of the
+    first channel, muted), or None when either is not what pactl prints."""
+    percent = re.search(r"(\d+)%", volume_out)
+    mute = re.search(r"Mute:\s*(yes|no)", mute_out)
+    if percent is None or mute is None:
+        return None
+    return int(percent.group(1)), mute.group(1) == "yes"
+
+
+def _volume_after(change: str, percent: int, muted: bool) -> tuple[int, bool]:
+    """Where a volume key leaves the sink: up and down move it a step within
+    0..100 and unmute it (a press that changes nothing audible would read as a
+    dead remote); mute flips the mute and keeps the level."""
+    if change == "mute":
+        return percent, not muted
+    step = VOLUME_STEP if change == "up" else -VOLUME_STEP
+    return min(100, max(0, percent + step)), False
 
 
 class ScreenError(Exception):
@@ -306,6 +343,7 @@ class Screens:
         except ValueError:
             raise RunnerError(f"SCREEN_IDLE_MINUTES: not a number: {minutes!r}") from None
         self._lock = threading.Lock()
+        self._volume_lock = threading.Lock()
         self._runners: dict[str, Runner] = {}
         self._opening: dict[str, threading.Lock] = {}
         self._idle_at: dict[str, float] = {}  # device -> stop time
@@ -1312,7 +1350,7 @@ class Screens:
         """Draw one notice on `screen` (its own output only, never the picture
         it shares, ADR 0036): the one path for every notice a screen shows
         (ADR 0033). `message` is a pill
-        state - toast, badge, progress, cancel or clear - and it is
+        state - toast, badge, progress, level, cancel or clear - and it is
         checked here, because the daemon is another image and a bad datagram
         would only be logged there. Never raises: a notice is a courtesy, and
         what it announces has already happened. True when the daemon took it."""
@@ -1383,6 +1421,44 @@ class Screens:
         finally:
             sock.close()
         return {"sent": len(datagrams)}
+
+    def volume(self, change) -> dict:
+        """POST /volume {change: up|down|mute}: the TV's own volume, from a
+        remote's volume keys (ADR 0038 part 3), shown in the TV's pill. Only
+        the TV: a device's sound plays on the device, which has its own keys.
+        Serialized, so a held key's repeats never read a level another press
+        is still writing."""
+        if change not in VOLUME_CHANGES:
+            raise ScreenError('expected {"change": "up" | "down" | "mute"}')
+        if not self.tv_present:
+            raise NoSuchScreen("this install has no TV")
+
+        def pactl(*args) -> str:
+            try:
+                code, out = self.docker.exec(TV_SCREEN, [*TV_PACTL, *args], timeout=5)
+            except DockerError as e:
+                log(f"tv volume: {e}")
+                raise ScreenUnavailable("the TV's sound is not up right now") from None
+            if code != 0:
+                log(f"tv volume: pactl {args[0]} exited {code}: {out.strip()[:200]}")
+                raise ScreenUnavailable("the TV's sound is not up right now")
+            return out
+
+        with self._volume_lock:
+            state = _volume_state(pactl("get-sink-volume", "@DEFAULT_SINK@"),
+                                  pactl("get-sink-mute", "@DEFAULT_SINK@"))
+            if state is None:
+                log("tv volume: pactl gave no volume for the default sink")
+                raise ScreenUnavailable("the TV's sound is not up right now")
+            percent, muted = _volume_after(change, *state)
+            if percent != state[0]:
+                pactl("set-sink-volume", "@DEFAULT_SINK@", f"{percent}%")
+            if muted != state[1]:
+                pactl("set-sink-mute", "@DEFAULT_SINK@", "1" if muted else "0")
+        self.notify("tv", {"op": "level", "label": "Muted" if muted else "Volume",
+                           "value": 0.0 if muted else percent / 100,
+                           "seconds": VOLUME_SECONDS})
+        return {"volume": percent, "muted": muted}
 
     # --- The 1 s loop ----------------------------------------------------
 

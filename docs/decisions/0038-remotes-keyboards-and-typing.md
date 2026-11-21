@@ -1,6 +1,6 @@
 # 0038: TV remotes, keyboards and typing
 
-- Status: Proposed (owner's direction, 2026-11-21; parts 1 and 5 built, the rest not yet)
+- Status: Proposed (owner's direction, 2026-11-21; parts 1, 3 and 5 built, the rest not yet)
 - Date: 2026-11-21
 
 ## Context
@@ -24,3 +24,7 @@ The runner gains a D-Bus client and the `/run/dbus` socket, and padd (or a sibli
 ## Amendment (2026-11-21): how part 1 reaches the app
 
 padd grabs every USB or Bluetooth node that is not a pad and sends its keys, buttons, motion and wheel as `couchdogs-input` datagrams (ADR 0028) to the TV's screen, or to the device screen the TV shows, the way the server sends a streamed keyboard. Not libinput in Gamescope: the TV screen has no `/dev/input` by design, the daemon already reaches Steam's nested display, and keeping the keys in padd lets it apply the lone-Escape hold (Back on a remote) and, later, take the volume keys. Only USB and Bluetooth: a machine's own PS/2 keyboard and a VM's QEMU devices stay with the console. A remote's Home key goes Home at once.
+
+## Amendment (2026-11-21): how part 3 works
+
+padd keeps a host node's volume keys from the app and posts `POST /volume {change: up|down|mute}` to the runner, which runs `pactl` in the TV's screen on its default sink (the HDMI sink every TV app and the join viewer play into): 5% a step, never past 100% (PipeWire's software gain clips there), up or down unmutes. The pill shows a `level` notice: the words and the hold's meter standing at the level, which stays in place while a key repeats. Always the TV's sound, also while the TV shows a device, since the sound plays on the TV. A device's own keys stay on the device.

@@ -2354,6 +2354,82 @@ def test_no_tv_drops_tv_notices_and_its_hint(no_tv_screens, capsys):
     assert "no pill" not in capsys.readouterr().err  # dropped, not a failure
 
 
+# --- the TV's volume (ADR 0038 part 3) ---------------------------------------
+
+def test_volume_state_and_step():
+    out = "Volume: front-left: 32768 /  50% / -18.06 dB,   front-right: 32768 /  50% / -18.06 dB\n"
+    assert screens_mod._volume_state(out, "Mute: no\n") == (50, False)
+    assert screens_mod._volume_state(out, "Mute: yes\n") == (50, True)
+    assert screens_mod._volume_state("No sink", "Mute: no") is None
+    assert screens_mod._volume_after("up", 98, True) == (100, False)  # never past 100, unmutes
+    assert screens_mod._volume_after("down", 3, False) == (0, False)
+    assert screens_mod._volume_after("mute", 40, False) == (40, True)
+    assert screens_mod._volume_after("mute", 40, True) == (40, False)
+
+
+def _pactl_tv(docker, level=50, muted=False):
+    """The TV screen's pactl, as far as the volume needs it."""
+    state = {"level": level, "muted": muted}
+    plain = docker.exec
+
+    def exec_(name, cmd, user="root", timeout=30):
+        if name == TV_SCREEN and cmd[:3] == screens_mod.TV_PACTL:
+            docker.execs.append((name, list(cmd)))
+            args = cmd[3:]
+            if args[0] == "get-sink-volume":
+                return 0, f"Volume: front-left: 1 /  {state['level']}% / 0 dB\n"
+            if args[0] == "get-sink-mute":
+                return 0, f"Mute: {'yes' if state['muted'] else 'no'}\n"
+            if args[0] == "set-sink-volume":
+                state["level"] = int(args[2].rstrip("%"))
+            if args[0] == "set-sink-mute":
+                state["muted"] = args[2] == "1"
+            return 0, ""
+        return plain(name, cmd, user, timeout)
+    docker.exec = exec_
+    return state
+
+
+def test_volume_keys_move_the_tv_sink_and_show_a_level(screens, docker, pills):
+    state = _pactl_tv(docker, level=50, muted=True)
+    assert screens.volume("up") == {"volume": 55, "muted": False}
+    assert state == {"level": 55, "muted": False}
+    assert pills.wait("tv")[-1] == ("tv", {"op": "level", "label": "Volume", "value": 0.55,
+                                           "seconds": screens_mod.VOLUME_SECONDS})
+    assert screens.volume("mute") == {"volume": 55, "muted": True}
+    assert pills.wait("tv", count=2)[-1][1]["label"] == "Muted"
+    # Every pactl call ran with the TV's runtime dir, or it finds no server.
+    assert all(cmd[:2] == ["env", f"XDG_RUNTIME_DIR={screens_mod.RUN_DIR}"]
+               for name, cmd in docker.execs if "pactl" in cmd)
+
+
+def test_volume_at_the_top_writes_nothing(screens, docker):
+    _pactl_tv(docker, level=100)
+    assert screens.volume("up") == {"volume": 100, "muted": False}
+    assert not any(cmd[3:4] == ["set-sink-volume"] for _name, cmd in docker.execs)
+
+
+def test_volume_refuses_bad_changes_and_a_dead_sound(screens, docker):
+    with pytest.raises(screens_mod.ScreenError):
+        screens.volume("louder")
+    docker.exec = lambda name, cmd, user="root", timeout=30: (1, "Connection failure")
+    with pytest.raises(screens_mod.ScreenUnavailable):
+        screens.volume("up")
+
+
+def test_no_tv_has_no_volume(no_tv_screens):
+    with pytest.raises(screens_mod.NoSuchScreen):
+        no_tv_screens.volume("up")
+
+
+def test_a_level_notice_is_checked_like_the_others():
+    assert screens_mod._notice({"op": "level", "label": "Volume", "value": 1.7, "seconds": 2}) == \
+        {"op": "level", "label": "Volume", "value": 1.0, "seconds": 2.0}
+    assert screens_mod._notice({"op": "level", "label": "", "value": 0.5, "seconds": 2}) is None
+    assert screens_mod._notice({"op": "level", "label": "V", "value": True, "seconds": 2}) is None
+    assert screens_mod._notice({"op": "level", "label": "V", "value": 0.5, "seconds": 99}) is None
+
+
 def test_the_tv_hint_names_only_what_its_pads_do():
     # A pad on the TV's own screen goes Home with Guide only; a lone Back held
     # goes Home only for a device's pads (padd/router.py).

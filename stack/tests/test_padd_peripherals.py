@@ -1,6 +1,7 @@
 """Host keyboards, mice and remotes (ADR 0038 part 1) with fakes: no evdev."""
 import os
 import socket
+import time
 from collections import namedtuple
 
 import peripherals as p
@@ -15,7 +16,7 @@ def test_vk_table():
     assert p.KEY_VK[2] == 0x31 and p.KEY_VK[11] == 0x30
     assert p.KEY_VK[59] == 0x70 and p.KEY_VK[88] == 0x7B and p.KEY_VK[194] == 0x87
     assert p.KEY_VK[p.KEY_BACK] == p.VK_ESCAPE and p.KEY_VK[0x209] == 0x39
-    assert 115 not in p.KEY_VK  # volume up: part 3
+    assert not set(p.VOLUME_KEYS) & set(p.KEY_VK)  # the TV's sound, never the app's
 
 
 def test_kind_of():
@@ -24,6 +25,8 @@ def test_kind_of():
     assert p.kind_of({**KEYBOARD, p.EV_REL: [0, 1]} | {p.EV_KEY: [1, p.BTN_LEFT]}, p.BUS_USB, 1) == (True, True)
     remote = {p.EV_KEY: [p.KEY_HOMEPAGE]}
     assert p.kind_of(remote, p.BUS_BLUETOOTH, 1) == (True, False)
+    # A remote's consumer node often has only its volume keys.
+    assert p.kind_of({p.EV_KEY: [113, 114, 115]}, p.BUS_BLUETOOTH, 1) == (True, False)
 
 
 def test_kind_of_leaves_alone():
@@ -31,7 +34,7 @@ def test_kind_of_leaves_alone():
     assert p.kind_of(KEYBOARD, 0x11, 1) is None  # PS/2: the machine's own console
     assert p.kind_of(KEYBOARD, p.BUS_USB, p.QEMU_VENDOR) is None  # a VM's tablet/keyboard
     assert p.kind_of(KEYBOARD, p.BUS_USB, 1, "Wolf keyboard") is None
-    assert p.kind_of({p.EV_KEY: [113, 114]}, p.BUS_USB, 1) is None  # only mute/volume
+    assert p.kind_of({p.EV_KEY: [p.BTN_SOUTH, 113]}, p.BUS_USB, 1) is None  # a pad with volume
     assert p.kind_of({p.EV_REL: [0, 1]}, p.BUS_USB, 1) is None  # motion with no button
 
 
@@ -42,10 +45,10 @@ def test_socket_for():
 
 class Rig:
     def __init__(self, mouse=True, hi_res=(False, False)):
-        self.sent, self.holds, self.screen = [], [], "tv"
+        self.sent, self.holds, self.volume, self.screen = [], [], [], "tv"
         self.dev = p.Peripheral("host:event7", mouse, lambda: self.screen,
                                 lambda screen, msg: self.sent.append((screen, msg)) or True,
-                                self.holds.append, hi_res)
+                                self.holds.append, hi_res, self.volume.append)
 
     def key(self, code, value, now=0.0):
         self.dev.event(p.EV_KEY, code, value, now)
@@ -121,6 +124,40 @@ def test_remote_home_and_back():
     r.dev.tick(1.2)
     r.dev.tick(2.1)
     assert r.holds == ["hold_home", "hold_start", "hold_home"]
+
+
+def test_volume_keys_go_to_the_tv_s_sound_not_the_app():
+    r = Rig()
+    r.screen = "d00ab"  # the TV shows a device: its sound still plays on the TV
+    r.key(p.KEY_VOLUMEUP, 1, 0.0)
+    r.key(p.KEY_VOLUMEUP, 2, 0.05)  # the kernel's repeats, throttled
+    r.key(p.KEY_VOLUMEUP, 2, 0.10)
+    r.key(p.KEY_VOLUMEUP, 2, 0.16)
+    r.key(p.KEY_VOLUMEUP, 0, 0.2)
+    r.key(p.KEY_MUTE, 1, 1.0)
+    r.key(p.KEY_MUTE, 2, 1.5)  # a held mute flips once
+    r.key(p.KEY_VOLUMEDOWN, 1, 2.0)
+    assert r.volume == ["up", "up", "mute", "down"]
+    assert r.sent == [] and r.holds == []
+
+
+def test_volume_worker_posts_and_never_blocks():
+    import threading
+    got, gate = [], threading.Event()
+
+    def post(url, body):
+        gate.wait(5)
+        got.append((url, body))
+        return True
+    v = p.Volume("http://runner:8980/", post)
+    for _ in range(20):  # a stuck runner: the reader thread never waits
+        v.change("up")
+    gate.set()
+    deadline = time.monotonic() + 5
+    while len(got) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert got[0] == ("http://runner:8980/volume", {"change": "up"})
+    assert len(got) <= 5  # the queue's 4 and the one in hand
 
 
 def test_mouse_motion_is_summed_per_report():

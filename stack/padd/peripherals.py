@@ -22,9 +22,14 @@ keyboard (server/src/key_hold.cpp, ADR 0033 amended); a remote's Back is
 Escape, so its Back held is Home too, like a pad's Back. A remote's Home key
 (KEY_HOMEPAGE) is Home at once, like a tap of Guide.
 
+Volume keys (ADR 0038 part 3) never reach the app: they move the TV's own
+sound through the runner (POST /volume), which shows the level in the TV's
+pill. Always the TV's, also while the TV shows a device: the sound plays there.
+
 Never logged: keys, text, movement.
 """
 import os
+import queue
 import select
 import socket
 import threading
@@ -40,6 +45,8 @@ REL_WHEEL_HI_RES, REL_HWHEEL_HI_RES = 0x0B, 0x0C
 BTN_LEFT, BTN_RIGHT, BTN_MIDDLE, BTN_SIDE, BTN_EXTRA = 0x110, 0x111, 0x112, 0x113, 0x114
 BTN_SOUTH = 0x130  # a pad: padd.py's
 KEY_ESC, KEY_BACK, KEY_HOMEPAGE = 1, 158, 172
+KEY_MUTE, KEY_VOLUMEDOWN, KEY_VOLUMEUP = 113, 114, 115
+VOLUME_KEYS = {KEY_MUTE: "mute", KEY_VOLUMEDOWN: "down", KEY_VOLUMEUP: "up"}
 BUS_USB, BUS_BLUETOOTH = 0x03, 0x05
 QEMU_VENDOR = 0x0627
 
@@ -52,7 +59,7 @@ VK_ESCAPE = 0x1B
 HOME = "home"  # not a key: Home on the screen
 
 # Linux key codes to Windows virtual-key codes, the daemon's key op. A key not
-# here goes nowhere (volume keys wait for ADR 0038 part 3).
+# here goes nowhere (volume keys are VOLUME_KEYS, the TV's own sound).
 KEY_VK = {
     1: 0x1B, 14: 0x08, 15: 0x09, 28: 0x0D, 57: 0x20, 58: 0x14,
     12: 0xBD, 13: 0xBB, 26: 0xDB, 27: 0xDD, 39: 0xBA, 40: 0xDE, 41: 0xC0, 43: 0xDC,
@@ -79,6 +86,9 @@ for row, codes in (("QWERTYUIOP", range(16, 26)), ("ASDFGHJKL", range(30, 39)), 
 # The hold's timing, the server's KeyHold and padd's router (LONG_HOLD, HOLD_NOTICE, TAP_HOLD).
 HOLD_S, NOTICE_S, TAP_S = 1.0, 0.15, 0.05
 TICK_S = 0.02
+# A held volume key steps at most this often: the kernel repeats a Bluetooth
+# key every ~33 ms, and each step is a docker exec of pactl in the runner.
+VOLUME_REPEAT_S = 0.15
 SEND_TIMEOUT = 0.5
 LOG_REPEAT = 5.0
 
@@ -109,7 +119,8 @@ def kind_of(caps: dict, bus: int, vendor: int, name: str = "") -> tuple[bool, bo
         return None
     if bus not in (BUS_USB, BUS_BLUETOOTH) or vendor == QEMU_VENDOR:
         return None
-    keys = KEY_HOMEPAGE in keys_caps or any(code in KEY_VK for code in keys_caps)
+    keys = (KEY_HOMEPAGE in keys_caps or any(code in KEY_VK for code in keys_caps)
+            or any(code in VOLUME_KEYS for code in keys_caps))
     mouse = REL_X in rel and REL_Y in rel and BTN_LEFT in keys_caps
     if not keys and not mouse:
         return None
@@ -234,13 +245,17 @@ class Peripheral:
     own events and clock.
 
     target() names that screen (router.input_screen), send(screen, message)
-    delivers, hold(action) runs a hold or Home through the router.
+    delivers, hold(action) runs a hold or Home through the router, volume(change)
+    asks for the TV's sound to go up, down or mute.
     """
 
     def __init__(self, dev: str, mouse: bool, target: Callable[[], str],
                  send: Callable[[str, dict], bool], hold: Callable[[str], None],
-                 hi_res: tuple[bool, bool] = (False, False)):
+                 hi_res: tuple[bool, bool] = (False, False),
+                 volume: Callable[[str], None] = lambda change: None):
         self.dev = dev
+        self.volume = volume
+        self.volume_at = float("-inf")
         self.mouse = mouse
         self.target = target
         self.send = send
@@ -275,6 +290,14 @@ class Peripheral:
             if code == KEY_HOMEPAGE:
                 if value == 1:
                     self.hold("hold_home")
+                return
+            change = VOLUME_KEYS.get(code)
+            if change is not None:
+                # A held up or down steps on; a held mute is one flip.
+                repeat = value == 2 and change != "mute" and now - self.volume_at >= VOLUME_REPEAT_S
+                if value == 1 or repeat:
+                    self.volume_at = now
+                    self.volume(change)
                 return
             vk = KEY_VK.get(code)
             if vk is not None:
@@ -317,6 +340,37 @@ class Peripheral:
             self.send(self.screen, {"op": "release", "dev": self.dev})
 
 
+class Volume:
+    """Posts volume changes to the runner (POST /volume) from one worker
+    thread, so a node's reader never waits for a docker exec. A bounded queue:
+    a press lost while the runner is slow is better than a level that keeps
+    moving after the key was let go."""
+
+    def __init__(self, runner_url: str, post: Callable[[str, dict], bool]):
+        self.url = runner_url.rstrip("/") + "/volume"
+        self.post = post
+        self._queue: queue.Queue = queue.Queue(maxsize=4)
+        self._failing = False
+        threading.Thread(target=self._work, name="volume", daemon=True).start()
+
+    def change(self, change: str):
+        try:
+            self._queue.put_nowait(change)
+        except queue.Full:
+            pass
+
+    def _work(self):
+        while True:
+            change = self._queue.get()
+            try:
+                ok = self.post(self.url, {"change": change})
+            except Exception:  # noqa: BLE001  never end the worker
+                ok = False
+            if not ok and not self._failing:
+                log(f"volume: {self.url} did not take it")
+            self._failing = not ok
+
+
 def _open(path: str):
     import evdev  # only in the image: the tests use fakes
     return evdev.InputDevice(path)
@@ -328,9 +382,11 @@ class Peripherals:
     TV screen for them (ADR 0032)."""
 
     def __init__(self, router, sender: Sender | None = None, is_physical=None, tv: bool = True,
-                 open_device=_open, list_nodes=None, start_reader=None, clock=time.monotonic):
+                 open_device=_open, list_nodes=None, start_reader=None, clock=time.monotonic,
+                 volume: Callable[[str], None] = lambda change: None):
         import glob
         self.router = router
+        self.volume = volume
         self.sender = sender or Sender()
         self.is_physical = is_physical or (lambda path: True)
         self.tv = tv
@@ -384,7 +440,8 @@ class Peripherals:
         dev = "host:" + os.path.basename(path)
         peripheral = Peripheral(dev, mouse, lambda: self.router.input_screen("tv"), self.sender.send,
                                 lambda action: self.router.key_hold("tv", action),
-                                (REL_WHEEL_HI_RES in rel, REL_HWHEEL_HI_RES in rel))
+                                (REL_WHEEL_HI_RES in rel, REL_HWHEEL_HI_RES in rel),
+                                self.volume)
         with self._lock:
             self._taken[path] = (device, peripheral)
         what = " and ".join(w for w, on in (("keys", keys), ("pointer", mouse)) if on)

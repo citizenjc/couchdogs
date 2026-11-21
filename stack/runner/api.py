@@ -42,6 +42,8 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       cancel or clear, as the pill's drawer takes
                                       it. {} shown false when no drawer is there.
                                       Never an error: a notice is a courtesy
+  POST /volume {change}               up, down or mute: the TV's own sound
+                                      (ADR 0038), shown in the TV's pill
   POST /settings {joinable}           true | false: "Others can join this screen"
                                       (ADR 0027); off ends the joins there.
                                       {group_by_kind} and {clock: "24h"|"12h"}
@@ -500,6 +502,11 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 return self.household(owner, "/household/" + action)
             if self.path == "/notify":
                 return self.notify_screen(registry(), "tv")
+            if self.path == "/volume":
+                body = self.body()
+                if body is None:
+                    return
+                return self.call(lambda: registry().volume(body.get("change")))
             if self.path == "/type":
                 body = self.body()
                 if body is None:

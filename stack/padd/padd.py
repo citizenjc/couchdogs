@@ -53,7 +53,7 @@ from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import sdlmap
-from peripherals import Peripherals
+from peripherals import Peripherals, Volume
 from dockerapi import Docker, DockerError
 from hotplug import announce_cmd, clear_cmd, hwdb_remove_cmd, hwdb_write_cmd, plug_cmd, udev_events, unplug_cmd
 from router import (A, B, BACK, DEVICE_RE, DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT, DPAD_UP, HOME,
@@ -1122,7 +1122,8 @@ def main():
         log(f"control channel: cannot bind the remote pad socket ({e}): remote devices get no pads")
     # Keyboards, mice and remotes on the host (ADR 0038 part 1): into the
     # TV's input daemon, beside the pads on the same scan.
-    keys = Peripherals(router, is_physical=is_physical, tv=pads.tv)
+    volume = Volume(env.get("RUNNER_URL") or "http://runner:8980", post_json)
+    keys = Peripherals(router, is_physical=is_physical, tv=pads.tv, volume=volume.change)
 
     def scan():
         pads.scan()

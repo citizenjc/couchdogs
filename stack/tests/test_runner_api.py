@@ -152,6 +152,12 @@ class FakeScreens:
         self.tv.calls.append(("notify", screen, body))
         return True
 
+    def volume(self, change):
+        self.tv.calls.append(("volume", change))
+        if change not in ("up", "down", "mute"):
+            raise screens_mod.ScreenError("expected up, down or mute")
+        return {"volume": 55, "muted": False}
+
     # The store's device paths: the household's store, whoever asks.
     def store(self, device):
         self.tv.calls.append(("device_store", device))
@@ -918,6 +924,12 @@ def test_home_answers_while_a_store_fetch_is_blocked(tmp_path):
 
 
 # --- the notify API (ADR 0033) ---------------------------------------------
+
+def test_volume_route(internal, fake):
+    assert request(internal + "/volume", "POST", {"change": "up"}) == (200, {"volume": 55, "muted": False})
+    assert request(internal + "/volume", "POST", {"change": "louder"})[0] == 400
+    assert fake.calls[-2:] == [("volume", "up"), ("volume", "louder")]
+
 
 def test_notify_draws_a_pill_and_answers_shown(internal, fake):
     # The one notice path every screen uses; a missing drawer is a false answer,
