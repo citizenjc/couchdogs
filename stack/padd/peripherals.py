@@ -1,0 +1,423 @@
+"""Host keyboards, mice and remotes into the TV's front app (ADR 0038 part 1).
+
+Pads are padd's own (padd.py). Every other input node a person plugs into or
+pairs with the host (a USB or Bluetooth keyboard, a mouse, a TV remote, which
+the kernel shows as a keyboard, often with a mouse node beside it) is grabbed
+here and sent to the screen's input daemon, `couchdogs-input` (ADR 0028), as
+the same JSON datagrams the server sends for a streamed device's keyboard and
+mouse. One path for every keyboard: the daemon already types into the app in
+front, into Steam's own display, and keeps each sender's held keys apart.
+
+Which screen: the TV's, or the device screen the TV shows (the router's join
+map, as for the TV's pads). A change of target lets go of everything this
+node held on the old one.
+
+Which nodes: only USB and Bluetooth ones. The serio keyboard of a laptop and the
+PS/2 keyboard and USB tablet of a virtual machine are the console of the
+machine itself (a VM's are the hypervisor's console, vendor 0627 for QEMU's
+USB ones), and grabbing them would take the host's own console away.
+
+A lone Escape held 1 s is Home, exactly as the server does it for a streamed
+keyboard (server/src/key_hold.cpp, ADR 0033 amended); a remote's Back is
+Escape, so its Back held is Home too, like a pad's Back. A remote's Home key
+(KEY_HOMEPAGE) is Home at once, like a tap of Guide.
+
+Never logged: keys, text, movement.
+"""
+import os
+import select
+import socket
+import threading
+import time
+import traceback
+from collections.abc import Callable
+
+# linux/input-event-codes.h
+EV_SYN, EV_KEY, EV_REL = 0x00, 0x01, 0x02
+SYN_REPORT = 0
+REL_X, REL_Y, REL_HWHEEL, REL_WHEEL = 0x00, 0x01, 0x06, 0x08
+REL_WHEEL_HI_RES, REL_HWHEEL_HI_RES = 0x0B, 0x0C
+BTN_LEFT, BTN_RIGHT, BTN_MIDDLE, BTN_SIDE, BTN_EXTRA = 0x110, 0x111, 0x112, 0x113, 0x114
+BTN_SOUTH = 0x130  # a pad: padd.py's
+KEY_ESC, KEY_BACK, KEY_HOMEPAGE = 1, 158, 172
+BUS_USB, BUS_BLUETOOTH = 0x03, 0x05
+QEMU_VENDOR = 0x0627
+
+# Moonlight's mouse buttons, which the input daemon takes: 1 left, 2 middle,
+# 3 right, 4 and 5 the side buttons.
+MOUSE_BUTTONS = {BTN_LEFT: 1, BTN_MIDDLE: 2, BTN_RIGHT: 3, BTN_SIDE: 4, BTN_EXTRA: 5}
+NOTCH = 120  # one wheel notch in Moonlight's units, as REL_WHEEL_HI_RES counts it
+
+VK_ESCAPE = 0x1B
+HOME = "home"  # not a key: Home on the screen
+
+# Linux key codes to Windows virtual-key codes, the daemon's key op. A key not
+# here goes nowhere (volume keys wait for ADR 0038 part 3).
+KEY_VK = {
+    1: 0x1B, 14: 0x08, 15: 0x09, 28: 0x0D, 57: 0x20, 58: 0x14,
+    12: 0xBD, 13: 0xBB, 26: 0xDB, 27: 0xDD, 39: 0xBA, 40: 0xDE, 41: 0xC0, 43: 0xDC,
+    51: 0xBC, 52: 0xBE, 53: 0xBF, 86: 0xE2,
+    29: 0xA2, 97: 0xA3, 42: 0xA0, 54: 0xA1, 56: 0xA4, 100: 0xA5, 125: 0x5B, 126: 0x5C, 127: 0x5D,
+    69: 0x90, 70: 0x91, 99: 0x2C, 119: 0x13,
+    102: 0x24, 103: 0x26, 104: 0x21, 105: 0x25, 106: 0x27, 107: 0x23, 108: 0x28, 109: 0x22,
+    110: 0x2D, 111: 0x2E,
+    55: 0x6A, 74: 0x6D, 78: 0x6B, 83: 0x6E, 96: 0x0D, 98: 0x6F,
+    71: 0x67, 72: 0x68, 73: 0x69, 75: 0x64, 76: 0x65, 77: 0x66, 79: 0x61, 80: 0x62, 81: 0x63, 82: 0x60,
+    87: 0x7A, 88: 0x7B,
+    # A remote's keys: Back is Escape (so its hold is Home), OK and Select are
+    # Enter, Menu is the context menu key the home reads as Options.
+    KEY_BACK: 0x1B, 139: 0x5D, 0x1B6: 0x5D, 0x160: 0x0D, 0x161: 0x0D,
+}
+KEY_VK.update({2 + i: 0x31 + i for i in range(9)})  # KEY_1..KEY_9
+KEY_VK[11] = 0x30                                      # KEY_0
+KEY_VK.update({59 + i: 0x70 + i for i in range(10)})  # KEY_F1..KEY_F10
+KEY_VK.update({183 + i: 0x7C + i for i in range(12)})  # KEY_F13..KEY_F24
+KEY_VK.update({0x200 + i: 0x30 + i for i in range(10)})  # a remote's KEY_NUMERIC_0..9
+for row, codes in (("QWERTYUIOP", range(16, 26)), ("ASDFGHJKL", range(30, 39)), ("ZXCVBNM", range(44, 51))):
+    KEY_VK.update({code: ord(letter) for letter, code in zip(row, codes)})
+
+# The hold's timing, the server's KeyHold and padd's router (LONG_HOLD, HOLD_NOTICE, TAP_HOLD).
+HOLD_S, NOTICE_S, TAP_S = 1.0, 0.15, 0.05
+TICK_S = 0.02
+SEND_TIMEOUT = 0.5
+LOG_REPEAT = 5.0
+
+TV_RUN_DIR = "/run/couchdogs-tv"
+SCREENS_DIR = "/run/couchdogs-screens"
+INPUT_SOCKET = "input.sock"
+
+
+def log(message: str):
+    print(f"padd: {message}", flush=True)
+
+
+def socket_for(screen: str, tv_dir: str = TV_RUN_DIR, screens_dir: str = SCREENS_DIR) -> str:
+    """The input daemon's socket of a screen: the TV's run dir, or a device
+    screen's `<device>/run`, the runner's layout (runner/screens.py)."""
+    if screen == "tv":
+        return os.path.join(tv_dir, INPUT_SOCKET)
+    return os.path.join(screens_dir, screen, "run", INPUT_SOCKET)
+
+
+def kind_of(caps: dict, bus: int, vendor: int, name: str = "") -> tuple[bool, bool] | None:
+    """(keys, mouse) for a node this module takes, None for one it leaves
+    alone: a pad, anything not on USB or Bluetooth, a VM's console devices,
+    Wolf's pads, or a node with neither keys nor a pointer."""
+    keys_caps = set(caps.get(EV_KEY, []))
+    rel = set(caps.get(EV_REL, []))
+    if BTN_SOUTH in keys_caps or name.startswith("Wolf "):
+        return None
+    if bus not in (BUS_USB, BUS_BLUETOOTH) or vendor == QEMU_VENDOR:
+        return None
+    keys = KEY_HOMEPAGE in keys_caps or any(code in KEY_VK for code in keys_caps)
+    mouse = REL_X in rel and REL_Y in rel and BTN_LEFT in keys_caps
+    if not keys and not mouse:
+        return None
+    return keys, mouse
+
+
+class EscapeHold:
+    """A lone Escape held is Home: server/src/key_hold.cpp in Python, so a
+    keyboard on the host and one on a streamed device behave the same.
+
+    key() and tick() return what to do, in order: ("key", vk, down) for the
+    daemon, ("hold", "hold_start" | "hold_cancel" | "hold_home") for the router.
+    """
+
+    IDLE, LONE, PASSED, FIRED, TAP = range(5)
+
+    def __init__(self):
+        self.state = self.IDLE
+        self.held: set[int] = set()
+        self.shown = False
+        self.since = 0.0
+        self.tap_at = 0.0
+
+    def key(self, vk: int, down: bool, now: float) -> list[tuple]:
+        out: list[tuple] = []
+        if vk != VK_ESCAPE:
+            if down:
+                self.held.add(vk)
+                if self.state == self.LONE:
+                    # Another key while Escape is held: Escape goes on first.
+                    out.append(("key", VK_ESCAPE, True))
+                    self.state = self.PASSED
+                    if self.shown:
+                        self.shown = False
+                        out.append(("hold", "hold_cancel"))
+            else:
+                self.held.discard(vk)
+            out.append(("key", vk, down))
+            return out
+        if down:
+            if VK_ESCAPE in self.held:
+                return out  # a repeat, not a new press
+            self.held.add(VK_ESCAPE)
+            if self.state == self.TAP:
+                out.append(("key", VK_ESCAPE, False))
+                self.state = self.IDLE
+            if len(self.held) > 1:
+                self.state = self.PASSED
+                out.append(("key", VK_ESCAPE, True))
+            else:
+                self.state = self.LONE
+                self.since = now
+            return out
+        self.held.discard(VK_ESCAPE)
+        if self.state == self.LONE:
+            if self.shown:
+                self.shown = False
+                out.append(("hold", "hold_cancel"))
+            out.append(("key", VK_ESCAPE, True))
+            self.tap_at = now + TAP_S
+            self.state = self.TAP
+        elif self.state == self.PASSED:
+            out.append(("key", VK_ESCAPE, False))
+            self.state = self.IDLE
+        elif self.state == self.FIRED:
+            self.state = self.IDLE
+        return out
+
+    def tick(self, now: float) -> list[tuple]:
+        out: list[tuple] = []
+        if self.state == self.LONE:
+            held_for = now - self.since
+            if held_for >= HOLD_S:
+                self.shown = False
+                self.state = self.FIRED
+                return [("hold", "hold_home")]
+            if not self.shown and held_for >= NOTICE_S:
+                self.shown = True
+                out.append(("hold", "hold_start"))
+        if self.state == self.TAP and now >= self.tap_at:
+            self.state = self.IDLE
+            out.append(("key", VK_ESCAPE, False))
+        return out
+
+    def drop(self) -> list[tuple]:
+        out = [("hold", "hold_cancel")] if self.shown else []
+        self.__init__()
+        return out
+
+
+class Sender:
+    """One datagram to a screen's input daemon. Never raises: a screen that is
+    restarting must not end a keyboard's reader; failures are logged at most
+    every LOG_REPEAT s per screen."""
+
+    def __init__(self, path_for: Callable[[str], str] = socket_for, clock=time.monotonic):
+        self.path_for = path_for
+        self.clock = clock
+        self._logged: dict[str, float] = {}
+        self._lock = threading.Lock()
+
+    def send(self, screen: str, message: dict) -> bool:
+        import json
+        data = json.dumps(message, separators=(",", ":")).encode()
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+                s.settimeout(SEND_TIMEOUT)
+                s.sendto(data, self.path_for(screen))
+            return True
+        except OSError as e:
+            now = self.clock()
+            with self._lock:
+                if now - self._logged.get(screen, -LOG_REPEAT) >= LOG_REPEAT:
+                    self._logged[screen] = now
+                    log(f"input for screen {screen} not taken: {e.__class__.__name__}")
+            return False
+
+
+class Peripheral:
+    """One grabbed node: its events become datagrams for the screen the TV's
+    input goes to. Pure apart from the callbacks, so tests drive it with their
+    own events and clock.
+
+    target() names that screen (router.input_screen), send(screen, message)
+    delivers, hold(action) runs a hold or Home through the router.
+    """
+
+    def __init__(self, dev: str, mouse: bool, target: Callable[[], str],
+                 send: Callable[[str, dict], bool], hold: Callable[[str], None],
+                 hi_res: tuple[bool, bool] = (False, False)):
+        self.dev = dev
+        self.mouse = mouse
+        self.target = target
+        self.send = send
+        self.hold = hold
+        self.hi_res_v, self.hi_res_h = hi_res
+        self.escape = EscapeHold()
+        self.screen: str | None = None
+        self.dx = self.dy = self.wheel = self.hwheel = 0
+
+    def _to(self, message: dict):
+        screen = self.target()
+        if self.screen is not None and screen != self.screen:
+            # The TV joined or left a device: what this node held there is let go.
+            self.send(self.screen, {"op": "release", "dev": self.dev})
+        self.screen = screen
+        self.send(screen, dict(message, dev=self.dev))
+
+    def _run(self, actions: list[tuple]):
+        for action in actions:
+            if action[0] == "key":
+                self._to({"op": "key", "vk": action[1], "down": action[2]})
+            else:
+                self.hold(action[1])
+
+    def event(self, etype: int, code: int, value: int, now: float):
+        if etype == EV_KEY:
+            if code in MOUSE_BUTTONS and self.mouse:
+                if value in (0, 1):
+                    self._flush()
+                    self._to({"op": "button", "button": MOUSE_BUTTONS[code], "down": value == 1})
+                return
+            if code == KEY_HOMEPAGE:
+                if value == 1:
+                    self.hold("hold_home")
+                return
+            vk = KEY_VK.get(code)
+            if vk is not None:
+                # A kernel repeat (2) is a press again, as Moonlight sends a held key.
+                self._run(self.escape.key(vk, value != 0, now))
+        elif etype == EV_REL and self.mouse:
+            if code == REL_X:
+                self.dx += value
+            elif code == REL_Y:
+                self.dy += value
+            elif code == REL_WHEEL_HI_RES and self.hi_res_v:
+                self.wheel += value
+            elif code == REL_WHEEL and not self.hi_res_v:
+                self.wheel += value * NOTCH
+            elif code == REL_HWHEEL_HI_RES and self.hi_res_h:
+                self.hwheel += value
+            elif code == REL_HWHEEL and not self.hi_res_h:
+                self.hwheel += value * NOTCH
+        elif etype == EV_SYN and code == SYN_REPORT:
+            self._flush()
+
+    def _flush(self):
+        if self.dx or self.dy:
+            self._to({"op": "rel", "dx": self.dx, "dy": self.dy})
+        if self.wheel:
+            self._to({"op": "scroll", "dy": self.wheel})
+        if self.hwheel:
+            self._to({"op": "hscroll", "dx": self.hwheel})
+        self.dx = self.dy = self.wheel = self.hwheel = 0
+
+    def tick(self, now: float):
+        self._run(self.escape.tick(now))
+
+    def gone(self):
+        """The node went away: the hold's pill goes, and the app lets go of
+        everything it held."""
+        for action in self.escape.drop():
+            self.hold(action[1])
+        if self.screen is not None:
+            self.send(self.screen, {"op": "release", "dev": self.dev})
+
+
+def _open(path: str):
+    import evdev  # only in the image: the tests use fakes
+    return evdev.InputDevice(path)
+
+
+class Peripherals:
+    """Finds, grabs and reads the host's keyboards, mice and remotes; padd's
+    scan loop calls scan() beside Pads.scan(). Nothing with TV=off: there is no
+    TV screen for them (ADR 0032)."""
+
+    def __init__(self, router, sender: Sender | None = None, is_physical=None, tv: bool = True,
+                 open_device=_open, list_nodes=None, start_reader=None, clock=time.monotonic):
+        import glob
+        self.router = router
+        self.sender = sender or Sender()
+        self.is_physical = is_physical or (lambda path: True)
+        self.tv = tv
+        self.open_device = open_device
+        self.list_nodes = list_nodes or (lambda: sorted(glob.glob("/dev/input/event*")))
+        self.start_reader = start_reader or self._thread
+        self.clock = clock
+        self._lock = threading.Lock()
+        self._taken: dict[str, tuple] = {}
+        self._skip: set[str] = set()
+
+    def _thread(self, path: str):
+        threading.Thread(target=self.read, args=(path,), name=f"input {path}", daemon=True).start()
+
+    def scan(self):
+        if not self.tv:
+            return
+        nodes = set(self.list_nodes())
+        with self._lock:
+            self._skip &= nodes
+            new = sorted(n for n in nodes if n not in self._skip and n not in self._taken)
+        for path in new:
+            self._take(path)
+
+    def _take(self, path: str):
+        if not self.is_physical(path):
+            self._skip.add(path)
+            return
+        try:
+            device = self.open_device(path)
+        except OSError:
+            self._skip.add(path)
+            return
+        try:
+            caps = device.capabilities(absinfo=False)
+            info = device.info
+            name = str(getattr(device, "name", "") or "")
+            kind = kind_of(caps, info.bustype, info.vendor, name)
+            if kind is None:
+                device.close()
+                self._skip.add(path)
+                return
+            device.grab()  # the host's console and every app must not read it too
+        except OSError as e:
+            log(f"cannot grab {path}: {e}")
+            device.close()
+            self._skip.add(path)
+            return
+        keys, mouse = kind
+        rel = set(caps.get(EV_REL, []))
+        dev = "host:" + os.path.basename(path)
+        peripheral = Peripheral(dev, mouse, lambda: self.router.input_screen("tv"), self.sender.send,
+                                lambda action: self.router.key_hold("tv", action),
+                                (REL_WHEEL_HI_RES in rel, REL_HWHEEL_HI_RES in rel))
+        with self._lock:
+            self._taken[path] = (device, peripheral)
+        what = " and ".join(w for w, on in (("keys", keys), ("pointer", mouse)) if on)
+        log(f"input {path} ({name}): {what} to the TV's front app")
+        self.start_reader(path)
+
+    def read(self, path: str):
+        device, peripheral = self._taken[path]
+        try:
+            while True:
+                ready, _, _ = select.select([device.fd], [], [], TICK_S)
+                if ready:
+                    try:
+                        events = list(device.read())
+                    except BlockingIOError:
+                        events = []
+                    now = self.clock()
+                    for event in events:
+                        peripheral.event(event.type, event.code, event.value, now)
+                peripheral.tick(self.clock())
+        except OSError:
+            pass  # unplugged (ENODEV)
+        except Exception:  # noqa: BLE001  one bad node must not stop the others
+            log(f"input {path} reader failed:\n" + traceback.format_exc().rstrip())
+        finally:
+            with self._lock:
+                self._taken.pop(path, None)
+            try:
+                peripheral.gone()
+            except Exception as e:  # noqa: BLE001
+                log(f"input {path}: release failed: {e}")
+            try:
+                device.close()
+            except OSError:
+                pass
+            log(f"input {path} gone")

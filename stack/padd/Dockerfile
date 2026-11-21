@@ -41,6 +41,6 @@ RUN --mount=type=bind,from=build,source=/wheels,target=/wheels \
     pip install --no-cache-dir --no-index /wheels/*.whl
 COPY --from=wolf /wolf/fake-udev /usr/local/bin/fake-udev
 ADD --checksum=sha256:e0e58f7dc4f2416823519160b2d419eaace68bcfc8f670132a65d4684c14854b https://raw.githubusercontent.com/mdqinc/SDL_GameControllerDB/9d63598d49a62b19580fc63aed6cdf906be8e1d6/gamecontrollerdb.txt /app/gamecontrollerdb.txt
-COPY runner/dockerapi.py padd/router.py padd/hotplug.py padd/sdlmap.py padd/padd.py /app/
+COPY runner/dockerapi.py padd/router.py padd/hotplug.py padd/sdlmap.py padd/peripherals.py padd/padd.py /app/
 ENV PYTHONUNBUFFERED=1
 ENTRYPOINT ["python", "/app/padd.py"]

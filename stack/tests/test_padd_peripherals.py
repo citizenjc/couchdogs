@@ -1,0 +1,256 @@
+"""Host keyboards, mice and remotes (ADR 0038 part 1) with fakes: no evdev."""
+import os
+import socket
+from collections import namedtuple
+
+import peripherals as p
+
+Info = namedtuple("Info", "bustype vendor product version")
+KEYBOARD = {p.EV_KEY: [1, 16, 28, 30, 42, 103]}
+MOUSE = {p.EV_KEY: [p.BTN_LEFT, p.BTN_RIGHT], p.EV_REL: [p.REL_X, p.REL_Y, p.REL_WHEEL]}
+
+
+def test_vk_table():
+    assert p.KEY_VK[30] == ord("A") and p.KEY_VK[50] == ord("M") and p.KEY_VK[25] == ord("P")
+    assert p.KEY_VK[2] == 0x31 and p.KEY_VK[11] == 0x30
+    assert p.KEY_VK[59] == 0x70 and p.KEY_VK[88] == 0x7B and p.KEY_VK[194] == 0x87
+    assert p.KEY_VK[p.KEY_BACK] == p.VK_ESCAPE and p.KEY_VK[0x209] == 0x39
+    assert 115 not in p.KEY_VK  # volume up: part 3
+
+
+def test_kind_of():
+    assert p.kind_of(KEYBOARD, p.BUS_USB, 0x046D) == (True, False)
+    assert p.kind_of(MOUSE, p.BUS_BLUETOOTH, 0x046D) == (False, True)
+    assert p.kind_of({**KEYBOARD, p.EV_REL: [0, 1]} | {p.EV_KEY: [1, p.BTN_LEFT]}, p.BUS_USB, 1) == (True, True)
+    remote = {p.EV_KEY: [p.KEY_HOMEPAGE]}
+    assert p.kind_of(remote, p.BUS_BLUETOOTH, 1) == (True, False)
+
+
+def test_kind_of_leaves_alone():
+    assert p.kind_of({p.EV_KEY: [p.BTN_SOUTH, 1]}, p.BUS_USB, 1) is None  # a pad
+    assert p.kind_of(KEYBOARD, 0x11, 1) is None  # PS/2: the machine's own console
+    assert p.kind_of(KEYBOARD, p.BUS_USB, p.QEMU_VENDOR) is None  # a VM's tablet/keyboard
+    assert p.kind_of(KEYBOARD, p.BUS_USB, 1, "Wolf keyboard") is None
+    assert p.kind_of({p.EV_KEY: [113, 114]}, p.BUS_USB, 1) is None  # only mute/volume
+    assert p.kind_of({p.EV_REL: [0, 1]}, p.BUS_USB, 1) is None  # motion with no button
+
+
+def test_socket_for():
+    assert p.socket_for("tv") == "/run/couchdogs-tv/input.sock"
+    assert p.socket_for("d00ab") == "/run/couchdogs-screens/d00ab/run/input.sock"
+
+
+class Rig:
+    def __init__(self, mouse=True, hi_res=(False, False)):
+        self.sent, self.holds, self.screen = [], [], "tv"
+        self.dev = p.Peripheral("host:event7", mouse, lambda: self.screen,
+                                lambda screen, msg: self.sent.append((screen, msg)) or True,
+                                self.holds.append, hi_res)
+
+    def key(self, code, value, now=0.0):
+        self.dev.event(p.EV_KEY, code, value, now)
+
+    def keys(self):
+        return [(m["vk"], m["down"]) for _, m in self.sent if m["op"] == "key"]
+
+
+def test_keys_go_to_the_screen():
+    r = Rig()
+    r.key(30, 1)
+    r.key(30, 2)  # kernel repeat
+    r.key(30, 0)
+    assert r.keys() == [(0x41, True), (0x41, True), (0x41, False)]
+    assert all(s == "tv" and m["dev"] == "host:event7" for s, m in r.sent)
+
+
+def test_lone_escape_tap_goes_through():
+    r = Rig()
+    r.key(1, 1, 0.0)
+    assert r.sent == []  # held back
+    r.key(1, 0, 0.1)
+    assert r.keys() == [(0x1B, True)]
+    r.dev.tick(0.12)
+    assert r.keys() == [(0x1B, True)]
+    r.dev.tick(0.16)
+    assert r.keys() == [(0x1B, True), (0x1B, False)]
+    assert r.holds == []
+
+
+def test_lone_escape_held_is_home():
+    r = Rig()
+    r.key(1, 1, 0.0)
+    r.dev.tick(0.2)
+    assert r.holds == ["hold_start"]
+    r.key(1, 2, 0.5)  # repeats do not restart it
+    r.dev.tick(1.01)
+    assert r.holds == ["hold_start", "hold_home"]
+    r.key(1, 0, 1.2)
+    r.dev.tick(1.5)
+    assert r.keys() == []  # the app never saw it
+
+
+def test_escape_with_another_key_passes():
+    r = Rig()
+    r.key(42, 1, 0.0)  # shift
+    r.key(1, 1, 0.01)
+    r.key(1, 0, 0.05)
+    assert r.keys() == [(0xA0, True), (0x1B, True), (0x1B, False)]
+    r2 = Rig()
+    r2.key(1, 1, 0.0)
+    r2.dev.tick(0.2)
+    r2.key(30, 1, 0.3)  # a key while the pill shows: Escape goes on first
+    assert r2.holds == ["hold_start", "hold_cancel"]
+    assert r2.keys() == [(0x1B, True), (0x41, True)]
+
+
+def test_early_release_cancels_the_pill():
+    r = Rig()
+    r.key(1, 1, 0.0)
+    r.dev.tick(0.3)
+    r.key(1, 0, 0.4)
+    assert r.holds == ["hold_start", "hold_cancel"]
+    assert r.keys() == [(0x1B, True)]
+
+
+def test_remote_home_and_back():
+    r = Rig()
+    r.key(p.KEY_HOMEPAGE, 1)
+    r.key(p.KEY_HOMEPAGE, 0)
+    assert r.holds == ["hold_home"] and r.sent == []
+    r.key(p.KEY_BACK, 1, 1.0)
+    r.dev.tick(1.2)
+    r.dev.tick(2.1)
+    assert r.holds == ["hold_home", "hold_start", "hold_home"]
+
+
+def test_mouse_motion_is_summed_per_report():
+    r = Rig()
+    r.dev.event(p.EV_REL, p.REL_X, 3, 0)
+    r.dev.event(p.EV_REL, p.REL_X, 2, 0)
+    r.dev.event(p.EV_REL, p.REL_Y, -1, 0)
+    assert r.sent == []
+    r.dev.event(p.EV_SYN, p.SYN_REPORT, 0, 0)
+    assert r.sent == [("tv", {"op": "rel", "dx": 5, "dy": -1, "dev": "host:event7"})]
+
+
+def test_buttons_flush_motion_first():
+    r = Rig()
+    r.dev.event(p.EV_REL, p.REL_X, 4, 0)
+    r.key(p.BTN_RIGHT, 1)
+    assert [m["op"] for _, m in r.sent] == ["rel", "button"]
+    assert r.sent[1][1]["button"] == 3 and r.sent[1][1]["down"] is True
+
+
+def test_wheel_low_and_hi_res():
+    r = Rig()
+    r.dev.event(p.EV_REL, p.REL_WHEEL, -1, 0)
+    r.dev.event(p.EV_REL, p.REL_HWHEEL, 1, 0)
+    r.dev.event(p.EV_SYN, p.SYN_REPORT, 0, 0)
+    assert [m for _, m in r.sent] == [{"op": "scroll", "dy": -120, "dev": "host:event7"},
+                                      {"op": "hscroll", "dx": 120, "dev": "host:event7"}]
+    h = Rig(hi_res=(True, False))
+    h.dev.event(p.EV_REL, p.REL_WHEEL, 1, 0)  # ignored: hi-res counts it
+    h.dev.event(p.EV_REL, p.REL_WHEEL_HI_RES, 60, 0)
+    h.dev.event(p.EV_SYN, p.SYN_REPORT, 0, 0)
+    assert [m["dy"] for _, m in h.sent] == [60]
+
+
+def test_keyboard_only_node_ignores_rel():
+    r = Rig(mouse=False)
+    r.dev.event(p.EV_REL, p.REL_X, 4, 0)
+    r.key(p.BTN_LEFT, 1)
+    r.dev.event(p.EV_SYN, p.SYN_REPORT, 0, 0)
+    assert r.sent == []
+
+
+def test_target_change_releases_the_old_screen():
+    r = Rig()
+    r.key(30, 1)
+    r.screen = "d00ab"
+    r.key(30, 0)
+    assert r.sent[1] == ("tv", {"op": "release", "dev": "host:event7"})
+    assert r.sent[2][0] == "d00ab"
+
+
+def test_gone_releases_and_cancels():
+    r = Rig()
+    r.key(30, 1)
+    r.key(30, 0)
+    r.key(1, 1, 0.0)
+    r.dev.tick(0.2)
+    r.dev.gone()
+    assert r.holds == ["hold_start", "hold_cancel"]
+    assert r.sent[-1] == ("tv", {"op": "release", "dev": "host:event7"})
+
+
+def test_sender_never_raises(tmp_path, capsys):
+    t = [0.0]
+    s = p.Sender(lambda screen: str(tmp_path / screen), clock=lambda: t[0])
+    assert s.send("tv", {"op": "key"}) is False
+    assert s.send("tv", {"op": "key"}) is False
+    assert capsys.readouterr().out.count("not taken") == 1  # rate-limited
+    path = tmp_path / "tv"
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as server:
+        server.bind(str(path))
+        assert s.send("tv", {"op": "rel", "dx": 1}) is True
+        assert server.recv(100) == b'{"op":"rel","dx":1}'
+
+
+class FakeDevice:
+    def __init__(self, caps, bus=p.BUS_USB, vendor=0x046D, name="Kbd"):
+        self.caps, self.info, self.name = caps, Info(bus, vendor, 1, 1), name
+        self.grabbed = self.closed = False
+
+    def capabilities(self, absinfo=False):
+        return self.caps
+
+    def grab(self):
+        self.grabbed = True
+
+    def close(self):
+        self.closed = True
+
+
+class FakeRouter:
+    def __init__(self):
+        self.holds = []
+
+    def input_screen(self, home):
+        return "tv"
+
+    def key_hold(self, device, action):
+        self.holds.append((device, action))
+
+
+def test_scan_takes_keyboards_and_skips_the_rest():
+    devices = {"/dev/input/event1": FakeDevice(KEYBOARD),
+               "/dev/input/event2": FakeDevice(KEYBOARD, bus=0x11),
+               "/dev/input/event3": FakeDevice({p.EV_KEY: [p.BTN_SOUTH]})}
+    started, opened = [], []
+
+    def open_device(path):
+        opened.append(path)
+        return devices[path]
+
+    ps = p.Peripherals(FakeRouter(), sender=p.Sender(lambda s: "/nonexistent"), tv=True,
+                       open_device=open_device, list_nodes=lambda: sorted(devices),
+                       start_reader=started.append)
+    ps.scan()
+    ps.scan()  # skipped and taken nodes are not opened again
+    assert started == ["/dev/input/event1"]
+    assert opened == sorted(devices)
+    assert devices["/dev/input/event1"].grabbed
+    assert devices["/dev/input/event2"].closed and not devices["/dev/input/event2"].grabbed
+
+
+def test_no_tv_takes_nothing():
+    ps = p.Peripherals(FakeRouter(), tv=False, open_device=lambda path: 1 / 0,
+                       list_nodes=lambda: ["/dev/input/event1"])
+    ps.scan()
+
+
+def test_router_input_screen():
+    from router import Router
+    r = Router(lambda *a: None, lambda *a: None, lambda *a: None, lambda *a: None)
+    assert r.input_screen("tv") == "tv"
+    assert os.path.basename(p.socket_for(r.input_screen("tv"))) == "input.sock"

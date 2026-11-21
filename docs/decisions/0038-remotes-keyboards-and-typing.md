@@ -1,6 +1,6 @@
 # 0038: TV remotes, keyboards and typing
 
-- Status: Proposed (owner's direction, 2026-11-21; part 5 built, the rest not yet)
+- Status: Proposed (owner's direction, 2026-11-21; parts 1 and 5 built, the rest not yet)
 - Date: 2026-11-21
 
 ## Context
@@ -20,3 +20,7 @@ Recommended remote, written in the README once this ships: BOXPUT BPR3S (Bluetoo
 ## Consequences
 
 The runner gains a D-Bus client and the `/run/dbus` socket, and padd (or a sibling) routes non-pad nodes. Auto-pair must not take a neighbour's device: only when nothing is connected, and only devices that advertise as remotes or pads. Typing from the LAN page is input into the household's screens, so it sits behind the same sign-in as the rest of that page.
+
+## Amendment (2026-11-21): how part 1 reaches the app
+
+padd grabs every USB or Bluetooth node that is not a pad and sends its keys, buttons, motion and wheel as `couchdogs-input` datagrams (ADR 0028) to the TV's screen, or to the device screen the TV shows, the way the server sends a streamed keyboard. Not libinput in Gamescope: the TV screen has no `/dev/input` by design, the daemon already reaches Steam's nested display, and keeping the keys in padd lets it apply the lone-Escape hold (Back on a remote) and, later, take the volume keys. Only USB and Bluetooth: a machine's own PS/2 keyboard and a VM's QEMU devices stay with the console. A remote's Home key goes Home at once.

@@ -469,6 +469,12 @@ class Router:
         if home is not None:
             self.go_home(home)
 
+    def input_screen(self, home: str) -> str:
+        """The screen keys and pointer moves from `home` go to: the one a pad
+        of `home` plays on (peripherals.py, ADR 0038)."""
+        with self._lock:
+            return self._target(home)
+
     # -- under the lock --
 
     def _slot(self, screen: str, player: int) -> int:

@@ -53,6 +53,7 @@ from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import sdlmap
+from peripherals import Peripherals
 from dockerapi import Docker, DockerError
 from hotplug import announce_cmd, clear_cmd, hwdb_remove_cmd, hwdb_write_cmd, plug_cmd, udev_events, unplug_cmd
 from router import (A, B, BACK, DEVICE_RE, DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT, DPAD_UP, HOME,
@@ -1119,9 +1120,17 @@ def main():
     except OSError as e:
         link = None
         log(f"control channel: cannot bind the remote pad socket ({e}): remote devices get no pads")
+    # Keyboards, mice and remotes on the host (ADR 0038 part 1): into the
+    # TV's input daemon, beside the pads on the same scan.
+    keys = Peripherals(router, is_physical=is_physical, tv=pads.tv)
+
+    def scan():
+        pads.scan()
+        keys.scan()
+
     signal.signal(signal.SIGTERM, lambda signum, frame: _stop(router))
-    pads.scan()
-    _every(SCAN_EVERY, "scan", pads.scan)
+    scan()
+    _every(SCAN_EVERY, "scan", scan)
     _every(TICK_EVERY, "tick", router.tick)
     port = int(env.get("PADD_PORT", "8990"))
     log(f"api: listening on 0.0.0.0:{port}")

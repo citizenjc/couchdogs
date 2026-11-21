@@ -282,6 +282,10 @@ services:
       - tools:/opt/couchdogs-tools
       # Shared with the server (M6a): its control channel's remote pads.
       - padd-sock:/run/couchdogs-padd
+      # The screens' input daemons (ADR 0038): host keyboards, mice and
+      # remotes go to the TV's, or to the device screen the TV shows.
+      - tv-run:/run/couchdogs-tv:ro
+      - screens:/run/couchdogs-screens:ro
 
 volumes:
   # Fixed names: the runner mounts them into app containers by name.
