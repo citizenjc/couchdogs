@@ -1,6 +1,6 @@
 # 0038: TV remotes, keyboards and typing
 
-- Status: Proposed (owner's direction, 2026-11-21; not built yet)
+- Status: Proposed (owner's direction, 2026-11-21; part 5 built, the rest not yet)
 - Date: 2026-11-21
 
 ## Context

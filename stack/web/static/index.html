@@ -43,6 +43,23 @@
       <ul id="pair-list"></ul>
     </section>
 
+    <!-- Typing into a screen (ADR 0038): what a pad or remote is slow at, a
+         search or a sign-in. Shown while some screen is open. -->
+    <section id="typing" hidden>
+      <h2>Type on a screen</h2>
+      <form id="type-form">
+        <label for="type-screen" id="type-screen-label">Screen</label>
+        <select id="type-screen" class="kind"></select>
+        <label for="type-text">Text for the app in front</label>
+        <div class="type-row">
+          <input id="type-text" type="text" maxlength="500" autocomplete="off"
+                 autocapitalize="off" spellcheck="false">
+          <button type="submit">Send</button>
+        </div>
+      </form>
+      <div id="type-keys" class="type-keys"></div>
+    </section>
+
     <div class="columns">
       <section id="store">
         <h2>Store</h2>

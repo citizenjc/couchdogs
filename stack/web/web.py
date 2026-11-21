@@ -27,6 +27,8 @@ read-only), not a copy.
   GET  /api/store/icon/<id>       that app's icon, from the runner's verified store
                                   cache (ADR 0030)
   GET  /api/household, POST /api/household/wizard             as the runner answers
+  GET  /api/typing, POST /api/type {screen, text | key}       as the runner answers:
+                                  type into the app in front on a screen (ADR 0038)
 
 Every POST needs Content-Type: application/json: with SameSite=Strict that
 keeps another site's form from acting. Every request needs a Host that is an
@@ -291,7 +293,8 @@ def make_server(shell: RunnerShell, static: Path, host: str, port: int,
                     return self.send(200, data, ctype)
                 routes = {"/api/pair": lambda: {"pending": shell.pair.pending()},
                           "/api/devices": shell.devices,
-                          "/api/store": shell.store, "/api/household": shell.household}
+                          "/api/store": shell.store, "/api/household": shell.household,
+                          "/api/typing": lambda: shell._runner("GET", "/typing", relay_all=True)}
                 if path not in routes:
                     return self.reply(404, {"error": "not found"})
                 try:
@@ -319,7 +322,7 @@ def make_server(shell: RunnerShell, static: Path, host: str, port: int,
             open_routes = ("/api/login", "/api/logout")
             signed_routes = ("/api/pair", "/api/store/install", "/api/store/remove", "/api/signout",
                              "/api/household/wizard",
-                             "/api/devices/rename", "/api/devices/forget")
+                             "/api/devices/rename", "/api/devices/forget", "/api/type")
             if path not in open_routes + signed_routes:
                 return self.reply(404, {"error": "not found"})
             body = self.body()
@@ -358,6 +361,12 @@ def make_server(shell: RunnerShell, static: Path, host: str, port: int,
                 if not isinstance(id, str) or not id or not isinstance(pin, str) or not PIN.fullmatch(pin):
                     return self.reply(400, {"error": 'expected {"id": "<id>", "pin": "1234"}'})
                 return self.api(lambda: shell.pair.pin(id, pin, name), error_code=409)
+            if path == "/api/type":
+                # Only the shape here; the runner checks the text and the key.
+                fields = {k: body[k] for k in ("screen", "text", "key") if k in body}
+                if not isinstance(fields.get("screen"), str):
+                    return self.reply(400, {"error": 'expected {"screen": ..., "text" or "key": ...}'})
+                return self.api(lambda: shell._runner("POST", "/type", fields, relay_all=True))
             if path in ("/api/devices/rename", "/api/devices/forget"):
                 # Checked as the shell checks them; the server cleans the name.
                 id, name = body.get("id"), body.get("name")

@@ -73,6 +73,18 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       screen or is installing. The image
                                       only: never volumes or household folders
 
+Typing from the LAN page (ADR 0038; the web service calls these):
+
+  GET  /typing                        {"screens": [{screen, title}]}: the TV
+                                      first (when there is one), then every
+                                      open device screen; test screens never
+  POST /type {screen, text}           text into the app in front there,
+                                      through its couchdogs-input socket; a
+                                      newline is Enter. {"sent": n}
+  POST /type {screen, key}            one press of enter, backspace, tab,
+                                      escape, left, up, right or down; 404 a
+                                      screen not open, 409 one not taking input
+
 The household (M7c; the web service and the shells call these):
 
   GET  /household                     {"wizard", "watch": [card], "play": [card],
@@ -428,6 +440,8 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
             icon = SCREEN_ICON_PATH.match(self.path)
             if icon:
                 return self.store_icon(icon.group(1))
+            if self.path == "/typing":
+                return self.call(lambda: registry().typing_screens())
             if self.path == "/household":
                 return self.call(runner.household_view)
             household = SCREEN_HOUSEHOLD_PATH.match(self.path)
@@ -486,6 +500,14 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 return self.household(owner, "/household/" + action)
             if self.path == "/notify":
                 return self.notify_screen(registry(), "tv")
+            if self.path == "/type":
+                body = self.body()
+                if body is None:
+                    return
+                screen = body.get("screen")
+                if not isinstance(screen, str):
+                    return self.reply(400, {"error": 'expected {"screen": ...}'})
+                return self.call(lambda: registry().type_into(screen, body))
             if self.path not in ("/launch", "/stop", "/join", "/unshare", "/left", "/settings",
                                  "/store/install", "/store/remove"):
                 return self.reply(404, {"error": "not found"})

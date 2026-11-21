@@ -85,6 +85,13 @@ code { font-size: 15px; }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; }
 .actions button { padding: 8px 12px; }
 
+/* Typing (ADR 0038): the text and its Send on one line, then the keys a
+   remote has, big enough for a thumb. */
+.type-row { display: flex; gap: 8px; }
+.type-row input { flex: 1 1 auto; min-width: 0; }
+.type-keys { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.type-keys button { min-width: 3em; }
+
 /* Everybody out: rare, destructive, and not one of the everyday cards. */
 #danger { background: none; border-top: 1px solid #3a3a3e; border-radius: 0; padding: 16px 0 0; }
 #danger h2 { font-size: 15px; color: #aaa; }

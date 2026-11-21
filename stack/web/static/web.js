@@ -114,6 +114,7 @@ async function refresh() {
   if (!signedIn) return;
   try { drawPair((await api("GET", "/api/pair")).pending); } catch (e) { drawPair([]); }
   try { drawDevices((await api("GET", "/api/devices")).devices); } catch (e) { drawDevices([]); }
+  try { drawTyping((await api("GET", "/api/typing")).screens); } catch (e) { drawTyping([]); }
   try {
     const store = await api("GET", "/api/store");
     drawStore(store.apps, store.store_error);
@@ -122,6 +123,52 @@ async function refresh() {
     drawStore([], "");
   }
 }
+
+// Typing into a screen (ADR 0038). The pick is kept while that screen stays
+// open; the list redraws only when it changed, so an open picker is not reset
+// under the finger.
+let typingDrawn = "";
+const TYPE_KEYS = [["escape", "Back"], ["left", "\u2190"], ["up", "\u2191"], ["down", "\u2193"],
+                   ["right", "\u2192"], ["backspace", "\u232b"], ["enter", "Enter"]];
+
+function drawTyping(screens) {
+  $("typing").hidden = !screens.length;
+  const key = JSON.stringify(screens);
+  if (key === typingDrawn) return;
+  typingDrawn = key;
+  const pick = $("type-screen");
+  const was = pick.value;
+  pick.replaceChildren(...screens.map((s) => {
+    const o = el("option", s.title);
+    o.value = s.screen;
+    return o;
+  }));
+  if (screens.some((s) => s.screen === was)) pick.value = was;
+  // One screen needs no picker.
+  pick.hidden = $("type-screen-label").hidden = screens.length < 2;
+}
+
+async function typeInto(what) {
+  const screen = $("type-screen").value;
+  if (!screen) return false;
+  try {
+    await api("POST", "/api/type", Object.assign({ screen }, what));
+    return true;
+  } catch (e) {
+    say(e.message);
+    return false;
+  }
+}
+
+$("type-form").onsubmit = async (ev) => {
+  ev.preventDefault();
+  const text = $("type-text").value;
+  if (!text) return;
+  if (await typeInto({ text })) $("type-text").value = "";
+};
+
+$("type-keys").replaceChildren(...TYPE_KEYS.map(([key, label]) =>
+  button(label, () => typeInto({ key }), "quiet")));
 
 // What a device may be (ADR 0029), the same five kinds the TV's PIN card
 // offers: a device named "Phone" beats "Device at 192.0.2.20" on the TV.

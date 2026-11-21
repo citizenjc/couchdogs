@@ -61,6 +61,10 @@ def runner():
                 return self.reply(200, {"apps": [{"id": "plex", "state": "available"}]})
             if self.path in ("/store/install", "/store/remove"):
                 return self.reply(200, {"queued": body.get("app_id")})
+            if self.path == "/typing":
+                return self.reply(200, {"screens": [{"screen": "tv", "title": "The TV"}]})
+            if self.path == "/type":
+                return self.reply(200, {"sent": 1})
             self.reply(404, {"error": "unknown"})
 
         def do_GET(self):
@@ -288,10 +292,10 @@ def test_malformed_cookie_is_not_signed_in(lan, cookie):
 
 # --- signed-in routes -----------------------------------------------------------
 
-GETS = ["/api/pair", "/api/store", "/api/household"]
+GETS = ["/api/pair", "/api/store", "/api/household", "/api/typing"]
 POSTS = [("/api/pair", {"id": "d1", "pin": "1234"}), ("/api/store/install", {"app_id": "plex"}),
          ("/api/store/remove", {"app_id": "plex"}), ("/api/signout", {}),
-         ("/api/household/wizard", {"apps": []})]
+         ("/api/household/wizard", {"apps": []}), ("/api/type", {"screen": "tv", "text": "hi"})]
 
 
 @pytest.mark.parametrize("path", GETS)
@@ -307,7 +311,7 @@ def test_post_routes_need_a_valid_cookie(lan, runner, path, body):
     tampered = {**JSON, "Cookie": "couchdogs_session=bad"}
     assert lan.json("POST", path, body, tampered)[0] == 401
     assert not [c for c in runner["calls"] if c[1] in ("/store/install", "/store/remove", "/household/wizard",
-                                                      "/household/signout")]
+                                                      "/household/signout", "/type")]
     assert lan.json("POST", path, body, {**JSON, **COOKIE})[0] in (200, 202)
 
 
@@ -392,6 +396,24 @@ def test_the_wizard_sends_the_picks_only(lan, runner):
     assert status == 200 and body == {"queued": ["plex"]}
     assert ("POST", "/household/wizard", {"apps": ["plex"]}) in runner["calls"]
     assert lan.json("POST", "/api/household/wizard", {"apps": "plex"}, {**JSON, **COOKIE})[0] == 400
+
+
+def test_typing_passes_only_screen_text_and_key_and_the_runners_answer(lan, runner):
+    status, body, _ = lan.json("POST", "/api/type", {"screen": "tv", "text": "hi", "extra": 1},
+                               {**JSON, **COOKIE})
+    assert (status, body) == (200, {"sent": 1})
+    assert ("POST", "/type", {"screen": "tv", "text": "hi"}) in runner["calls"]
+    assert lan.json("POST", "/api/type", {"text": "hi"}, {**JSON, **COOKIE})[0] == 400
+    runner["replies"][("POST", "/type")] = (409, {"error": "that screen is not taking typing right now"})
+    assert lan.json("POST", "/api/type", {"screen": "tv", "key": "up"}, {**JSON, **COOKIE})[:2] == (
+        409, {"error": "that screen is not taking typing right now"})
+    assert lan.json("GET", "/api/typing", headers=COOKIE)[1] == {"screens": [{"screen": "tv", "title": "The TV"}]}
+
+
+def test_typed_text_is_never_logged(lan, runner, capsys):
+    lan.json("POST", "/api/type", {"screen": "tv", "text": "hunter2 secret"}, {**JSON, **COOKIE})
+    out = capsys.readouterr()
+    assert "hunter2" not in out.out + out.err
 
 
 # --- request hygiene --------------------------------------------------------------

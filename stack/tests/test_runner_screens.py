@@ -2649,3 +2649,97 @@ def test_the_idle_stop_goes_on_when_its_app_was_woken_meanwhile(screens, docker,
     clock.now += screens.idle_seconds + 1
     screens._stop(DEVICE)
     assert name not in docker.containers
+
+
+# --- Typing from the LAN page (ADR 0038) ---------------------------------
+
+
+class Inputs:
+    """Stand-ins for each screen's couchdogs-input socket: what the runner sent."""
+
+    def __init__(self, env):
+        self.env = env
+        self.socks = {}
+
+    def path(self, screen):
+        if screen == "tv":
+            return Path(self.env["TV_RUN_DIR"]) / "input.sock"
+        return Path(self.env["SCREENS_DIR"]) / screen / "run" / "input.sock"
+
+    def open(self, screen):
+        path = self.path(screen)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        sock.bind(str(path))
+        sock.settimeout(0.5)
+        self.socks[screen] = sock
+
+    def read(self, screen):
+        out = []
+        sock = self.socks[screen]
+        sock.setblocking(False)
+        try:
+            while True:
+                out.append(json.loads(sock.recv(4096)))
+        except BlockingIOError:
+            pass
+        return out
+
+
+@pytest.fixture
+def inputs(env):
+    box = Inputs(env)
+    yield box
+    for sock in box.socks.values():
+        sock.close()
+
+
+def test_typing_lists_the_tv_then_open_device_screens_but_never_a_test_one(screens):
+    screens.open(DEVICE, 1280, 720, 60, name="Handheld")
+    screens.open(OTHER, 1280, 720, 60, name="Test rig", test=True)
+    assert screens.typing_screens() == {"screens": [{"screen": "tv", "title": "The TV"},
+                                                    {"screen": DEVICE, "title": "Handheld"}]}
+
+
+def test_typed_text_goes_in_pieces_the_daemon_takes_and_a_newline_is_enter(screens, inputs):
+    inputs.open("tv")
+    text = "a" * 40 + "\nné"
+    assert screens.type_into("tv", {"screen": "tv", "text": text}) == {"sent": 5}
+    assert inputs.read("tv") == [
+        {"op": "text", "text": "a" * 32, "dev": "web"},
+        {"op": "text", "text": "a" * 8, "dev": "web"},
+        {"op": "key", "vk": 0x0D, "down": True, "dev": "web"},
+        {"op": "key", "vk": 0x0D, "down": False, "dev": "web"},
+        {"op": "text", "text": "né", "dev": "web"},
+    ]
+
+
+def test_a_typed_key_is_one_press_on_that_device_screen(screens, inputs):
+    screens.open(DEVICE, 1280, 720, 60)
+    inputs.open(DEVICE)
+    screens.type_into(DEVICE, {"key": "backspace"})
+    assert inputs.read(DEVICE) == [{"op": "key", "vk": 0x08, "down": True, "dev": "web"},
+                                   {"op": "key", "vk": 0x08, "down": False, "dev": "web"}]
+
+
+@pytest.mark.parametrize("body", [
+    {}, {"text": "a", "key": "enter"}, {"key": "f13"}, {"key": 13}, {"text": ""},
+    {"text": "x" * 501}, {"text": "bell\a"}, {"text": 5},
+])
+def test_typing_refuses_anything_but_one_text_or_one_offered_key(screens, inputs, body):
+    inputs.open("tv")
+    with pytest.raises(screens_mod.ScreenError):
+        screens.type_into("tv", body)
+    assert inputs.read("tv") == []
+
+
+def test_typing_into_a_closed_or_test_screen_is_404_and_no_daemon_is_409(server, screens, inputs):
+    assert request(server + "/type", "POST", {"screen": DEVICE, "text": "hi"})[0] == 404
+    screens.open(OTHER, 1280, 720, 60, test=True)
+    assert request(server + "/type", "POST", {"screen": OTHER, "text": "hi"})[0] == 404
+    # The TV with no input daemon listening: the text is not delivered.
+    status, body = request(server + "/type", "POST", {"screen": "tv", "text": "hi"})
+    assert status == 409 and "typing" in body["error"]
+    inputs.open("tv")
+    assert request(server + "/type", "POST", {"screen": "tv", "key": "up"}) == (200, {"sent": 2})
+    assert request(server + "/typing")[1]["screens"][0] == {"screen": "tv", "title": "The TV"}

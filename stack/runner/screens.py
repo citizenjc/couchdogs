@@ -120,6 +120,19 @@ TOAST_SECONDS = 4
 # screens (SCREENS_DIR) and mounts for the TV (tv-run, compose.yml).
 PILL_SOCKET = "couchdogs-overlay.sock"
 TV_RUN_DIR = "/run/couchdogs-tv"
+# Typing from the LAN page (ADR 0038): the screen's couchdogs-input socket
+# (ADR 0028), beside the pill's. Text goes in pieces the daemon takes whole
+# (its MAX_TEXT), as the one sender the page is ("dev" keeps its keys apart
+# from a streamed device's). A send waits this long for room in the daemon's
+# queue, so a long text is not cut by the kernel's ten-datagram limit.
+INPUT_SOCKET = "input.sock"
+TYPE_DEV = "web"
+TYPE_CHUNK = 32
+TYPE_MAX = 500
+TYPE_SEND_TIMEOUT = 2.0
+# The keys the page offers, as Windows virtual-key codes (the daemon's map).
+TYPE_KEYS = {"enter": 0x0D, "backspace": 0x08, "tab": 0x09, "escape": 0x1B,
+             "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28}
 # Settings > Picture size (ADR 0034), in the TV's run directory: the runner
 # writes the picked size, the screen writes the size it runs and the TV's modes.
 PICTURE_FILE = "picture-size"
@@ -161,6 +174,47 @@ def _check_target(screen: str):
     """A notice goes to the TV or to a device screen: nothing else, ever."""
     if screen != "tv":
         _check(screen)
+
+
+def _typing(body) -> list[dict]:
+    """The datagrams for one POST /type, or ScreenError: exactly one of a text
+    (printable, at most TYPE_MAX characters; a newline is Enter) or a key the
+    page offers."""
+    if not isinstance(body, dict):
+        raise ScreenError('expected {"screen", "text"} or {"screen", "key"}')
+    text, key = body.get("text"), body.get("key")
+    if (text is None) == (key is None):
+        raise ScreenError('send one of "text" or "key"')
+    if key is not None:
+        vk = TYPE_KEYS.get(key) if isinstance(key, str) else None
+        if vk is None:
+            raise ScreenError("key is one of " + ", ".join(sorted(TYPE_KEYS)))
+        return [{"op": "key", "vk": vk, "down": True, "dev": TYPE_DEV},
+                {"op": "key", "vk": vk, "down": False, "dev": TYPE_DEV}]
+    if not isinstance(text, str) or not text or len(text) > TYPE_MAX:
+        raise ScreenError(f"text is 1 to {TYPE_MAX} characters")
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    out, run = [], []
+
+    def flush():
+        while run:
+            piece = "".join(run[:TYPE_CHUNK])
+            del run[:TYPE_CHUNK]
+            out.append({"op": "text", "text": piece, "dev": TYPE_DEV})
+
+    for ch in text:
+        if ch == "\n":
+            flush()
+            out += [{"op": "key", "vk": TYPE_KEYS["enter"], "down": True, "dev": TYPE_DEV},
+                    {"op": "key", "vk": TYPE_KEYS["enter"], "down": False, "dev": TYPE_DEV}]
+        elif ch == "\t":
+            run.append(" ")
+        elif unicodedata.category(ch) in ("Cc", "Cf", "Cs", "Co", "Cn"):
+            raise ScreenError("text has a character that cannot be typed")
+        else:
+            run.append(ch)
+    flush()
+    return out
 
 
 def _notice(message) -> dict | None:
@@ -1288,6 +1342,47 @@ class Screens:
             # never an error a caller has to handle.
             log(f"{screen}: no pill on {self.pill_socket(screen)}: {e}")
             return False
+
+    # --- Typing from the LAN page (ADR 0038) ------------------------------
+
+    def typing_screens(self) -> dict:
+        """The screens the LAN page can type into: the TV (when there is one)
+        and every open device screen, test screens never (ADR 0025)."""
+        screens = []
+        for device, labels in self._live_entries().items():
+            if TEST_LABEL not in labels:
+                screens.append({"screen": device, "title": _title(device, labels)})
+        screens.sort(key=lambda entry: (entry["title"].lower(), entry["screen"]))
+        if self.tv_present:
+            screens.insert(0, {"screen": "tv", "title": TV_NAME})
+        return {"screens": screens}
+
+    def type_into(self, screen: str, body: dict) -> dict:
+        """POST /type {screen, text} or {screen, key}: text or one key press into
+        the app in front on that screen, through its couchdogs-input socket."""
+        datagrams = _typing(body)
+        if screen != "tv":
+            _check(screen)
+            labels = self._live_entries().get(screen)
+            if labels is None or TEST_LABEL in labels:
+                raise NoSuchScreen("that screen is not open")
+        elif not self.tv_present:
+            raise NoSuchScreen("this install has no TV")
+        run_dir = (Path(self.env.get("TV_RUN_DIR") or TV_RUN_DIR) if screen == "tv"
+                   else self.root / screen / "run")
+        path = str(run_dir / INPUT_SOCKET)
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        sock.settimeout(TYPE_SEND_TIMEOUT)
+        try:
+            for datagram in datagrams:
+                sock.sendto(json.dumps(datagram).encode("utf-8"), path)
+        except OSError as e:
+            # Never the text: only that this screen took none (or not all).
+            log(f"{screen}: typing not delivered: {e.__class__.__name__}")
+            raise ScreenUnavailable("that screen is not taking typing right now") from None
+        finally:
+            sock.close()
+        return {"sent": len(datagrams)}
 
     # --- The 1 s loop ----------------------------------------------------
 
