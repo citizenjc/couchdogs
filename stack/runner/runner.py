@@ -5,8 +5,8 @@ State lives in Docker, not here: every app container carries labels
 rebuilds what is running from them, and takes what is in front from the
 screen's baselayer. The only things kept in memory are which app is in front,
 which app was launched in the last minute (new windows without a machine
-go to it) and when each app was first seen behind the front (the 10 s before
-it is frozen).
+go to it) and since when each app has been out of sight (the 10 s before it
+is frozen).
 
 The TV must never stay black: reconcile() runs every second, removes app
 containers that exited (ES-DE "Quit", a crash, an OOM kill at the cap),
@@ -26,12 +26,14 @@ Memory: COUCHDOGS_MEM_BUDGET covers every app the runner starts; each
 running app counts its recipe's mem_limit, which is also its container cap
 (the viewer its own fixed cap).
 
-An app nobody can see is frozen (ADR 0037): not in front on its screen, and
-the screen has no watcher (no stream shows it, no device joined it, the TV
-does not view it), 10 s after it went behind. Playback and downloads pause;
-memory, pads and network sessions stay, and every path that needs the app
-(front, a join, a stop, a watcher) unfreezes it first. The home says
-"Paused" for it.
+An app nobody can see for 10 s is frozen (ADR 0037). Seen means in front
+on a screen somebody sees: the TV's own screen always, a device's screen while
+its device streams it, a device joined it or the TV shows it. So an app behind
+the front is frozen on every screen, and the app in front of a device screen
+whose device left is frozen too. Playback and downloads pause; memory, pads
+and network sessions stay, and every path that needs the app (front, a join,
+the TV showing it, its device coming back, a stop) unfreezes it first. The
+home says "Paused" for it.
 
 Containers are stopped with a 15 s grace (apps write config on exit) and
 removed without their volumes.
@@ -49,6 +51,7 @@ import sys
 import threading
 import time
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import Mapping
 
@@ -74,9 +77,15 @@ GONE_STATES = ("exited", "dead")  # "created" is a launch in progress
 # still a running app in every other way (its memory, its pads, its place).
 PAUSED_STATE = "paused"
 RUNNING_STATES = ("running", PAUSED_STATE)
-# An app behind the shell this long with nobody looking at the screen is
-# frozen. Long enough that Home and straight back into an app costs nothing.
+# An app out of sight this long is frozen. Long enough that Home and straight
+# back into an app costs nothing.
 FREEZE_AFTER = 10
+# Containers being stopped now, by any screen's runner or a device screen's
+# idle stop (screens.py): a stop waits up to its 15 s grace while the app
+# writes its config on the way out (Steam takes seconds), and freezing it
+# half way would cut that short. Never frozen while in here.
+_closing: set[str] = set()
+_closing_lock = threading.Lock()
 DEFAULT_BUDGET = "8g"
 # An icon from the verified index's cache: a small image, not a download.
 MAX_ICON = 2 * 1024 * 1024
@@ -214,6 +223,23 @@ def is_paused(entry: dict) -> bool:
     return entry.get("State") == PAUSED_STATE or "(Paused)" in str(entry.get("Status") or "")
 
 
+@contextmanager
+def closing(name: str):
+    """Marks a container as being stopped, so no runner freezes it meanwhile."""
+    with _closing_lock:
+        _closing.add(name)
+    try:
+        yield
+    finally:
+        with _closing_lock:
+            _closing.discard(name)
+
+
+def _is_closing(name: str) -> bool:
+    with _closing_lock:
+        return name in _closing
+
+
 def _free_appid(used: set[int]) -> int:
     return next(i for i in range(FIRST_APPID, FIRST_APPID + len(used) + 1) if i not in used)
 
@@ -310,14 +336,14 @@ class Runner:
         # Whether this screen could join `screen` (set by screens.py, which
         # knows the pictures): the shell offers it in a busy answer.
         self.join_ok = lambda screen: False
-        # Whether somebody is looking at this screen now: a stream shows it, a
-        # device joined it, the TV views it (set by screens.py, which knows
-        # those). True until then: freezing is the one change that stops an app
-        # somebody may still be waiting for, so a bare Runner never freezes.
+        # Whether somebody sees this device screen now: its device streams it,
+        # a device joined it, the TV shows it (set by screens.py, which knows
+        # those). Never asked for the TV, whose own screen is always seen. True
+        # until set: a bare Runner never freezes the app in front.
         self.someone_looks = lambda: True
-        # app id -> when this pass first saw it behind the front on this
-        # screen (ADR 0037): the 10 s before it is frozen.
-        self._behind: dict[str, float] = {}
+        # app id -> since when a pass has seen it out of sight on this screen
+        # (ADR 0037): the 10 s before it is frozen.
+        self._unseen: dict[str, float] = {}
         # Called (outside the lock) when an app's window first shows on this
         # screen: screens.py gives the screen its one-time Controls hint there,
         # not at the launch, because a slow app (Steam: 7 s) would open just as
@@ -811,53 +837,58 @@ class Runner:
         return True
 
     def thaw(self):
-        """Lets every frozen app on this screen run again: somebody started
-        watching it, or is about to (ADR 0037)."""
-        try:
-            apps = [c for c in self._apps() if c["Labels"]["couchdogs.screen"] == self.screen_id]
-        except DockerError as e:
-            log(f"cannot read app containers: {e}")
+        """Lets the app in front run again, if it was frozen: somebody is about
+        to see this screen (a device joins it, the TV shows it, its device comes
+        back). Called before the picture reaches them, so the first frame is a
+        live one, and before padd plugs their pads in (ADR 0037).
+
+        Only the front: an app behind it is still out of sight. The 10 s start
+        again from here, so a pass that has not heard of the new watcher yet
+        cannot freeze it straight back."""
+        front = self.front()
+        if front is None:
             return
-        for c in apps:
-            if is_paused(c):
-                self._unpause(_name(c))
+        with self._lock:
+            self._unseen.pop(front, None)
+        self._unpause(self._container(front))
 
     def _freeze(self, running: dict[str, dict]):
-        """Freezes the apps nobody can see (ADR 0037).
+        """Freezes the apps nobody has seen for FREEZE_AFTER s (ADR 0037).
 
-        An app is frozen when it is not in front on this screen and nobody is
-        looking at the screen (no stream shows it, no device joined it, the TV
-        does not view it), after FREEZE_AFTER s behind the front: Home and
-        straight back must cost nothing. Freezing (Docker pause, the cgroup
+        Seen is only the app in front, and only on a screen somebody sees: the
+        TV's own screen always (it is on the wall), a device's screen while its
+        device streams it, a device joined it or the TV shows it. Everything
+        else is out of sight: every app behind a front, and the app in front of
+        a device screen whose device left. Freezing (Docker pause, the cgroup
         freezer) pauses playback and downloads but keeps memory, pads and
-        network sessions, so a launch, a join or a watcher unfreezes it instead
-        of starting it again.
+        network sessions, so whatever brings the app back unfreezes it instead
+        of starting it again. The 10 s make Home and straight back cost
+        nothing; an app being stopped is never frozen (`closing`).
         """
         front = self.front()
-        if front in running and is_paused(running[front]):
-            # The app on screen always runs, whoever is watching (a runner that
-            # found it frozen in front after a restart gets here too).
-            self._unpause(_name(running[front]))
-        if all(app_id == front for app_id in running):
-            # Nothing is behind the front (an idle home): no Docker call at all.
+        seen = None
+        if front in running and (self.screen_id == SCREEN or self.someone_looks()):
+            seen = front
+            if is_paused(running[front]):
+                # The app somebody sees always runs (a runner that found it
+                # frozen in front after a restart, or a watcher this pass
+                # heard of before thaw() ran, gets here too).
+                self._unpause(_name(running[front]))
+        if all(app_id == seen for app_id in running):
+            # Nothing out of sight (an idle home, or only the app on screen):
+            # no Docker call at all.
             with self._lock:
-                self._behind.clear()
+                self._unseen.clear()
             return
-        looking = self.someone_looks()
         now = self.clock()
         for app_id, c in running.items():
             name = _name(c)
-            frozen = is_paused(c)
-            if app_id == front:
+            if app_id == seen or is_paused(c) or _is_closing(name):
+                with self._lock:
+                    self._unseen.pop(app_id, None)
                 continue
-            if looking:
-                if frozen:  # somebody watches this screen: everything runs
-                    self._unpause(name)
-                continue
-            if frozen:
-                continue  # already frozen: nothing changes
             with self._lock:
-                since = self._behind.setdefault(app_id, now)
+                since = self._unseen.setdefault(app_id, now)
             if now - since < FREEZE_AFTER:
                 continue
             try:
@@ -865,12 +896,13 @@ class Runner:
             except DockerError as e:
                 log(f"could not freeze {name}: {e}")
                 continue
-            log(f"freezing {name}: behind the front for {int(now - since)} s, nobody watching")
+            where = "behind the front" if app_id != front else "in front of a screen nobody sees"
+            log(f"freezing {name}: {where} for {int(now - since)} s")
             with self._lock:
-                self._behind.pop(app_id, None)
+                self._unseen.pop(app_id, None)
         with self._lock:
-            # An app stopped or frozen meanwhile is no longer behind.
-            self._behind = {a: t for a, t in self._behind.items() if a in running}
+            # An app stopped meanwhile is gone from the list.
+            self._unseen = {a: t for a, t in self._unseen.items() if a in running}
 
     # --- Launch and stop -------------------------------------------------
 
@@ -931,13 +963,15 @@ class Runner:
         return out
 
     def _remove(self, name: str, stop: bool):
-        if self._is_paused(name):
-            # Docker refuses stop and remove on a frozen container: unfreeze
-            # it first, so a Stop always works (ADR 0037).
+        with closing(name):
+            # Docker refuses remove (and exec) on a frozen container: unfreeze
+            # it first, so a Stop always works and the app writes its config on
+            # the way out; `closing` keeps every runner from freezing it again
+            # during the grace (ADR 0037).
             self._unpause(name)
-        if stop:
-            self.docker.stop(name, 15)
-        self.docker.remove(name)
+            if stop:
+                self.docker.stop(name, 15)
+            self.docker.remove(name)
         self.padd.forget(name)
 
     def launch(self, app_id: str, confirm_stop: bool = False, own: bool = False) -> dict:

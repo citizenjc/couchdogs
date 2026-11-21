@@ -9,9 +9,9 @@ An app left behind the home keeps running: YouTube played on in the background, 
 
 ## Decision
 
-The runner freezes every app container that is not in front on its screen and whose screen nobody is looking at: no stream shows that screen, no device joined it, the TV does not view it. Every app, Steam included: no per-recipe exceptions. It does so 10 s after the app went behind, so Home and straight back costs nothing.
+An app is seen when it is in front of a screen somebody sees: the TV's own screen always counts, a device screen counts while its device streams it, another device joined it or the TV views it. The runner freezes every app not seen for 10 s, Steam included, with no per-recipe exceptions. That covers every app behind a front, whoever looks, and the front of a device screen whose device disconnected. Coming back within 10 s costs nothing.
 
-Freezing is Docker pause (the cgroup freezer, through `dockerapi.py`). The app is unfrozen before anything needs it: before it comes to front, before a device joins its screen or the TV views it, before it is stopped (Docker refuses stop and remove on a frozen container) and before padd plugs a pad into it (its `docker exec` is refused too). A runner restart reads the frozen state from Docker and unfreezes where needed. Each freeze and unfreeze is one log line, and the home's tile badge says "Paused".
+Freezing is Docker pause (the cgroup freezer, through `dockerapi.py`). The app is unfrozen before anything makes it seen or touches it: before it comes to front, before its device's stream opens (so it runs before the first frame), before a device joins its screen or the TV views it, before a join ends and the device sees its own screen again, and before it is stopped (Docker refuses remove and exec on a frozen container). An app being stopped is never frozen meanwhile, so its exit grace (config writes) runs. padd only execs into a screen's front, which is never frozen while somebody sees it. A runner restart reads the frozen state from Docker, and knows a device still streams from the server's 1 s source poll. Each freeze and unfreeze is one log line, and the home's tile badge says "Paused".
 
 ## Consequences
 

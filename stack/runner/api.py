@@ -17,8 +17,8 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       "about" ({version, web: {port, address}})
                                       on the TV, for the Settings page (ADR 0029)
                                       Each app also says "paused": frozen by the
-                                      runner because nobody is looking at its
-                                      screen (ADR 0037; the home's badge says
+                                      runner because nobody has seen it for
+                                      10 s (ADR 0037; the home's badge says
                                       "Paused")
   POST /home                          shell in front (Guide, from padd); ends
                                       showing a device

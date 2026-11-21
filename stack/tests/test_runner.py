@@ -135,15 +135,22 @@ class FakeDocker:
         self.containers[name]["state"] = "exited"
 
     def pause(self, name):
+        # The daemon refuses both unless the container is in the other state.
         self.calls.append(("pause", name))
+        if self.containers[name]["state"] != "running":
+            raise runner_mod.DockerError(500, f"Container {name} is not running")
         self.containers[name]["state"] = "paused"
 
     def unpause(self, name):
         self.calls.append(("unpause", name))
+        if self.containers[name]["state"] != "paused":
+            raise runner_mod.DockerError(500, f"Container {name} is not paused")
         self.containers[name]["state"] = "running"
 
     def remove(self, name, **kw):
         self.calls.append(("remove", name, kw))
+        if self.containers[name]["state"] == "paused":
+            raise runner_mod.DockerError(409, "You cannot remove a paused container")
         del self.containers[name]
 
     def restart(self, name, timeout=15):
@@ -1503,14 +1510,45 @@ def test_an_app_alone_behind_the_shell_is_frozen_after_10_s(r):
     assert tile(r, "es-de")["running"] is True and tile(r, "es-de")["paused"] is True
 
 
-def test_a_screen_somebody_looks_at_is_never_frozen(r):
-    # The hook screens.py sets: a stream, a join or the TV viewing it.
+def test_an_app_behind_the_front_is_frozen_whoever_looks(r):
+    # Seen is the app in front: an app behind it is out of sight even on a
+    # screen somebody is looking at (YouTube left behind the TV's home).
     r.someone_looks = lambda: True
     r.launch("es-de")
     r.go_home()
-    r.clock.now += 10 * runner_mod.FREEZE_AFTER
     r.reconcile()
-    assert frozen(r) is False and r.docker.named("pause") == []
+    r.clock.now += runner_mod.FREEZE_AFTER
+    r.reconcile()
+    assert frozen(r) is True
+
+
+def test_coming_back_within_10_s_starts_the_count_again(r):
+    r.launch("es-de")
+    r.go_home()
+    r.reconcile()
+    r.clock.now += runner_mod.FREEZE_AFTER - 1
+    r.launch("es-de")
+    r.reconcile()  # seen: the count is dropped
+    r.go_home()
+    r.clock.now += 1
+    r.reconcile()
+    r.clock.now += runner_mod.FREEZE_AFTER - 1
+    r.reconcile()
+    assert frozen(r) is False
+
+
+def test_an_app_being_stopped_is_never_frozen(r):
+    # A stop waits up to its 15 s grace while the app writes its config:
+    # freezing it half way would cut that short.
+    r.launch("es-de")
+    r.go_home()
+    r.reconcile()
+    r.clock.now += runner_mod.FREEZE_AFTER
+    with runner_mod.closing("couchdogs-tv-es-de"):
+        r.reconcile()
+        assert frozen(r) is False
+    r.reconcile()  # the count starts again after the stop
+    assert frozen(r) is False
 
 
 def test_a_frozen_app_is_unfrozen_before_it_is_in_front_and_before_padd(r):
@@ -1539,7 +1577,8 @@ def test_a_frozen_app_is_unfrozen_before_it_is_stopped(r):
     r.reconcile()
     assert frozen(r)
     r.stop("es-de")
-    # Docker refuses stop and remove on a frozen container, so unpause first.
+    # Docker refuses remove on a frozen container, and the app must write its
+    # config on the way out: unpause first.
     order = [c[0] for c in r.docker.calls if c[:2] in (("unpause", "couchdogs-tv-es-de"),
                                                        ("stop", "couchdogs-tv-es-de"))]
     assert order == ["unpause", "stop"]
@@ -1573,14 +1612,36 @@ def test_a_restarted_runner_keeps_a_frozen_app_frozen_until_needed(r, env):
     assert frozen(again) is False and again.front() == "es-de"
 
 
-def test_the_app_in_front_is_never_frozen(r):
-    # Only apps behind the front are frozen: the one on screen is what the
-    # person is playing.
+def test_the_app_in_front_of_the_tv_is_never_frozen(r):
+    # The TV's own screen is always seen: nobody streams it, it is on the wall.
     r.someone_looks = lambda: False
     r.launch("plex")
-    r.clock.now += runner_mod.FREEZE_AFTER
-    r.reconcile()
+    for _ in range(3):
+        r.clock.now += runner_mod.FREEZE_AFTER
+        r.reconcile()
     assert frozen(r, "couchdogs-tv-plex") is False
+
+
+def test_thaw_wakes_only_the_front_and_restarts_its_count(r, env):
+    device = "d0123456789ab"
+    dev = runner_mod.Runner(env, r.docker, r.screen, r.padd, clock=r.clock, screen_id=device)
+    dev.installer = r.installer
+    dev.someone_looks = lambda: False
+    dev.budget = 16 * 1024**3  # room for both
+    dev.launch("plex")
+    dev.launch("es-de")  # plex behind it
+    dev.reconcile()
+    r.clock.now += runner_mod.FREEZE_AFTER
+    dev.reconcile()
+    assert frozen(dev, f"couchdogs-{device}-es-de") and frozen(dev, f"couchdogs-{device}-plex")
+    dev.thaw()  # somebody is about to see that screen
+    assert not frozen(dev, f"couchdogs-{device}-es-de")
+    assert frozen(dev, f"couchdogs-{device}-plex")  # behind: still out of sight
+    # The watcher is not known yet: the next pass must not freeze it straight back.
+    dev.reconcile()
+    r.clock.now += runner_mod.FREEZE_AFTER - 1
+    dev.reconcile()
+    assert not frozen(dev, f"couchdogs-{device}-es-de")
 
 
 def test_a_frozen_container_is_recognised_from_the_list(r):

@@ -63,7 +63,7 @@ from focus import TIMEOUT, Screen
 from install import Installer
 from sizes import ConfigError, parse_size
 from runner import (NAME_LABEL, RUNNING_STATES, TV_SCREEN, Runner, RunnerError,
-                    _web_address, _web_port, is_paused, log, tv_on)
+                    _web_address, _web_port, closing, is_paused, log, tv_on)
 from images import core_image
 from settings import CLOCKS, PICTURE_SIZES, Settings
 from spec import PAIR_DIR, PAIR_VOLUME, RUN_DIR, SCREENS_VOLUME, gpu_requests, volume_mount
@@ -94,6 +94,12 @@ TV_NODE = ["env", f"XDG_RUNTIME_DIR={RUN_DIR}", *NODE]
 # How long a "this screen has a picture" answer is reused: every home poll and
 # join asks, and each check is a docker exec.
 TV_READY_CACHE = 2.0
+# s: a device whose stream asked for its source this recently is streaming. The
+# server polls every second while a stream runs (session_manager's
+# source_poll), so a restarted runner, which forgot who streams, knows again
+# within a second instead of at the next five-minute keepalive, before it
+# freezes the app a player has in front of them (ADR 0037).
+STREAMING_FRESH = 5.0
 # A device's name as the server sends it (the paired client's name): shown on
 # the TV as text, kept as a container label.
 NAME_MAX = 64
@@ -259,6 +265,8 @@ class Screens:
         # the server's capture leaves it for a join (2026-11-20), and a leave
         # then had no screen to come back to.
         self._streaming: set[str] = set()
+        # device -> when its stream last asked for its source (STREAMING_FRESH).
+        self._sourced: dict[str, float] = {}
         # device -> the name a rename is waiting to put on its screen (ADR 0029):
         # applied when the screen is free (no app, nobody streaming from it).
         self._renames: dict[str, str] = {}
@@ -274,7 +282,6 @@ class Screens:
         self.tv = tv
         if tv is not None:
             tv.on_shown = lambda: self.hint("tv")
-            tv.someone_looks = lambda: self._looked_at("tv")
         self.tv_present = tv_on(env)
         # One installer for the whole household: an image belongs to the house,
         # not to a screen, so a device's store sees the TV's queue. The TV's
@@ -326,6 +333,10 @@ class Screens:
                 self._idle_at.pop(device, None)
                 self._left_at.pop(device, None)
                 self._streaming.add(device)
+            # Its device is back: the app it left in front was frozen while
+            # nobody saw it, and must run before the stream's first frame and
+            # before padd plugs the device's pads into it (ADR 0037).
+            self.runner(device).thaw()
             if not self._wait_ready(device):
                 # Left running for a retry, but if the client gives up nobody
                 # releases it: no screen may stay up forever.
@@ -360,6 +371,7 @@ class Screens:
             self._idle_at[device] = now + self.idle_seconds
             self._left_at[device] = now
             self._streaming.discard(device)
+            self._sourced.pop(device, None)
         log(f"{device}: released, stopping the screen after {self.idle_seconds / 60:g} min unused")
         return {"screen": device}
 
@@ -384,12 +396,14 @@ class Screens:
                     raise ScreenUnavailable("the TV shows this device's screen now")
         else:
             self._joinable_device(device, screen)
+            # Before the join exists: the server's next source poll shows that
+            # screen, and its front must be running by then (ADR 0037). The
+            # TV's own front is never frozen.
+            self.runner(screen).thaw()
         with self._lock:
             changed = self._joins.get(device) != screen
             self._joins[device] = screen
         log(f"{device}: joined {self._display(screen)}")
-        # Somebody watches that screen now: its frozen apps run again (ADR 0037).
-        (self._household_runner() if screen == "tv" else self.runner(screen)).thaw()
         self._send_joins()
         # After the locks are released: the toast is an exec. The joiner never
         # reads its own name: a screen's notices stay out of the picture it
@@ -420,6 +434,8 @@ class Screens:
         self._known(device)
         with self._lock:
             joined = self._joins.get(device)
+            # Asked every second while the device streams (STREAMING_FRESH).
+            self._sourced[device] = self.clock()
         answer = {"screen": device, "pipewire": f"{SCREENS_DIR}/{device}/run/pipewire-0"}
         if joined == "tv":
             answer = {"screen": "tv", "pipewire": TV_PIPEWIRE}
@@ -667,19 +683,20 @@ class Screens:
             log(f"tv: {e}")
             return None
 
-    def _looked_at(self, screen: str) -> bool:
-        """Whether somebody sees `screen` now (ADR 0037 decides freezing on it):
-        its owner's stream showing that screen (not one it joined), a device
-        that joined it, or the TV showing it.
-
-        The TV itself has no stream of its own: only a joined device or the
-        viewer makes its picture wanted.
-        """
+    def _looked_at(self, device: str) -> bool:
+        """Whether somebody sees the device's screen now, so the app in front
+        there runs (ADR 0037): its device streaming it (not a screen it
+        joined), another device joined to it, or the TV showing it. A device
+        streams from open() to release(), or while its stream polls its source
+        (a restarted runner forgot the first). The TV's own screen is always
+        seen and never asks."""
         with self._lock:
-            joined = screen in self._joins.values()
-            own_stream = (screen != "tv" and screen in self._streaming
-                          and screen not in self._joins)
-        return joined or own_stream or self._watching() == screen
+            joined = device in self._joins.values()
+            polled = self._sourced.get(device)
+            streams = device in self._streaming or (
+                polled is not None and self.clock() - polled < STREAMING_FRESH)
+            own_stream = streams and device not in self._joins
+        return joined or own_stream or self._watching() == device
 
     def tv_home(self) -> dict:
         """The TV shell's page: its apps, and the device screens it can show."""
@@ -724,10 +741,11 @@ class Screens:
             self._open_to_joins(device)
             if not self._has_picture(device, lambda: self._ready(device)):
                 raise ScreenUnavailable("that screen has no picture now")
+            # Before the viewer starts: the TV's first frame of that screen is
+            # a live one, and the TV's pads go to a running front (ADR 0037).
+            self.runner(device).thaw()
             tv.watch(device, self._display(device))
         log(f"tv: showing {device}")
-        # The TV shows that screen now: its frozen apps run again (ADR 0037).
-        self.runner(device).thaw()
         self._send_joins()
         # The device's notice stays out of the picture the TV shows (ADR 0036).
         self.toast(device, f"{TV_NAME} joined")
@@ -775,12 +793,27 @@ class Screens:
         is the one that stopped."""
         with self._lock:
             gone = [(d, s) for d, s in self._joins.items() if s != "tv" and s not in live]
+        for device, _ in gone:
+            # Back on its own screen at the next source poll: the app it left in
+            # front there runs first (ADR 0037).
+            self._thaw(device)
+        with self._lock:
+            gone = [(d, s) for d, s in gone if self._joins.get(d) == s]
             for device, _ in gone:
                 del self._joins[device]
         for device, target in gone:
             log(f"{device}: {target}'s screen stopped, back home")
         if gone:
             self._send_joins()
+
+    def _thaw(self, device: str):
+        """thaw() on a device screen's runner if it has one: a screen stopped
+        meanwhile has nothing to thaw, and building a runner for it would ask
+        its screen for a baselayer."""
+        with self._lock:
+            runner = self._runners.get(device)
+        if runner is not None:
+            runner.thaw()
 
     def _send_joins(self):
         with self._lock:
@@ -1017,6 +1050,12 @@ class Screens:
                 if stopped:
                     self._tv_back_home(toast=False)
         else:
+            with self._lock:
+                watching = self._joins.get(who) == screen
+            if watching:
+                # Its stream turns back to its own screen at the next source
+                # poll: the app it left in front there runs first (ADR 0037).
+                self._thaw(who)
             stopped = self._drop_join(who, only=screen) is not None
         if stopped:
             log(f"{screen}: stopped sharing with {who}")
@@ -1525,12 +1564,16 @@ class Screens:
             if entry.get("State") not in RUNNING_STATES or "couchdogs.app" not in (entry.get("Labels") or {}):
                 continue
             name = _name(entry)
-            if is_paused(entry):
-                # Docker refuses stop on a frozen app: let it run, then stop it
-                # (ADR 0037). Its config is written on the way out as always.
-                self.docker.unpause(name)
-            self.docker.stop(name, 15)
-            self.docker.remove(name)
+            with closing(name):  # no pass freezes it during its grace
+                if is_paused(entry):
+                    # A frozen app runs again first, so it writes its config on
+                    # the way out and Docker removes it (ADR 0037).
+                    try:
+                        self.docker.unpause(name)
+                    except DockerError as e:  # a join woke it meanwhile
+                        log(f"{device}: unfreezing {name}: {e}")
+                self.docker.stop(name, 15)
+                self.docker.remove(name)
             self.padd.forget(name)
         shell = f"couchdogs-{device}-shell"
         self.padd.forget(shell)
@@ -1541,6 +1584,7 @@ class Screens:
             self._runners.pop(device, None)
             self._seen.discard(device)
             self._streaming.discard(device)
+            self._sourced.pop(device, None)
         self._leave(device)
         log(f"{device}: idle screen stopped")
 
