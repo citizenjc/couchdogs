@@ -26,6 +26,17 @@ Volume keys (ADR 0038 part 3) never reach the app: they move the TV's own
 sound through the runner (POST /volume), which shows the level in the TV's
 pill. Always the TV's, also while the TV shows a device: the sound plays there.
 
+Multi-tap (ADR 0038 part 4): a remote's number pad types letters the old
+phone way, not predictive. Tapping 2 cycles a, b, c, 2; a pause of
+MULTI_TAP_S, another digit or any other key types the letter shown, and the
+TV's pill shows the row with that letter marked while it waits (the TV's,
+also while the TV shows a device: that is where the person looks). Holding a
+digit types the digit itself. Only while an app is in front: on a home (a
+screen's shell, whose cards take a PIN) a digit is a digit. Only from a node
+that never sent a letter key: a keyboard types its own letters and digits, and
+a remote's HID descriptor may claim a whole keyboard, so the capabilities
+alone cannot tell them apart.
+
 Never logged: keys, text, movement.
 """
 import os
@@ -54,6 +65,19 @@ QEMU_VENDOR = 0x0627
 # 3 right, 4 and 5 the side buttons.
 MOUSE_BUTTONS = {BTN_LEFT: 1, BTN_MIDDLE: 2, BTN_RIGHT: 3, BTN_SIDE: 4, BTN_EXTRA: 5}
 NOTCH = 120  # one wheel notch in Moonlight's units, as REL_WHEEL_HI_RES counts it
+
+# A remote's digits, KEY_1..KEY_0 and KEY_NUMERIC_0..9, as the digit they are.
+DIGIT_KEYS = {2 + i: str(1 + i) for i in range(9)}
+DIGIT_KEYS[11] = "0"
+DIGIT_KEYS.update({0x200 + i: str(i) for i in range(10)})
+LETTER_KEYS = frozenset(list(range(16, 26)) + list(range(30, 39)) + list(range(44, 51)))
+# Each digit's letters in a phone's order, the digit last: tap through to type it.
+MULTI_TAP = {
+    "1": ".,?!'-@1", "2": "abc2", "3": "def3", "4": "ghi4", "5": "jkl5",
+    "6": "mno6", "7": "pqrs7", "8": "tuv8", "9": "wxyz9", "0": " 0",
+}
+MULTI_TAP_S = 1.0    # a pause this long types the letter shown
+DIGIT_HOLD_S = 0.8   # a digit held this long types the digit itself
 
 VK_ESCAPE = 0x1B
 HOME = "home"  # not a key: Home on the screen
@@ -95,6 +119,7 @@ LOG_REPEAT = 5.0
 TV_RUN_DIR = "/run/couchdogs-tv"
 SCREENS_DIR = "/run/couchdogs-screens"
 INPUT_SOCKET = "input.sock"
+OVERLAY_SOCKET = "couchdogs-overlay.sock"  # the TV's pill (stack/images/screen/overlay.py)
 
 
 def log(message: str):
@@ -211,6 +236,66 @@ class EscapeHold:
         return out
 
 
+class MultiTap:
+    """A number pad's letters (ADR 0038 part 4). Pure: press(), release() and
+    tick() return what to do, in order: ("text", char) to type, ("pick",
+    letters, index) to show in the pill."""
+
+    def __init__(self):
+        self.digit: str | None = None   # the key being cycled
+        self.index = 0
+        self.until = 0.0                # when the shown letter is typed
+        self.held: str | None = None    # a digit down, for the hold
+        self.held_at = 0.0
+
+    def _show(self) -> tuple:
+        return ("pick", MULTI_TAP[self.digit], self.index)
+
+    def commit(self) -> list[tuple]:
+        """The shown letter is typed now (another key came, or the pause ran out)."""
+        if self.digit is None:
+            return []
+        char = MULTI_TAP[self.digit][self.index]
+        self.digit = None
+        return [("text", char)]
+
+    def press(self, digit: str, now: float) -> list[tuple]:
+        if self.held == digit:
+            return []  # a kernel repeat, not a tap
+        self.held, self.held_at = digit, now
+        if self.digit == digit and now < self.until:
+            self.index = (self.index + 1) % len(MULTI_TAP[digit])
+            out = []
+        else:
+            out = self.commit()
+            self.digit, self.index = digit, 0
+        self.until = now + MULTI_TAP_S
+        out.append(self._show())
+        return out
+
+    def release(self, digit: str, now: float) -> list[tuple]:
+        if self.held == digit:
+            self.held = None
+            if self.digit == digit:
+                self.until = now + MULTI_TAP_S  # the pause starts when the key comes up
+        return []
+
+    def tick(self, now: float) -> list[tuple]:
+        if self.held is not None and self.held == self.digit and now - self.held_at >= DIGIT_HOLD_S:
+            # Held: the digit itself, whatever the taps before it had shown.
+            letters = MULTI_TAP[self.digit]
+            self.index = len(letters) - 1
+            # held stays set, so neither this hold nor the pause fires again.
+            return [("pick", letters, self.index)] + self.commit()
+        if self.digit is not None and self.held is None and now >= self.until:
+            return self.commit()
+        return []
+
+    def drop(self):
+        """The node went: nothing half typed is typed."""
+        self.__init__()
+
+
 class Sender:
     """One datagram to a screen's input daemon. Never raises: a screen that is
     restarting must not end a keyboard's reader; failures are logged at most
@@ -252,8 +337,15 @@ class Peripheral:
     def __init__(self, dev: str, mouse: bool, target: Callable[[], str],
                  send: Callable[[str, dict], bool], hold: Callable[[str], None],
                  hi_res: tuple[bool, bool] = (False, False),
-                 volume: Callable[[str], None] = lambda change: None):
+                 volume: Callable[[str], None] = lambda change: None,
+                 typing: Callable[[str], bool] = lambda screen: False,
+                 pick: Callable[[str, int], None] = lambda letters, index: None):
         self.dev = dev
+        self.typing = typing
+        self.pick = pick
+        self.multi = MultiTap()
+        self.keyboard = False  # sent a letter key: its digits are digits
+        self.tapped: set[str] = set()  # digits down whose press the multi-tap took
         self.volume = volume
         self.volume_at = float("-inf")
         self.mouse = mouse
@@ -277,11 +369,42 @@ class Peripheral:
         for action in actions:
             if action[0] == "key":
                 self._to({"op": "key", "vk": action[1], "down": action[2]})
+            elif action[0] == "text":
+                self._to({"op": "text", "text": action[1]})
+            elif action[0] == "pick":
+                self.pick(action[1], action[2])
             else:
                 self.hold(action[1])
 
+    def _multi_tap(self, code: int, value: int, now: float) -> bool:
+        """A digit for the multi-tap, True when it took it. A digit pressed
+        while letters are not wanted (a keyboard, a home in front) is a key."""
+        digit = DIGIT_KEYS.get(code)
+        if digit is None:
+            return False
+        if value == 0:
+            if digit not in self.tapped:
+                return False  # its press went to the app as a key
+            self.tapped.discard(digit)
+            self._run(self.multi.release(digit, now))
+            return True
+        if value == 2:
+            return digit in self.tapped  # a repeat goes where its press went
+        if self.keyboard or not self.typing(self.target()):
+            return False
+        self.tapped.add(digit)
+        self._run(self.multi.press(digit, now))
+        return True
+
     def event(self, etype: int, code: int, value: int, now: float):
         if etype == EV_KEY:
+            if code in LETTER_KEYS:
+                self.keyboard = True
+            if self._multi_tap(code, value, now):
+                return
+            if value == 1:
+                # Any other key or button types the letter shown first.
+                self._run(self.multi.commit())
             if code in MOUSE_BUTTONS and self.mouse:
                 if value in (0, 1):
                     self._flush()
@@ -330,12 +453,15 @@ class Peripheral:
 
     def tick(self, now: float):
         self._run(self.escape.tick(now))
+        self._run(self.multi.tick(now))
 
     def gone(self):
         """The node went away: the hold's pill goes, and the app lets go of
         everything it held."""
         for action in self.escape.drop():
             self.hold(action[1])
+        self.multi.drop()
+        self.tapped.clear()
         if self.screen is not None:
             self.send(self.screen, {"op": "release", "dev": self.dev})
 
@@ -383,11 +509,12 @@ class Peripherals:
 
     def __init__(self, router, sender: Sender | None = None, is_physical=None, tv: bool = True,
                  open_device=_open, list_nodes=None, start_reader=None, clock=time.monotonic,
-                 volume: Callable[[str], None] = lambda change: None):
+                 volume: Callable[[str], None] = lambda change: None, pill_sender: Sender | None = None):
         import glob
         self.router = router
         self.volume = volume
         self.sender = sender or Sender()
+        self.pill = pill_sender or Sender(lambda _screen: os.path.join(TV_RUN_DIR, OVERLAY_SOCKET))
         self.is_physical = is_physical or (lambda path: True)
         self.tv = tv
         self.open_device = open_device
@@ -397,6 +524,10 @@ class Peripherals:
         self._lock = threading.Lock()
         self._taken: dict[str, tuple] = {}
         self._skip: set[str] = set()
+
+    def _pick(self, letters: str, index: int):
+        self.pill.send("tv", {"op": "pick", "letters": letters, "index": index,
+                              "seconds": MULTI_TAP_S})
 
     def _thread(self, path: str):
         threading.Thread(target=self.read, args=(path,), name=f"input {path}", daemon=True).start()
@@ -441,7 +572,7 @@ class Peripherals:
         peripheral = Peripheral(dev, mouse, lambda: self.router.input_screen("tv"), self.sender.send,
                                 lambda action: self.router.key_hold("tv", action),
                                 (REL_WHEEL_HI_RES in rel, REL_HWHEEL_HI_RES in rel),
-                                self.volume)
+                                self.volume, self.router.typing_on, self._pick)
         with self._lock:
             self._taken[path] = (device, peripheral)
         what = " and ".join(w for w, on in (("keys", keys), ("pointer", mouse)) if on)

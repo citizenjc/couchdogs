@@ -26,7 +26,7 @@ Controller-driven home screen with installed apps only, store backed by the Wild
 
 1. Home screen: the apps of profile `user`, start or rejoin one, stop it.
 2. Store: add apps from the Wildlife catalogue through `wolf-config` (Wolf's own add-app API loses video until a restart).
-3. Pairing: Bluetooth pads and remotes through the host's BlueZ, with remotes, keyboards, volume and typing (ADR 0038; built: the LAN page's Type box, host keyboards, mice and remotes into the front app, a remote's volume keys with the volume pill, the Settings Bluetooth card with auto-pair when nothing is connected).
+3. Pairing: Bluetooth pads and remotes through the host's BlueZ, with remotes, keyboards, volume and typing (ADR 0038; built: the LAN page's Type box, host keyboards, mice and remotes into the front app, a remote's volume keys with the volume pill, the Settings Bluetooth card with auto-pair when nothing is connected, a remote's number pad typing multi-tap letters).
 
 Status: steps 1 and 2 are done as M5 and M7 (the shell runs on the TV's Gamescope in our Servo kiosk and asks our runner for apps; the Store replaced the Wildlife-catalogue plan; the Wolf app and the Firefox fallback left the stack, owner, 2026-11-14). Remote devices get a shell of their own with our own server (M6). Step 3 (Bluetooth pad pairing from the shell) is not built: pads pair with the host's own Bluetooth tools. Open.
 

@@ -475,6 +475,14 @@ class Router:
         with self._lock:
             return self._target(home)
 
+    def typing_on(self, screen: str) -> bool:
+        """Whether an app is in front on `screen`, so a remote's digits type
+        letters there (peripherals.py's multi-tap): not on a home (the
+        screen's shell), not on the TV's viewer, not before a front is known."""
+        with self._lock:
+            front = self._fronts.get(screen)
+        return front is not None and front != VIEWER and not front.endswith("-shell")
+
     # -- under the lock --
 
     def _slot(self, screen: str, player: int) -> int:

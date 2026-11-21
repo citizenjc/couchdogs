@@ -6,6 +6,7 @@
     couchdogs-overlay badge  ring
     couchdogs-overlay progress <label> <seconds>
     couchdogs-overlay level <label> <0..1> <seconds>
+    couchdogs-overlay pick <letters> <index> <seconds>
     couchdogs-overlay cancel | clear
 
 The daemon binds `couchdogs-overlay.sock` in the screen's run directory and
@@ -19,6 +20,9 @@ window updates.
     {"op": "badge", "glyph": "ring"}
     {"op": "progress", "label": "Home", "seconds": 1.0}
     {"op": "level", "label": "Volume", "value": 0.45, "seconds": 2}
+    {"op": "pick", "letters": "abc2", "index": 1, "seconds": 1}
+                              a remote's multi-tap key: the letters it
+                              cycles through, the one it would type marked
     {"op": "cancel"}          the progress is over; nothing left to show
     {"op": "clear"}           whatever shows goes
 
@@ -69,6 +73,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pill  # noqa: E402
 
 MAX_SECONDS = 60
+MAX_LETTERS = 12  # a multi-tap key's letters (padd's MULTI_TAP has at most 8)
 MAX_PROGRESS = 10
 SOCKET_NAME = "couchdogs-overlay.sock"
 # A device screen's notices, for the server to blend into that device's own
@@ -116,7 +121,7 @@ def _seconds(value, most):
     return seconds if 0 < seconds <= most else None
 
 
-def message(op, text="", seconds=0.0, glyph="ring", label="", value=0.0):
+def message(op, text="", seconds=0.0, glyph="ring", label="", value=0.0, letters="", index=0):
     """One notice as the datagram's dict, already validated. KeyError or
     ValueError when it is not one, so a caller (and the tests) hear it."""
     if op == "toast":
@@ -136,6 +141,13 @@ def message(op, text="", seconds=0.0, glyph="ring", label="", value=0.0):
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
             raise ValueError("a level's value is 0 to 1")
         return {"op": "level", "label": label, "value": float(value), "seconds": float(seconds)}
+    if op == "pick":
+        if not isinstance(letters, str) or not 0 < len(letters) <= MAX_LETTERS \
+                or _seconds(seconds, MAX_SECONDS) is None:
+            raise ValueError("a pick needs letters and seconds")
+        if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(letters):
+            raise ValueError("a pick's index is one of its letters")
+        return {"op": "pick", "letters": letters, "index": index, "seconds": float(seconds)}
     if op in ("cancel", "clear"):
         return {"op": op}
     raise ValueError(f"no notice op {op!r}")
@@ -150,7 +162,8 @@ def parse(data) -> dict:
         raise ValueError("a notice is a JSON object")
     return message(parsed.get("op"), text=parsed.get("text", ""), seconds=parsed.get("seconds", 0),
                    glyph=parsed.get("glyph", "ring"), label=parsed.get("label", ""),
-                   value=parsed.get("value", 0.0))
+                   value=parsed.get("value", 0.0), letters=parsed.get("letters", ""),
+                   index=parsed.get("index", 0))
 
 
 class Notice:
@@ -158,10 +171,10 @@ class Notice:
     fades out just before); a progress notice fills until its start plus its
     duration and then goes, unless the runner cancels it sooner."""
 
-    __slots__ = ("kind", "text", "glyph", "label", "started", "duration", "until", "value")
+    __slots__ = ("kind", "text", "glyph", "label", "started", "duration", "until", "value", "index")
 
     def __init__(self, kind="none", text="", glyph="ring", label="",
-                 started=0.0, duration=0.0, until=None, value=0.0):
+                 started=0.0, duration=0.0, until=None, value=0.0, index=0):
         self.kind = kind
         self.text = text
         self.glyph = glyph
@@ -170,6 +183,7 @@ class Notice:
         self.duration = duration
         self.until = until
         self.value = value
+        self.index = index
 
     def __eq__(self, other):
         return isinstance(other, Notice) and all(
@@ -200,6 +214,12 @@ def apply(notice: Notice, msg: dict, now: float) -> Notice:
         # its start, so the pill stays put and only its bar and words change.
         started = notice.started if notice.kind == "level" and now < notice.until else now
         return Notice("level", label=msg["label"], value=msg["value"], started=started,
+                      until=now + msg["seconds"])
+    if op == "pick":
+        # Each tap of the key sends one, as a volume key does: the pill stays
+        # put and only the marked letter moves.
+        started = notice.started if notice.kind == "pick" and now < notice.until else now
+        return Notice("pick", text=msg["letters"], index=msg["index"], started=started,
                       until=now + msg["seconds"])
     return NONE  # cancel and clear
 
@@ -515,6 +535,9 @@ def draw_pill(cr, w, h, notice, now, scale):
         draw_words(cr, words, size, text_x, (pill.BADGE_CY - 8) * scale)
         draw_meter(cr, box, scale, dx, text_x, 1.0, notice.value)
         return
+    if notice.kind == "pick":
+        draw_pick(cr, notice, scale, dx, text_x)
+        return
     # A toast: the block's shape, its words fitted inside.
     fill_pill(cr, pill.tab_box(), scale, dx)
     glyph = pill.GLYPH * scale
@@ -524,6 +547,35 @@ def draw_pill(cr, w, h, notice, now, scale):
         words, size = fit_words(cr, notice.text, pill.TEXT_PX, scale)
         cr.set_source_rgba(*_rgba(pill.WHITE))
         draw_words(cr, words, size, text_x, pill.BADGE_CY * scale)
+
+
+def pick_chars(letters: str) -> list[str]:
+    """A pick's letters as drawn: a space would be invisible, so it is the
+    open box a phone shows for it."""
+    return ["\u2423" if ch == " " else ch for ch in letters]
+
+
+def draw_pick(cr, notice, scale, dx, text_x):
+    """A multi-tap key: its letters in a row on one baseline, the one a
+    pause would type in orange, the others dimmed."""
+    box = pill.tab_box()
+    fill_pill(cr, box, scale, dx)
+    size = pill.glyph_px(box) * scale
+    draw_glyph(cr, pill.BADGE_GLYPH, pill.BADGE_CX * scale - size / 2 + dx,
+               pill.BADGE_CY * scale - size / 2, size)
+    chars = pick_chars(notice.text)
+    words, size = fit_words(cr, " ".join(chars), pill.TEXT_PX, scale)
+    cr.set_font_size(size)
+    extents = cr.text_extents(words)
+    cr.move_to(text_x, pill.BADGE_CY * scale - extents.height / 2 - extents.y_bearing)
+    for i, ch in enumerate(chars):
+        if i:
+            cr.show_text(" ")
+        if i == notice.index:
+            cr.set_source_rgba(*_rgba(pill.ORANGE))
+        else:
+            cr.set_source_rgba(*_rgba(pill.WHITE, 0.5))
+        cr.show_text(ch)
 
 
 def render(notice, now, w, h):
@@ -746,6 +798,7 @@ USAGE = {
     "badge": "couchdogs-overlay badge ring",
     "progress": "couchdogs-overlay progress <label> <seconds>",
     "level": "couchdogs-overlay level <label> <0..1> <seconds>",
+    "pick": "couchdogs-overlay pick <letters> <index> <seconds>",
     "cancel": "couchdogs-overlay cancel",
     "clear": "couchdogs-overlay clear",
 }
@@ -773,6 +826,8 @@ def cli_message(argv):
             return message("progress", label=argv[1], seconds=argv[2])
         if op == "level" and len(argv) == 4:
             return message("level", label=argv[1], value=float(argv[2]), seconds=argv[3])
+        if op == "pick" and len(argv) == 4:
+            return message("pick", letters=argv[1], index=int(argv[2]), seconds=argv[3])
         if op in ("cancel", "clear") and len(argv) == 1:
             return message(op)
     except (ValueError, KeyError):

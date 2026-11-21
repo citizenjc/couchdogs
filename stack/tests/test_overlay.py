@@ -46,6 +46,8 @@ def bound(run_dir):
     ["progress", "", "1"], ["progress", "Home", "11"], ["clear", "x"], ["cancel", "x"],
     ["daemon", "x"], ["level", "Volume", "0.5"], ["level", "Volume", "1.5", "2"],
     ["level", "", "0.5", "2"], ["level", "Volume", "x", "2"],
+    ["pick", "abc2", "1"], ["pick", "", "0", "1"], ["pick", "abc2", "4", "1"],
+    ["pick", "abc2", "-1", "1"], ["pick", "abc2", "x", "1"], ["pick", "abcdefghijklm", "0", "1"],
 ])
 def test_bad_arguments_exit_2_without_sending(argv, run_dir):
     with pytest.raises(SystemExit) as e:
@@ -61,6 +63,8 @@ def test_the_commands_make_the_daemon_s_messages():
         "op": "progress", "label": "Home", "seconds": 1.0}
     assert overlay.cli_message(["level", "Volume", "0.4", "2"]) == {
         "op": "level", "label": "Volume", "value": 0.4, "seconds": 2.0}
+    assert overlay.cli_message(["pick", "abc2", "1", "1"]) == {
+        "op": "pick", "letters": "abc2", "index": 1, "seconds": 1.0}
     assert overlay.cli_message(["cancel"]) == {"op": "cancel"}
     assert overlay.cli_message(["clear"]) == {"op": "clear"}
     assert overlay.cli_message(["daemon"]) == {"op": "daemon"}
@@ -331,6 +335,7 @@ class _Cairo:
     overlay.message("badge", glyph="ring"),
     overlay.message("progress", label="Home", seconds=1),
     overlay.message("level", label="Volume", value=0.3, seconds=2),
+    overlay.message("pick", letters=" 0", index=0, seconds=1),
 ])
 def test_every_state_draws(msg):
     notice = overlay.apply(overlay.NONE, msg, 1.0)
@@ -365,6 +370,45 @@ def test_the_words_sit_inside_the_pill(msg):
     ink_bottom = ink_top + _Extents.height
     top = overlay.pill.LOGO_TOP
     assert top <= ink_top and ink_bottom <= top + overlay.pill.LOGO_H
+
+
+class _Colours(_Recorder):
+    """Keeps the colour each piece of text was drawn in."""
+    def __init__(self):
+        super().__init__()
+        self.colour = None
+
+    def set_source_rgba(self, *rgba):
+        self.colour = rgba
+
+    def show_text(self, text):
+        self.words.append((text, self.at, self.colour))
+
+
+def test_a_pick_marks_the_letter_a_pause_would_type():
+    # ADR 0038 part 4: a remote's 2 tapped twice shows a b c 2 with b marked.
+    notice = overlay.apply(overlay.NONE, overlay.message("pick", letters="abc2", index=1, seconds=1), 1.0)
+    cr = _Colours()
+    overlay.draw_pill(cr, 1920, 1080, notice, 1.5, 1.0)
+    letters = [(text, colour) for text, _at, colour in cr.words if text != " "]
+    assert [text for text, _ in letters] == ["a", "b", "c", "2"]
+    marked = [text for text, colour in letters if colour == overlay._rgba(overlay.pill.ORANGE)]
+    assert marked == ["b"]
+    # One baseline for the row: the first letter's move_to, nothing after it.
+    assert len({at for _text, at, _colour in cr.words}) == 1
+
+
+def test_a_pick_shows_a_space_as_a_box():
+    assert overlay.pick_chars(" 0") == ["\u2423", "0"]
+
+
+def test_a_pick_stays_put_while_the_key_is_tapped():
+    now = 5.0
+    first = overlay.apply(overlay.NONE, overlay.message("pick", letters="abc2", index=0, seconds=1), now)
+    again = overlay.apply(first, overlay.message("pick", letters="abc2", index=1, seconds=1), now + 0.4)
+    assert again.started == now and again.index == 1 and again.until == now + 1.4
+    later = overlay.apply(again, overlay.message("pick", letters="def3", index=0, seconds=1), now + 9)
+    assert later.started == now + 9
 
 
 def test_a_question_is_not_a_notice():

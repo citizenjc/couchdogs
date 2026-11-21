@@ -44,17 +44,27 @@ def test_socket_for():
 
 
 class Rig:
-    def __init__(self, mouse=True, hi_res=(False, False)):
+    def __init__(self, mouse=True, hi_res=(False, False), typing=False):
         self.sent, self.holds, self.volume, self.screen = [], [], [], "tv"
+        self.picks, self.typing = [], typing
         self.dev = p.Peripheral("host:event7", mouse, lambda: self.screen,
                                 lambda screen, msg: self.sent.append((screen, msg)) or True,
-                                self.holds.append, hi_res, self.volume.append)
+                                self.holds.append, hi_res, self.volume.append,
+                                lambda screen: self.typing,
+                                lambda letters, index: self.picks.append((letters, index)))
 
     def key(self, code, value, now=0.0):
         self.dev.event(p.EV_KEY, code, value, now)
 
     def keys(self):
         return [(m["vk"], m["down"]) for _, m in self.sent if m["op"] == "key"]
+
+    def text(self):
+        return "".join(m["text"] for _, m in self.sent if m["op"] == "text")
+
+    def tap(self, code, now):
+        self.key(code, 1, now)
+        self.key(code, 0, now + 0.05)
 
 
 def test_keys_go_to_the_screen():
@@ -255,6 +265,9 @@ class FakeRouter:
     def input_screen(self, home):
         return "tv"
 
+    def typing_on(self, screen):
+        return False
+
     def key_hold(self, device, action):
         self.holds.append((device, action))
 
@@ -291,3 +304,117 @@ def test_router_input_screen():
     r = Router(lambda *a: None, lambda *a: None, lambda *a: None, lambda *a: None)
     assert r.input_screen("tv") == "tv"
     assert os.path.basename(p.socket_for(r.input_screen("tv"))) == "input.sock"
+
+
+KEY_2, KEY_3, KEY_7, KEY_0, KEY_ENTER = 3, 4, 8, 11, 28
+
+
+def test_multi_tap_cycles_and_a_pause_types():
+    r = Rig(typing=True)
+    r.tap(KEY_2, 0.0)
+    r.tap(KEY_2, 0.3)
+    assert r.picks == [("abc2", 0), ("abc2", 1)]
+    r.dev.tick(1.0)  # 0.65 s after the key came up
+    assert r.text() == "" and r.keys() == []
+    r.dev.tick(1.4)
+    assert r.text() == "b"
+    r.dev.tick(3.0)
+    assert r.text() == "b"
+
+
+def test_multi_tap_wraps_and_another_digit_types_at_once():
+    r = Rig(typing=True)
+    for i in range(5):
+        r.tap(KEY_2, i * 0.2)
+    assert r.picks[-1] == ("abc2", 0)  # a b c 2 a
+    r.tap(KEY_3, 1.0)
+    assert r.text() == "a"
+    assert r.picks[-1] == ("def3", 0)
+    r.tap(KEY_0, 1.2)
+    r.dev.tick(2.5)
+    assert r.text() == "ad "
+
+
+def test_another_key_types_the_shown_letter_first():
+    r = Rig(typing=True)
+    r.tap(KEY_7, 0.0)
+    r.key(KEY_ENTER, 1, 0.2)
+    assert [m["op"] for _, m in r.sent] == ["text", "key"]
+    assert r.text() == "p" and r.keys() == [(0x0D, True)]
+
+
+def test_holding_a_digit_types_the_digit():
+    r = Rig(typing=True)
+    r.tap(KEY_2, 0.0)
+    r.key(KEY_2, 1, 0.2)
+    r.key(KEY_2, 2, 0.5)  # kernel repeat: no extra tap
+    r.dev.tick(0.9)
+    assert r.text() == ""
+    r.dev.tick(1.0)
+    assert r.text() == "2" and r.picks[-1] == ("abc2", 3)
+    r.dev.tick(1.5)
+    r.key(KEY_2, 0, 1.6)
+    r.dev.tick(5.0)
+    assert r.text() == "2" and r.keys() == []  # nor its release as a key
+
+
+def test_digits_are_keys_where_letters_are_not_wanted():
+    r = Rig(typing=False)  # a home or the viewer in front
+    r.tap(KEY_2, 0.0)
+    r.dev.tick(2.0)
+    assert r.keys() == [(0x32, True), (0x32, False)] and r.picks == [] and r.text() == ""
+
+
+def test_a_keyboard_types_its_own_digits():
+    r = Rig(typing=True)
+    r.tap(30, 0.0)  # A: this node is a keyboard
+    r.tap(KEY_2, 0.2)
+    r.dev.tick(2.0)
+    assert r.keys() == [(0x41, True), (0x41, False), (0x32, True), (0x32, False)]
+    assert r.picks == []
+
+
+def test_a_digit_down_when_typing_starts_stays_a_key():
+    r = Rig(typing=False)
+    r.key(KEY_2, 1, 0.0)
+    r.typing = True
+    r.key(KEY_2, 2, 0.4)
+    r.key(KEY_2, 0, 0.5)
+    assert r.keys() == [(0x32, True), (0x32, True), (0x32, False)] and r.picks == []
+
+
+def test_numeric_keys_of_a_remote_count_too():
+    r = Rig(typing=True)
+    r.tap(0x209, 0.0)  # KEY_NUMERIC_9
+    r.dev.tick(2.0)
+    assert r.text() == "w"
+
+
+def test_gone_drops_a_half_typed_letter():
+    r = Rig(typing=True)
+    r.key(KEY_2, 1, 0.0)
+    r.dev.gone()
+    r.dev.tick(5.0)
+    assert r.text() == ""
+
+
+def test_peripherals_send_the_pick_to_the_tv_pill():
+    got = []
+    pill = p.Sender(lambda screen: "/nonexistent")
+    pill.send = lambda screen, msg: got.append((screen, msg)) or True
+    ps = p.Peripherals(FakeRouter(), sender=p.Sender(lambda s: "/nonexistent"), pill_sender=pill,
+                       tv=True, list_nodes=lambda: [])
+    ps._pick("abc2", 1)
+    assert got == [("tv", {"op": "pick", "letters": "abc2", "index": 1, "seconds": p.MULTI_TAP_S})]
+
+
+def test_router_typing_on():
+    from router import VIEWER, Router
+    r = Router(lambda *a: None, lambda *a: None, lambda *a: None, lambda *a: None)
+    assert not r.typing_on("tv")
+    r.set_front("tv", "couchdogs-tv-shell", "short")
+    assert not r.typing_on("tv")
+    r.set_front("tv", VIEWER, "short")
+    assert not r.typing_on("tv")
+    r.set_front("tv", "couchdogs-tv-vacuumtube", "short")
+    assert r.typing_on("tv")
