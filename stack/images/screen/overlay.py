@@ -467,7 +467,9 @@ def draw_pill(cr, w, h, notice, now, scale):
         radius = (y1 - y0) / 2
         if x1 > text_x:
             rounded(cr, text_x, y0, x1 - text_x, y1 - y0, radius)
-            cr.set_source_rgba(*_rgba(pill.TRACK, fade))
+            # Opaque at any `fade` (pill.track_color): a see-through track
+            # showed the logo under it and read as no track at all.
+            cr.set_source_rgba(*_rgba(pill.track_color(fade)))
             cr.fill()
             if fill > 0:
                 rounded(cr, text_x, y0, (x1 - text_x) * fill, y1 - y0, radius)

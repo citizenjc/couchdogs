@@ -51,6 +51,11 @@ LOGO_TOP = 21.6
 LOGO_H = 86.4
 LOGO_SPACE = 115.2     # the block's space left of the dog mark
 LOGO_W = 734.4         # 68vh: every notice with words is exactly this wide
+# The block's round right end, 1.5vh at 1080p: the radius the shell gives its
+# app tiles, store buttons and card rows (shell.css `border-radius: 1.5vh`), so
+# a notice reads as one of theirs. The left end stays square: flush with the
+# screen's edge. A test checks this against the CSS.
+LOGO_R = 16.2
 BADGE_CX = LOGO_SPACE / 2           # the badge and every glyph centre here
 BADGE_CY = LOGO_TOP + LOGO_H / 2
 TEXT_X = LOGO_SPACE    # the words start where the dog mark does
@@ -74,7 +79,11 @@ WHITE = (250, 247, 242, 255)     # #FAF7F2, the words
 ORANGE = (252, 119, 73, 255)     # #FC7749, the focus colour, the outline and the fill
 BG = (18, 19, 24, 255)           # #121318, the page's charcoal, opaque: the logo under
                                  # a notice must not show through its words
-TRACK = (250, 247, 242, 56)      # the meter's empty part: warm white at 0.22
+TRACK = (88, 87, 89, 255)        # the meter's empty part: warm white at 0.30 over BG,
+                                 # flattened to one opaque colour. Translucent (warm
+                                 # white at 0.22) read as no track at all over the
+                                 # logo (owner, 2026-11-21), and alpha 255 also
+                                 # keeps it opaque while the meter fades in
 
 # The font's family for drawers that use a font name (cairo in the screen
 # image); the file for drawers that can load one (Pillow).
@@ -179,8 +188,8 @@ def badge_box():
 
 def tab_box():
     """The logo block's shape: from past the screen's left edge to LOGO_W,
-    the block's height and round right end. Every words pill is this box."""
-    return (-BORDER, LOGO_TOP, LOGO_W, LOGO_TOP + LOGO_H, 0.0, LOGO_H / 2)
+    the block's height and its round right end. Every words pill is this box."""
+    return (-BORDER, LOGO_TOP, LOGO_W, LOGO_TOP + LOGO_H, 0.0, LOGO_R)
 
 
 def fit(words, size, measure, room=WORDS_W, least=MIN_TEXT_PX):
@@ -221,6 +230,15 @@ def progress_shape(t):
 def inset(box, by):
     left, top, right, bottom, rl, rr = box
     return (left + by, top + by, right - by, bottom - by, max(0.0, rl - by), max(0.0, rr - by))
+
+
+def track_color(fade):
+    """The meter's empty part at `fade` (0 to 1), as an opaque colour: it is
+    blended toward BG as the meter fades in, never drawn with a lower alpha.
+    A see-through track showed the logo through it and read as nothing there
+    (owner, 2026-11-21), and every drawer takes this, so they fade alike."""
+    fade = _clamp01(fade)
+    return tuple(round(back + (ahead - back) * fade) for back, ahead in zip(BG, TRACK))
 
 
 # --- Pillow rendering --------------------------------------------------------
@@ -344,8 +362,7 @@ def render_progress(t, words=LEAVE_WORDS, font_path=None):
         y0 = y1 - TRACK_H * SS
         if x1 > x0:
             radius = (y1 - y0) / 2
-            draw.rounded_rectangle([x0, y0, x1, y1], radius=radius,
-                                   fill=(TRACK[0], TRACK[1], TRACK[2], round(TRACK[3] * fade)))
+            draw.rounded_rectangle([x0, y0, x1, y1], radius=radius, fill=track_color(fade))
             if fill > 0:
                 draw.rounded_rectangle([x0, y0, x0 + (x1 - x0) * fill, y1], radius=radius,
                                        fill=(ORANGE[0], ORANGE[1], ORANGE[2], round(255 * fade)))
@@ -376,12 +393,12 @@ def pen_offset(size, scale):
 
 
 __all__ = [
-    "ART_HEIGHT", "LOGO_TOP", "LOGO_H", "LOGO_SPACE", "LOGO_W", "BADGE_CX", "BADGE_CY", "TEXT_X",
+    "ART_HEIGHT", "LOGO_TOP", "LOGO_H", "LOGO_SPACE", "LOGO_W", "LOGO_R", "BADGE_CX", "BADGE_CY", "TEXT_X",
     "PILL_H", "BORDER", "PAD_RIGHT", "GLYPH",
     "TEXT_PX", "PROGRESS_TEXT_PX", "MIN_TEXT_PX", "WORDS_W", "PAD_BOTTOM", "TRACK_H", "PROGRESS_STEPS",
     "SS", "WHITE", "ORANGE", "BG", "TRACK", "FONT_FAMILY", "FONT_WEIGHT", "FONT_FILE",
     "GLYPH_SHAPES", "BADGE_GLYPH", "JOINED_WORDS", "TV_WORDS", "LEAVE_WORDS", "HOME_WORDS",
     "font_file", "glyph_shapes", "glyph_color", "layout", "badge_box", "tab_box", "fit",
-    "between", "inset", "progress_shape", "render_words", "render_badge",
+    "between", "inset", "track_color", "progress_shape", "render_words", "render_badge",
     "render_progress", "render_progress_frames", "at_height", "pen_offset",
 ]

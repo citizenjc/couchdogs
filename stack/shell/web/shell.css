@@ -32,10 +32,13 @@ header { display: flex; align-items: center; gap: 3vw; height: var(--top-h); pad
    Its place and size are the status pill's (pill.py LOGO_*): a notice is
    exactly this block, so the block is one fixed width on every page (68vh
    holds the longest name, Settings) instead of following its words; the join
-   ring sits in the space left of the dog mark. */
+   ring sits in the space left of the dog mark. Its right end is the app
+   tiles', the store buttons' and the cards' radius (1.5vh), so the block and
+   a notice over it read as one of those; the left end is square because it
+   touches the screen's edge. */
 #where { display: flex; flex: none; align-items: center; gap: 2.4vh; width: 68vh; height: 8vh;
          padding: 0 3.4vh 0 calc(32vh / 3); overflow: hidden; white-space: nowrap;
-         border-radius: 0 4vh 4vh 0; background: var(--band); color: var(--navy); }
+         border-radius: 0 1.5vh 1.5vh 0; background: var(--band); color: var(--navy); }
 #page { margin: 0; display: flex; align-items: center; gap: 1.4vh; padding-left: 2.4vh;
         border-left: .3vh solid rgba(19, 32, 61, .25); font: 700 3.4vh Quicksand, system-ui, sans-serif; }
 #page img { height: 4.4vh; }

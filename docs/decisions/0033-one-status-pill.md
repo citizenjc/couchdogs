@@ -160,3 +160,18 @@ smaller, down to 28 px, then cut with an ellipsis (`pill.fit`, which each
 drawer measures with its own font). The prompt state is gone: nothing sent
 one since ADR 0027 removed the ask, and a question with answers is the shell's
 centred card, not a pill. The pill has three states: toast, badge, progress.
+
+## Amendment (2026-11-21): one radius, an opaque track
+
+The owner saw the hold's unfilled meter as fully transparent, so it looked odd
+over the logo, and the logo block's right end rounder than every other box in
+the shell. The track is now one opaque colour, warm white at 0.30 flattened
+over the pill's charcoal (`pill.TRACK`, alpha 255), in both drawers, and while
+the words and meter fade in it is blended toward that charcoal as a solid
+colour rather than drawn with a lower alpha (`pill.track_color`). The block's
+right end is 1.5vh, the radius of the app tiles, the store buttons and the
+cards (`pill.LOGO_R`, 16.2 px at 1080p), which every words pill and the server's
+baked art take; the left end stays square against the screen's edge, and the
+badge stays a circle, a hold interpolating from that circle's radius to the
+block's. The shell's `#where` block carries the same 1.5vh, so the block and a
+notice over it read as one of the shell's own boxes.

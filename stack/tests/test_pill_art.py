@@ -71,14 +71,49 @@ def test_the_pill_sits_in_the_shell_s_logo_block():
     assert "--top-h: 12vh" in css and "height: 8vh" in where
     assert "calc(32vh / 3)" in where
     assert "width: 68vh" in where
+    # The block's right end is the app tiles' and cards' radius (1.5vh), not a
+    # circle: the owner asked for one radius across the shell (2026-11-21).
+    assert "border-radius: 0 1.5vh 1.5vh 0" in where
+    tile = css[css.index(".tile {"):]
+    assert "border-radius: 1.5vh" in tile[:tile.index("}")]
+    assert pill.LOGO_R == pytest.approx(1080 * 0.015)
     assert pill.LOGO_W == pytest.approx(1080 * 0.68)
     assert pill.LOGO_TOP == pytest.approx(1080 * 0.02)
     assert pill.LOGO_H == pytest.approx(1080 * 0.08)
     assert pill.LOGO_SPACE == pytest.approx(1080 * 0.32 / 3)
     assert pill.BADGE_CX == pytest.approx(pill.LOGO_SPACE / 2)
     assert pill.BADGE_CY == pytest.approx(pill.LOGO_TOP + pill.LOGO_H / 2)
-    left, top, _right, bottom, _r1, _r2 = pill.badge_box()
+    left, top, _right, bottom, r1, r2 = pill.tab_box()
+    assert top == pill.LOGO_TOP and bottom == pill.LOGO_TOP + pill.LOGO_H
+    # Square where it touches the screen's edge, the shell's radius at the
+    # round end (shell.css #where, .tile, .wrow, #card .item).
+    assert (r1, r2) == (0.0, pill.LOGO_R)
+    left, top, _right, bottom, r1, r2 = pill.badge_box()
     assert left >= 0 and top >= pill.LOGO_TOP and bottom <= pill.LOGO_TOP + pill.LOGO_H
+    assert r1 == r2 == pill.PILL_H / 2  # the badge stays a circle
+
+
+def test_the_meter_s_rest_is_opaque_at_any_fade():
+    # Owner, 2026-11-21: the unfilled bar was fully transparent, so it looked
+    # odd over the logo. Solid at full, and blended toward BG as a solid while
+    # the meter fades in, never drawn with a lower alpha.
+    assert pill.TRACK[3] == 255
+    assert pill.TRACK != pill.BG
+    assert pill.track_color(1.0) == pill.TRACK
+    assert pill.track_color(0.0) == pill.BG
+    for fade in (0.0, 0.25, 0.5, 1.0):
+        assert pill.track_color(fade)[3] == 255
+    # Opaque art: the track over the block never lets the logo through. t=0.6
+    # has the words and meter fully in and the fill still short of the end.
+    image = pytest.importorskip("PIL.Image")
+    art = pill.render_progress(0.6)
+    x = round(pill.LOGO_W - pill.PAD_RIGHT - 6)
+    y = round(pill.LOGO_TOP + pill.LOGO_H - pill.PAD_BOTTOM - pill.TRACK_H / 2)
+    assert art.getpixel((x, y)) == pill.TRACK
+    # Mid fade (t=0.4: fade 0.25) the track is a solid blend, not see-through.
+    _box, fade, _fill = pill.progress_shape(0.4)
+    assert 0 < fade < 1
+    assert pill.render_progress(0.4).getpixel((x, y)) == pill.track_color(fade)
 
 
 def test_the_progress_frames_are_drawn_from_the_badge_to_the_full_pill():
