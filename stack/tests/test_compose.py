@@ -21,7 +21,7 @@ def test_every_service_has_memory_limit():
 
 
 def test_env_example_lists_the_store_vars():
-    for name in ("INSTALL_MEM", "INSTALL_CACHE", "DOCKER_ROOT"):
+    for name in ("INSTALL_CACHE", "DOCKER_ROOT"):
         assert re.search(rf"^{name}=.", ENV_EXAMPLE, re.M), name
 
 
@@ -235,7 +235,6 @@ def test_runner_builds_app_images():
     assert env["DOCKER_ROOT_MOUNT"] == "/couchdogs/docker-root"
     assert env["DOCKER_CONFIG"] == "/cache/docker"
     assert env["CACHE_DIR"] == "/cache"
-    assert env["INSTALL_MEM"] == "${INSTALL_MEM:-4g}"
     # Room the builder's cache may take, trimmed after every install (I1c).
     assert env["INSTALL_CACHE"] == "${INSTALL_CACHE:-10g}"
 

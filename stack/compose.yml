@@ -190,8 +190,8 @@ services:
       DOCKER_ROOT_MOUNT: /couchdogs/docker-root
       DOCKER_CONFIG: /cache/docker
       CACHE_DIR: /cache
-      INSTALL_MEM: ${INSTALL_MEM:-4g}
-      # Room the builder's cache may take; it is trimmed after every install.
+      # Room the default builder's cache may take; it is trimmed after every
+      # install (the installed images themselves are not counted).
       INSTALL_CACHE: ${INSTALL_CACHE:-10g}
       # The store (ADR 0030): the signed index's image in the owner's private
       # repo. Empty until the store repo exists; the store then says it needs

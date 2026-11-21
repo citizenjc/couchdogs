@@ -61,7 +61,7 @@ class FakeDocker:
         return {"Id": self.ids.get(image), "Config": {"Labels": dict(self.images[image])}}
 
     def loaded(self, image, image_id="sha256:new"):
-        """What a good `buildx build --load -t image` leaves behind."""
+        """What a good `buildx build -t image` leaves behind."""
         self.images.setdefault(image, {})
         self.ids[image] = image_id
 
@@ -82,15 +82,20 @@ class Run:
     """Records argv and replays the lines set for each command.
 
     A later build of the same folder can answer differently; the first reply
-    wins, so a test says what happens the first time. A good base build
-    leaves the OCI layout it was told to write (buildx makes the folder);
-    on_success says what else a command that worked changes.
+    wins, so a test says what happens the first time. A good base build leaves
+    its image behind, labelled with the hash it was given, the way the docker
+    driver moves the tag and writes the label only on success; on_success says
+    what else a command that worked changes.
     """
 
     def __init__(self, replies=None, on_success=None):
         self.calls = []
         self.replies = dict(replies or {})
+        # No old builder unless a test says so: the probe answers 1, as buildx
+        # does for a name it does not know.
+        self.replies.setdefault(("inspect", install.OLD_BUILDER), (1, []))
         self.on_success = dict(on_success or {})
+        self.docker = None  # set by bed(), so a base build can leave its image
 
     def __call__(self, argv, on_line):
         self.calls.append(list(argv))
@@ -100,22 +105,32 @@ class Run:
             on_line(line)
         if code == 0:
             if key == ("build", "base"):
-                oci_dest(argv).mkdir(parents=True, exist_ok=True)
+                self.base_built(argv)
             if key in self.on_success:
                 self.on_success[key]()
         return code
 
+    def base_built(self, argv):
+        """The docker driver's effect: the tag now names this labelled image."""
+        if self.docker is None:
+            return
+        tag = argv[argv.index("-t") + 1]
+        label = argv[argv.index("--label") + 1]
+        key, value = label.split("=", 1)
+        self.docker.images[tag] = {key: value}
+        # A new hash is a new image: its id follows the label.
+        self.docker.ids[tag] = f"sha256:base-{value[:12]}"
+
     def built(self, name):
         return [argv for argv in self.calls if argv[2] == "build" and Path(argv[-1]).name == name]
+
+    def ran(self, *argv):
+        return any(call == list(argv) for call in self.calls)
 
 
 def run_key(argv):
     """(buildx subcommand, last argument's basename), e.g. ("build", "es-de")."""
     return argv[2], Path(argv[-1]).name
-
-
-def oci_dest(argv):
-    return Path(argv[argv.index("--output") + 1].split("dest=")[1].split(",")[0])
 
 
 class Stat:
@@ -146,8 +161,9 @@ def bed(tmp_path, replies=None, run=None, present=None, ids=None, start=None, fr
     write(images / "es-de" / "Dockerfile", "FROM couchdogs-base:local\n")
     write(images / "plex" / "Dockerfile", "FROM couchdogs-base:local\n")
     docker = FakeDocker(present, ids)
-    # No builder unless a test says it is there: the first install makes one.
-    run = run or Run({("inspect", install.BUILDER): (1, []), **(replies or {})})
+    run = run or Run(replies)
+    if isinstance(run, Run):
+        run.docker = docker
     values = {"IMAGES_DIR": str(images), "STATE_DIR": str(tmp_path / "state"), "CACHE_DIR": str(tmp_path / "state"),
               "DOCKER_ROOT_MOUNT": str(tmp_path / "docker-root")}
     values.update(env or {})
@@ -158,10 +174,17 @@ def bed(tmp_path, replies=None, run=None, present=None, ids=None, start=None, fr
                                store=store),
         images=images,
         state=tmp_path / "state",
-        base_oci=tmp_path / "state" / "base-oci",
         docker=docker,
         run=run,
     )
+
+
+def base_current(b, source=None):
+    """What a good base build leaves: the local base image with its hash label."""
+    b.docker.images[install.BASE_IMAGE] = {
+        install.SOURCE_LABEL: source or catalogue.base_hash(b.images)}
+    b.docker.ids[install.BASE_IMAGE] = "sha256:base"
+    return b
 
 
 def test_parse_progress_reads_step_steps_and_its_text():
@@ -175,120 +198,149 @@ def test_parse_progress_ignores_other_lines():
     assert install.parse_progress("") is None
 
 
-def test_first_install_creates_the_builder_then_base_then_app(tmp_path):
-    run = Run({("inspect", install.BUILDER): (1, []),
-               ("build", "base"): (0, []),
-               ("build", "es-de"): (0, [])})
+def test_parse_progress_ignores_the_docker_drivers_export_lines():
+    # The docker driver reports its export as steps without a count: they must
+    # neither move the bar nor end it.
+    for line in ("#16 exporting to image", "#16 exporting layers",
+                 "#16 writing image sha256:9f2",
+                 "#16 naming to docker.io/library/couchdogs-es-de:local"):
+        assert install.parse_progress(line) is None
+
+
+def test_first_install_builds_the_base_then_the_app_with_the_default_builder(tmp_path):
+    # The default builder (the docker driver) writes straight into Docker's
+    # image store, so nothing is exported and loaded again (ADR 0020's
+    # amendment); the base is a local image it can see.
+    run = Run({("build", "base"): (0, []), ("build", "es-de"): (0, [])})
     b = bed(tmp_path, run=run)
     b.inst.request(recipe("es-de"))
-    builder = "couchdogs-installer"
-    # A fresh sibling folder, swapped in only after a good base build: the
-    # old layout's blobs must not stay behind.
-    base = str(tmp_path / "state" / "base-oci")
-    base_new = base + ".new"
     source = catalogue.source_hash(b.images, "es-de")
+    base_source = catalogue.base_hash(b.images)
     assert run.calls == [
-        ["docker", "buildx", "inspect", builder],
-        # memory-swap equal to memory: no swap, as every Couchdogs container.
-        ["docker", "buildx", "create", "--name", builder, "--driver", "docker-container",
-         "--driver-opt", "memory=4g", "--driver-opt", "memory-swap=4g",
-         "--driver-opt", "cpu-shares=256"],
-        ["docker", "buildx", "build", "--builder", builder, "--progress", "plain",
-         "--output", f"type=oci,dest={base_new},tar=false", str(b.images / "base")],
-        ["docker", "buildx", "build", "--builder", builder, "--progress", "plain", "--load",
+        # The old capped builder is probed once, and is not there.
+        ["docker", "buildx", "inspect", install.OLD_BUILDER],
+        ["docker", "buildx", "build", "--builder", "default", "--progress", "plain",
+         "-t", install.BASE_IMAGE, "--label", f"couchdogs.source={base_source}",
+         str(b.images / "base")],
+        ["docker", "buildx", "build", "--builder", "default", "--progress", "plain",
          "-t", "couchdogs-es-de:local", "--label", f"couchdogs.source={source}",
-         "--build-context", f"couchdogs-base:local=oci-layout://{base}",
+         "--build-context",
+         f"couchdogs-base:local=docker-image://{install.BASE_IMAGE}",
          str(b.images / "es-de")],
-        # The builder's cache is trimmed after every install: it shares the
-        # host's Docker disk with every other service.
-        ["docker", "buildx", "prune", "--builder", builder, "--force",
+        # The cache is trimmed after every install: it shares the host's
+        # Docker disk with every other service.
+        ["docker", "buildx", "prune", "--builder", "default", "--force",
          "--all", "--keep-storage", "10g"],
     ]
     for argv in run.calls:
         assert argv[0] == "docker"
+    # No --load and no --output anywhere: the docker driver moves the tag.
+    assert not [a for argv in run.calls for a in argv if a in ("--load", "--output")]
 
 
-def test_the_base_hash_is_written_only_after_a_good_base_build(tmp_path):
-    b = bed(tmp_path, replies={("inspect", install.BUILDER): (0, []),
-                                    ("build", "base"): (0, [])})
-    assert not (b.state / "base-oci.source").exists()
+def test_the_base_image_is_labelled_with_its_hash(tmp_path):
+    b = bed(tmp_path)
     b.inst.request(recipe("es-de"))
-    assert (b.state / "base-oci.source").read_text().strip() == catalogue.base_hash(b.images)
+    assert b.docker.images[install.BASE_IMAGE] == {
+        install.SOURCE_LABEL: catalogue.base_hash(b.images)}
 
 
-def test_builder_creation_follows_install_mem(tmp_path):
-    b = bed(tmp_path, env={"INSTALL_MEM": "2g"})
+def test_a_current_base_is_not_built_again(tmp_path):
+    b = bed(tmp_path)
+    base_current(b)
     b.inst.request(recipe("es-de"))
-    create, = [argv for argv in b.run.calls if argv[2] == "create"]
-    assert "memory=2g" in create
-    # Equal memory and swap: the builder must not push the host's swap over.
-    assert "memory-swap=2g" in create
-
-
-def test_an_existing_builder_is_not_created_again(tmp_path):
-    b = bed(tmp_path, replies={("inspect", install.BUILDER): (0, [])})
-    b.inst.request(recipe("es-de"))
-    assert not [argv for argv in b.run.calls if argv[2] == "create"]
-
-
-def test_current_base_is_not_built_again(tmp_path):
-    b = bed(tmp_path, replies={("inspect", install.BUILDER): (0, [])})
-    (b.state / "base-oci").mkdir(parents=True)
-    (b.state / "base-oci.source").write_text(catalogue.base_hash(b.images) + "\n")
-    b.inst.request(recipe("es-de"))
-    assert not [argv for argv in b.run.calls if any(a.startswith("type=oci") for a in argv)]
+    assert b.run.built("base") == []
     assert len(b.run.built("es-de")) == 1
 
 
-def test_a_stale_base_hash_rebuilds_the_base(tmp_path):
-    b = bed(tmp_path, replies={("inspect", install.BUILDER): (0, [])})
-    (b.state / "base-oci").mkdir(parents=True)
-    (b.state / "base-oci.source").write_text("0" * 64 + "\n")
+def test_a_base_image_whose_label_differs_is_built_again(tmp_path):
+    b = bed(tmp_path)
+    base_current(b, source="0" * 64)
+    b.inst.request(recipe("es-de"))
+    assert len(b.run.built("base")) == 1
+    # And the new label is the current hash, so the next install keeps it.
+    assert b.docker.images[install.BASE_IMAGE][install.SOURCE_LABEL] == \
+        catalogue.base_hash(b.images)
+
+
+def test_a_rebuilt_base_removes_the_base_it_replaced(tmp_path):
+    # The old base keeps its couchdogs.source label once untagged, so the
+    # household's nightly prune of unlabelled images would never take it.
+    b = bed(tmp_path)
+    base_current(b, source="0" * 64)
+    b.inst.request(recipe("es-de"))
+    assert "sha256:base" in b.docker.removed
+    assert b.inst.status(recipe("es-de"))[0] != "failed"
+
+
+def test_a_failed_base_build_removes_nothing(tmp_path):
+    b = bed(tmp_path, replies={("build", "base"): (1, ["boom"])})
+    base_current(b, source="0" * 64)
+    b.inst.request(recipe("es-de"))
+    assert b.docker.removed == []
+
+
+def test_a_base_image_without_the_label_is_built_again(tmp_path):
+    # A base built before the label existed, or by hand: no label, so nothing
+    # says it is the base the app Dockerfiles need.
+    b = bed(tmp_path, present={install.BASE_IMAGE: {}})
     b.inst.request(recipe("es-de"))
     assert len(b.run.built("base")) == 1
 
 
-def test_the_base_is_exported_into_a_fresh_folder_and_swapped_in(tmp_path):
-    # Exporting over the old layout kept its stale blobs, so every base pin
-    # bump piled another copy onto the host's Docker disk (I1b).
-    seen = {}
-
-    def run(argv, on_line):
-        if run_key(argv) == ("build", "base"):
-            dest = oci_dest(argv)
-            seen["dest"] = dest
-            seen["existed_before"] = dest.exists()
-            (dest / "blobs").mkdir(parents=True)
-        return 0
-
-    b = bed(tmp_path, run=run)
-    (b.state / "base-oci" / "blobs" / "old").mkdir(parents=True)
-    (b.state / "base-oci.source").write_text("0" * 64 + "\n")
-    (b.state / "base-oci.new").mkdir()
-    b.inst.request(recipe("es-de"))
-    assert seen["dest"] == b.base_oci.with_name("base-oci.new")
-    # A folder left behind by a crashed install goes before this build.
-    assert seen["existed_before"] is False
-    # One rename after a good build: the new layout, none of the old blobs.
-    assert (b.base_oci / "blobs").is_dir()
-    assert not (b.base_oci / "blobs" / "old").exists()
-    assert not (b.state / "base-oci.new").exists()
-    # The hash file is written after the swap, so a crash rebuilds the base.
-    assert (b.state / "base-oci.source").read_text().strip() == catalogue.base_hash(b.images)
-
-
-def test_a_failed_base_build_leaves_the_old_base_alone(tmp_path):
-    b = bed(tmp_path, replies={("inspect", install.BUILDER): (0, []),
-                               ("build", "base"): (1, ["no space left on device"])})
-    (b.state / "base-oci").mkdir(parents=True)
-    (b.state / "base-oci.source").write_text("0" * 64 + "\n")
+def test_a_failed_base_build_leaves_the_old_base_tag_untouched(tmp_path):
+    # Docker's driver moves a tag only on success, so the old base image (and
+    # its label) is still there when the base build fails.
+    b = bed(tmp_path, replies={("build", "base"): (1, ["no space left on device"])})
+    base_current(b, source="0" * 64)
     b.inst.request(recipe("es-de"))
     assert b.inst.status(recipe("es-de"))[0] == "failed"
-    # The old layout and its hash still describe what is there.
-    assert (b.state / "base-oci").is_dir()
-    assert (b.state / "base-oci.source").read_text() == "0" * 64 + "\n"
-    assert not (b.state / "base-oci.new").exists()
+    assert b.docker.images[install.BASE_IMAGE] == {install.SOURCE_LABEL: "0" * 64}
     assert not b.run.built("es-de")
+    # The failure's own lines are what the card shows.
+    assert "no space left on device" in b.inst.status(recipe("es-de"))[2]
+
+
+def test_the_old_builder_is_removed_once_and_its_failure_is_ignored(tmp_path):
+    # A docker-container builder keeps several GB of cache no install will
+    # ever use again: the first install gives it back.
+    b = bed(tmp_path, replies={("inspect", install.OLD_BUILDER): (0, []),
+                               ("rm", install.OLD_BUILDER): (1, ["cannot remove"])})
+    b.inst.request(recipe("es-de"))
+    assert b.inst.status(recipe("es-de"))[0] != "failed"
+    assert len(b.run.built("es-de")) == 1
+    # Once per runner, not once per install.
+    b.inst.request(recipe("es-de"))
+    assert b.run.calls.count(["docker", "buildx", "inspect", install.OLD_BUILDER]) == 1
+    assert b.run.calls.count(["docker", "buildx", "rm", install.OLD_BUILDER]) == 1
+
+
+def test_no_old_builder_means_nothing_to_remove(tmp_path):
+    b = bed(tmp_path)
+    b.inst.request(recipe("es-de"))
+    assert not b.run.ran("docker", "buildx", "rm", install.OLD_BUILDER)
+
+
+def test_the_old_base_oci_folders_go_on_the_first_install(tmp_path):
+    # The capped builder could only see the base as an OCI layout on disk;
+    # nothing reads those folders now, and they are several GB.
+    b = bed(tmp_path)
+    (b.state / "base-oci" / "blobs").mkdir(parents=True)
+    (b.state / "base-oci.new").mkdir()
+    (b.state / "base-oci.source").write_text("0" * 64 + "\n")
+    b.inst.request(recipe("es-de"))
+    assert not (b.state / "base-oci").exists()
+    assert not (b.state / "base-oci.new").exists()
+    assert not (b.state / "base-oci.source").exists()
+    assert b.inst.status(recipe("es-de"))[0] != "failed"
+
+
+def test_the_old_builder_cleanup_is_not_in_the_error_log(tmp_path):
+    b = bed(tmp_path, replies={("inspect", install.OLD_BUILDER): (0, ["inspect noise"]),
+                               ("rm", install.OLD_BUILDER): (1, ["rm noise"]),
+                               ("build", "es-de"): (1, ["the real failure"])})
+    b.inst.request(recipe("es-de"))
+    assert b.inst.status(recipe("es-de"))[2] == "the real failure"
 
 
 def test_status_walks_from_install_to_waiting_to_installing(tmp_path):
@@ -297,8 +349,6 @@ def test_status_walks_from_install_to_waiting_to_installing(tmp_path):
     plex = recipe("plex", title="Plex")
 
     def run(argv, on_line):
-        if run_key(argv) == ("build", "base"):
-            oci_dest(argv).mkdir(parents=True, exist_ok=True)
         if run_key(argv) == ("build", "es-de"):
             on_line("#8 [3/9] RUN dnf install -y x")
             seen["es"] = seen["inst"].status(es)
@@ -326,8 +376,6 @@ def test_progress_before_the_first_step_line(tmp_path):
     seen = {}
 
     def run(argv, on_line):
-        if run_key(argv) == ("build", "base"):
-            oci_dest(argv).mkdir(parents=True, exist_ok=True)
         if run_key(argv) == ("build", "es-de"):
             seen["app"] = seen["inst"].status(recipe("es-de"))
         return 0
@@ -648,8 +696,7 @@ def test_a_queued_pull_and_a_queued_build_run_one_at_a_time(tmp_path):
         if run_key(argv)[0] == "build":
             enter(run_key(argv)[1])
             try:
-                if run_key(argv)[1] == "base":
-                    oci_dest(argv).mkdir(parents=True, exist_ok=True)
+                time.sleep(0.01)
             finally:
                 inside.release()
         return 0
@@ -685,8 +732,7 @@ def test_a_store_build_uses_the_cached_folder_and_our_hash(tmp_path):
     build, = b.run.built("plex")
     assert build[-1] == str(cached)
     assert f"couchdogs.source={expected}" in build
-    assert f"couchdogs-base:local=oci-layout://{b.base_oci}" in build
-    assert (b.state / "base-oci.source").read_text().strip() == catalogue.base_hash(b.images)
+    assert f"couchdogs-base:local=docker-image://{install.BASE_IMAGE}" in build
 
 
 def test_a_missing_build_folder_is_refused_with_the_catalogue_text(tmp_path):
@@ -701,8 +747,7 @@ def test_a_missing_build_folder_is_refused_with_the_catalogue_text(tmp_path):
 
 def test_a_failed_app_build_keeps_the_last_thirty_lines(tmp_path):
     lines = [f"line {i}" for i in range(40)]
-    b = bed(tmp_path, replies={("inspect", install.BUILDER): (0, []),
-                                    ("build", "base"): (0, []),
+    b = bed(tmp_path, replies={("build", "base"): (0, []),
                                     ("build", "es-de"): (1, lines)})
     b.inst.request(recipe("es-de"))
     state, progress, error = b.inst.status(recipe("es-de"))
@@ -713,18 +758,15 @@ def test_a_failed_app_build_keeps_the_last_thirty_lines(tmp_path):
 
 
 def test_a_failed_base_build_skips_the_app(tmp_path):
-    b = bed(tmp_path, replies={("inspect", install.BUILDER): (0, []),
-                                    ("build", "base"): (1, ["no space left on device"])})
+    b = bed(tmp_path, replies={("build", "base"): (1, ["no space left on device"])})
     b.inst.request(recipe("es-de"))
     assert [Path(argv[-1]).name for argv in b.run.calls if argv[2] == "build"] == ["base"]
     assert not b.run.built("es-de")
     assert b.inst.status(recipe("es-de"))[0] == "failed"
-    assert not (b.state / "base-oci.source").exists()
 
 
 def test_a_second_request_clears_a_failure(tmp_path):
-    b = bed(tmp_path, replies={("inspect", install.BUILDER): (0, []),
-                                    ("build", "es-de"): (1, ["boom"])})
+    b = bed(tmp_path, replies={("build", "es-de"): (1, ["boom"])})
     b.inst.request(recipe("es-de"))
     assert b.inst.status(recipe("es-de"))[0] == "failed"
     # The image is there all the same (the old one): still failed, until asked.
@@ -741,15 +783,14 @@ def previous(tmp_path, replies=None):
     """An installer whose tag already points at an image from an older build."""
     return bed(tmp_path, present={"couchdogs-es-de:local": {}},
                ids={"couchdogs-es-de:local": "sha256:old"},
-               replies={("inspect", install.BUILDER): (0, []),
-                        ("build", "base"): (0, []), **(replies or {})})
+               replies={("build", "base"): (0, []), **(replies or {})})
 
 
 def test_an_update_removes_the_image_the_tag_had_before(tmp_path):
-    # --load moves the tag, so the old image loses its only name and nothing
+    # The build moves the tag, so the old image loses its only name and nothing
     # in the store would ever reclaim it: the host's disk is shared.
     holder = {}
-    run = Run({("inspect", install.BUILDER): (0, []), ("build", "base"): (0, []),
+    run = Run({("build", "base"): (0, []),
                ("build", "es-de"): (0, [])},
               on_success={("build", "es-de"): lambda: holder["b"].docker.loaded(
                   "couchdogs-es-de:local")})
@@ -787,7 +828,7 @@ def test_a_previous_image_docker_will_not_drop_is_kept(tmp_path, status, capsys)
     # 409: a stopping container still holds it. 404: someone else removed it.
     # Neither may fail an install that just succeeded.
     holder = {}
-    run = Run({("inspect", install.BUILDER): (0, []), ("build", "base"): (0, []),
+    run = Run({("build", "base"): (0, []),
                ("build", "es-de"): (0, [])},
               on_success={("build", "es-de"): lambda: holder["b"].docker.loaded(
                   "couchdogs-es-de:local")})
@@ -808,6 +849,8 @@ def test_builds_run_one_at_a_time_and_in_order(tmp_path):
     lock = threading.Lock()
     inside = threading.Lock()
 
+    holder = {}
+
     def run(argv, on_line):
         sub, name = run_key(argv)
         if sub != "build":
@@ -818,15 +861,18 @@ def test_builds_run_one_at_a_time_and_in_order(tmp_path):
             with lock:
                 order.append(name)
             if name == "base":
-                Path(argv[argv.index("--output") + 1].split("dest=")[1].split(",")[0]).mkdir(
-                    parents=True, exist_ok=True)
+                # What the docker driver leaves: the labelled base image, so
+                # the second install does not build the base again.
+                b = holder["b"]
+                b.docker.images[install.BASE_IMAGE] = {
+                    install.SOURCE_LABEL: catalogue.base_hash(b.images)}
             time.sleep(0.01)
         finally:
             inside.release()
         return 0
 
-    b = bed(tmp_path, run=run,
-            start=lambda fn: threading.Thread(target=fn, daemon=True).start())
+    b = holder["b"] = bed(tmp_path, run=run,
+                          start=lambda fn: threading.Thread(target=fn, daemon=True).start())
     b.inst.request(recipe("es-de"))
     b.inst.request(recipe("plex", title="Plex"))
     deadline = time.time() + 10
@@ -839,9 +885,8 @@ def test_builds_run_one_at_a_time_and_in_order(tmp_path):
 def test_paths_come_from_the_environment_with_defaults():
     inst = install.Installer({}, FakeDocker())
     assert inst.images_dir == BASE
-    assert inst.base_oci == Path("/cache/base-oci")
     assert inst.docker_config == "/cache/docker"
-    assert inst.install_mem == "4g"
+    assert inst.cache_dir == Path("/cache")
     assert inst.install_cache == "10g"
 
 
@@ -875,8 +920,8 @@ def test_a_starter_that_raises_does_not_stick_the_queue(tmp_path):
     assert not b.inst.busy("es-de")
 
 
-def test_the_builder_probe_is_not_in_the_error_log(tmp_path):
-    b = bed(tmp_path, replies={("inspect", install.BUILDER): (0, ["inspect noise"]),
+def test_the_old_builder_probe_is_not_in_the_error_log(tmp_path):
+    b = bed(tmp_path, replies={("inspect", install.OLD_BUILDER): (0, ["inspect noise"]),
                                ("build", "es-de"): (1, ["the real failure"])})
     b.inst.request(recipe("es-de"))
     _, _, error = b.inst.status(recipe("es-de"))
@@ -886,10 +931,9 @@ def test_the_builder_probe_is_not_in_the_error_log(tmp_path):
 def test_the_builder_cache_is_trimmed_after_a_failed_build(tmp_path):
     # BuildKit's own GC is generous on a big disk; every install, good or bad,
     # leaves the cache no bigger than INSTALL_CACHE (I1c).
-    b = bed(tmp_path, replies={("inspect", install.BUILDER): (0, []),
-                               ("build", "es-de"): (1, ["boom"])})
+    b = bed(tmp_path, replies={("build", "es-de"): (1, ["boom"])})
     b.inst.request(recipe("es-de"))
-    assert b.run.calls[-1] == ["docker", "buildx", "prune", "--builder", install.BUILDER,
+    assert b.run.calls[-1] == ["docker", "buildx", "prune", "--builder", "default",
                                "--force", "--all", "--keep-storage", "10g"]
     assert b.inst.status(recipe("es-de"))[0] == "failed"
 
@@ -901,8 +945,7 @@ def test_the_cache_room_follows_install_cache(tmp_path):
 
 
 def test_a_failed_prune_does_not_fail_the_install(tmp_path):
-    b = bed(tmp_path, replies={("inspect", install.BUILDER): (0, []),
-                               ("prune", "10g"): (1, ["cannot prune"])})
+    b = bed(tmp_path, replies={("prune", "10g"): (1, ["cannot prune"])})
     b.inst.request(recipe("es-de"))
     assert b.inst.status(recipe("es-de"))[0] != "failed"
     assert len(b.run.built("es-de")) == 1
@@ -910,8 +953,7 @@ def test_a_failed_prune_does_not_fail_the_install(tmp_path):
 
 def test_the_prune_is_not_part_of_the_failure_log(tmp_path):
     # Only an app's own build lines belong in the card's Details.
-    b = bed(tmp_path, replies={("inspect", install.BUILDER): (0, []),
-                               ("build", "es-de"): (1, ["the real failure"]),
+    b = bed(tmp_path, replies={("build", "es-de"): (1, ["the real failure"]),
                                ("prune", "10g"): (1, ["prune noise"])})
     b.inst.request(recipe("es-de"))
     assert b.inst.status(recipe("es-de"))[2] == "the real failure"
@@ -975,10 +1017,9 @@ def test_the_real_run_gives_the_child_its_own_docker_config(tmp_path):
     assert (state / "docker").is_dir()
 
 
-def test_base_oci_under_cache_dir():
+def test_the_cache_dir_holds_dockers_client_state():
     inst = install.Installer({"CACHE_DIR": "/c", "STATE_DIR": "/s"}, FakeDocker())
-    assert inst.base_oci == Path("/c/base-oci")
-    assert inst.base_source == Path("/c/base-oci.source")
+    assert inst.cache_dir == Path("/c")
     assert inst.docker_config == "/c/docker"
 
 
