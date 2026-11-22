@@ -8,6 +8,12 @@ Build a source tree (CI does the same before every build):
 ../scripts/apply.sh android dest
 ```
 
+The auto-open decision logic carries no Android calls, so its unit test runs on the JVM against an applied tree (the patch adds the JUnit dependency):
+
+```
+cd dest && ./gradlew :app:testNonRootDebugUnitTest
+```
+
 ## Icons
 
 The launcher icons (all densities), the adaptive-icon foregrounds and the TV banner in `assets/` are rendered from the brand SVGs in `brand/` by `generate-icons.py`:
