@@ -314,8 +314,133 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    # The release key lives in the client-signing environment, which only a tag
+    # may use: Android refuses an update signed with another key, so a
+    # debug-signed build published once could never be replaced. Off a tag the
+    # expression leaves the job with no environment at all, so a dispatch run
+    # (the check) cannot read the key and builds with the fallback below.
+    environment:
+      name: ${{ github.ref_type == 'tag' && 'client-signing' || '' }}
     steps:
-      - run: echo "Android client build is added in task 7"
+      - name: Checkout Couchdogs
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Apply patches
+        run: bash client/scripts/apply.sh android src
+      # The pinned tree says what it needs (app/build.gradle): compileSdk 37,
+      # NDK 29.0.14206865, Java 17 source and target. Upstream publishes no CI
+      # of its own, so there is no recipe to copy for the rest. The platform
+      # package is android-37.0 (AGP 9 names platforms by minor version), and
+      # 36.0.0 is the build-tools AGP 9.4.0 built the pinned tree with, so it is
+      # also the aapt2 and apksigner the checks below use.
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up the Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: 'platforms;android-37.0 build-tools;36.0.0 ndk;29.0.14206865'
+      # Same rule as the desktop jobs: a client-vX.Y.Z tag names the version
+      # (the About row shows Moonlight's own next to it), a dispatch build says
+      # "dev".
+      - name: Version the build from the client tag
+        if: github.ref_type == 'tag' && startsWith(github.ref_name, 'client-v')
+        run: echo "COUCHDOGS_CLIENT_VERSION=${GITHUB_REF_NAME#client-v}" >> "$GITHUB_ENV"
+      # Android refuses an update whose versionCode is not above the installed
+      # one, so every APK we build counts up from upstream's own code (the
+      # fallback the identity patch leaves in app/build.gradle). Read it from
+      # the patched tree rather than repeating it here: a UPSTREAM bump that
+      # moves it changes the tree, and a pattern that no longer matches fails
+      # instead of silently reusing a stale base.
+      - name: Give the APK a rising versionCode
+        run: |
+          set -euo pipefail
+          upstream=$(sed -n 's/.*CLIENT_VERSION_CODE") ?: "\([0-9][0-9]*\)".*/\1/p' src/app/build.gradle)
+          [ -n "$upstream" ] || { echo "no CLIENT_VERSION_CODE fallback in src/app/build.gradle"; exit 1; }
+          echo "CLIENT_VERSION_CODE=$((upstream + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+      # A tag must never publish the debug key by accident. All four secrets
+      # come from the environment set above; the patch reads the keystore
+      # through ANDROID_KEYSTORE_* names, so two of them are renamed here.
+      - name: Prepare the signing key
+        if: github.ref_type == 'tag'
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in KEYSTORE_B64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::client-signing has no $name; a tag build must be signed with the Couchdogs key, never debug-signed"
+              exit 1
+            fi
+          done
+          keystore="$RUNNER_TEMP/couchdogs.keystore"
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$keystore"
+          chmod 600 "$keystore"
+          # Written into the environment rather than passed to the build step's
+          # env:, because an ANDROID_KEYSTORE_FILE that is set but empty would
+          # count as "signing configured" to the patch. Absent is the only way
+          # to ask for the debug-key fallback.
+          {
+            echo "ANDROID_KEYSTORE_FILE=$keystore"
+            echo "ANDROID_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "ANDROID_KEYSTORE_ALIAS=$KEY_ALIAS"
+            echo "ANDROID_KEYSTORE_KEY_PASSWORD=$KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+      # testNonRootDebugUnitTest is the patch's auto-open test; it is a JVM test
+      # and needs no device. assembleNonRootRelease is what we ship: with no
+      # keystore in the environment the identity patch signs it with the debug
+      # key, so a dispatch run still produces an installable APK.
+      - name: Test and build
+        working-directory: src
+        run: ./gradlew --no-daemon :app:testNonRootDebugUnitTest :app:assembleNonRootRelease
+      - name: Package
+        run: |
+          set -euo pipefail
+          apk=$(find src/app/build/outputs/apk/nonRoot/release -maxdepth 1 -name '*.apk' -print -quit)
+          [ -n "$apk" ] || { echo "no release APK was produced"; exit 1; }
+          cp "$apk" "$GITHUB_WORKSPACE/Couchdogs-android.apk"
+      # Moved here from the identity task: no other job had an SDK to run aapt.
+      # This reads the built APK, so it checks the merged manifest and the
+      # resources, which is what a TV and a store see, not the source.
+      - name: Check the APK's identity
+        run: |
+          set -euo pipefail
+          badging=$("$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging Couchdogs-android.apk)
+          package=$(printf '%s\n' "$badging" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          label=$(printf '%s\n' "$badging" | sed -n "s/^application-label:'\(.*\)'$/\1/p")
+          [ "$package" = org.couchdogs.client ] ||
+            { echo "APK package is '$package', not org.couchdogs.client"; exit 1; }
+          [ "$label" = Couchdogs ] ||
+            { echo "APK label is '$label', not Couchdogs"; exit 1; }
+          printf '%s\n' "$badging" | grep -q '^leanback-launchable-activity:' ||
+            { echo "APK has no leanback launcher entry, so no TV would list it"; exit 1; }
+      # The identity patch falls back to the debug key when ANDROID_KEYSTORE_FILE
+      # is unset, and that fallback is silent. Catch it before the release job
+      # does, because by then the APK is public and could never be updated.
+      - name: Check a tag APK is not debug-signed
+        if: github.ref_type == 'tag'
+        run: |
+          set -euo pipefail
+          certs=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs Couchdogs-android.apk)
+          if printf '%s\n' "$certs" | grep -qi 'CN=Android Debug'; then
+            echo "the APK is debug-signed; client-signing did not reach the build"
+            exit 1
+          fi
+          printf '%s\n' "$certs" | grep -q '^Signer #1 certificate DN:' ||
+            { echo "the APK is not signed"; exit 1; }
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Couchdogs-android.apk
+          path: Couchdogs-android.apk
+          compression-level: 0
+          if-no-files-found: error
 
   # One job uploads every package, so parallel builds never race to create
   # the same release. A dispatch run builds everything but uploads nothing,
@@ -342,6 +467,13 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          # The four asset names are a promise to the install docs and to
+          # anyone's download link; a renamed artifact would otherwise only
+          # show up as a missing file on a published release.
+          for asset in Couchdogs-windows-x64.zip Couchdogs-macos.dmg \
+            Couchdogs-linux-x86_64.AppImage Couchdogs-android.apk; do
+            [ -f "packages/$asset" ] || { echo "release is missing $asset"; exit 1; }
+          done
           # The body names the upstreams we fork, so read the pins rather
           # than repeating the tags here.
           . client/moonlight-qt/UPSTREAM
@@ -354,6 +486,10 @@ jobs:
           Upstream releases: moonlight-qt ${qt_tag}, moonlight-android ${android_tag}.
 
           The patch series and how to rebuild from source: https://github.com/${GITHUB_REPOSITORY}/tree/${GITHUB_REF_NAME}/client
+
+          The desktop builds are unsigned, so each OS warns once on the first open. Windows SmartScreen: "More info", then "Run anyway". macOS Gatekeeper: open Couchdogs.app once, then System Settings, Privacy & Security, "Open Anyway" (or run xattr -d com.apple.quarantine /Applications/Couchdogs.app once). Linux: chmod +x Couchdogs-linux-x86_64.AppImage first.
+
+          The APK is signed with the Couchdogs release key and installs beside stock Moonlight, since it has its own app id.
           EOF
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release create "$GITHUB_REF_NAME" --verify-tag -F release-body.md
