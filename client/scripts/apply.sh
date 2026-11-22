@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Builds a Couchdogs client source tree: clone the upstream Moonlight release
 # pinned in client/moonlight-<flavor>/UPSTREAM, check the commit, copy assets/
-# over the tree, then git-am our patch series in name order. CI runs this
-# before every build; a patch that stops applying fails the build, which is
-# the signal to rebase the series on the new release.
+# over the tree (committed, so the patches may rename or delete those files),
+# then git-am our patch series in name order. CI runs this before every build;
+# a patch that stops applying fails the build, which is the signal to rebase
+# the series on the new release.
 #
 #   apply.sh <qt|android> <dest-dir>
 #
@@ -54,8 +55,15 @@ HEAD_COMMIT=$(git -C "$DEST" rev-parse HEAD)
 [ "$HEAD_COMMIT" = "$COMMIT" ] ||
 	die "$REPO tag $TAG is $HEAD_COMMIT, UPSTREAM pins $COMMIT"
 
-if [ -d "$DIR/assets" ]; then
+# An empty assets/ folder (the scaffold's default) is no assets at all.
+if [ -d "$DIR/assets" ] && [ -n "$(ls -A "$DIR/assets")" ]; then
 	cp -a "$DIR/assets/." "$DEST/"
+	# The assets are committed before the series is applied: a patch may
+	# rename or delete a file an asset replaced, and git am refuses to do
+	# either to an uncommitted local change.
+	git -C "$DEST" add -A
+	git -C "$DEST" -c user.name=couchdogs -c user.email=couchdogs@invalid \
+		commit -qm "Couchdogs assets"
 fi
 
 for patch in "$DIR"/patches/*.patch; do

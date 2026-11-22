@@ -29,6 +29,12 @@ jobs:
           persist-credentials: false
       - name: Apply patches
         run: bash client/scripts/apply.sh qt src
+      # client-vX.Y.Z -> COUCHDOGS_CLIENT_VERSION=X.Y.Z for qmake (shown in
+      # the About dialog). Dispatch builds, which have no tag, keep the
+      # default "dev".
+      - name: Version the build from the client tag
+        if: github.ref_type == 'tag' && startsWith(github.ref_name, 'client-v')
+        run: echo "COUCHDOGS_CLIENT_VERSION=${GITHUB_REF_NAME#client-v}" >> "$GITHUB_ENV"
       # The recipe below is moonlight-qt v6.2.0's own build-appimage.yml, the
       # one that built the release we pin. The refs are pinned by the SHAs of
       # upstream's release-3.4.18 / release-2.32.74 tags (v6.2.0 named the

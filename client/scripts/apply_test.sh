@@ -77,7 +77,22 @@ grep -q '^world$' "$WORK/dest-good/file.txt" ||
 	fail "good patch did not change file.txt"
 [ -f "$WORK/dest-good/extra.txt" ] || fail "assets/ were not copied"
 
-# 2. The bad patch fails the run and is named in the output.
+# 2. A patch may rename a file an asset replaced: the assets are committed
+# before the series is applied, so the rename carries the asset's content.
+git clone -q "file://$UP" "$WORK/renamesrc"
+git -C "$WORK/renamesrc" mv file.txt renamed.txt
+git -C "$WORK/renamesrc" -c user.name=fixture -c user.email=fixture@invalid \
+	commit -qm "rename the file"
+git -C "$WORK/renamesrc" format-patch -1 --stdout >"$WORK/0001-rename.patch"
+make_client_tree
+cp "$WORK/0001-rename.patch" "$CLIENT/moonlight-qt/patches/"
+echo asset >"$CLIENT/moonlight-qt/assets/file.txt"
+run_apply "$WORK/dest-rename" || fail "renaming an asset file should apply"
+[ ! -e "$WORK/dest-rename/file.txt" ] || fail "file.txt should be gone"
+grep -q '^asset$' "$WORK/dest-rename/renamed.txt" ||
+	fail "renamed.txt should carry the asset's content"
+
+# 3. The bad patch fails the run and is named in the output.
 make_client_tree
 cp "$WORK/0001-good.patch" "$WORK/0002-bad.patch" \
 	"$CLIENT/moonlight-qt/patches/"
@@ -87,7 +102,7 @@ fi
 grep -q '0002-bad.patch' "$WORK/bad.out" ||
 	fail "failure output does not name 0002-bad.patch: $(cat "$WORK/bad.out")"
 
-# 3. A wrong COMMIT pin is refused.
+# 4. A wrong COMMIT pin is refused.
 make_client_tree
 printf 'REPO=file://%s\nTAG=v1\nCOMMIT=%s\n' "$UP" \
 	"$(printf '0%.0s' $(seq 40))" >"$CLIENT/moonlight-qt/UPSTREAM"

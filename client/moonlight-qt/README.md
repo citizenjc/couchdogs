@@ -1,6 +1,6 @@
 # Couchdogs client for desktop (moonlight-qt)
 
-A patch series on pinned releases of [moonlight-qt](https://github.com/moonlight-stream/moonlight-qt) that turns it into the Couchdogs client. `UPSTREAM` records the release: `REPO`, `TAG`, and the exact `COMMIT` the tag must resolve to (the pin is refused if the tag moves). `assets/`, when present, is copied over the cloned tree, then `patches/*.patch` is applied in name order with `git am --3way`.
+A patch series on pinned releases of [moonlight-qt](https://github.com/moonlight-stream/moonlight-qt) that turns it into the Couchdogs client. `UPSTREAM` records the release: `REPO`, `TAG`, and the exact `COMMIT` the tag must resolve to (the pin is refused if the tag moves). `assets/`, when present, is copied over the cloned tree and committed, then `patches/*.patch` is applied in name order with `git am --3way` (the commit is why a patch may rename or delete a file an asset replaced).
 
 Build a source tree (CI does the same before every build):
 

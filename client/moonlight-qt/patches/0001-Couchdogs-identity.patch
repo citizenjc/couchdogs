@@ -1,0 +1,629 @@
+From 87cef3be254857f4ae0c83750e237dd62724bdd0 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Jo=C3=A3o=20Campos?= <0heyjc@gmail.com>
+Date: Sun, 22 Nov 2026 00:59:49 +0000
+Subject: [PATCH] Give the app its Couchdogs identity
+
+The user-visible names, window title, desktop entry, AppImage metadata
+and About dialog say Couchdogs, and the Qt organisation/application
+identity is our own so settings and pairing identity live apart from
+stock Moonlight. The update check never runs: our releases come from
+the Couchdogs repository, not moonlight-stream.org.
+
+Icons are replaced by the Couchdogs assets, which apply.sh copies over
+the tree before this patch applies; res/moonlight.svg is renamed to
+res/couchdogs.svg here.
+
+Couchdogs client, GPLv3, based on moonlight-qt by the Moonlight Game
+Streaming Project (https://github.com/moonlight-stream/moonlight-qt);
+Couchdogs repository: https://github.com/citizenjc/couchdogs
+---
+ app/Info.plist                                |  6 +-
+ app/Moonlight.exe.manifest                    |  2 +-
+ app/app.pro                                   | 17 ++--
+ app/backend/autoupdatechecker.cpp             | 29 ++----
+ app/backend/systemproperties.cpp              |  1 +
+ app/backend/systemproperties.h                |  2 +
+ app/cli/commandlineparser.cpp                 |  4 +-
+ ...ml => com.couchdogs.Couchdogs.appdata.xml} |  6 +-
+ ...esktop => com.couchdogs.Couchdogs.desktop} |  6 +-
+ app/gui/PcView.qml                            | 12 +--
+ app/gui/SettingsView.qml                      | 12 +--
+ app/gui/StreamSegue.qml                       |  2 +-
+ app/gui/main.qml                              | 90 ++++++++++++++++++-
+ app/main.cpp                                  | 20 +++--
+ app/res/{moonlight.svg => couchdogs.svg}      |  0
+ app/resources.qrc                             |  2 +-
+ app/streaming/session.cpp                     |  4 +-
+ scripts/generate-ico.sh                       |  4 +-
+ 18 files changed, 148 insertions(+), 71 deletions(-)
+ rename app/deploy/linux/{com.moonlight_stream.Moonlight.appdata.xml => com.couchdogs.Couchdogs.appdata.xml} (99%)
+ rename app/deploy/linux/{com.moonlight_stream.Moonlight.desktop => com.couchdogs.Couchdogs.desktop} (67%)
+ rename app/res/{moonlight.svg => couchdogs.svg} (100%)
+
+diff --git a/app/Info.plist b/app/Info.plist
+index 24980b77..77796dfb 100644
+--- a/app/Info.plist
++++ b/app/Info.plist
+@@ -13,7 +13,7 @@
+ 	<key>CFBundleIconFile</key>
+ 	<string>moonlight</string>
+ 	<key>CFBundleIdentifier</key>
+-	<string>com.moonlight-stream.Moonlight</string>
++	<string>org.couchdogs.Couchdogs</string>
+ 	<key>NSHighResolutionCapable</key>
+ 	<true/>
+ 	<key>CFBundlePackageType</key>
+@@ -41,7 +41,7 @@
+ 		<true/>
+ 	</dict>
+ 	<key>NSLocalNetworkUsageDescription</key>
+-	<string>Moonlight uses the local network to connect to your gaming PC for streaming.</string>
++	<string>Couchdogs uses the local network to connect to your host for streaming.</string>
+ 	<key>NSBonjourServices</key>
+ 	<array>
+ 		<string>_nvstream._tcp</string>
+@@ -51,7 +51,7 @@
+ 	<key>CFBundleShortVersionString</key>
+ 	<string>VERSION</string>
+ 	<key>CFBundleDisplayName</key>
+-	<string>Moonlight</string>
++	<string>Couchdogs</string>
+     <key>LSApplicationCategoryType</key>
+ 	<string>public.app-category.games</string>
+ </dict>
+diff --git a/app/Moonlight.exe.manifest b/app/Moonlight.exe.manifest
+index ed3a584d..164531d0 100644
+--- a/app/Moonlight.exe.manifest
++++ b/app/Moonlight.exe.manifest
+@@ -7,7 +7,7 @@
+             </requestedPrivileges>
+         </security>
+     </trustInfo>
+-    <description>Moonlight Game Streaming</description>
++    <description>Couchdogs Game Streaming</description>
+     <asmv3:application>
+         <asmv3:windowsSettings>
+             <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+diff --git a/app/app.pro b/app/app.pro
+index 1c0661b3..961690ba 100644
+--- a/app/app.pro
++++ b/app/app.pro
+@@ -533,13 +533,13 @@ unix:!macx: {
+ 
+     target.path = $$PREFIX/$$BINDIR/
+ 
+-    desktop.files = deploy/linux/com.moonlight_stream.Moonlight.desktop
++    desktop.files = deploy/linux/com.couchdogs.Couchdogs.desktop
+     desktop.path = $$PREFIX/$$DATADIR/applications/
+ 
+-    icons.files = res/moonlight.svg
++    icons.files = res/couchdogs.svg
+     icons.path = $$PREFIX/$$DATADIR/icons/hicolor/scalable/apps/
+ 
+-    appstream.files = deploy/linux/com.moonlight_stream.Moonlight.appdata.xml
++    appstream.files = deploy/linux/com.couchdogs.Couchdogs.appdata.xml
+     appstream.path = $$PREFIX/$$DATADIR/metainfo/
+ 
+     INSTALLS += target desktop icons appstream
+@@ -547,8 +547,8 @@ unix:!macx: {
+ win32 {
+     RC_ICONS = moonlight.ico
+     QMAKE_TARGET_COMPANY = Moonlight Game Streaming Project
+-    QMAKE_TARGET_DESCRIPTION = Moonlight Game Streaming Client
+-    QMAKE_TARGET_PRODUCT = Moonlight
++    QMAKE_TARGET_DESCRIPTION = Couchdogs Game Streaming Client
++    QMAKE_TARGET_PRODUCT = Couchdogs
+ 
+     CONFIG -= embed_manifest_exe
+     QMAKE_LFLAGS += /MANIFEST:embed /MANIFESTINPUT:$${PWD}/Moonlight.exe.manifest
+@@ -580,3 +580,10 @@ macx {
+ 
+ VERSION = "$$cat(version.txt)"
+ DEFINES += VERSION_STR=\\\"$$cat(version.txt)\\\"
++
++# Couchdogs client version, shown in the About dialog. CI passes the version
++# from the client-vX.Y.Z tag through the environment; local and dispatch
++# builds fall back to "dev".
++COUCHDOGS_VERSION = $$(COUCHDOGS_CLIENT_VERSION)
++isEmpty(COUCHDOGS_VERSION): COUCHDOGS_VERSION = dev
++DEFINES += COUCHDOGS_CLIENT_VERSION=\\\"$$COUCHDOGS_VERSION\\\"
+diff --git a/app/backend/autoupdatechecker.cpp b/app/backend/autoupdatechecker.cpp
+index 83e68711..03718fdc 100644
+--- a/app/backend/autoupdatechecker.cpp
++++ b/app/backend/autoupdatechecker.cpp
+@@ -29,30 +29,11 @@ AutoUpdateChecker::AutoUpdateChecker(QObject *parent) :
+ 
+ void AutoUpdateChecker::start()
+ {
+-    if (!m_Nam) {
+-        Q_ASSERT(m_Nam);
+-        return;
+-    }
+-
+-#if defined(Q_OS_WIN32) || defined(Q_OS_DARWIN) || defined(STEAM_LINK) || defined(APP_IMAGE) // Only run update checker on platforms without auto-update
+-#if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0) && QT_VERSION < QT_VERSION_CHECK(5, 15, 1) && !defined(QT_NO_BEARERMANAGEMENT)
+-    // HACK: Set network accessibility to work around QTBUG-80947 (introduced in Qt 5.14.0 and fixed in Qt 5.15.1)
+-    QT_WARNING_PUSH
+-    QT_WARNING_DISABLE_DEPRECATED
+-    m_Nam->setNetworkAccessible(QNetworkAccessManager::Accessible);
+-    QT_WARNING_POP
+-#endif
+-
+-    // We'll get a callback when this is finished
+-    QUrl url("https://moonlight-stream.org/updates/qt.json");
+-    QNetworkRequest request(url);
+-#if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
+-    request.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
+-#else
+-    request.setAttribute(QNetworkRequest::HTTP2AllowedAttribute, true);
+-#endif
+-    m_Nam->get(request);
+-#endif
++    // Couchdogs: never check for Moonlight updates. Our releases come from the
++    // Couchdogs repository, so moonlight-stream.org's version feed does not
++    // describe this app. start() is kept (the QML type stays registered in
++    // main.cpp and main.qml still calls it), and onUpdateAvailable is never
++    // emitted, so the update button in the toolbar stays hidden.
+ }
+ 
+ void AutoUpdateChecker::parseStringToVersionQuad(QString& string, QVector<int>& version)
+diff --git a/app/backend/systemproperties.cpp b/app/backend/systemproperties.cpp
+index ef79097a..308d43d0 100644
+--- a/app/backend/systemproperties.cpp
++++ b/app/backend/systemproperties.cpp
+@@ -47,6 +47,7 @@ private:
+ SystemProperties::SystemProperties()
+ {
+     versionString = QString(VERSION_STR);
++    couchdogsVersionString = QString(COUCHDOGS_CLIENT_VERSION);
+     hasDesktopEnvironment = WMUtils::isRunningDesktopEnvironment();
+     isRunningWayland = WMUtils::isRunningWayland();
+     isRunningXWayland = isRunningWayland && QGuiApplication::platformName() == "xcb";
+diff --git a/app/backend/systemproperties.h b/app/backend/systemproperties.h
+index 8e5b5742..0cdcbde1 100644
+--- a/app/backend/systemproperties.h
++++ b/app/backend/systemproperties.h
+@@ -26,6 +26,7 @@ public:
+     Q_PROPERTY(bool hasDiscordIntegration MEMBER hasDiscordIntegration CONSTANT)
+     Q_PROPERTY(bool usesMaterial3Theme MEMBER usesMaterial3Theme CONSTANT)
+     Q_PROPERTY(QString versionString MEMBER versionString CONSTANT)
++    Q_PROPERTY(QString couchdogsVersionString MEMBER couchdogsVersionString CONSTANT)
+ 
+     // Properties queried asynchronously (startAsyncLoad() must be called!)
+     Q_PROPERTY(bool hasHardwareAcceleration MEMBER hasHardwareAcceleration NOTIFY hasHardwareAccelerationChanged)
+@@ -66,6 +67,7 @@ private:
+     bool hasBrowser;
+     bool hasDiscordIntegration;
+     QString versionString;
++    QString couchdogsVersionString;
+     bool usesMaterial3Theme;
+     bool isDarwin;
+ 
+diff --git a/app/cli/commandlineparser.cpp b/app/cli/commandlineparser.cpp
+index 2acac458..036adf08 100644
+--- a/app/cli/commandlineparser.cpp
++++ b/app/cli/commandlineparser.cpp
+@@ -154,7 +154,7 @@ GlobalCommandLineParser::ParseResult GlobalCommandLineParser::parse(const QStrin
+     parser.setupCommonOptions();
+     parser.setApplicationDescription(
+         "\n"
+-        "Starts Moonlight normally if no arguments are given.\n"
++        "Starts Couchdogs normally if no arguments are given.\n"
+         "\n"
+         "Available actions:\n"
+         "  list            List the available apps on a host\n"
+@@ -360,7 +360,7 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
+     parser.addToggleOption("game-optimization", "game optimizations");
+     parser.addToggleOption("audio-on-host", "audio on host PC");
+     parser.addToggleOption("frame-pacing", "frame pacing");
+-    parser.addToggleOption("mute-on-focus-loss", "mute audio when Moonlight window loses focus");
++    parser.addToggleOption("mute-on-focus-loss", "mute audio when Couchdogs window loses focus");
+     parser.addToggleOption("background-gamepad", "background gamepad input");
+     parser.addToggleOption("reverse-scroll-direction", "inverted scroll direction");
+     parser.addToggleOption("swap-gamepad-buttons", "swap A/B and X/Y gamepad buttons (Nintendo-style)");
+diff --git a/app/deploy/linux/com.moonlight_stream.Moonlight.appdata.xml b/app/deploy/linux/com.couchdogs.Couchdogs.appdata.xml
+similarity index 99%
+rename from app/deploy/linux/com.moonlight_stream.Moonlight.appdata.xml
+rename to app/deploy/linux/com.couchdogs.Couchdogs.appdata.xml
+index 538439dc..5f7279e9 100644
+--- a/app/deploy/linux/com.moonlight_stream.Moonlight.appdata.xml
++++ b/app/deploy/linux/com.couchdogs.Couchdogs.appdata.xml
+@@ -1,9 +1,9 @@
+ <?xml version="1.0" encoding="UTF-8"?>
+ <component type="desktop-application">
+-	<id>com.moonlight_stream.Moonlight</id>
++	<id>com.couchdogs.Couchdogs</id>
+ 	<metadata_license>CC0-1.0</metadata_license>
+ 	<project_license>GPL-3.0+</project_license>
+-	<name>Moonlight</name>
++	<name>Couchdogs</name>
+ 	<summary>Stream games and other applications from another PC running Sunshine or GeForce Experience</summary>
+ 
+ 	<description>
+@@ -28,7 +28,7 @@
+ 		<name>Moonlight Game Streaming Team</name>
+ 	</developer>
+ 	<update_contact>cameron@moonlight-stream.org</update_contact>
+-	<launchable type="desktop-id">com.moonlight_stream.Moonlight.desktop</launchable>
++	<launchable type="desktop-id">com.couchdogs.Couchdogs.desktop</launchable>
+ 	<provides>
+ 		<binary>moonlight</binary>
+ 	</provides>
+diff --git a/app/deploy/linux/com.moonlight_stream.Moonlight.desktop b/app/deploy/linux/com.couchdogs.Couchdogs.desktop
+similarity index 67%
+rename from app/deploy/linux/com.moonlight_stream.Moonlight.desktop
+rename to app/deploy/linux/com.couchdogs.Couchdogs.desktop
+index a824a199..0fb17964 100644
+--- a/app/deploy/linux/com.moonlight_stream.Moonlight.desktop
++++ b/app/deploy/linux/com.couchdogs.Couchdogs.desktop
+@@ -1,9 +1,9 @@
+ [Desktop Entry]
+-Name=Moonlight
++Name=Couchdogs
+ Comment=Stream games and other applications from another PC running Sunshine or GeForce Experience
+ Exec=moonlight
+-Icon=moonlight
++Icon=couchdogs
+ Terminal=false
+ Type=Application
+ Categories=Qt;Game;Network;RemoteAccess;
+-Keywords=nvidia;gamestream;stream;sunshine;remote play;
++Keywords=nvidia;gamestream;stream;sunshine;remote play;couchdogs;
+diff --git a/app/gui/PcView.qml b/app/gui/PcView.qml
+index e80135c1..626bdd7b 100644
+--- a/app/gui/PcView.qml
++++ b/app/gui/PcView.qml
+@@ -63,7 +63,7 @@ CenteredGridView {
+             errorDialog.text = qsTr("Unable to connect to the specified PC.")
+ 
+             if (detectedPortBlocking) {
+-                errorDialog.text += "\n\n" + qsTr("This PC's Internet connection is blocking Moonlight. Streaming over the Internet may not work while connected to this network.")
++                errorDialog.text += "\n\n" + qsTr("This PC's Internet connection is blocking Couchdogs. Streaming over the Internet may not work while connected to this network.")
+             }
+             else {
+                 errorDialog.helpText = qsTr("Click the Help button for possible solutions.")
+@@ -222,7 +222,7 @@ CenteredGridView {
+         onClicked: {
+             if (model.online) {
+                 if (!model.serverSupported) {
+-                    errorDialog.text = qsTr("The version of GeForce Experience on %1 is not supported by this build of Moonlight. You must update Moonlight to stream from %1.").arg(model.name)
++                    errorDialog.text = qsTr("The version of GeForce Experience on %1 is not supported by this build of Couchdogs. You must update Couchdogs to stream from %1.").arg(model.name)
+                     errorDialog.helpText = ""
+                     errorDialog.open()
+                 }
+@@ -321,22 +321,22 @@ CenteredGridView {
+         standardButtons: Dialog.Ok
+ 
+         onAboutToShow: {
+-            testConnectionDialog.text = qsTr("Moonlight is testing your network connection to determine if any required ports are blocked.") + "\n\n" + qsTr("This may take a few seconds…")
++            testConnectionDialog.text = qsTr("Couchdogs is testing your network connection to determine if any required ports are blocked.") + "\n\n" + qsTr("This may take a few seconds…")
+             showSpinner = true
+         }
+ 
+         function connectionTestComplete(result, blockedPorts)
+         {
+             if (result === -1) {
+-                text = qsTr("The network test could not be performed because none of Moonlight's connection testing servers were reachable from this PC. Check your Internet connection or try again later.")
++                text = qsTr("The network test could not be performed because none of Couchdogs' connection testing servers were reachable from this PC. Check your Internet connection or try again later.")
+                 imageSrc = "qrc:/res/baseline-warning-24px.svg"
+             }
+             else if (result === 0) {
+-                text = qsTr("This network does not appear to be blocking Moonlight. If you still have trouble connecting, check your PC's firewall settings.") + "\n\n" + qsTr("If you are trying to stream over the Internet, install the Moonlight Internet Hosting Tool on your gaming PC and run the included Internet Streaming Tester to check your gaming PC's Internet connection.")
++                text = qsTr("This network does not appear to be blocking Couchdogs. If you still have trouble connecting, check your PC's firewall settings.") + "\n\n" + qsTr("If you are trying to stream over the Internet, install the Moonlight Internet Hosting Tool on your gaming PC and run the included Internet Streaming Tester to check your gaming PC's Internet connection.")
+                 imageSrc = "qrc:/res/baseline-check_circle_outline-24px.svg"
+             }
+             else {
+-                text = qsTr("Your PC's current network connection seems to be blocking Moonlight. Streaming over the Internet may not work while connected to this network.") + "\n\n" + qsTr("The following network ports were blocked:") + "\n"
++                text = qsTr("Your PC's current network connection seems to be blocking Couchdogs. Streaming over the Internet may not work while connected to this network.") + "\n\n" + qsTr("The following network ports were blocked:") + "\n"
+                 text += blockedPorts
+                 imageSrc = "qrc:/res/baseline-error_outline-24px.svg"
+             }
+diff --git a/app/gui/SettingsView.qml b/app/gui/SettingsView.qml
+index c119d155..8a5fe715 100644
+--- a/app/gui/SettingsView.qml
++++ b/app/gui/SettingsView.qml
+@@ -952,7 +952,7 @@ Flickable {
+                 CheckBox {
+                     id: muteOnFocusLossCheck
+                     width: parent.width
+-                    text: qsTr("Mute audio stream when Moonlight is not the active window")
++                    text: qsTr("Mute audio stream when Couchdogs is not the active window")
+                     font.pointSize: 12
+                     visible: SystemProperties.hasDesktopEnvironment
+                     checked: StreamingPreferences.muteOnFocusLoss
+@@ -963,7 +963,7 @@ Flickable {
+                     ToolTip.delay: 1000
+                     ToolTip.timeout: 5000
+                     ToolTip.visible: hovered
+-                    ToolTip.text: qsTr("Mutes Moonlight's audio when you Alt+Tab out of the stream or click on a different window.")
++                    ToolTip.text: qsTr("Mutes Couchdogs' audio when you Alt+Tab out of the stream or click on a different window.")
+                 }
+             }
+         }
+@@ -1183,7 +1183,7 @@ Flickable {
+                         if (StreamingPreferences.language !== new_language) {
+                             StreamingPreferences.language = languageListModel.get(currentIndex).val
+                             if (!StreamingPreferences.retranslate()) {
+-                                ToolTip.show(qsTr("You must restart Moonlight for this change to take effect"), 5000)
++                                ToolTip.show(qsTr("You must restart Couchdogs for this change to take effect"), 5000)
+                             }
+                             else {
+                                 // Force the back operation to pop any AppView pages that exist.
+@@ -1363,7 +1363,7 @@ Flickable {
+                         ToolTip.timeout: 10000
+                         ToolTip.visible: hovered
+                         ToolTip.text: qsTr("This enables the capture of system-wide keyboard shortcuts like Alt+Tab that would normally be handled by the client OS while streaming.") + "\n\n" +
+-                                      qsTr("NOTE: Certain keyboard shortcuts like Ctrl+Alt+Del on Windows cannot be intercepted by any application, including Moonlight.")
++                                      qsTr("NOTE: Certain keyboard shortcuts like Ctrl+Alt+Del on Windows cannot be intercepted by any application, including Couchdogs.")
+                     }
+ 
+                     AutoResizingComboBox {
+@@ -1524,7 +1524,7 @@ Flickable {
+                 CheckBox {
+                     id: backgroundGamepadCheck
+                     width: parent.width
+-                    text: qsTr("Process gamepad input when Moonlight is in the background")
++                    text: qsTr("Process gamepad input when Couchdogs is in the background")
+                     font.pointSize: 12
+                     visible: SystemProperties.hasDesktopEnvironment
+                     checked: StreamingPreferences.backgroundGamepad
+@@ -1535,7 +1535,7 @@ Flickable {
+                     ToolTip.delay: 1000
+                     ToolTip.timeout: 5000
+                     ToolTip.visible: hovered
+-                    ToolTip.text: qsTr("Allows Moonlight to capture gamepad inputs even if it's not the current window in focus")
++                    ToolTip.text: qsTr("Allows Couchdogs to capture gamepad inputs even if it's not the current window in focus")
+                 }
+             }
+         }
+diff --git a/app/gui/StreamSegue.qml b/app/gui/StreamSegue.qml
+index d7c0c5d1..d87e6174 100644
+--- a/app/gui/StreamSegue.qml
++++ b/app/gui/StreamSegue.qml
+@@ -62,7 +62,7 @@ Item {
+     function sessionFinished(portTestResult)
+     {
+         if (portTestResult !== 0 && portTestResult !== -1 && streamSegueErrorDialog.text) {
+-            streamSegueErrorDialog.text += "\n\n" + qsTr("This PC's Internet connection is blocking Moonlight. Streaming over the Internet may not work while connected to this network.")
++            streamSegueErrorDialog.text += "\n\n" + qsTr("This PC's Internet connection is blocking Couchdogs. Streaming over the Internet may not work while connected to this network.")
+         }
+ 
+         // Re-enable GUI gamepad usage now
+diff --git a/app/gui/main.qml b/app/gui/main.qml
+index 84e7d9de..a4b67771 100644
+--- a/app/gui/main.qml
++++ b/app/gui/main.qml
+@@ -21,6 +21,7 @@ ApplicationWindow {
+     id: window
+     width: 1280
+     height: 600
++    title: "Couchdogs"
+ 
+     // This function runs prior to creation of the initial StackView item
+     function doEarlyInit() {
+@@ -294,6 +295,27 @@ ApplicationWindow {
+                 verticalAlignment: Qt.AlignVCenter
+             }
+ 
++            // Opens the About dialog; the icon is the Couchdogs mark
++            // (res/couchdogs.svg), so the button doubles as our logo in the
++            // toolbar.
++            NavigableToolButton {
++                id: aboutButton
++                visible: stackView.currentItem instanceof SettingsView
++
++                iconSource: "qrc:/res/couchdogs.svg"
++
++                ToolTip.delay: 1000
++                ToolTip.timeout: 3000
++                ToolTip.visible: hovered
++                ToolTip.text: qsTr("About Couchdogs")
++
++                onClicked: aboutDialog.open()
++
++                Keys.onDownPressed: {
++                    stackView.currentItem.forceActiveFocus(Qt.TabFocus)
++                }
++            }
++
+             NavigableToolButton {
+                 id: discordButton
+                 visible: SystemProperties.hasBrowser &&
+@@ -448,7 +470,7 @@ ApplicationWindow {
+ 
+     ErrorMessageDialog {
+         id: noHwDecoderDialog
+-        text: qsTr("No functioning hardware accelerated video decoder was detected by Moonlight. " +
++        text: qsTr("No functioning hardware accelerated video decoder was detected by Couchdogs. " +
+                    "Your streaming performance may be severely degraded in this configuration.")
+         helpText: qsTr("Click the Help button for more information on solving this problem.")
+         helpUrl: "https://github.com/moonlight-stream/moonlight-docs/wiki/Fixing-Hardware-Decoding-Problems"
+@@ -465,7 +487,7 @@ ApplicationWindow {
+     NavigableMessageDialog {
+         id: wow64Dialog
+         standardButtons: Dialog.Ok | Dialog.Cancel
+-        text: qsTr("This version of Moonlight isn't optimized for your PC. Please download the '%1' version of Moonlight for the best streaming performance.").arg(SystemProperties.friendlyNativeArchName)
++        text: qsTr("This version of Couchdogs isn't optimized for your PC. Please download the '%1' version of Couchdogs for the best streaming performance.").arg(SystemProperties.friendlyNativeArchName)
+         onAccepted: {
+             Qt.openUrlExternally("https://github.com/moonlight-stream/moonlight-qt/releases");
+         }
+@@ -474,7 +496,7 @@ ApplicationWindow {
+     ErrorMessageDialog {
+         id: unmappedGamepadDialog
+         property string unmappedGamepads : ""
+-        text: qsTr("Moonlight detected gamepads without a mapping:") + "\n" + unmappedGamepads
++        text: qsTr("Couchdogs detected gamepads without a mapping:") + "\n" + unmappedGamepads
+         helpTextSeparator: "\n\n"
+         helpText: qsTr("Click the Help button for information on how to map your gamepads.")
+         helpUrl: "https://github.com/moonlight-stream/moonlight-docs/wiki/Gamepad-Mapping"
+@@ -554,4 +576,66 @@ ApplicationWindow {
+             }
+         }
+     }
++
++    NavigableDialog {
++        id: aboutDialog
++
++        title: qsTr("About Couchdogs")
++
++        onOpened: {
++            // Force keyboard focus on the Close button so keyboard and gamepad
++            // navigation works, like NavigableMessageDialog does.
++            aboutButtonBox.itemAt(aboutButtonBox.count - 1).forceActiveFocus(Qt.TabFocus)
++        }
++
++        ColumnLayout {
++            Label {
++                text: qsTr("Couchdogs client %1, based on Moonlight %2 by the Moonlight Game Streaming Project.")
++                    .arg(SystemProperties.couchdogsVersionString)
++                    .arg(SystemProperties.versionString)
++                wrapMode: Text.Wrap
++                Layout.maximumWidth: 400
++            }
++        }
++
++        footer: DialogButtonBox {
++            id: aboutButtonBox
++
++            Button {
++                flat: true
++                text: qsTr("Moonlight project")
++
++                onClicked: Qt.openUrlExternally("https://github.com/moonlight-stream/moonlight-qt")
++
++                Keys.onReturnPressed: clicked()
++                Keys.onEnterPressed: clicked()
++                Keys.onRightPressed: nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocus)
++                Keys.onLeftPressed: nextItemInFocusChain(false).forceActiveFocus(Qt.TabFocus)
++            }
++
++            Button {
++                flat: true
++                text: qsTr("Couchdogs project")
++
++                onClicked: Qt.openUrlExternally("https://github.com/citizenjc/couchdogs")
++
++                Keys.onReturnPressed: clicked()
++                Keys.onEnterPressed: clicked()
++                Keys.onRightPressed: nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocus)
++                Keys.onLeftPressed: nextItemInFocusChain(false).forceActiveFocus(Qt.TabFocus)
++            }
++
++            Button {
++                flat: true
++                text: qsTr("Close")
++
++                onClicked: aboutDialog.close()
++
++                Keys.onReturnPressed: clicked()
++                Keys.onEnterPressed: clicked()
++                Keys.onRightPressed: nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocus)
++                Keys.onLeftPressed: nextItemInFocusChain(false).forceActiveFocus(Qt.TabFocus)
++            }
++        }
++    }
+ }
+diff --git a/app/main.cpp b/app/main.cpp
+index 2b701d71..45302ed8 100644
+--- a/app/main.cpp
++++ b/app/main.cpp
+@@ -428,9 +428,11 @@ int main(int argc, char *argv[])
+     // Set these here to allow us to use the default QSettings constructor.
+     // These also ensure that our cache directory is named correctly. As such,
+     // it is critical that these be called before Path::initialize().
+-    QCoreApplication::setOrganizationName("Moonlight Game Streaming Project");
+-    QCoreApplication::setOrganizationDomain("moonlight-stream.com");
+-    QCoreApplication::setApplicationName("Moonlight");
++    // Couchdogs keeps its own identity so it can be installed and paired
++    // beside stock Moonlight without sharing its settings.
++    QCoreApplication::setOrganizationName("Couchdogs");
++    QCoreApplication::setOrganizationDomain("couchdogs.org");
++    QCoreApplication::setApplicationName("Couchdogs");
+ 
+     if (QFile(QDir::currentPath() + "/portable.dat").exists()) {
+         QSettings::setDefaultFormat(QSettings::IniFormat);
+@@ -715,8 +717,8 @@ int main(int argc, char *argv[])
+     // Set our app name for SDL to use with PulseAudio and PipeWire. This matches what we
+     // provide as our app name to libsoundio too. On SDL 2.0.18+, SDL_APP_NAME is also used
+     // for screensaver inhibitor reporting.
+-    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_APP_NAME, "Moonlight");
+-    SDL_SetHint(SDL_HINT_APP_NAME, "Moonlight");
++    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_APP_NAME, "Couchdogs");
++    SDL_SetHint(SDL_HINT_APP_NAME, "Couchdogs");
+ 
+     // SDL will try to lock the mouse cursor on Wayland if it's not visible in order to
+     // support applications that assume they can warp the cursor (which isn't possible
+@@ -922,13 +924,13 @@ int main(int argc, char *argv[])
+ #ifndef Q_OS_DARWIN
+     // Set the window icon except on macOS where we want to keep the
+     // modified macOS 11 style rounded corner icon.
+-    app.setWindowIcon(QIcon(":/res/moonlight.svg"));
++    app.setWindowIcon(QIcon(":/res/couchdogs.svg"));
+ #endif
+ 
+     // This is necessary to show our icon correctly on Wayland
+-    app.setDesktopFileName("com.moonlight_stream.Moonlight");
+-    qputenv("SDL_VIDEO_WAYLAND_WMCLASS", "com.moonlight_stream.Moonlight");
+-    qputenv("SDL_VIDEO_X11_WMCLASS", "com.moonlight_stream.Moonlight");
++    app.setDesktopFileName("com.couchdogs.Couchdogs");
++    qputenv("SDL_VIDEO_WAYLAND_WMCLASS", "com.couchdogs.Couchdogs");
++    qputenv("SDL_VIDEO_X11_WMCLASS", "com.couchdogs.Couchdogs");
+ 
+     // Register our C++ types for QML
+     qmlRegisterType<ComputerModel>("ComputerModel", 1, 0, "ComputerModel");
+diff --git a/app/res/moonlight.svg b/app/res/couchdogs.svg
+similarity index 100%
+rename from app/res/moonlight.svg
+rename to app/res/couchdogs.svg
+diff --git a/app/resources.qrc b/app/resources.qrc
+index 04b71edc..53eb2975 100644
+--- a/app/resources.qrc
++++ b/app/resources.qrc
+@@ -12,7 +12,7 @@
+         <file>res/settings.svg</file>
+         <file>res/arrow_left.svg</file>
+         <file>res/question_mark.svg</file>
+-        <file>res/moonlight.svg</file>
++        <file>res/couchdogs.svg</file>
+         <file>res/update.svg</file>
+         <file>res/baseline-help_outline-24px.svg</file>
+         <file>res/baseline-error_outline-24px.svg</file>
+diff --git a/app/streaming/session.cpp b/app/streaming/session.cpp
+index 40c1e59c..d520d48e 100644
+--- a/app/streaming/session.cpp
++++ b/app/streaming/session.cpp
+@@ -1843,7 +1843,7 @@ void Session::exec()
+ #ifdef Q_OS_DARWIN
+     std::string windowName = QString(m_Computer->name).toStdString();
+ #else
+-    std::string windowName = QString(m_Computer->name + " - Moonlight").toStdString();
++    std::string windowName = QString(m_Computer->name + " - Couchdogs").toStdString();
+ #endif
+ 
+     m_Window = SDL_CreateWindow(windowName.c_str(),
+@@ -1878,7 +1878,7 @@ void Session::exec()
+ 
+     m_InputHandler->setWindow(m_Window);
+ 
+-    QSvgRenderer svgIconRenderer(QString(":/res/moonlight.svg"));
++    QSvgRenderer svgIconRenderer(QString(":/res/couchdogs.svg"));
+     QImage svgImage(ICON_SIZE, ICON_SIZE, QImage::Format_RGBA8888);
+     svgImage.fill(0);
+ 
+diff --git a/scripts/generate-ico.sh b/scripts/generate-ico.sh
+index c09bd6e1..911ab01e 100755
+--- a/scripts/generate-ico.sh
++++ b/scripts/generate-ico.sh
+@@ -4,7 +4,7 @@
+ # ICO files with background transparency properly. Please validate
+ # that the output has a transparent background.
+ 
+-convert -density 256 -background none -define icon:auto-resize ../app/res/moonlight.svg ../app/moonlight.ico
+-convert -density 256 -background none -size 64x64 ../app/res/moonlight.svg ../app/moonlight_wix.png
++convert -density 256 -background none -define icon:auto-resize ../app/res/couchdogs.svg ../app/moonlight.ico
++convert -density 256 -background none -size 64x64 ../app/res/couchdogs.svg ../app/moonlight_wix.png
+ 
+ echo IMPORTANT: Validate the icon has a transparent background before committing!
+-- 
+2.39.5
+
