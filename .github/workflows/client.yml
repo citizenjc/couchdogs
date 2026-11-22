@@ -29,6 +29,11 @@ jobs:
           persist-credentials: false
       - name: Apply patches
         run: bash client/scripts/apply.sh qt src
+      # The auto-open decision logic is Qt-free, so the unit test builds
+      # with the runner's plain g++ against the patched tree and needs
+      # none of the build dependencies below.
+      - name: Couchdogs auto-open unit test
+        run: bash client/moonlight-qt/tests/run.sh src
       # client-vX.Y.Z -> COUCHDOGS_CLIENT_VERSION=X.Y.Z for qmake (shown in
       # the About dialog). Dispatch builds, which have no tag, keep the
       # default "dev".

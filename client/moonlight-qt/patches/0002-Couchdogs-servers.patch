@@ -1,0 +1,947 @@
+From a16a2e186f7ee36dc48b6193847a25a67174c0a3 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Jo=C3=A3o=20Campos?= <0heyjc@gmail.com>
+Date: Sun, 22 Nov 2026 01:31:22 +0000
+Subject: [PATCH] Open Couchdogs servers first and straight into the Couchdogs
+ app
+
+Couchdogs servers advertise <Couchdogs>protocol version</Couchdogs>
+in serverinfo; hosts carrying it are sorted first in the host list
+and shown with the Couchdogs mark, their pairing dialog says to
+enter the PIN on the Couchdogs home or its web page, and pairing
+succeeding opens the host's "Couchdogs" app instead of the app
+grid.
+
+The app remembers the last Couchdogs host it streamed (by UUID,
+saved whenever a stream to a Couchdogs host starts) and on a GUI
+cold start opens that host's "Couchdogs" app through the same
+launcher as the CLI "stream <host> <app>" mode, showing "Opening
+Couchdogs on <host>" with Cancel (B, Esc, Back, click). A host
+that has not answered paired within 10 seconds lands on the host
+list; ending the stream lands on that host's app grid as Moonlight
+always does. The behaviour is once per process, never after a
+stream ends, and a new "Open Couchdogs on start" setting (default
+on) turns it off.
+
+The decision logic is Qt-free (app/couchdogs/autoopen.h) so it can
+be tested with a plain C++ compiler (tests/autoopen_test.cpp, run
+by client/moonlight-qt/tests/run.sh).
+
+Couchdogs client, GPLv3, based on moonlight-qt by the Moonlight Game
+Streaming Project (https://github.com/moonlight-stream/moonlight-qt).
+---
+ app/app.pro                           |   5 +-
+ app/backend/computermanager.cpp       |   5 +
+ app/backend/nvcomputer.cpp            |  13 +++
+ app/backend/nvcomputer.h              |   3 +
+ app/couchdogs/autoopen.h              | 102 ++++++++++++++++++
+ app/couchdogs/autoopencontroller.cpp  | 146 ++++++++++++++++++++++++++
+ app/couchdogs/autoopencontroller.h    |  58 ++++++++++
+ app/gui/CouchdogsOpenDialog.qml       | 142 +++++++++++++++++++++++++
+ app/gui/PcView.qml                    |  72 ++++++++++++-
+ app/gui/SettingsView.qml              |  11 ++
+ app/gui/computermodel.cpp             |   6 ++
+ app/gui/computermodel.h               |   4 +-
+ app/main.cpp                          |   2 +
+ app/qml.qrc                           |   1 +
+ app/settings/streamingpreferences.cpp |   6 ++
+ app/settings/streamingpreferences.h   |   8 ++
+ app/streaming/session.cpp             |   8 ++
+ 17 files changed, 588 insertions(+), 4 deletions(-)
+ create mode 100644 app/couchdogs/autoopen.h
+ create mode 100644 app/couchdogs/autoopencontroller.cpp
+ create mode 100644 app/couchdogs/autoopencontroller.h
+ create mode 100644 app/gui/CouchdogsOpenDialog.qml
+
+diff --git a/app/app.pro b/app/app.pro
+index 961690ba..fbde1cb5 100644
+--- a/app/app.pro
++++ b/app/app.pro
+@@ -204,6 +204,7 @@ SOURCES += \
+     gui/sdlgamepadkeynavigation.cpp \
+     streaming/video/overlaymanager.cpp \
+     backend/systemproperties.cpp \
++    couchdogs/autoopencontroller.cpp \
+     wm.cpp
+ 
+ HEADERS += \
+@@ -241,7 +242,9 @@ HEADERS += \
+     settings/mappingmanager.h \
+     gui/sdlgamepadkeynavigation.h \
+     streaming/video/overlaymanager.h \
+-    backend/systemproperties.h
++    backend/systemproperties.h \
++    couchdogs/autoopen.h \
++    couchdogs/autoopencontroller.h
+ 
+ # Platform-specific renderers and decoders
+ ffmpeg {
+diff --git a/app/backend/computermanager.cpp b/app/backend/computermanager.cpp
+index 96177da7..a960f74d 100644
+--- a/app/backend/computermanager.cpp
++++ b/app/backend/computermanager.cpp
+@@ -492,6 +492,11 @@ QVector<NvComputer*> ComputerManager::getComputers()
+     // Return a sorted host list
+     auto hosts = QVector<NvComputer*>::fromList(m_KnownHosts.values());
+     std::stable_sort(hosts.begin(), hosts.end(), [](const NvComputer* host1, const NvComputer* host2) {
++        // Couchdogs hosts are listed first, everything else by name
++        // as before.
++        if ((host1->couchdogs > 0) != (host2->couchdogs > 0)) {
++            return host1->couchdogs > 0;
++        }
+         return host1->name.toLower() < host2->name.toLower();
+     });
+     return hosts;
+diff --git a/app/backend/nvcomputer.cpp b/app/backend/nvcomputer.cpp
+index 60f06e01..cf5a8e6e 100644
+--- a/app/backend/nvcomputer.cpp
++++ b/app/backend/nvcomputer.cpp
+@@ -2,6 +2,8 @@
+ #include "nvapp.h"
+ #include "settings/compatfetcher.h"
+ 
++#include "couchdogs/autoopen.h"
++
+ #include <QUdpSocket>
+ #include <QHostInfo>
+ #include <QNetworkInterface>
+@@ -22,6 +24,7 @@
+ #define SER_SRVCERT "srvcert"
+ #define SER_CUSTOMNAME "customname"
+ #define SER_NVIDIASOFTWARE "nvidiasw"
++#define SER_COUCHDOGS "couchdogs"
+ 
+ NvComputer::NvComputer(QSettings& settings)
+ {
+@@ -39,6 +42,7 @@ NvComputer::NvComputer(QSettings& settings)
+                                     settings.value(SER_MANUALPORT, QVariant(DEFAULT_HTTP_PORT)).toUInt());
+     this->serverCert = QSslCertificate(settings.value(SER_SRVCERT).toByteArray());
+     this->isNvidiaServerSoftware = settings.value(SER_NVIDIASOFTWARE).toBool();
++    this->couchdogs = settings.value(SER_COUCHDOGS, 0).toInt();
+ 
+     int appCount = settings.beginReadArray(SER_APPLIST);
+     this->appList.reserve(appCount);
+@@ -92,6 +96,7 @@ void NvComputer::serialize(QSettings& settings, bool serializeApps) const
+     settings.setValue(SER_MANUALPORT, manualAddress.port());
+     settings.setValue(SER_SRVCERT, serverCert.toPem());
+     settings.setValue(SER_NVIDIASOFTWARE, isNvidiaServerSoftware);
++    settings.setValue(SER_COUCHDOGS, couchdogs);
+ 
+     // Avoid deleting an existing applist if we couldn't get one
+     if (!appList.isEmpty() && serializeApps) {
+@@ -117,6 +122,7 @@ bool NvComputer::isEqualSerialized(const NvComputer &that) const
+            this->manualAddress == that.manualAddress &&
+            this->serverCert == that.serverCert &&
+            this->isNvidiaServerSoftware == that.isNvidiaServerSoftware &&
++           this->couchdogs == that.couchdogs &&
+            this->appList == that.appList;
+ }
+ 
+@@ -201,6 +207,12 @@ NvComputer::NvComputer(NvHTTP& http, QString serverInfo)
+     // some assumptions about Nvidia hardware that don't apply to Sunshine hosts.
+     this->isNvidiaServerSoftware = NvHTTP::getXmlString(serverInfo, "state").contains("MJOLNIR");
+ 
++    // Couchdogs servers advertise <Couchdogs>version</Couchdogs> as another
++    // serverinfo extension. Absent or invalid text parses to 0, an ordinary
++    // host (couchdogs/autoopen.h).
++    this->couchdogs = parseCouchdogsMarker(
++                NvHTTP::getXmlString(serverInfo, "Couchdogs").toStdString());
++
+     this->pairState = NvHTTP::getXmlString(serverInfo, "PairStatus") == "1" ?
+                 PS_PAIRED : PS_NOT_PAIRED;
+     this->currentGameId = NvHTTP::getCurrentGame(serverInfo);
+@@ -567,6 +579,7 @@ bool NvComputer::update(const NvComputer& that)
+     ASSIGN_IF_CHANGED(appVersion);
+     ASSIGN_IF_CHANGED(isSupportedServerVersion);
+     ASSIGN_IF_CHANGED(isNvidiaServerSoftware);
++    ASSIGN_IF_CHANGED(couchdogs);
+     ASSIGN_IF_CHANGED(maxLumaPixelsHEVC);
+     ASSIGN_IF_CHANGED(gpuModel);
+     ASSIGN_IF_CHANGED_AND_NONNULL(serverCert);
+diff --git a/app/backend/nvcomputer.h b/app/backend/nvcomputer.h
+index 3e9c828e..a90c2d90 100644
+--- a/app/backend/nvcomputer.h
++++ b/app/backend/nvcomputer.h
+@@ -113,6 +113,9 @@ public:
+     QSslCertificate serverCert;
+     QVector<NvApp> appList;
+     bool isNvidiaServerSoftware;
++    // The Couchdogs protocol version from serverinfo's <Couchdogs>
++    // element, or 0 for an ordinary host (couchdogs/autoopen.h).
++    int couchdogs = 0;
+     // Remember to update isEqualSerialized() when adding fields here!
+ 
+     // Synchronization
+diff --git a/app/couchdogs/autoopen.h b/app/couchdogs/autoopen.h
+new file mode 100644
+index 00000000..f89c50bf
+--- /dev/null
++++ b/app/couchdogs/autoopen.h
+@@ -0,0 +1,102 @@
++// The Couchdogs auto-open decision logic. This header is Qt-free so
++// it can be unit tested with a plain C++ compiler (tests/autoopen_test,
++// run by client/moonlight-qt/tests/run.sh) and reused unchanged on any
++// platform.
++//
++// A Couchdogs server advertises <Couchdogs>N</Couchdogs> in its
++// serverinfo response, where N is the Couchdogs protocol version
++// (1 today). An absent, empty, non-numeric, zero or negative marker
++// means an ordinary host.
++
++#pragma once
++
++#include <string>
++#include <vector>
++
++// Returns the Couchdogs protocol version advertised in the text of a
++// serverinfo <Couchdogs> element, or 0 if the text is not a positive
++// decimal integer (i.e. not a Couchdogs server).
++inline int
++parseCouchdogsMarker(const std::string& text)
++{
++    if (text.empty()) {
++        return 0;
++    }
++
++    long value = 0;
++    for (char c : text) {
++        if (c < '0' || c > '9') {
++            return 0;
++        }
++        value = value * 10 + (c - '0');
++        if (value > 0x7FFFFFFF) {
++            return 0;
++        }
++    }
++
++    return static_cast<int>(value);
++}
++
++// The host facts the decision needs, a snapshot of NvComputer state.
++struct HostView
++{
++    std::string uuid;
++    bool online;
++    bool paired;
++    int couchdogs;
++};
++
++enum class AutoOpen
++{
++    Wait,    // Still within the cold-start window; keep listening.
++    Open,    // The remembered host is online, paired and Couchdogs.
++    GiveUp,  // The host will not open this start; land on the host list.
++    Off,     // The auto-open does not apply at all.
++};
++
++// Decides the cold-start auto-open from the current host list.
++//
++// Off: the setting is disabled, this is not a cold start, an open was
++//   already attempted in this process, or no Couchdogs host is
++//   remembered.
++// Open: the remembered host is online, paired and a Couchdogs server.
++// GiveUp: the remembered host answered but is unpaired or not a
++//   Couchdogs server (pairing or picking it is the user's call), or
++//   the 10 second cold-start window has passed.
++// Wait: everything else (the remembered host has not answered yet).
++inline AutoOpen
++decideAutoOpen(bool enabled, bool coldStart, bool alreadyTried,
++               const std::string& rememberedUuid,
++               const std::vector<HostView>& hosts,
++               int msSinceStart)
++{
++    if (!enabled || !coldStart || alreadyTried || rememberedUuid.empty()) {
++        return AutoOpen::Off;
++    }
++
++    const HostView* remembered = nullptr;
++    for (const HostView& host : hosts) {
++        if (host.uuid == rememberedUuid) {
++            remembered = &host;
++            break;
++        }
++    }
++
++    if (remembered == nullptr) {
++        // The remembered host is not in the list yet; wait out the
++        // window for it to be discovered or polled.
++        return msSinceStart >= 10000 ? AutoOpen::GiveUp : AutoOpen::Wait;
++    }
++
++    if (remembered->online && remembered->paired && remembered->couchdogs > 0) {
++        return AutoOpen::Open;
++    }
++
++    // An unpaired or non-Couchdogs host will not become openable by
++    // waiting, and neither will a host still silent after the window.
++    if (remembered->online || msSinceStart >= 10000) {
++        return AutoOpen::GiveUp;
++    }
++
++    return AutoOpen::Wait;
++}
+diff --git a/app/couchdogs/autoopencontroller.cpp b/app/couchdogs/autoopencontroller.cpp
+new file mode 100644
+index 00000000..e334043c
+--- /dev/null
++++ b/app/couchdogs/autoopencontroller.cpp
+@@ -0,0 +1,146 @@
++#include "autoopencontroller.h"
++#include "autoopen.h"
++
++#include "backend/computermanager.h"
++#include "backend/nvcomputer.h"
++#include "settings/streamingpreferences.h"
++
++#include <QTimer>
++
++// The auto-open is once per process by design: it must not run again
++// after a stream ends, and it must never loop on a failing stream.
++static bool s_AutoOpenAttempted = false;
++
++// The cold-start window from the design doc: if the remembered host
++// has not answered paired within this time, land on the host list.
++static const int k_ColdStartWindowMs = 10000;
++
++CouchdogsAutoOpen::CouchdogsAutoOpen(QObject* parent)
++    : QObject(parent),
++      m_ComputerManager(nullptr),
++      m_DecideTimer(new QTimer(this))
++{
++    m_DecideTimer->setSingleShot(true);
++    connect(m_DecideTimer, &QTimer::timeout,
++            this, &CouchdogsAutoOpen::onDecideTimeout);
++}
++
++void CouchdogsAutoOpen::start(ComputerManager* computerManager)
++{
++    if (s_AutoOpenAttempted) {
++        return;
++    }
++    s_AutoOpenAttempted = true;
++
++    m_ComputerManager = computerManager;
++
++    connect(m_ComputerManager, &ComputerManager::computerStateChanged,
++            this, &CouchdogsAutoOpen::onComputerStateChanged);
++
++    m_Elapsed.start();
++
++    // Host updates drive the decision, but the give-up time must be
++    // reached even if no update arrives (an empty or fully offline
++    // host list never signals on its own).
++    m_DecideTimer->start(k_ColdStartWindowMs);
++
++    decide();
++}
++
++CliStartStream::Launcher*
++CouchdogsAutoOpen::createCouchdogsLauncher(QString host)
++{
++    // The same launcher the CLI "stream <host> <app>" mode uses: it
++    // finds the host, waits for its app list and creates the Session.
++    return new CliStartStream::Launcher(host, QStringLiteral("Couchdogs"),
++                                        StreamingPreferences::get(), this);
++}
++
++int
++CouchdogsAutoOpen::computerIndexForUuid(QString uuid)
++{
++    if (m_ComputerManager == nullptr) {
++        return -1;
++    }
++
++    const auto computers = m_ComputerManager->getComputers();
++    for (int i = 0; i < computers.count(); i++) {
++        QReadLocker lock(&computers[i]->lock);
++        if (computers[i]->uuid == uuid) {
++            return i;
++        }
++    }
++
++    return -1;
++}
++
++void CouchdogsAutoOpen::onComputerStateChanged(NvComputer*)
++{
++    decide();
++}
++
++void CouchdogsAutoOpen::onDecideTimeout()
++{
++    decide();
++}
++
++void CouchdogsAutoOpen::decide()
++{
++    StreamingPreferences* prefs = StreamingPreferences::get();
++
++    // A snapshot of the host list, in the same order the host grid
++    // shows it (ComputerManager::getComputers() is already sorted).
++    const auto computers = m_ComputerManager->getComputers();
++
++    std::vector<HostView> hosts;
++    hosts.reserve(computers.count());
++    for (NvComputer* computer : computers) {
++        QReadLocker lock(&computer->lock);
++        hosts.push_back(HostView{ computer->uuid.toStdString(),
++                                  computer->state == NvComputer::CS_ONLINE,
++                                  computer->pairState == NvComputer::PS_PAIRED,
++                                  computer->couchdogs });
++    }
++
++    AutoOpen decision = decideAutoOpen(prefs->openCouchdogsOnStart,
++                                       true, // start() is only called on a cold start
++                                       false,
++                                       prefs->lastCouchdogsUuid.toStdString(),
++                                       hosts,
++                                       static_cast<int>(m_Elapsed.elapsed()));
++
++    if (decision == AutoOpen::Wait) {
++        return;
++    }
++
++    // The decision is final, so stop listening. For Off and GiveUp
++    // the host list is already the GUI's current view: landing on it
++    // is simply a matter of stopping.
++    disconnect(m_ComputerManager, &ComputerManager::computerStateChanged,
++               this, &CouchdogsAutoOpen::onComputerStateChanged);
++    m_DecideTimer->stop();
++
++    if (decision != AutoOpen::Open) {
++        return;
++    }
++
++    // Open the remembered host's Couchdogs app through the CLI
++    // launcher, matched by UUID so renames and address changes do not
++    // defeat it.
++    const QString rememberedUuid = prefs->lastCouchdogsUuid;
++    for (NvComputer* computer : computers) {
++        QString name;
++        {
++            QReadLocker lock(&computer->lock);
++            if (computer->uuid != rememberedUuid) {
++                continue;
++            }
++            name = computer->name;
++        }
++
++        CliStartStream::Launcher* launcher =
++                createCouchdogsLauncher(rememberedUuid);
++        emit openingCouchdogs(name, rememberedUuid, launcher);
++        return;
++    }
++}
+diff --git a/app/couchdogs/autoopencontroller.h b/app/couchdogs/autoopencontroller.h
+new file mode 100644
+index 00000000..27da799e
+--- /dev/null
++++ b/app/couchdogs/autoopencontroller.h
+@@ -0,0 +1,58 @@
++#pragma once
++
++// Drives the Couchdogs cold-start auto-open (couchdogs/autoopen.h)
++// against ComputerManager's host list, and hands the GUI the same
++// launcher the CLI "stream <host> <app>" mode uses.
++
++#include <QElapsedTimer>
++#include <QObject>
++
++#include "cli/startstream.h"
++
++class ComputerManager;
++class NvComputer;
++class QTimer;
++
++class CouchdogsAutoOpen : public QObject
++{
++    Q_OBJECT
++
++public:
++    explicit CouchdogsAutoOpen(QObject* parent = nullptr);
++
++    // Starts the cold-start decision loop: the remembered Couchdogs
++    // host (StreamingPreferences::lastCouchdogsUuid) is opened as soon
++    // as it answers paired, or given up on after 10 seconds. Does
++    // nothing if an auto-open already ran in this process: it is a
++    // cold-start-only behaviour and never repeats after a stream ends.
++    Q_INVOKABLE void start(ComputerManager* computerManager);
++
++    // A launcher for the "Couchdogs" app on the given host (matched by
++    // name, address or UUID, exactly like the CLI stream command).
++    // PcView uses it to open the Couchdogs app right after pairing a
++    // Couchdogs host.
++    Q_INVOKABLE CliStartStream::Launcher* createCouchdogsLauncher(QString host);
++
++    // The host's current position in the sorted host list (the list
++    // the host grid shows), or -1 if it is not in the list. The GUI
++    // resolves this fresh when it lands on the host's app grid, so a
++    // discovered or renamed host during the launch cannot misplace it.
++    Q_INVOKABLE int computerIndexForUuid(QString uuid);
++
++signals:
++    // The remembered host is online, paired and Couchdogs: open its
++    // Couchdogs app now, identified by UUID (stable across renames and
++    // address changes) with its name for display.
++    void openingCouchdogs(QString hostName, QString hostUuid, CliStartStream::Launcher* launcher);
++
++private slots:
++    void onComputerStateChanged(NvComputer* computer);
++    void onDecideTimeout();
++
++private:
++    void decide();
++
++    ComputerManager* m_ComputerManager;
++    QElapsedTimer m_Elapsed;
++    QTimer* m_DecideTimer;
++};
+diff --git a/app/gui/CouchdogsOpenDialog.qml b/app/gui/CouchdogsOpenDialog.qml
+new file mode 100644
+index 00000000..990b7e2e
+--- /dev/null
++++ b/app/gui/CouchdogsOpenDialog.qml
+@@ -0,0 +1,142 @@
++import QtQuick 2.0
++import QtQuick.Controls 2.2
++
++import ComputerManager 1.0
++
++// The "Opening Couchdogs on <host>" state: shows while a host's
++// "Couchdogs" app is being opened through the CLI stream launcher,
++// with Cancel (B maps to Escape, and the Cancel button covers click
++// and keyboard). Cancel lands on the host list.
++//
++// The caller (PcView.qml) sets hostName, hostUuid and launcher before
++// open(): the launcher either starts the cold-start auto-open or
++// follows a successful pairing on a Couchdogs host. stackView,
++// errorDialog and couchdogsAutoOpen resolve through the creation
++// context, as in every other view file (main.qml and PcView.qml).
++NavigableMessageDialog {
++    id: couchdogsOpenDialog
++
++    property string hostName
++    property string hostUuid
++    property var launcher
++    property bool cancelled: false
++
++    showSpinner: true
++    standardButtons: Dialog.Cancel
++    text: qsTr("Opening Couchdogs on %1").arg(hostName)
++
++    onAboutToShow: {
++        cancelled = false
++
++        // The same launcher the CLI "stream <host> <app>" mode uses.
++        if (!launcher.isExecuted()) {
++            launcher.sessionCreated.connect(onSessionCreated)
++            launcher.failed.connect(onLaunchFailed)
++            launcher.appQuitRequired.connect(onAppQuitRequired)
++            launcher.execute(ComputerManager)
++        }
++    }
++
++    onRejected: {
++        // Cancel: stop the launch and stay on the host list. The
++        // launcher is deleted rather than hidden: its host seeker
++        // holds a polling reference and could still push a session.
++        cancelled = true
++        launcher.deleteLater()
++    }
++
++    function createAppView()
++    {
++        // Resolve the host's position in the list fresh, so a host
++        // discovered or renamed during the launch cannot misplace the
++        // grid we land on.
++        var computerIndex = couchdogsAutoOpen.computerIndexForUuid(hostUuid)
++        if (computerIndex < 0) {
++            // The host is gone (deleted while connecting); the host
++            // list underneath is the right place to land.
++            return null
++        }
++
++        return Qt.createComponent("AppView.qml").createObject(stackView, {
++            "computerIndex": computerIndex,
++            "objectName": hostName,
++            // Skip AppView's direct-launch check when the stream ends:
++            // the auto-open must never restart itself.
++            "showGames": true
++        })
++    }
++
++    function onSessionCreated(appName, session)
++    {
++        if (cancelled) {
++            // The session was created while the user cancelled; the
++            // stream must not start behind the host list.
++            session.deleteLater()
++            return
++        }
++
++        // The stream goes on top of the host's own app grid, so ending
++        // it lands where Moonlight lands.
++        couchdogsOpenDialog.close()
++        quitAppDialog.close()
++
++        var appView = createAppView()
++        if (appView === null) {
++            // The host is gone; the session cannot run without it.
++            session.deleteLater()
++            return
++        }
++
++        var streamSegue = Qt.createComponent("StreamSegue.qml").createObject(stackView, {
++            "appName": appName,
++            "session": session
++        })
++        stackView.push([appView, streamSegue])
++    }
++
++    function onLaunchFailed(message)
++    {
++        // The host has no "Couchdogs" app, or it stopped answering:
++        // land on Moonlight's normal views and say why. AppView pops
++        // itself back to the host list if the host is gone.
++        couchdogsOpenDialog.close()
++
++        var appView = createAppView()
++        if (appView !== null) {
++            stackView.push(appView)
++        }
++
++        errorDialog.text = message
++        errorDialog.helpText = ""
++        errorDialog.open()
++    }
++
++    function onAppQuitRequired(appName)
++    {
++        // Another app is running on the host; offer to quit it like
++        // Moonlight's own launchers do.
++        quitAppDialog.appName = appName
++        quitAppDialog.open()
++    }
++
++    NavigableMessageDialog {
++        id: quitAppDialog
++        // don't allow edits to the rest of the window while open
++        text: qsTr("Are you sure you want to quit %1? Any unsaved progress will be lost.").arg(appName)
++        standardButtons: Dialog.Yes | Dialog.No
++        property string appName : ""
++
++        onAccepted: {
++            // Keep waiting in the opening state; the session arrives
++            // after the host confirms the quit.
++            launcher.quitRunningApp()
++        }
++
++        onRejected: {
++            // Not quitting the running app: cancel the open.
++            couchdogsOpenDialog.close()
++            couchdogsOpenDialog.cancelled = true
++            launcher.deleteLater()
++        }
++    }
++}
+diff --git a/app/gui/PcView.qml b/app/gui/PcView.qml
+index e80135c1..94c0930b 100644
+--- a/app/gui/PcView.qml
++++ b/app/gui/PcView.qml
+@@ -5,6 +5,7 @@ import QtQuick.Layouts 1.3
+ import ComputerModel 1.0
+ 
+ import ComputerManager 1.0
++import CouchdogsAutoOpen 1.0
+ import StreamingPreferences 1.0
+ import SystemProperties 1.0
+ import SdlGamepadKeyNavigation 1.0
+@@ -20,11 +21,35 @@ CenteredGridView {
+     cellWidth: 310; cellHeight: 330;
+     objectName: qsTr("Computers")
+ 
++    // Drives the cold-start auto-open into the remembered Couchdogs
++    // host and builds the launchers that open a host's "Couchdogs" app.
++    CouchdogsAutoOpen {
++        id: couchdogsAutoOpen
++    }
++
++    // The "Opening Couchdogs on <host>" state with Cancel.
++    CouchdogsOpenDialog {
++        id: couchdogsOpenDialog
++    }
++
+     Component.onCompleted: {
+         // Don't show any highlighted item until interacting with them.
+         // We do this here instead of onActivated to avoid losing the user's
+         // selection when backing out of a different page of the app.
+         currentIndex = -1
++
++        // The Couchdogs auto-open. This view is created once, on a GUI
++        // cold start (command-line modes never show it), so starting
++        // here is both "cold start only" and "never after a stream
++        // ends"; the controller itself also refuses to run twice in
++        // the same process.
++        couchdogsAutoOpen.openingCouchdogs.connect(function(hostName, hostUuid, launcher) {
++            couchdogsOpenDialog.hostName = hostName
++            couchdogsOpenDialog.hostUuid = hostUuid
++            couchdogsOpenDialog.launcher = launcher
++            couchdogsOpenDialog.open()
++        })
++        couchdogsAutoOpen.start(ComputerManager)
+     }
+ 
+     // Note: Any initialization done here that is critical for streaming must
+@@ -55,6 +80,22 @@ CenteredGridView {
+             errorDialog.helpText = ""
+             errorDialog.open()
+         }
++        else if (pairDialog.couchdogs) {
++            // Pairing a Couchdogs host succeeded: open its "Couchdogs"
++            // app instead of showing the app grid.
++            openCouchdogs(pairDialog.pcName, pairDialog.pcUuid)
++        }
++    }
++
++    function openCouchdogs(name, hostUuid)
++    {
++        // Open the host's "Couchdogs" app through the same launcher the
++        // CLI "stream <host> <app>" mode uses, showing the opening
++        // state with Cancel while it connects.
++        couchdogsOpenDialog.hostName = name
++        couchdogsOpenDialog.hostUuid = hostUuid
++        couchdogsOpenDialog.launcher = couchdogsAutoOpen.createCouchdogsLauncher(name)
++        couchdogsOpenDialog.open()
+     }
+ 
+     function addComplete(success, detectedPortBlocking)
+@@ -136,6 +177,22 @@ CenteredGridView {
+             }
+         }
+ 
++        Image {
++            // The Couchdogs mark (res/couchdogs.svg, installed by the
++            // identity patch) on Couchdogs hosts.
++            id: couchdogsMark
++            visible: model.couchdogs
++            source: "qrc:/res/couchdogs.svg"
++            anchors.right: pcIcon.right
++            anchors.bottom: pcIcon.bottom
++            width: 56
++            height: 56
++            sourceSize {
++                width: 100
++                height: 100
++            }
++        }
++
+         BusyIndicator {
+             id: statusUnknownSpinner
+             anchors.horizontalCenter: pcIcon.horizontalCenter
+@@ -240,6 +297,9 @@ CenteredGridView {
+ 
+                     // Display the pairing dialog
+                     pairDialog.pin = pin
++                    pairDialog.pcName = model.name
++                    pairDialog.pcUuid = model.uuid
++                    pairDialog.couchdogs = model.couchdogs
+                     pairDialog.open()
+                 }
+             } else if (!model.online) {
+@@ -294,8 +354,16 @@ CenteredGridView {
+ 
+         // don't allow edits to the rest of the window while open
+         property string pin : "0000"
+-        text:qsTr("Please enter %1 on your host PC. This dialog will close when pairing is completed.").arg(pin)+"\n\n"+
+-             qsTr("If your host PC is running Sunshine, navigate to the Sunshine web UI to enter the PIN.")
++        // Set by the delegate before opening, so pairingComplete can
++        // open the Couchdogs app on success.
++        property string pcName : ""
++        property string pcUuid : ""
++        property bool couchdogs : false
++        // A Couchdogs host takes the PIN on the Couchdogs home or its
++        // web page; ordinary hosts keep Moonlight's own instructions.
++        text: couchdogs ? qsTr("Enter %1 on your Couchdogs home or its web page").arg(pin)
++                        : qsTr("Please enter %1 on your host PC. This dialog will close when pairing is completed.").arg(pin)+"\n\n"+
++                          qsTr("If your host PC is running Sunshine, navigate to the Sunshine web UI to enter the PIN.")
+         standardButtons: Dialog.Cancel
+         onRejected: {
+             // FIXME: We should interrupt pairing here
+diff --git a/app/gui/SettingsView.qml b/app/gui/SettingsView.qml
+index c119d155..06edb207 100644
+--- a/app/gui/SettingsView.qml
++++ b/app/gui/SettingsView.qml
+@@ -979,6 +979,17 @@ Flickable {
+                 anchors.fill: parent
+                 spacing: 5
+ 
++                CheckBox {
++                    id: openCouchdogsOnStart
++                    width: parent.width
++                    text: qsTr("Open Couchdogs on start")
++                    font.pointSize: 12
++                    checked: StreamingPreferences.openCouchdogsOnStart
++                    onCheckedChanged: {
++                        StreamingPreferences.openCouchdogsOnStart = checked
++                    }
++                }
++
+                 CheckBox {
+                     id: optimizeGameSettingsCheck
+                     width: parent.width
+diff --git a/app/gui/computermodel.cpp b/app/gui/computermodel.cpp
+index 4e3aae31..fcd8b9fb 100644
+--- a/app/gui/computermodel.cpp
++++ b/app/gui/computermodel.cpp
+@@ -42,6 +42,10 @@ QVariant ComputerModel::data(const QModelIndex& index, int role) const
+         return computer->state == NvComputer::CS_UNKNOWN;
+     case ServerSupportedRole:
+         return computer->isSupportedServerVersion;
++    case CouchdogsRole:
++        return computer->couchdogs > 0;
++    case UuidRole:
++        return computer->uuid;
+     case DetailsRole: {
+         QString state, pairState;
+ 
+@@ -110,6 +114,8 @@ QHash<int, QByteArray> ComputerModel::roleNames() const
+     names[StatusUnknownRole] = "statusUnknown";
+     names[ServerSupportedRole] = "serverSupported";
+     names[DetailsRole] = "details";
++    names[CouchdogsRole] = "couchdogs";
++    names[UuidRole] = "uuid";
+ 
+     return names;
+ }
+diff --git a/app/gui/computermodel.h b/app/gui/computermodel.h
+index 815cc9a7..4970491e 100644
+--- a/app/gui/computermodel.h
++++ b/app/gui/computermodel.h
+@@ -16,7 +16,9 @@ class ComputerModel : public QAbstractListModel
+         WakeableRole,
+         StatusUnknownRole,
+         ServerSupportedRole,
+-        DetailsRole
++        DetailsRole,
++        CouchdogsRole,
++        UuidRole
+     };
+ 
+ public:
+diff --git a/app/main.cpp b/app/main.cpp
+index 45302ed8..5006df5d 100644
+--- a/app/main.cpp
++++ b/app/main.cpp
+@@ -48,6 +48,7 @@
+ #include "utils.h"
+ #include "gui/computermodel.h"
+ #include "gui/appmodel.h"
++#include "couchdogs/autoopencontroller.h"
+ #include "backend/autoupdatechecker.h"
+ #include "backend/computermanager.h"
+ #include "backend/systemproperties.h"
+@@ -935,6 +936,7 @@ int main(int argc, char *argv[])
+     // Register our C++ types for QML
+     qmlRegisterType<ComputerModel>("ComputerModel", 1, 0, "ComputerModel");
+     qmlRegisterType<AppModel>("AppModel", 1, 0, "AppModel");
++    qmlRegisterType<CouchdogsAutoOpen>("CouchdogsAutoOpen", 1, 0, "CouchdogsAutoOpen");
+     qmlRegisterUncreatableType<Session>("Session", 1, 0, "Session", "Session cannot be created from QML");
+     qmlRegisterSingletonType<ComputerManager>("ComputerManager", 1, 0,
+                                               "ComputerManager",
+diff --git a/app/qml.qrc b/app/qml.qrc
+index 5c2c369f..de957114 100644
+--- a/app/qml.qrc
++++ b/app/qml.qrc
+@@ -12,6 +12,7 @@
+         <file>gui/NavigableMenuItem.qml</file>
+         <file>gui/CliQuitStreamSegue.qml</file>
+         <file>gui/CliStartStreamSegue.qml</file>
++        <file>gui/CouchdogsOpenDialog.qml</file>
+         <file>gui/AutoResizingComboBox.qml</file>
+         <file>gui/NavigableMenu.qml</file>
+         <file>gui/ErrorMessageDialog.qml</file>
+diff --git a/app/settings/streamingpreferences.cpp b/app/settings/streamingpreferences.cpp
+index 6d143af6..33c9ef88 100644
+--- a/app/settings/streamingpreferences.cpp
++++ b/app/settings/streamingpreferences.cpp
+@@ -52,6 +52,8 @@
+ #define SER_KEEPAWAKE "keepawake"
+ #define SER_LANGUAGE "language"
+ #define SER_RENDERER "renderer"
++#define SER_OPENCOUCHDOGS "opencouchdogs"
++#define SER_LASTCOUCHDOGSUUID "lastcouchdogsuuid"
+ 
+ #define CURRENT_DEFAULT_VER 2
+ 
+@@ -171,6 +173,8 @@ void StreamingPreferences::reload()
+                                                                                                                  : UIDisplayMode::UI_MAXIMIZED)).toInt());
+     language = static_cast<Language>(settings.value(SER_LANGUAGE,
+                                                     static_cast<int>(Language::LANG_AUTO)).toInt());
++    openCouchdogsOnStart = settings.value(SER_OPENCOUCHDOGS, true).toBool();
++    lastCouchdogsUuid = settings.value(SER_LASTCOUCHDOGSUUID).toString();
+ 
+ 
+     // Perform default settings updates as required based on last default version
+@@ -362,6 +366,8 @@ void StreamingPreferences::save()
+     settings.setValue(SER_SWAPFACEBUTTONS, swapFaceButtons);
+     settings.setValue(SER_CAPTURESYSKEYS, captureSysKeysMode);
+     settings.setValue(SER_KEEPAWAKE, keepAwake);
++    settings.setValue(SER_OPENCOUCHDOGS, openCouchdogsOnStart);
++    settings.setValue(SER_LASTCOUCHDOGSUUID, lastCouchdogsUuid);
+ }
+ 
+ int StreamingPreferences::getDefaultBitrate(int width, int height, int fps, bool yuv444)
+diff --git a/app/settings/streamingpreferences.h b/app/settings/streamingpreferences.h
+index ad611f6a..3a6f38ca 100644
+--- a/app/settings/streamingpreferences.h
++++ b/app/settings/streamingpreferences.h
+@@ -157,6 +157,10 @@ public:
+     Q_PROPERTY(bool keepAwake MEMBER keepAwake NOTIFY keepAwakeChanged)
+     Q_PROPERTY(CaptureSysKeysMode captureSysKeysMode MEMBER captureSysKeysMode NOTIFY captureSysKeysModeChanged)
+     Q_PROPERTY(Language language MEMBER language NOTIFY languageChanged);
++    // Couchdogs: open the remembered Couchdogs host's Couchdogs app
++    // on a cold start (couchdogs/autoopen.h).
++    Q_PROPERTY(bool openCouchdogsOnStart MEMBER openCouchdogsOnStart NOTIFY openCouchdogsOnStartChanged)
++    Q_PROPERTY(QString lastCouchdogsUuid MEMBER lastCouchdogsUuid NOTIFY lastCouchdogsUuidChanged)
+ 
+     Q_INVOKABLE bool retranslate();
+ 
+@@ -200,6 +204,8 @@ public:
+     Language language;
+     CaptureSysKeysMode captureSysKeysMode;
+     RendererSelection rendererSelection;
++    bool openCouchdogsOnStart;
++    QString lastCouchdogsUuid;
+ 
+ signals:
+     void displayModeChanged();
+@@ -238,6 +244,8 @@ signals:
+     void keepAwakeChanged();
+     void languageChanged();
+     void rendererSelectionChanged();
++    void openCouchdogsOnStartChanged();
++    void lastCouchdogsUuidChanged();
+ 
+ private:
+     explicit StreamingPreferences(QQmlEngine *qmlEngine);
+diff --git a/app/streaming/session.cpp b/app/streaming/session.cpp
+index d520d48e..3c40d8a5 100644
+--- a/app/streaming/session.cpp
++++ b/app/streaming/session.cpp
+@@ -586,6 +586,14 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
+       m_AudioSampleCount(0),
+       m_DropAudioEndTime(0)
+ {
++    // Remember the last Couchdogs host we streamed from, by its unique
++    // id: the next cold start opens straight into it
++    // (couchdogs/autoopen.h). Streaming an ordinary host does not
++    // clear the memory.
++    if (m_Computer->couchdogs > 0 && m_Preferences->lastCouchdogsUuid != m_Computer->uuid) {
++        m_Preferences->lastCouchdogsUuid = m_Computer->uuid;
++        m_Preferences->save();
++    }
+ }
+ 
+ Session::~Session()
+-- 
+2.39.5
+
