@@ -1,6 +1,6 @@
-From 09c145e69af968d57cf01b2bf68642a4dd333ced Mon Sep 17 00:00:00 2001
+From 2a2e7a919a7f72569070d673b5864fc68e426bed Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Jo=C3=A3o=20Campos?= <0heyjc@gmail.com>
-Date: Sun, 22 Nov 2026 01:41:35 +0000
+Date: Sun, 22 Nov 2026 01:47:01 +0000
 Subject: [PATCH] Open Couchdogs servers first and straight into the Couchdogs
  app
 
@@ -24,10 +24,14 @@ per process, never after a stream ends, and a new "Open Couchdogs
 on start" setting (default on) turns it off.
 
 The launcher path stays Moonlight's own: ComputerSeeker now also
-acts on a matching host that is already online (a stable host
-emits nothing further, which would otherwise run the seek into
-its timeout) and releases its polling reference when abandoned;
-the CLI launcher looks the app up as soon as the host is found.
+acts on a matching host that is already online and paired (a
+stable host emits nothing further, which would otherwise run the
+seek into its timeout; an unpaired host is left to the update
+path so a freshly paired host, whose pairState the next poll
+refreshes, keeps waiting and a genuinely unpaired host keeps
+failing with Moonlight's not-paired error), and releases its
+polling reference when abandoned; the CLI launcher looks the app
+up as soon as the host is found.
 
 The decision logic is Qt-free (app/couchdogs/autoopen.h) so it can
 be tested with a plain C++ compiler (tests/autoopen_test.cpp, run
@@ -38,7 +42,7 @@ Streaming Project (https://github.com/moonlight-stream/moonlight-qt).
 ---
  app/app.pro                           |   5 +-
  app/backend/computermanager.cpp       |   5 +
- app/backend/computerseeker.cpp        |  28 ++++
+ app/backend/computerseeker.cpp        |  34 +++++
  app/backend/computerseeker.h          |   2 +
  app/backend/nvcomputer.cpp            |  13 ++
  app/backend/nvcomputer.h              |   3 +
@@ -53,10 +57,10 @@ Streaming Project (https://github.com/moonlight-stream/moonlight-qt).
  app/gui/computermodel.h               |   4 +-
  app/main.cpp                          |   2 +
  app/qml.qrc                           |   1 +
- app/settings/streamingpreferences.cpp |  15 +++
+ app/settings/streamingpreferences.cpp |  17 +++
  app/settings/streamingpreferences.h   |  13 ++
- app/streaming/session.cpp             |  11 ++
- 20 files changed, 726 insertions(+), 18 deletions(-)
+ app/streaming/session.cpp             |  10 ++
+ 20 files changed, 733 insertions(+), 18 deletions(-)
  create mode 100644 app/couchdogs/autoopen.h
  create mode 100644 app/couchdogs/autoopencontroller.cpp
  create mode 100644 app/couchdogs/autoopencontroller.h
@@ -102,7 +106,7 @@ index 96177da7..a960f74d 100644
      });
      return hosts;
 diff --git a/app/backend/computerseeker.cpp b/app/backend/computerseeker.cpp
-index 574098a6..2fd0c9d2 100644
+index 574098a6..6b0b2fe5 100644
 --- a/app/backend/computerseeker.cpp
 +++ b/app/backend/computerseeker.cpp
 @@ -19,6 +19,16 @@ ComputerSeeker::ComputerSeeker(ComputerManager *manager, QString computerName, Q
@@ -122,7 +126,7 @@ index 574098a6..2fd0c9d2 100644
  void ComputerSeeker::start(int timeout)
  {
      m_TimeoutTimer->start(timeout);
-@@ -33,6 +43,24 @@ void ComputerSeeker::start(int timeout)
+@@ -33,6 +43,30 @@ void ComputerSeeker::start(int timeout)
      }
  
      m_ComputerManager->startPolling();
@@ -132,12 +136,18 @@ index 574098a6..2fd0c9d2 100644
 +    // stable emits nothing further, which would run the seek into its
 +    // timeout. Act on the current state too, queued: a connection made
 +    // during an ongoing computerStateChanged emission is not invoked for
-+    // it.
++    // it. Only a paired host is reported: a freshly paired host's
++    // pairState is refreshed by the next poll (still unpaired here), and
++    // reporting it now would fail the launch; a genuinely unpaired host
++    // must keep reaching the Launcher's not-paired error via the update
++    // path, as in stock behaviour.
 +    NvComputer* matchingComputer = findMatchingComputer();
-+    if (matchingComputer && isOnline(matchingComputer)) {
++    if (matchingComputer && isOnline(matchingComputer) &&
++            matchingComputer->pairState == NvComputer::PS_PAIRED) {
 +        QMetaObject::invokeMethod(this, [this]() {
 +            NvComputer* computer = findMatchingComputer();
-+            if (m_TimeoutTimer->isActive() && computer && isOnline(computer)) {
++            if (m_TimeoutTimer->isActive() && computer && isOnline(computer) &&
++                    computer->pairState == NvComputer::PS_PAIRED) {
 +                m_ComputerManager->stopPollingAsync();
 +                m_TimeoutTimer->stop();
 +                emit computerFound(computer);
@@ -1066,7 +1076,7 @@ index 5c2c369f..de957114 100644
          <file>gui/NavigableMenu.qml</file>
          <file>gui/ErrorMessageDialog.qml</file>
 diff --git a/app/settings/streamingpreferences.cpp b/app/settings/streamingpreferences.cpp
-index 6d143af6..a42833b8 100644
+index 6d143af6..982dd1bd 100644
 --- a/app/settings/streamingpreferences.cpp
 +++ b/app/settings/streamingpreferences.cpp
 @@ -52,6 +52,8 @@
@@ -1087,7 +1097,7 @@ index 6d143af6..a42833b8 100644
  
  
      // Perform default settings updates as required based on last default version
-@@ -362,6 +366,17 @@ void StreamingPreferences::save()
+@@ -362,6 +366,19 @@ void StreamingPreferences::save()
      settings.setValue(SER_SWAPFACEBUTTONS, swapFaceButtons);
      settings.setValue(SER_CAPTURESYSKEYS, captureSysKeysMode);
      settings.setValue(SER_KEEPAWAKE, keepAwake);
@@ -1102,21 +1112,23 @@ index 6d143af6..a42833b8 100644
 +    // into this singleton, which upstream never saves.
 +    QSettings settings;
 +    settings.setValue(SER_LASTCOUCHDOGSUUID, uuid);
++    lastCouchdogsUuid = uuid;
++    emit lastCouchdogsUuidChanged();
  }
  
  int StreamingPreferences::getDefaultBitrate(int width, int height, int fps, bool yuv444)
 diff --git a/app/settings/streamingpreferences.h b/app/settings/streamingpreferences.h
-index ad611f6a..79f74b86 100644
+index ad611f6a..3df9bdf4 100644
 --- a/app/settings/streamingpreferences.h
 +++ b/app/settings/streamingpreferences.h
 @@ -14,6 +14,11 @@ public:
      Q_INVOKABLE static int
      getDefaultBitrate(int width, int height, int fps, bool yuv444);
  
-+    // Persists the uuid of the last Couchdogs host streamed from, for
-+    // the cold-start auto-open (couchdogs/autoopen.h), without a full
-+    // save().
-+    static void rememberCouchdogsHost(const QString& uuid);
++    // Remembers and persists the uuid of the last Couchdogs host
++    // streamed from, for the cold-start auto-open
++    // (couchdogs/autoopen.h), without a full save().
++    void rememberCouchdogsHost(const QString& uuid);
 +
      Q_INVOKABLE void save();
  
@@ -1151,10 +1163,10 @@ index ad611f6a..79f74b86 100644
  private:
      explicit StreamingPreferences(QQmlEngine *qmlEngine);
 diff --git a/app/streaming/session.cpp b/app/streaming/session.cpp
-index d520d48e..cb228633 100644
+index d520d48e..34be49c8 100644
 --- a/app/streaming/session.cpp
 +++ b/app/streaming/session.cpp
-@@ -586,6 +586,17 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
+@@ -586,6 +586,16 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
        m_AudioSampleCount(0),
        m_DropAudioEndTime(0)
  {
@@ -1166,7 +1178,6 @@ index d520d48e..cb228633 100644
 +    // upstream never saves.
 +    QReadLocker lock(&m_Computer->lock);
 +    if (m_Computer->couchdogs > 0 && m_Preferences->lastCouchdogsUuid != m_Computer->uuid) {
-+        m_Preferences->lastCouchdogsUuid = m_Computer->uuid;
 +        m_Preferences->rememberCouchdogsHost(m_Computer->uuid);
 +    }
  }
