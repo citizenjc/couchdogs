@@ -22,7 +22,7 @@ The launcher icons (all densities), the adaptive-icon foregrounds and the TV ban
 uv run --no-project --with cairosvg python client/moonlight-android/generate-icons.py
 ```
 
-The legacy icon is `couchdogs-icon.svg`, the adaptive foreground is `couchdogs-mark.svg` on transparency, and the TV banner uses `couchdogs-mark-dark.svg`, the mark lit by its blue glow, which `brand/generate.py` made for dark TV home screens. The adaptive icon's background colour is patched to the brand warm white with the identity patch.
+The legacy icon is `couchdogs-icon.svg`, the adaptive foreground is `couchdogs-mark.svg` on transparency, the TV banner uses `couchdogs-mark-dark.svg`, the mark lit by its blue glow, which `brand/generate.py` made for dark TV home screens, and the badge in the corner of a Couchdogs host's tile in the host grid is the legacy tile again at 32dp. The adaptive icon's background colour is patched to the brand warm white with the identity patch.
 
 ## Follow a Moonlight release
 

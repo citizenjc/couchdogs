@@ -10,7 +10,9 @@ Moonlight's in place. Three renderings:
   transparency, sized inside the 108dp canvas's safe zone (the background
   layer's colour is patched in values/ic_launcher_background.xml);
 - the TV banner: brand/couchdogs-mark-dark.svg, the mark lit by its blue
-  glow on navy, which brand/ generated for dark TV home screens.
+  glow on navy, which brand/ generated for dark TV home screens;
+- the PC grid badge: brand/couchdogs-icon.svg again, small, for the corner
+  of a Couchdogs host's tile in the host list.
 
     uv run --no-project --with cairosvg python client/moonlight-android/generate-icons.py
 """
@@ -85,4 +87,10 @@ banner = (
 )
 path = os.path.join(RES, "drawable-xhdpi", "atv_banner.png")
 svg2png(banner, path, 320, 180)
+print("written", path)
+
+# The badge in the corner of a Couchdogs host's tile in the host list: the
+# legacy launcher tile again, 64px at xhdpi means 32dp on screen.
+path = os.path.join(RES, "drawable-xhdpi", "couchdogs_badge.png")
+svg2png(icon, path, 64, 64)
 print("written", path)
