@@ -178,6 +178,17 @@ jobs:
           appimage=$(find . -maxdepth 1 -name '*.AppImage' -print -quit)
           [ -n "$appimage" ] || { echo "no AppImage was produced"; exit 1; }
           mv "$appimage" "$GITHUB_WORKSPACE/Couchdogs-linux-x86_64.AppImage"
+      # GPLv3: the licence text and the modification notice must be inside the
+      # package. --appimage-extract needs no FUSE and runs before the app.
+      - name: Check the AppImage ships the licence
+        run: |
+          set -euo pipefail
+          chmod +x Couchdogs-linux-x86_64.AppImage
+          mkdir licence-check
+          cd licence-check
+          ../Couchdogs-linux-x86_64.AppImage --appimage-extract 'usr/share/licenses/couchdogs/*'
+          grep -q 'GNU GENERAL PUBLIC LICENSE' squashfs-root/usr/share/licenses/couchdogs/LICENSE
+          grep -q 'Couchdogs project' squashfs-root/usr/share/licenses/couchdogs/NOTICE-Couchdogs.txt
       - name: Upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -241,10 +252,20 @@ jobs:
         run: |
           set -euo pipefail
           # build-arch.bat already zipped the portable folder as
-          # MoonlightPortable-x64-<version>.zip; ship it under our name.
+          # CouchdogsPortable-x64-<version>.zip (the patched build script
+          # names it, and puts Couchdogs.exe, LICENSE.txt and the
+          # modification notice in it); ship it under our release name.
           shopt -s nullglob
-          zips=(MoonlightPortable-x64-*.zip)
+          zips=(CouchdogsPortable-x64-*.zip)
           [ ${#zips[@]} -eq 1 ] || { echo "expected one portable zip, found ${#zips[@]}"; exit 1; }
+          listing=$(7z l -ba "${zips[0]}")
+          for f in Couchdogs.exe LICENSE.txt NOTICE-Couchdogs.txt; do
+            printf '%s\n' "$listing" | grep -q " $f\$" ||
+              { echo "the portable zip has no $f"; exit 1; }
+          done
+          if printf '%s\n' "$listing" | grep -q ' Moonlight\.exe$'; then
+            echo "the portable zip still holds Moonlight.exe"; exit 1
+          fi
           mv "${zips[0]}" "$GITHUB_WORKSPACE/Couchdogs-windows-x64.zip"
       - name: Upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -295,6 +316,13 @@ jobs:
       - name: Build dmg
         working-directory: src
         run: bash scripts/generate-dmg.sh Release
+      # GPLv3: the licence text and the modification notice ride in the app.
+      - name: Check the app bundle ships the licence
+        working-directory: src/build/build-Release/app/Couchdogs.app/Contents/Resources
+        run: |
+          set -euo pipefail
+          grep -q 'GNU GENERAL PUBLIC LICENSE' LICENSE
+          grep -q 'Couchdogs project' NOTICE-Couchdogs.txt
       - name: Package
         working-directory: src/build/installer-Release
         run: |
@@ -397,6 +425,15 @@ jobs:
       # and needs no device. assembleNonRootRelease is what we ship: with no
       # keystore in the environment the identity patch signs it with the debug
       # key, so a dispatch run still produces an installable APK.
+      # GPLv3: the licence text and the modification notice are bundled as
+      # APK assets (the About text says so). Upstream's licence file is
+      # LICENSE.txt; the notice comes from the assets overlay.
+      - name: Bundle the licence
+        run: |
+          set -euo pipefail
+          mkdir -p src/app/src/main/assets
+          cp src/LICENSE.txt src/app/src/main/assets/LICENSE.txt
+          cp src/NOTICE-Couchdogs.txt src/app/src/main/assets/NOTICE-Couchdogs.txt
       - name: Test and build
         working-directory: src
         run: ./gradlew --no-daemon :app:testNonRootDebugUnitTest :app:assembleNonRootRelease
@@ -421,6 +458,11 @@ jobs:
             { echo "APK label is '$label', not Couchdogs"; exit 1; }
           printf '%s\n' "$badging" | grep -q '^leanback-launchable-activity:' ||
             { echo "APK has no leanback launcher entry, so no TV would list it"; exit 1; }
+          listing=$(unzip -l Couchdogs-android.apk)
+          for f in assets/LICENSE.txt assets/NOTICE-Couchdogs.txt; do
+            printf '%s\n' "$listing" | grep -q " $f\$" ||
+              { echo "the APK does not bundle $f"; exit 1; }
+          done
       # The identity patch falls back to the debug key when ANDROID_KEYSTORE_FILE
       # is unset, and that fallback is silent. Catch it before the release job
       # does, because by then the APK is public and could never be updated.
@@ -481,11 +523,11 @@ jobs:
           . client/moonlight-android/UPSTREAM
           android_tag=$TAG
           cat >release-body.md <<EOF
-          Couchdogs client, based on Moonlight by the Moonlight Game Streaming Project (GPLv3).
+          Couchdogs client, based on Moonlight (https://moonlight-stream.org) by the Moonlight Game Streaming Project, modified by the Couchdogs project. Licensed under the GPLv3; every package carries the licence text (LICENSE) and a modification notice (NOTICE-Couchdogs.txt).
 
-          Upstream releases: moonlight-qt ${qt_tag}, moonlight-android ${android_tag}.
+          Based on moonlight-qt ${qt_tag} (Windows, macOS, Linux) and moonlight-android ${android_tag} (Android).
 
-          The patch series and how to rebuild from source: https://github.com/${GITHUB_REPOSITORY}/tree/${GITHUB_REF_NAME}/client
+          Corresponding source: the Couchdogs repository, https://github.com/${GITHUB_REPOSITORY}/tree/${GITHUB_REF_NAME}. Our changes are the patch series in client/moonlight-qt/patches and client/moonlight-android/patches, applied onto the upstream release pinned in client/moonlight-qt/UPSTREAM and client/moonlight-android/UPSTREAM (repository, tag and commit). Rebuild with: bash client/scripts/apply.sh <qt|android> <dir>.
 
           The desktop builds are unsigned, so each OS warns once on the first open. Windows SmartScreen: "More info", then "Run anyway". macOS Gatekeeper: open Couchdogs.app once, then System Settings, Privacy & Security, "Open Anyway" (or run xattr -d com.apple.quarantine /Applications/Couchdogs.app once). Linux: chmod +x Couchdogs-linux-x86_64.AppImage first.
 
