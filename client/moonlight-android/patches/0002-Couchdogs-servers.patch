@@ -1,8 +1,8 @@
-From 8e0cfdd9ef3eca50e7fb46691fe24da2ebce8974 Mon Sep 17 00:00:00 2001
+From c9992c3dfb7c035e661f7549d58be4cba4675257 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Jo=C3=A3o=20Campos?= <0heyjc@gmail.com>
 Date: Sun, 22 Nov 2026 10:33:31 +0000
-Subject: [PATCH] Open Couchdogs servers first and straight into the Couchdogs
- app
+Subject: [PATCH 2/2] Open Couchdogs servers first and straight into the
+ Couchdogs app
 
 Couchdogs servers advertise <Couchdogs>protocol version</Couchdogs> in
 serverinfo; ComputerDetails gains that version (read with every poll)
@@ -1022,7 +1022,7 @@ index 4569dc84..ffdee24d 100644
      <TextView
          android:id="@+id/grid_text"
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 55fd47fa..fc5cb602 100644
+index 7eaff981..84c167f6 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
 @@ -39,6 +39,7 @@

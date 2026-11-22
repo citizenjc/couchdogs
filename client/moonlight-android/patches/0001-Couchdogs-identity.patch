@@ -1,7 +1,7 @@
-From 53fce602b5c896dbe5cb9899417d9e16d8622e5c Mon Sep 17 00:00:00 2001
+From 8e4fab0c5c56fc21a5b4c5df4ac68c7668bcb3af Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Jo=C3=A3o=20Campos?= <0heyjc@gmail.com>
 Date: Sun, 22 Nov 2026 02:06:50 +0000
-Subject: [PATCH] Give the app its Couchdogs identity
+Subject: [PATCH 1/2] Give the app its Couchdogs identity, fully
 
 The application id becomes org.couchdogs.client, so the client installs
 beside stock Moonlight (com.limelight) without sharing its identity.
@@ -10,19 +10,29 @@ adaptive foreground, the TV banner) ship as assets at upstream's own
 paths, applied by apply.sh before this patch; the adaptive icon's
 background colour becomes the brand warm white here.
 
+The rename is complete rather than cosmetic: every default-string that
+names the app says Couchdogs (network-test text, the crash message,
+settings summaries, the local-network rationale), and the translations
+are swept for those entries and for translations that named the app
+themselves (the Japanese restart hint, the Korean disclaimer), so no
+language keeps showing Moonlight where the app means itself.
+
+Kept on purpose: About crediting the upstream Moonlight Game Streaming
+Project, the privacy-policy row that opens Moonlight's own privacy
+page, the Moonlight Internet Hosting Tool (a separate upstream
+product), the com.limelight namespace and Moonlight's own ids, as
+upstream's comment above asks of derived projects.
+
 Only the nonRoot flavor is built: the root flavor's evdev input code
 needs a rooted device, and AGP 9 removed the old variantFilter, so
 beforeVariants disables it. The release version comes from the client-v
 tag (COUCHDOGS_CLIENT_VERSION, "dev" without it), the versionCode from
 CI (CLIENT_VERSION_CODE, upstream's without it). About, which upstream
 does not have, shows both the client and the upstream Moonlight version
-and links both projects; its strings live in the default values/ only,
-translations are not swept.
+and links both projects.
 
 Signing reads the ANDROID_KEYSTORE_* environment and falls back to the
-debug key when unset, so every build produces an installable APK. The
-namespace stays com.limelight and Moonlight's own ids are untouched, as
-upstream's comment above asks of derived projects.
+debug key when unset, so every build produces an installable APK.
 
 Couchdogs client, GPLv3, based on moonlight-android by the Moonlight Game
 Streaming Project (https://github.com/moonlight-stream/moonlight-android);
@@ -30,10 +40,35 @@ Couchdogs repository: https://github.com/citizenjc/couchdogs
 ---
  app/build.gradle                              | 65 ++++++++++++++++---
  .../preferences/AboutPreference.java          | 45 +++++++++++++
+ app/src/main/res/values-bg/strings.xml        | 18 ++---
+ app/src/main/res/values-cs/strings.xml        | 18 ++---
+ app/src/main/res/values-de/strings.xml        | 18 ++---
+ app/src/main/res/values-el/strings.xml        | 16 ++---
+ app/src/main/res/values-es/strings.xml        | 18 ++---
+ app/src/main/res/values-fr/strings.xml        | 18 ++---
+ app/src/main/res/values-hu/strings.xml        | 18 ++---
+ app/src/main/res/values-in/strings.xml        | 18 ++---
+ app/src/main/res/values-it/strings.xml        | 18 ++---
+ app/src/main/res/values-iw/strings.xml        |  2 +-
+ app/src/main/res/values-ja/strings.xml        | 16 ++---
+ app/src/main/res/values-ko/strings.xml        | 18 ++---
+ app/src/main/res/values-nb-rNO/strings.xml    | 16 ++---
+ app/src/main/res/values-nl/strings.xml        | 18 ++---
+ app/src/main/res/values-pl/strings.xml        | 18 ++---
+ app/src/main/res/values-pt-rBR/strings.xml    | 18 ++---
+ app/src/main/res/values-pt/strings.xml        | 18 ++---
+ app/src/main/res/values-ro/strings.xml        |  6 +-
+ app/src/main/res/values-ru/strings.xml        | 18 ++---
+ app/src/main/res/values-sv/strings.xml        | 18 ++---
+ app/src/main/res/values-tr/strings.xml        | 18 ++---
+ app/src/main/res/values-uk/strings.xml        | 18 ++---
+ app/src/main/res/values-vi/strings.xml        | 16 ++---
+ app/src/main/res/values-zh-rCN/strings.xml    | 18 ++---
+ app/src/main/res/values-zh-rTW/strings.xml    | 18 ++---
  .../res/values/ic_launcher_background.xml     |  4 +-
- app/src/main/res/values/strings.xml           |  5 ++
+ app/src/main/res/values/strings.xml           | 25 ++++---
  app/src/main/res/xml/preferences.xml          |  4 ++
- 5 files changed, 114 insertions(+), 9 deletions(-)
+ 30 files changed, 331 insertions(+), 226 deletions(-)
  create mode 100644 app/src/main/java/com/limelight/preferences/AboutPreference.java
 
 diff --git a/app/build.gradle b/app/build.gradle
@@ -191,6 +226,1530 @@ index 00000000..7abf2cb5
 +                .show();
 +    }
 +}
+diff --git a/app/src/main/res/values-bg/strings.xml b/app/src/main/res/values-bg/strings.xml
+index ba8d0371..637ce5c0 100644
+--- a/app/src/main/res/values-bg/strings.xml
++++ b/app/src/main/res/values-bg/strings.xml
+@@ -46,11 +46,11 @@
+     <string name="pcview_menu_header_offline">Извън линия</string>
+     <string name="pcview_menu_app_list">Преглед на всички приложения</string>
+     <string name="pcview_menu_unpair_pc">Раздвояване</string>
+-    <string name="nettest_text_waiting">Moonlight тества мрежовата връзка, за да определи дали някой от необходимите портове не е блокиран.\n\nТова може да отнеме няколко секунди…</string>
+-    <string name="nettest_text_success">Вашата мрежа изглежда не блокира Moonlight. Ако все още имате проблеми със свързването, проверете настройките на защитната стена на компютъра си.\n\nАко се опитвате да осъществите достъп през Интернет, инсталирайте „Moonlight Internet Hosting Tool“ на компютъра си и стартирайте включения тестер за достъп през Интернет, за да проверите връзката на компютъра си с Интернет.</string>
+-    <string name="nettest_text_inconclusive">Мрежовият тест не може да бъде извършен, защото нито един от сървърите за проверка на връзката на Moonlight не е достъпен. Проверете връзката си с Интернет или опитайте отново по-късно.</string>
+-    <string name="nettest_text_failure">Текущата мрежова връзка на устройството изглежда блокира Moonlight. Достъпът през Интернет може да не работи, докато компютърът е свързан към тази мрежа.\n\nСледните мрежови портове са блокирани:\n</string>
+-    <string name="nettest_text_blocked">Текущата мрежова връзка на устройството блокира Moonlight. Достъпът през Интернет може да не работи, докато компютърът е свързан към тази мрежа.</string>
++    <string name="nettest_text_waiting">Couchdogs тества мрежовата връзка, за да определи дали някой от необходимите портове не е блокиран.\n\nТова може да отнеме няколко секунди…</string>
++    <string name="nettest_text_success">Вашата мрежа изглежда не блокира Couchdogs. Ако все още имате проблеми със свързването, проверете настройките на защитната стена на компютъра си.\n\nАко се опитвате да осъществите достъп през Интернет, инсталирайте „Couchdogs Internet Hosting Tool“ на компютъра си и стартирайте включения тестер за достъп през Интернет, за да проверите връзката на компютъра си с Интернет.</string>
++    <string name="nettest_text_inconclusive">Мрежовият тест не може да бъде извършен, защото нито един от сървърите за проверка на връзката на Couchdogs не е достъпен. Проверете връзката си с Интернет или опитайте отново по-късно.</string>
++    <string name="nettest_text_failure">Текущата мрежова връзка на устройството изглежда блокира Couchdogs. Достъпът през Интернет може да не работи, докато компютърът е свързан към тази мрежа.\n\nСледните мрежови портове са блокирани:\n</string>
++    <string name="nettest_text_blocked">Текущата мрежова връзка на устройството блокира Couchdogs. Достъпът през Интернет може да не работи, докато компютърът е свързан към тази мрежа.</string>
+     <string name="pair_pairing_msg">Моля, въведете следния ПИН на избрания компютър:</string>
+     <string name="pair_fail">Неуспешно сдвояване</string>
+     <string name="pair_already_in_progress">Сдвояването вече е в ход</string>
+@@ -63,7 +63,7 @@
+     <string name="video_decoder_init_failed">Видео декодерът не успя да се инициализира. Вашето устройство може да не поддържа избраната резолюция или честота на кадрите.</string>
+     <string name="error_manager_not_running">Услугата ComputerManager не работи. Моля, изчакайте няколко секунди или рестартирайте приложението.</string>
+     <string name="error_404">GFE върна грешка HTTP 404. Уверете се, че видео картата на компютъра се поддържа. Използването на софтуер за отдалечен работен плот също може да причини тази грешка. Опитайте да рестартирате машината си или да преинсталирате GFE.</string>
+-    <string name="message_decoding_error">Moonlight претърпя срив поради несъвместимост с декодера за видео на това устройство. Опитайте да коригирате настройките за поточно предаване, ако сривовете продължат.</string>
++    <string name="message_decoding_error">Couchdogs претърпя срив поради несъвместимост с декодера за видео на това устройство. Опитайте да коригирате настройките за поточно предаване, ако сривовете продължат.</string>
+     <string name="title_decoding_reset">Нулиране на видео настройките</string>
+     <string name="message_decoding_reset">Видео декодерът на устройството продължава да претърпява сривове при избраните от Вас настройки за поточно предаване. Настройките бяха нулирани до стандартните.</string>
+     <string name="audioconf_stereo">Стерео</string>
+@@ -146,7 +146,7 @@
+     <string name="category_gamepad_settings">Настройки на контролера</string>
+     <string name="suffix_seekbar_vibrate_fallback_strength">%</string>
+     <string name="title_checkbox_usb_bind_all">Замяна на собствената поддръжка на контролери за Xbox</string>
+-    <string name="summary_checkbox_usb_bind_all">Използване на USB драйвера на Moonlight за всички поддържани контролери, дори ако е налична собствена поддръжка на контролери за Xbox</string>
++    <string name="summary_checkbox_usb_bind_all">Използване на USB драйвера на Couchdogs за всички поддържани контролери, дори ако е налична собствена поддръжка на контролери за Xbox</string>
+     <string name="summary_checkbox_flip_face_buttons">Разменя бутоните в дясната част на контролера – A/B и X/Y – това важи както за контролерите, така и за екранните елементи за управление</string>
+     <string name="error_unknown_host">Отдалеченият компютър не може да бъде намерен</string>
+     <string name="unable_to_pin_shortcut">Текущата пускова програма не разрешава създаването на преки пътища.</string>
+@@ -157,7 +157,7 @@
+     <string name="summary_checkbox_xb1_driver">Включва вградения USB драйвер за устройства без собствена поддръжка на контролери за Xbox</string>
+     <string name="title_seekbar_deadzone">Настройване на мъртвата зона на аналоговите стикове</string>
+     <string name="title_checkbox_xb1_driver">USB драйвер за контролери за Xbox 360/One</string>
+-    <string name="summary_seekbar_deadzone">Забележка: някои игри може да налагат по-голяма мъртва зона от тази, която е настроена в Moonlight.</string>
++    <string name="summary_seekbar_deadzone">Забележка: някои игри може да налагат по-голяма мъртва зона от тази, която е настроена в Couchdogs.</string>
+     <string name="title_checkbox_mouse_emulation">Симулиране на мишка чрез контролер</string>
+     <string name="pair_pairing_help">Ако на отдалечения компютър работи Sunshine, отворете уеб интерфейса на Sunshine и въведете ПИН кода.</string>
+     <string name="frame_conversion_error">Отдалеченият компютър докладва критична грешка при кодиране на видеото.\n\nОпитайте да изключите режима HDR, да промените резолюцията на потока или резолюцията на екрана на отдалечения компютър.</string>
+@@ -184,7 +184,7 @@
+     <string name="title_checkbox_enable_pip">Включване на режима за наблюдаване „картина в картината“</string>
+     <string name="summary_checkbox_enable_pip">Позволява поточното предаване да бъде наблюдавано (но не и управлявано) докато извършвате други задачи на устройството</string>
+     <string name="title_language_list">Език</string>
+-    <string name="summary_language_list">Езикът, който да ползва Moonlight</string>
++    <string name="summary_language_list">Езикът, който да ползва Couchdogs</string>
+     <string name="title_checkbox_small_icon_mode">Използване на малки обложки</string>
+     <string name="summary_checkbox_small_icon_mode">По-малките обложки в списъка с приложения позволяват да се виждат повече приложения едновременно на екрана</string>
+     <string name="category_host_settings">Настройки на отдалечения компютър</string>
+diff --git a/app/src/main/res/values-cs/strings.xml b/app/src/main/res/values-cs/strings.xml
+index 1947ff11..8e2a3537 100644
+--- a/app/src/main/res/values-cs/strings.xml
++++ b/app/src/main/res/values-cs/strings.xml
+@@ -13,11 +13,11 @@
+ \n
+ \nPokud problém přetrvává, zkuste přeinstalovat ovladače GPU a GeForce Experience.</string>
+     <string name="wol_waking_pc">Probouzení PC…</string>
+-    <string name="nettest_text_success">Vypadá to, že vaše síť Moonlight neblokuje. Pokud máte i tak potíže s připojením, zkontrolujte nastavení firewallu vašeho PC.
++    <string name="nettest_text_success">Vypadá to, že vaše síť Couchdogs neblokuje. Pokud máte i tak potíže s připojením, zkontrolujte nastavení firewallu vašeho PC.
+ \n
+ \nPokud se pokoušíte streamovat po internetu, nainstalujte si na svůj počítač Moonlight Internet Hosting Tool a spusťte přiložený program Internet Streaming Tester pro kontrolu vašeho připojení k Internetu.</string>
+     <string name="error_unknown_host">Nezdařilo se zjistit hostitele</string>
+-    <string name="nettest_text_waiting">Moonlight testuje vaše síťové připojení, aby zjistil, jestli je NVIDIA GameStream zablokován.
++    <string name="nettest_text_waiting">Couchdogs testuje vaše síťové připojení, aby zjistil, jestli je NVIDIA GameStream zablokován.
+ \n
+ \nTo může chvilku zabrat…</string>
+     <string name="nettest_title_waiting">Testování připojení k síti</string>
+@@ -32,7 +32,7 @@
+     <string name="error_404">GFE vrátilo HTTP chybu 404. Ujistěte se, že vaše PC má podporované GPU. Tato chyba může být způsobena i použitím softwaru pro vzdálenou plochu. Zkuste restartovat počítač, nebo přeinstalujte GFE.</string>
+     <string name="title_decoding_error">Dekodér videa spadnul</string>
+     <string name="error_usb_prohibited">Správce zařízení neumožňuje přístup k USB. Zkontrolujte nastavení Knoxu nebo MDM.</string>
+-    <string name="message_decoding_error">Moonlight spadnul kvůli nekompatibilnímu video dekodéru na tomto zařízení. Ujistěte se, že je GeForce Experience na vašem PC aktualizováno na nejnovější verzi. Zkuste upravit nastavení streamování, pokud aplikace padá opakovaně.</string>
++    <string name="message_decoding_error">Couchdogs spadnul kvůli nekompatibilnímu video dekodéru na tomto zařízení. Ujistěte se, že je GeForce Experience na vašem PC aktualizováno na nejnovější verzi. Zkuste upravit nastavení streamování, pokud aplikace padá opakovaně.</string>
+     <string name="message_decoding_reset">Video dekodér vašeho zařízení při současných nastaveních streamování padá. Vaše nastavení streamování byla resetována na výchozí.</string>
+     <string name="video_decoder_init_failed">Nezdařilo se spustit video dekodér. Vaše zařízení nemusí podporovat zvolené rozlišení nebo snímkovou frekvenci.</string>
+     <string name="no_video_received_error">Od hostitele nebylo přijato žádné video.</string>
+@@ -72,11 +72,11 @@
+     <string name="summary_checkbox_xb1_driver">Povolí zabudovaný USB ovladač pro zařízení bez nativní podpory pro Xbox ovladač</string>
+     <string name="summary_checkbox_vibrate_fallback">Rozvibruje vaše zařízení pro emulaci vibrací ovladače, pokud je váš herní ovladač nepodporuje</string>
+     <string name="suffix_seekbar_deadzone">%</string>
+-    <string name="summary_seekbar_deadzone">Poznámka: Některé hry mohou vynutit větší deadzone, než jaká je nastavena v Moonlightu.</string>
++    <string name="summary_seekbar_deadzone">Poznámka: Některé hry mohou vynutit větší deadzone, než jaká je nastavena v Couchdogsu.</string>
+     <string name="title_checkbox_xb1_driver">Xbox 360/One USB gamepad ovladač</string>
+     <string name="title_checkbox_usb_bind_all">Vynutit nativní podporu herního ovladače Xbox</string>
+     <string name="summary_checkbox_mouse_emulation">Dlouhým podržením tlačítka Start přepnete herní ovladač do režimu myši</string>
+-    <string name="summary_checkbox_usb_bind_all">Použít USB ovladač Moonlightu pro všechny podporované gamepady, i když existuje nativní podpora pro Xbox ovladač</string>
++    <string name="summary_checkbox_usb_bind_all">Použít USB ovladač Couchdogsu pro všechny podporované gamepady, i když existuje nativní podpora pro Xbox ovladač</string>
+     <string name="title_checkbox_mouse_emulation">Emulace myši pomocí herního ovladače</string>
+     <string name="title_checkbox_flip_face_buttons">Přehodit tlačítka A/B, X/Y</string>
+     <string name="title_checkbox_absolute_mouse_mode">Režim myši pro vzdálenou plochu</string>
+@@ -127,12 +127,12 @@
+     <string name="pcview_menu_test_network">Otestovat připojení k síti</string>
+     <string name="pcview_menu_details">Zobrazit detaily</string>
+     <string name="nettest_title_done">Test sítě dokončen</string>
+-    <string name="nettest_text_inconclusive">Test sítě nemohl být proveden, protože se nezdařilo připoojení k žádným z testovacíh serverů Moonlight. Zkontrolujte své připojení k Internetu, nebo to zkuste znovu později.</string>
+-    <string name="nettest_text_failure">Současná síť vašeho počítače nejspíš blokuje Moonlight. Streamování přes Internet nemusí během připojení k této síti fungovat.
++    <string name="nettest_text_inconclusive">Test sítě nemohl být proveden, protože se nezdařilo připoojení k žádným z testovacíh serverů Couchdogs. Zkontrolujte své připojení k Internetu, nebo to zkuste znovu později.</string>
++    <string name="nettest_text_failure">Současná síť vašeho počítače nejspíš blokuje Couchdogs. Streamování přes Internet nemusí během připojení k této síti fungovat.
+ \n
+ \nNásledující porty byly zablokovány:
+ \n</string>
+-    <string name="nettest_text_blocked">Vaše současné připojení k síti blokuje Moonlight. Streamování přes Internet nemusí fungovat, dokud jste připojeni k této síti.</string>
++    <string name="nettest_text_blocked">Vaše současné připojení k síti blokuje Couchdogs. Streamování přes Internet nemusí fungovat, dokud jste připojeni k této síti.</string>
+     <string name="pair_pc_ingame">Na počítači momentálně běží hra. Před párováním musíte hru zavřít.</string>
+     <string name="pair_pairing_title">Párování</string>
+     <string name="pair_pairing_msg">Vložte prosím následující PIN na cílovém PC:</string>
+@@ -233,7 +233,7 @@
+     <string name="title_only_l3r3">Zobrazit pouze L3 a R3</string>
+     <string name="summary_checkbox_enable_pip">Umožní, aby byl stream sledován (ale ne ovládá) během multitaskingu</string>
+     <string name="title_language_list">Jazyk</string>
+-    <string name="summary_language_list">Jazyk, který bude Moonlight používat</string>
++    <string name="summary_language_list">Jazyk, který bude Couchdogs používat</string>
+     <string name="title_checkbox_small_icon_mode">Použít malý box art</string>
+     <string name="summary_checkbox_small_icon_mode">Díky menšímu box artu v seznamu aplikací uvidíte na obrazovce více aplikací naráz</string>
+     <string name="category_host_settings">Nastavení hostitele</string>
+diff --git a/app/src/main/res/values-de/strings.xml b/app/src/main/res/values-de/strings.xml
+index 80941350..9d7bea76 100644
+--- a/app/src/main/res/values-de/strings.xml
++++ b/app/src/main/res/values-de/strings.xml
+@@ -19,19 +19,19 @@
+     <string name="pcview_menu_details">Details anzeigen</string>
+     <!-- Network test strings -->
+     <string name="nettest_title_waiting">Netzwerkverbindung wird getestet</string>
+-    <string name="nettest_text_waiting">Moonlight testet Ihre Netzwerkverbindung, um festzustellen, ob benötigte Ports blockiert sind.
++    <string name="nettest_text_waiting">Couchdogs testet Ihre Netzwerkverbindung, um festzustellen, ob benötigte Ports blockiert sind.
+ \n
+ \nDies kann einige Sekunden dauern…</string>
+     <string name="nettest_title_done">Netzwerktest abgeschlossen</string>
+-    <string name="nettest_text_success">Dein Netzwerk scheint Moonlight nicht zu blockieren. Wenn du weiterhin Probleme mit der Verbindung hast, überprüfe die Firewall-Einstellungen deines Hosts
++    <string name="nettest_text_success">Dein Netzwerk scheint Couchdogs nicht zu blockieren. Wenn du weiterhin Probleme mit der Verbindung hast, überprüfe die Firewall-Einstellungen deines Hosts
+ \n
+ \nWenn du versuchst, über das Internet zu streamen, installiere das Moonlight Internet Hosting Tool auf deinem Host und führe den mitgelieferten Internet-Streaming-Tester aus, um die Internetverbindung des Hosts zu überprüfen.</string>
+-    <string name="nettest_text_inconclusive">Der Netzwerktest konnte nicht durchgeführt werden, da keiner der Verbindungstestserver von Moonlight erreichbar war. Überprüfe deine Internetverbindung oder versuche es später noch einmal.</string>
+-    <string name="nettest_text_failure">Die aktuelle Netzwerkverbindung deines Geräts scheint Moonlight zu blockieren. Das Streaming über das Internet funktioniert möglicherweise nicht, während du mit diesem Netzwerk verbunden bist.
++    <string name="nettest_text_inconclusive">Der Netzwerktest konnte nicht durchgeführt werden, da keiner der Verbindungstestserver von Couchdogs erreichbar war. Überprüfe deine Internetverbindung oder versuche es später noch einmal.</string>
++    <string name="nettest_text_failure">Die aktuelle Netzwerkverbindung deines Geräts scheint Couchdogs zu blockieren. Das Streaming über das Internet funktioniert möglicherweise nicht, während du mit diesem Netzwerk verbunden bist.
+ \n
+ \nFolgende Netzwerkports wurden blockiert:
+ \n</string>
+-    <string name="nettest_text_blocked">Die aktuelle Netzwerkverbindung deines Geräts blockiert Moonlight. Das Streaming über das Internet funktioniert möglicherweise nicht, während du mit diesem Netzwerk verbunden bist.</string>
++    <string name="nettest_text_blocked">Die aktuelle Netzwerkverbindung deines Geräts blockiert Couchdogs. Das Streaming über das Internet funktioniert möglicherweise nicht, während du mit diesem Netzwerk verbunden bist.</string>
+     <!-- Pair messages -->
+     <string name="pairing">Koppeln…</string>
+     <string name="pair_pc_offline">Host ist offline</string>
+@@ -58,7 +58,7 @@
+     <string name="error_unknown_host">Hostname konnte nicht aufgelöst werden</string>
+     <string name="error_404">GFE ist auf einen HTTP 404 Fehler gestoßen. Stelle sicher, dass die GPU deines Hosts unterstützt wird. Die Verwendung von Remote-Desktop Software kann ebenso diesen Fehler verursachen. Starte deinen Host neu oder installiere GFE neu.</string>
+     <string name="title_decoding_error">Video Dekodierer ist abgestürzt</string>
+-    <string name="message_decoding_error">Moonlight ist wegen einer Inkompatibilität zu dem Video Dekodierer deines Gerätes abgestürzt. Sollten weiterhin Abstürze auftreten, ändere deine Streaming Einstellungen.</string>
++    <string name="message_decoding_error">Couchdogs ist wegen einer Inkompatibilität zu dem Video Dekodierer deines Gerätes abgestürzt. Sollten weiterhin Abstürze auftreten, ändere deine Streaming Einstellungen.</string>
+     <string name="title_decoding_reset">Video Einstellungen zurücksetzen</string>
+     <string name="message_decoding_reset">Der Video Dekodierer deines Geräts ist wiederholt mit den ausgewählten Einstellungen abgestürzt. Deine Streamingeinstellungen wurden zurückgesetzt.</string>
+     <string name="error_usb_prohibited">USB Zugriff ist administrativ unterbunden. Bitte überprüfen sie ihre Knox oder MDM Einstellungen.</string>
+@@ -149,7 +149,7 @@
+     <string name="title_checkbox_xb1_driver">Xbox 360/One Controller Treiber</string>
+     <string name="summary_checkbox_xb1_driver">Aktiviert den eingebauten USB Treiber für Geräte die keine Xbox-Controller Unterstützung haben</string>
+     <string name="title_checkbox_usb_bind_all">Android Controller Unterstützung überschreiben</string>
+-    <string name="summary_checkbox_usb_bind_all">Erzwingt die Verwendung von Moonlights USB Treiber für alle Xbox kompatiblen Controller</string>
++    <string name="summary_checkbox_usb_bind_all">Erzwingt die Verwendung von Couchdogss USB Treiber für alle Xbox kompatiblen Controller</string>
+     <string name="title_checkbox_mouse_emulation">Maus Emulation via Controller</string>
+     <string name="summary_checkbox_mouse_emulation">Langes gedrückt halten der Start-Taste wechselt in den Maus Modus</string>
+     <string name="title_checkbox_mouse_nav_buttons">Vor- und Zurück-Tasten aktivieren</string>
+@@ -176,7 +176,7 @@
+     <string name="title_checkbox_enable_pip">Aktivieren des Bild-in-Bild Modus</string>
+     <string name="summary_checkbox_enable_pip">Ermöglicht die Anzeige (aber nicht die Steuerung) des Streams während des Multitasking</string>
+     <string name="title_language_list">Sprache</string>
+-    <string name="summary_language_list">Sprache die Moonlight verwenden soll</string>
++    <string name="summary_language_list">Sprache die Couchdogs verwenden soll</string>
+     <string name="title_checkbox_small_icon_mode">Verwende kleine Cover</string>
+     <string name="summary_checkbox_small_icon_mode">Verwende kleine Cover in der Rasteransicht, um mehr gleichzeitig anzeigen zu können</string>
+     <string name="category_host_settings">Host Einstellungen</string>
+@@ -250,7 +250,7 @@
+     <string name="category_help">Hilfe</string>
+     <string name="title_setup_guide">Einstellungsanleitung</string>
+     <string name="summary_privacy_policy">Moonlight\'s Datenschutzbestimmungen anzeigen</string>
+-    <string name="summary_seekbar_deadzone">Hinweis: Einige Spiele können eine größere Controller-Totzone erzwingen als die, die in Moonlight konfiguriert ist.</string>
++    <string name="summary_seekbar_deadzone">Hinweis: Einige Spiele können eine größere Controller-Totzone erzwingen als die, die in Couchdogs konfiguriert ist.</string>
+     <string name="summary_checkbox_enable_audiofx">Ermöglicht das Funktionieren von Audioeffekten beim Streaming, kann aber die Audio-Latenz erhöhen</string>
+     <string name="resolution_prefix_native_portrait">(Portrait)</string>
+     <string name="title_checkbox_reduce_refresh_rate">Aktualisierungsrate verringern erlauben</string>
+diff --git a/app/src/main/res/values-el/strings.xml b/app/src/main/res/values-el/strings.xml
+index e9468b56..2f38e59a 100644
+--- a/app/src/main/res/values-el/strings.xml
++++ b/app/src/main/res/values-el/strings.xml
+@@ -2,11 +2,11 @@
+ <resources>
+     <string name="unable_to_pin_shortcut">Η τρέχουσα εφαρμογή εκκίνησης δεν επιτρέπει τη δημιουργία καρφιτσωμένων συντομεύσεων.</string>
+     <string name="pcview_menu_delete_pc">Διαγραφή υπολογιστή</string>
+-    <string name="nettest_text_success">Το δίκτυό σας δεν φαίνεται να μπλοκάρει το Moonlight. Αν εξακολουθείτε να έχετε πρόβλημα σύνδεσης, ελέγξτε τις ρυθμίσεις του τείχους προστασίας του υπολογιστή σας.
++    <string name="nettest_text_success">Το δίκτυό σας δεν φαίνεται να μπλοκάρει το Couchdogs. Αν εξακολουθείτε να έχετε πρόβλημα σύνδεσης, ελέγξτε τις ρυθμίσεις του τείχους προστασίας του υπολογιστή σας.
+ \n
+ \nΕάν προσπαθείτε να κάνετε streaming μέσω του Διαδικτύου, εγκαταστήστε το Moonlight Internet Hosting Tool στον υπολογιστή σας και εκτελέστε το συμπεριλαμβανόμενο Internet Streaming Tester για να ελέγξετε τη σύνδεση του υπολογιστή σας στο Διαδίκτυο.</string>
+     <string name="error_manager_not_running">Η υπηρεσία ComputerManager δεν εκτελείται. Περιμένετε μερικά δευτερόλεπτα ή επανεκκινήστε την εφαρμογή.</string>
+-    <string name="message_decoding_error">Το Moonlight κατέρρευσε λόγω ασυμβατότητας με τον αποκωδικοποιητή βίντεο αυτής της συσκευής. Βεβαιωθείτε ότι το GeForce Experience έχει ενημερωθεί στην τελευταία έκδοση στον υπολογιστή σας. Δοκιμάστε να προσαρμόσετε τις ρυθμίσεις ροής, εάν οι καταρρεύσεις συνεχίζονται.</string>
++    <string name="message_decoding_error">Το Couchdogs κατέρρευσε λόγω ασυμβατότητας με τον αποκωδικοποιητή βίντεο αυτής της συσκευής. Βεβαιωθείτε ότι το GeForce Experience έχει ενημερωθεί στην τελευταία έκδοση στον υπολογιστή σας. Δοκιμάστε να προσαρμόσετε τις ρυθμίσεις ροής, εάν οι καταρρεύσεις συνεχίζονται.</string>
+     <string name="help_loading_title">Πρόγραμμα προβολής βοήθειας</string>
+     <string name="help_loading_msg">Φόρτωση σελίδας βοήθειας…</string>
+     <string name="pcview_menu_header_online">Σε σύνδεση</string>
+@@ -17,8 +17,8 @@
+     <string name="pcview_menu_send_wol">Αποστολή αιτήματος Wake-On-LAN</string>
+     <string name="nettest_title_waiting">Δοκιμή σύνδεσης δικτύου</string>
+     <string name="nettest_title_done">Ολοκληρώθηκε η δοκιμή δικτύου</string>
+-    <string name="nettest_text_inconclusive">Η δοκιμή δικτύου δεν μπορούσε να πραγματοποιηθεί επειδή κανένας από τους διακομιστές δοκιμής σύνδεσης της Moonlight δεν ήταν προσβάσιμος. Ελέγξτε τη σύνδεσή σας στο Internet ή δοκιμάστε ξανά αργότερα.</string>
+-    <string name="nettest_text_blocked">Η τρέχουσα σύνδεση δικτύου της συσκευής σας εμποδίζει το Moonlight. Η ροή μέσω του Internet ενδέχεται να μην λειτουργεί ενώ είστε συνδεδεμένοι σε αυτό το δίκτυο.</string>
++    <string name="nettest_text_inconclusive">Η δοκιμή δικτύου δεν μπορούσε να πραγματοποιηθεί επειδή κανένας από τους διακομιστές δοκιμής σύνδεσης της Couchdogs δεν ήταν προσβάσιμος. Ελέγξτε τη σύνδεσή σας στο Internet ή δοκιμάστε ξανά αργότερα.</string>
++    <string name="nettest_text_blocked">Η τρέχουσα σύνδεση δικτύου της συσκευής σας εμποδίζει το Couchdogs. Η ροή μέσω του Internet ενδέχεται να μην λειτουργεί ενώ είστε συνδεδεμένοι σε αυτό το δίκτυο.</string>
+     <string name="pairing">Σύζευξη…</string>
+     <string name="pair_pc_offline">Ο υπολογιστής είναι εκτός σύνδεσης</string>
+     <string name="pair_pc_ingame">Ο υπολογιστής βρίσκεται αυτή τη στιγμή σε παιχνίδι. Πρέπει να κλείσετε το παιχνίδι πριν κάνετε σύζευξη.</string>
+@@ -32,7 +32,7 @@
+     <string name="scut_invalid_app_id">Η παρεχόμενη εφαρμογή δεν είναι έγκυρη</string>
+     <string name="scut_invalid_uuid">Ο παρεχόμενος υπολογιστής δεν είναι έγκυρος</string>
+     <string name="pcview_menu_details">Προβολή λεπτομερειών</string>
+-    <string name="nettest_text_failure">Η τρέχουσα σύνδεση δικτύου της συσκευής σας φαίνεται να εμποδίζει το Moonlight. Η ροή μέσω του Internet ενδέχεται να μην λειτουργεί ενώ είστε συνδεδεμένοι σε αυτό το δίκτυο.
++    <string name="nettest_text_failure">Η τρέχουσα σύνδεση δικτύου της συσκευής σας φαίνεται να εμποδίζει το Couchdogs. Η ροή μέσω του Internet ενδέχεται να μην λειτουργεί ενώ είστε συνδεδεμένοι σε αυτό το δίκτυο.
+ \n
+ \nΟι ακόλουθες θύρες δικτύου αποκλείστηκαν:
+ \n</string>
+@@ -88,7 +88,7 @@
+     <string name="title_checkbox_xb1_driver">Πρόγραμμα οδήγησης για Xbox 360/One USB gamepad</string>
+     <string name="summary_checkbox_xb1_driver">Ενεργοποιεί ένα ενσωματωμένο πρόγραμμα οδήγησης USB για συσκευές χωρίς εγγενή υποστήριξη χειριστηρίου Xbox</string>
+     <string name="title_checkbox_usb_bind_all">Παράκαμψη εγγενούς υποστήριξης του Xbox gamepad</string>
+-    <string name="summary_checkbox_usb_bind_all">Χρησιμοποιήστε το πρόγραμμα οδήγησης USB του Moonlight για όλα τα υποστηριζόμενα gamepad, ακόμα και αν υπάρχει υποστήριξη εγγενούς ελεγκτή Xbox</string>
++    <string name="summary_checkbox_usb_bind_all">Χρησιμοποιήστε το πρόγραμμα οδήγησης USB του Couchdogs για όλα τα υποστηριζόμενα gamepad, ακόμα και αν υπάρχει υποστήριξη εγγενούς ελεγκτή Xbox</string>
+     <string name="title_checkbox_mouse_emulation">Εξομοίωση ποντικιού μέσω gamepad</string>
+     <string name="title_checkbox_mouse_nav_buttons">Ενεργοποίηση κουμπιών ποντικιού πίσω και εμπρός</string>
+     <string name="summary_checkbox_mouse_nav_buttons">Η ενεργοποίηση αυτής της επιλογής μπορεί να διακόψει το δεξί κλικ σε ορισμένες συσκευές με σφάλματα</string>
+@@ -107,12 +107,12 @@
+     <string name="title_checkbox_enable_pip">Ενεργοποίηση της λειτουργίας παρατηρητή εικόνας μέσα σε εικόνα</string>
+     <string name="summary_checkbox_enable_pip">Επιτρέπει την προβολή της ροής (αλλά όχι τον έλεγχο) κατά την εκτέλεση πολλαπλών εργασιών</string>
+     <string name="title_language_list">Γλώσσα</string>
+-    <string name="summary_language_list">Γλώσσα που χρησιμοποιείται για το Moonlight</string>
++    <string name="summary_language_list">Γλώσσα που χρησιμοποιείται για το Couchdogs</string>
+     <string name="title_checkbox_small_icon_mode">Χρησιμοποιήστε μικρά κουτιά</string>
+     <string name="scut_not_paired">Ο υπολογιστής δεν έχει συζευχθεί</string>
+     <string name="pcview_menu_header_offline">Εκτός σύνδεσης</string>
+     <string name="pcview_menu_test_network">Δοκιμή σύνδεσης δικτύου</string>
+-    <string name="nettest_text_waiting">Το Moonlight δοκιμάζει τη σύνδεση δικτύου σας για να διαπιστώσει εάν κάποια θύρα είναι αποκλεισμένη.
++    <string name="nettest_text_waiting">Το Couchdogs δοκιμάζει τη σύνδεση δικτύου σας για να διαπιστώσει εάν κάποια θύρα είναι αποκλεισμένη.
+ \n
+ \n
+ \nΑυτό μπορεί να πάρει μερικά δευτερόλεπτα…</string>
+diff --git a/app/src/main/res/values-es/strings.xml b/app/src/main/res/values-es/strings.xml
+index 34851351..d826c470 100644
+--- a/app/src/main/res/values-es/strings.xml
++++ b/app/src/main/res/values-es/strings.xml
+@@ -95,7 +95,7 @@
+     <string name="summary_only_l3r3">Ocultar todo excepto L3 y R3</string>
+     <string name="category_ui_settings">Configuración de la interfaz</string>
+     <string name="title_language_list">Idioma</string>
+-    <string name="summary_language_list">Idioma a usar por Moonlight</string>
++    <string name="summary_language_list">Idioma a usar por Couchdogs</string>
+     <string name="title_checkbox_small_icon_mode">Usar iconos pequeños</string>
+     <string name="summary_checkbox_small_icon_mode">Usar iconos pequeños en las entradas de cuadrículas para permitir más entradas en la pantalla</string>
+     <string name="category_host_settings">Configuración de servidor</string>
+@@ -119,11 +119,11 @@
+     <string name="pcview_menu_test_network">Probar Conexión de Red</string>
+     <string name="pcview_menu_details">Ver Detalles</string>
+     <string name="nettest_title_waiting">Probando Conexión de Red</string>
+-    <string name="nettest_text_waiting">Moonlight está probando tu conexión a la red para determinar si algún puerto necesario está bloqueado.
++    <string name="nettest_text_waiting">Couchdogs está probando tu conexión a la red para determinar si algún puerto necesario está bloqueado.
+ \n
+ \nEsto puede tardar unos segundos…</string>
+-    <string name="nettest_text_inconclusive">La prueba de red no pudo ejecutarse debido a que no se pudo alcanzar ningún servidor de prueba de conexión de Moonlight. Revisa tu conexión a internet o prueba nuevamente mas tarde.</string>
+-    <string name="nettest_text_failure">La actual conexión de red de tu dispositivo parece estar bloqueando Moonlight. La Transmisión mediante Internet puede no funcionar mientras estes conectado a esta red.
++    <string name="nettest_text_inconclusive">La prueba de red no pudo ejecutarse debido a que no se pudo alcanzar ningún servidor de prueba de conexión de Couchdogs. Revisa tu conexión a internet o prueba nuevamente mas tarde.</string>
++    <string name="nettest_text_failure">La actual conexión de red de tu dispositivo parece estar bloqueando Couchdogs. La Transmisión mediante Internet puede no funcionar mientras estes conectado a esta red.
+ \n
+ \nSe han bloqueado los siguientes puertos de red:
+ \n</string>
+@@ -132,10 +132,10 @@
+     <string name="scut_pc_not_found">PC no encontrado</string>
+     <string name="help_loading_msg">Cargando página de ayuda…</string>
+     <string name="pcview_menu_header_offline">Fuera de línea</string>
+-    <string name="nettest_text_success">Tu red parece no estar bloqueando Moonlight. Si aun tienes problemas de conexión, comprueba la configuración del firewall de tu PC.
++    <string name="nettest_text_success">Tu red parece no estar bloqueando Couchdogs. Si aun tienes problemas de conexión, comprueba la configuración del firewall de tu PC.
+ \n
+ \nSi estas intentado transmitir mediante Internet, instala en tu pc la Moonlight Internet Hosting Tool y ejecuta el Internet Streaming Tester incluido para comprobar la conexión de tu PC a internet.</string>
+-    <string name="nettest_text_blocked">La conexión de red actual de tu dispositivo esta bloqueando Moonlight. La Transmisión mediante Internet puede no funcionar mientras estés conectado a esta red.</string>
++    <string name="nettest_text_blocked">La conexión de red actual de tu dispositivo esta bloqueando Couchdogs. La Transmisión mediante Internet puede no funcionar mientras estés conectado a esta red.</string>
+     <string name="pair_already_in_progress">Emparejamiento ya en progreso</string>
+     <string name="resolution_prefix_native_fullscreen">Pantalla Completa Nativa</string>
+     <string name="title_audio_config_list">Configuración de Sonido Envolvente</string>
+@@ -174,7 +174,7 @@
+     <string name="audioconf_stereo">Estéreo</string>
+     <string name="check_ports_msg">Revisa la configuración de tu firewall, así como, las reglas de redireccionamiento para él(los) puerto(s):</string>
+     <string name="error_usb_prohibited">El acceso a USB está restringido en tu dispositivo por el administrador. Revisar tus ajustes en MDM o Knox.</string>
+-    <string name="message_decoding_error">Moonlight se ha bloqueado debido a una incompatibilidad con el descodificador de vídeo de este dispositivo. Intenta ajustar la configuración de streaming si los bloqueos continúan.</string>
++    <string name="message_decoding_error">Couchdogs se ha bloqueado debido a una incompatibilidad con el descodificador de vídeo de este dispositivo. Intenta ajustar la configuración de streaming si los bloqueos continúan.</string>
+     <string name="message_decoding_reset">La decodificación de video de tu equipo sigue fallando con las opciones elegidas. Las opciones de la transmisión han sido revertidas a las predeterminadas.</string>
+     <string name="video_decoder_init_failed">El descodificador de video no pudo ser iniciado. Tu dispositivo puede no soportar la resolución elegida o la tasa de cuadros por segundo.</string>
+     <string name="no_frame_received_error">La conexión de red no está teniendo un buen desempeño. Reduce la tasa de bits de video o prueba con una conexión de mayor velocidad.</string>
+@@ -201,7 +201,7 @@
+     <string name="summary_audio_config_list">Activar sonido envolvente de 5.1 o 7.1 canales para sistemas de teatro en casa</string>
+     <string name="title_checkbox_vibrate_fallback">Emular la vibración del mando con vibración del equipo</string>
+     <string name="summary_checkbox_enable_audiofx">Permitir funcionar efectos de sonido durante la transmisión, pero podría incrementar la latencia del sonido</string>
+-    <string name="summary_checkbox_usb_bind_all">Usar el controlador de USB de Moonlight para todos los mandos soportados, incluso si el control de Xbox se encuentra presente</string>
++    <string name="summary_checkbox_usb_bind_all">Usar el controlador de USB de Couchdogs para todos los mandos soportados, incluso si el control de Xbox se encuentra presente</string>
+     <string name="summary_checkbox_mouse_emulation">Presionar por un periodo largo el botón de inicio hará cambiar el mando a modo de ratón</string>
+     <string name="title_checkbox_mouse_nav_buttons">Activar los botones atrás y adelante del ratón</string>
+     <string name="title_unlock_fps">Desbloquear todas las opciones de tasa de cuadros disponibles</string>
+@@ -218,7 +218,7 @@
+     <string name="category_input_settings">Opciones de Entrada</string>
+     <string name="title_checkbox_touchscreen_trackpad">Usa la pantalla táctil como panel táctil</string>
+     <string name="summary_checkbox_touchscreen_trackpad">Si está activo, la pantalla táctil funcionará como panel táctil. Si está desactivado, la pantalla táctil directamente controlará el cursor del ratón.</string>
+-    <string name="summary_seekbar_deadzone">Nota: Algunos juegos pueden forzar una zona muerta mayor a la que Moonlight esta configurada a usar.</string>
++    <string name="summary_seekbar_deadzone">Nota: Algunos juegos pueden forzar una zona muerta mayor a la que Couchdogs esta configurada a usar.</string>
+     <string name="title_checkbox_flip_face_buttons">Invertir botones frontales</string>
+     <string name="summary_checkbox_absolute_mouse_mode">Esto puede hacer que la aceleración de mouse se comporte mas natural para uso de escritorio remoto, pero es incompatible con muchos juegos.</string>
+     <string name="title_checkbox_enable_audiofx">Activar el soporte para ecualizador de sistema</string>
+diff --git a/app/src/main/res/values-fr/strings.xml b/app/src/main/res/values-fr/strings.xml
+index f8a3ad7e..dbe2c9a4 100644
+--- a/app/src/main/res/values-fr/strings.xml
++++ b/app/src/main/res/values-fr/strings.xml
+@@ -18,19 +18,19 @@
+     <string name="pcview_menu_details">Voir les détails</string>
+     <!-- Network test strings -->
+     <string name="nettest_title_waiting">Test de la connexion réseau</string>
+-    <string name="nettest_text_waiting">Moonlight teste votre connexion réseau pour déterminer si les ports requis sont bloqués.
++    <string name="nettest_text_waiting">Couchdogs teste votre connexion réseau pour déterminer si les ports requis sont bloqués.
+ \n
+ \nCela peut prendre quelques secondes…</string>
+     <string name="nettest_title_done">Test du réseau terminé</string>
+-    <string name="nettest_text_success">Votre réseau ne semble pas bloquer Moonlight. Si vous avez encore des difficultés à vous connecter, vérifiez les paramètres du pare-feu de votre PC.
++    <string name="nettest_text_success">Votre réseau ne semble pas bloquer Couchdogs. Si vous avez encore des difficultés à vous connecter, vérifiez les paramètres du pare-feu de votre PC.
+ \n
+ \nSi vous essayez de streamer depuis Internet, installez l\'outil Moonlight Internet Hosting Tool sur votre PC et exécutez le testeur de streaming Internet inclus pour vérifier la connexion Internet de votre PC.</string>
+-    <string name="nettest_text_inconclusive">Le test réseau n\'a pas pu être effectué car aucun des serveurs de test de connexion de Moonlight n\'était accessible. Vérifiez votre connexion Internet ou réessayez plus tard.</string>
+-    <string name="nettest_text_failure">La connexion réseau actuelle de votre appareil semble bloquer Moonlight. Le streaming sur Internet peut ne pas fonctionner lorsque vous êtes connecté à ce réseau.
++    <string name="nettest_text_inconclusive">Le test réseau n\'a pas pu être effectué car aucun des serveurs de test de connexion de Couchdogs n\'était accessible. Vérifiez votre connexion Internet ou réessayez plus tard.</string>
++    <string name="nettest_text_failure">La connexion réseau actuelle de votre appareil semble bloquer Couchdogs. Le streaming sur Internet peut ne pas fonctionner lorsque vous êtes connecté à ce réseau.
+ \n
+ \nLes ports réseau suivants ont été bloqués :
+ \n</string>
+-    <string name="nettest_text_blocked">La connexion réseau actuelle de votre appareil bloque Moonlight. Le streaming sur Internet peut ne pas fonctionner lorsque vous êtes connecté à ce réseau.</string>
++    <string name="nettest_text_blocked">La connexion réseau actuelle de votre appareil bloque Couchdogs. Le streaming sur Internet peut ne pas fonctionner lorsque vous êtes connecté à ce réseau.</string>
+     <!-- Pair messages -->
+     <string name="pairing">Appariement…</string>
+     <string name="pair_pc_offline">L\'ordinateur est hors ligne</string>
+@@ -57,7 +57,7 @@
+     <string name="error_unknown_host">Échec de la résolution de l\'hôte</string>
+     <string name="error_404">GFE renvoie une erreur HTTP 404. Assurez-vous que votre PC possède un GPU pris en charge. L\'utilisation d\'un logiciel de bureau à distance peut également provoquer cette erreur. Essayez de redémarrer votre machine ou de réinstaller GFE.</string>
+     <string name="title_decoding_error">Le décodeur vidéo a planté</string>
+-    <string name="message_decoding_error">Moonlight a planté en raison d\'une incompatibilité avec le décodeur vidéo de cet appareil. Essayez d\'ajuster les paramètres de streaming si les plantages continuent.</string>
++    <string name="message_decoding_error">Couchdogs a planté en raison d\'une incompatibilité avec le décodeur vidéo de cet appareil. Essayez d\'ajuster les paramètres de streaming si les plantages continuent.</string>
+     <string name="title_decoding_reset">Réinitialiser les paramètres vidéo</string>
+     <string name="message_decoding_reset">Le décodeur vidéo de votre appareil continue de planter avec les paramètres de streaming sélectionnés. Vos paramètres de streaming ont été réinitialisés à ceux par défaut.</string>
+     <string name="error_usb_prohibited">L\'accès USB est interdit par l\'administrateur de votre appareil. Vérifiez vos paramètres Knox ou MDM.</string>
+@@ -145,7 +145,7 @@
+     <string name="title_checkbox_xb1_driver">Pilote USB pour manette Xbox 360/One</string>
+     <string name="summary_checkbox_xb1_driver">Active un pilote USB intégré pour les appareils qui ne prennent pas nativement en charge les manettes Xbox</string>
+     <string name="title_checkbox_usb_bind_all">Remplacer le support natif des manettes Xbox</string>
+-    <string name="summary_checkbox_usb_bind_all">Utiliser le pilote USB de Moonlight pour toutes les manettes prises en charge, même si l\'appareil supporte nativement celles-ci</string>
++    <string name="summary_checkbox_usb_bind_all">Utiliser le pilote USB de Couchdogs pour toutes les manettes prises en charge, même si l\'appareil supporte nativement celles-ci</string>
+     <string name="title_checkbox_mouse_emulation">Émuler la souris avec la manette</string>
+     <string name="summary_checkbox_mouse_emulation">Appuyez longuement sur le bouton Start pour faire basculer la manette en mode souris</string>
+     <string name="title_checkbox_mouse_nav_buttons">Activer les boutons de la souris arrière et avant</string>
+@@ -170,7 +170,7 @@
+     <string name="suffix_osc_opacity">%</string>
+     <string name="category_ui_settings">Paramètres de l\'interface utilisateur</string>
+     <string name="title_language_list">Langue</string>
+-    <string name="summary_language_list">Langue à utiliser pour Moonlight</string>
++    <string name="summary_language_list">Langue à utiliser pour Couchdogs</string>
+     <string name="title_checkbox_small_icon_mode">Utiliser des petites icônes</string>
+     <string name="summary_checkbox_small_icon_mode">Des icônes plus petites permettent d\'afficher plus d\'applications en même temps</string>
+     <string name="category_host_settings">Paramètres de l\'hôte</string>
+@@ -247,7 +247,7 @@
+     <string name="summary_troubleshooting">Voir des conseils pour diagnostiquer et résoudre les problèmes de streaming courants</string>
+     <string name="pacing_balanced_alt">Équilibré avec limite FPS</string>
+     <string name="title_checkbox_absolute_mouse_mode">Mode souris pour bureau à distance</string>
+-    <string name="summary_seekbar_deadzone">Remarque : Certains jeux peuvent imposer une zone morte plus grande que celle que Moonlight est configuré pour utiliser.</string>
++    <string name="summary_seekbar_deadzone">Remarque : Certains jeux peuvent imposer une zone morte plus grande que celle que Couchdogs est configuré pour utiliser.</string>
+     <string name="summary_checkbox_absolute_mouse_mode">Cela peut rendre l\'accélération de la souris plus naturelle pour l\'utilisation du bureau à distance, mais il est incompatible avec de nombreux jeux.</string>
+     <string name="resolution_prefix_native_landscape">(Paysage)</string>
+     <string name="resolution_prefix_native_portrait">(Portrait)</string>
+diff --git a/app/src/main/res/values-hu/strings.xml b/app/src/main/res/values-hu/strings.xml
+index 07a8758d..f2893af7 100644
+--- a/app/src/main/res/values-hu/strings.xml
++++ b/app/src/main/res/values-hu/strings.xml
+@@ -22,7 +22,7 @@
+     <string name="category_host_settings">Gazdagép beállítások</string>
+     <string name="summary_checkbox_small_icon_mode">Az alkalmazásrács kisebbik rajza lehetővé teszi, hogy több alkalmazás is látható legyen a képernyőn</string>
+     <string name="title_checkbox_small_icon_mode">Kis dobozos rajzok használata</string>
+-    <string name="summary_language_list">A Moonlight-hoz használt nyelv</string>
++    <string name="summary_language_list">A Couchdogs-hoz használt nyelv</string>
+     <string name="title_language_list">Nyelv</string>
+     <string name="summary_checkbox_enable_pip">Lehetővé teszi a stream megtekintését (de nem vezérlését) miközben mást csinálsz</string>
+     <string name="title_checkbox_enable_pip">Kép a képben megfigyelő mód engedélyezése</string>
+@@ -49,7 +49,7 @@
+     <string name="title_checkbox_mouse_nav_buttons">Az előre és hátra gombok engedélyezése</string>
+     <string name="summary_checkbox_mouse_emulation">A Start gomb hosszan tartó megnyomásával egér üzemmódba kapcsol a gamepad</string>
+     <string name="title_checkbox_mouse_emulation">Az egér emulációja a gamepadon keresztül</string>
+-    <string name="summary_checkbox_usb_bind_all">A Moonlight USB-illesztőprogramjának használata az összes támogatott játékvezérlőhöz, még akkor is, ha natív Xbox-vezérlő támogatás van jelen</string>
++    <string name="summary_checkbox_usb_bind_all">A Couchdogs USB-illesztőprogramjának használata az összes támogatott játékvezérlőhöz, még akkor is, ha natív Xbox-vezérlő támogatás van jelen</string>
+     <string name="title_checkbox_usb_bind_all">Natív Xbox játéktámogatás felülbírálása</string>
+     <string name="summary_checkbox_xb1_driver">Beépített USB-illesztőprogramot engedélyez natív Xbox-vezérlő támogatás nélküli eszközökhöz</string>
+     <string name="title_checkbox_xb1_driver">Xbox 360/One USB gamepad illesztőprogram</string>
+@@ -136,7 +136,7 @@
+     <string name="error_usb_prohibited">Az USB-hozzáférést az eszköz rendszergazdája tiltja. Ellenőrizze a Knox vagy az MDM beállításait.</string>
+     <string name="message_decoding_reset">Az eszköz videodekóderje továbbra is összeomlik a kiválasztott adatfolyam-beállításoknál. A streamelési beállítások vissza lettek állítva az alapértelmezettre.</string>
+     <string name="title_decoding_reset">Videóbeállítások visszaállítása</string>
+-    <string name="message_decoding_error">A Moonlight összeomlott az eszköz videódekóderével való inkompatibilitás miatt. Próbáld meg módosítani a streamelési beállításokat, ha az összeomlások továbbra is fennállnak.</string>
++    <string name="message_decoding_error">A Couchdogs összeomlott az eszköz videódekóderével való inkompatibilitás miatt. Próbáld meg módosítani a streamelési beállításokat, ha az összeomlások továbbra is fennállnak.</string>
+     <string name="title_decoding_error">A videó dekóder összeomlott</string>
+     <string name="error_404">A GFE HTTP 404 hibát adott vissza. Győződj meg arról, hogy a számítógépen támogatott GPU fut. A távoli asztali szoftver használata szintén ezt a hibát okozhatja. Próbáld újraindítani a gépet, vagy telepítsd újra a GFE-t.</string>
+     <string name="conn_error_title">Csatlakozási hiba</string>
+@@ -162,12 +162,12 @@
+     <string name="pair_pairing_msg">Kérjük, adja meg a következő PIN-kódot a cél számítógépen:</string>
+     <string name="pair_pc_ingame">A számítógép jelenleg játékban van. A párosítás előtt be kell zárni a játékot.</string>
+     <string name="pair_pc_offline">A számítógép nem elérhető</string>
+-    <string name="nettest_text_blocked">Az eszköz jelenlegi hálózati kapcsolata blokkolja a Moonlight-ot. Előfordulhat, hogy az interneten keresztüli streamelés nem működik, ha csatlakozik ehhez a hálózathoz.</string>
+-    <string name="nettest_text_failure">Úgy tűnik, hogy az eszköz jelenlegi hálózati kapcsolata blokkolja a Moonlight-ot. Előfordulhat, hogy az interneten keresztüli streamelés nem működik, ha csatlakozik ehhez a hálózathoz.\n\nA következő hálózati portokat blokkolták:\n</string>
+-    <string name="nettest_text_inconclusive">A hálózati tesztet nem sikerült elvégezni, mert a Moonlight egyik kapcsolat tesztelő szervere sem volt elérhető. Ellenőrizd az internetkapcsolatot, vagy próbáld újra később.</string>
+-    <string name="nettest_text_success">Úgy tűnik, a hálózatod nem blokkolja a Moonlightot. Ha továbbra is problémáid vannak a csatlakozással, ellenőrizd a számítógép tűzfalbeállításait.\n\nHa az interneten keresztül szeretnél streamelni, telepítsd a Moonlight Internet Hosting Toolt a számítógépedre, és futtassd a mellékelt Internet Streaming Testert a számítógép internetkapcsolatának ellenőrzéséhez.</string>
++    <string name="nettest_text_blocked">Az eszköz jelenlegi hálózati kapcsolata blokkolja a Couchdogs-ot. Előfordulhat, hogy az interneten keresztüli streamelés nem működik, ha csatlakozik ehhez a hálózathoz.</string>
++    <string name="nettest_text_failure">Úgy tűnik, hogy az eszköz jelenlegi hálózati kapcsolata blokkolja a Couchdogs-ot. Előfordulhat, hogy az interneten keresztüli streamelés nem működik, ha csatlakozik ehhez a hálózathoz.\n\nA következő hálózati portokat blokkolták:\n</string>
++    <string name="nettest_text_inconclusive">A hálózati tesztet nem sikerült elvégezni, mert a Couchdogs egyik kapcsolat tesztelő szervere sem volt elérhető. Ellenőrizd az internetkapcsolatot, vagy próbáld újra később.</string>
++    <string name="nettest_text_success">Úgy tűnik, a hálózatod nem blokkolja a Couchdogsot. Ha továbbra is problémáid vannak a csatlakozással, ellenőrizd a számítógép tűzfalbeállításait.\n\nHa az interneten keresztül szeretnél streamelni, telepítsd a Couchdogs Internet Hosting Toolt a számítógépedre, és futtassd a mellékelt Internet Streaming Testert a számítógép internetkapcsolatának ellenőrzéséhez.</string>
+     <string name="nettest_title_done">Hálózati kapcsolat tesztelése befejeződött</string>
+-    <string name="nettest_text_waiting">A Moonlight teszteli a hálózati kapcsolatot, hogy megállapítsa, nem blokkoltak-e szükséges portokat.\n\nEz eltarthat néhány másodpercig…</string>
++    <string name="nettest_text_waiting">A Couchdogs teszteli a hálózati kapcsolatot, hogy megállapítsa, nem blokkoltak-e szükséges portokat.\n\nEz eltarthat néhány másodpercig…</string>
+     <string name="pcview_menu_test_network">Hálózati kapcsolat tesztelése</string>
+     <string name="nettest_title_waiting">Hálózati kapcsolat tesztelése</string>
+     <string name="pcview_menu_details">Részletek megtekintése</string>
+@@ -220,7 +220,7 @@
+     <string name="fps_90">90 FPS</string>
+     <string name="summary_checkbox_gamepad_motion_sensors">Lehetővé teszi a támogatott gazdagépek számára, hogy mozgásérzékelős adatokat kérjenek, amikor mozgásérzékelőkkel ellátott gamepadot emulálnak. A letiltás némileg csökkentheti az energia- és hálózathasználatot, ha a játékban nem használnak mozgásérzékelőket.</string>
+     <string name="resolution_1080p">1080p</string>
+-    <string name="summary_seekbar_deadzone">Megjegyzés: Egyes játékok nagyobb holtteret kényszeríthetnek ki, mint amire a Moonlight be van állítva.</string>
++    <string name="summary_seekbar_deadzone">Megjegyzés: Egyes játékok nagyobb holtteret kényszeríthetnek ki, mint amire a Couchdogs be van állítva.</string>
+     <string name="audioconf_stereo">Sztereó</string>
+     <string name="videoformat_h264always">H.264 előnyben részesítése</string>
+     <string name="title_privacy_policy">Adatvédelmi irányelvek</string>
+diff --git a/app/src/main/res/values-in/strings.xml b/app/src/main/res/values-in/strings.xml
+index 09a4235e..a6662d36 100644
+--- a/app/src/main/res/values-in/strings.xml
++++ b/app/src/main/res/values-in/strings.xml
+@@ -14,15 +14,15 @@
+     <string name="pcview_menu_send_wol">Kirim permintaan Wake-On-LAN</string>
+     <string name="pcview_menu_delete_pc">Hapus komputer</string>
+     <string name="nettest_title_waiting">Menguji koneksi jaringan</string>
+-    <string name="nettest_text_waiting">Moonlight sedang menguji koneksi jaringan untuk mencari tahu apakah jalur diblokir.
++    <string name="nettest_text_waiting">Couchdogs sedang menguji koneksi jaringan untuk mencari tahu apakah jalur diblokir.
+ \n
+ \nIni mungkin membutuhkan beberapa saat…</string>
+-    <string name="nettest_text_inconclusive">Uji koneksi jaringan tidak dapat dilakukan karena tidak ada server pengujian Moonlight yang bisa dijangkau. Cek koneksi Internet Anda atau coba lagi nanti.</string>
+-    <string name="nettest_text_failure">Koneksi jaringan perangkat anda sepertinya memblokir Moonlight. Streaming lewat Internet mungkin tidak bekerja ketika terhubung dengan jaringan ini.
++    <string name="nettest_text_inconclusive">Uji koneksi jaringan tidak dapat dilakukan karena tidak ada server pengujian Couchdogs yang bisa dijangkau. Cek koneksi Internet Anda atau coba lagi nanti.</string>
++    <string name="nettest_text_failure">Koneksi jaringan perangkat anda sepertinya memblokir Couchdogs. Streaming lewat Internet mungkin tidak bekerja ketika terhubung dengan jaringan ini.
+ \n
+ \nPort-port ini telah diblokir:
+ \n</string>
+-    <string name="nettest_text_blocked">Koneksi jaringan perangkat anda memblokir Moonlight. Streaming lewat Internet mungkin tidak bekerja ketika terhubung dengan jaringan ini.</string>
++    <string name="nettest_text_blocked">Koneksi jaringan perangkat anda memblokir Couchdogs. Streaming lewat Internet mungkin tidak bekerja ketika terhubung dengan jaringan ini.</string>
+     <string name="pair_pc_offline">Komputer tidak tersedia</string>
+     <string name="pair_pairing_title">Memasang</string>
+     <string name="pair_pairing_msg">Mohon isi PIN ini di komputer target:</string>
+@@ -38,7 +38,7 @@
+     <string name="unpair_fail">Gagal memutuskan pemasangan</string>
+     <string name="error_pc_offline">Komputer tidak tersedia</string>
+     <string name="title_decoding_error">Dekoder video berhenti bekerja</string>
+-    <string name="message_decoding_error">Moonlight telah berhenti bekerja dikarenakan inkompatibilitas dengan dekoder video perangkat ini. Coba ganti pengaturan stream jika masih berlanjut.</string>
++    <string name="message_decoding_error">Couchdogs telah berhenti bekerja dikarenakan inkompatibilitas dengan dekoder video perangkat ini. Coba ganti pengaturan stream jika masih berlanjut.</string>
+     <string name="title_decoding_reset">Pengaturan video dipulihkan</string>
+     <string name="message_decoding_reset">Dekoder video perangkat Anda terus-menerus berhenti pada pengaturan stream yang dipilih. Pengaturan stream Anda telah dipulihkan ke bawaan.</string>
+     <string name="error_usb_prohibited">Akses USB dilarang oleh Administrator perangkat Anda. Cek pengaturan Knox atau MDM Anda.</string>
+@@ -75,7 +75,7 @@
+     <string name="pcview_menu_details">Lihat rincian</string>
+     <string name="nettest_title_done">Uji jaringan selesai</string>
+     <string name="pairing">Memasang…</string>
+-    <string name="nettest_text_success">Jaringan Anda sepertinya tidak memblokir Moonlight. Jika Anda masih mengalami masalah menghubungkan, cek pengaturan firewall komputer Anda.
++    <string name="nettest_text_success">Jaringan Anda sepertinya tidak memblokir Couchdogs. Jika Anda masih mengalami masalah menghubungkan, cek pengaturan firewall komputer Anda.
+ \n
+ \nJika anda mencoba stream lewat internet, install Moonlight Internet Hosting Tool pada komputer anda dan jalankan Internet Streaming Tester untuk mengecek koneksi Internet komputer Anda.</string>
+     <string name="pair_pc_ingame">Komputer sedang ada di game. Anda harus menutupnya terlebih dahulu.</string>
+@@ -157,7 +157,7 @@
+     <string name="title_checkbox_xb1_driver">Xbox 360/Satu driver gamepad USB</string>
+     <string name="summary_checkbox_xb1_driver">Mengaktifkan driver USB bawaan untuk perangkat tanpa dukungan pengontrol Xbox asli</string>
+     <string name="title_checkbox_usb_bind_all">Ganti dukungan gamepad Xbox asli</string>
+-    <string name="summary_checkbox_usb_bind_all">Gunakan driver USB Moonlight untuk semua gamepad yang didukung, meskipun ada dukungan pengontrol Xbox asli</string>
++    <string name="summary_checkbox_usb_bind_all">Gunakan driver USB Couchdogs untuk semua gamepad yang didukung, meskipun ada dukungan pengontrol Xbox asli</string>
+     <string name="title_checkbox_mouse_nav_buttons">Aktifkan tombol mouse mundur dan maju</string>
+     <string name="title_checkbox_absolute_mouse_mode">Mode mouse desktop jarak jauh</string>
+     <string name="summary_checkbox_show_onscreen_controls">Tampilkan hamparan pengontrol virtual di layar sentuh</string>
+@@ -193,13 +193,13 @@
+     <string name="title_native_res_dialog">Peringatan Resolusi Asli</string>
+     <string name="text_native_res_dialog">Mode resolusi asli dan/atau FPS mungkin tidak didukung oleh server streaming, Anda mungkin perlu untuk mengatur custom display mode yang tempat untuk host PC secara manual.\n\nJika Anda memilih untuk membuat resolusi khusus di Panel Kontrol NVIDIA agar sesuai dengan resolusi perangkat Anda, pastikan Anda telah membaca dan memahami peringatan NVIDIA terkait kemungkinan kerusakan monitor, ketidakstabilan PC, dan potensi masalah lainnya.\n\nKami tidak bertanggung jawab atas masalah apa pun yang diakibatkan oleh pembuatan resolusi khusus pada PC Anda.\n\nTerakhir, perangkat atau PC host Anda mungkin tidak mendukung streaming pada resolusi asli. Jika tidak berfungsi pada perangkat Anda, sayangnya Anda kurang beruntung.</string>
+     <string name="summary_audio_config_list">Aktifkan suara surround 5.1 atau 7.1 untuk sistem home theater</string>
+-    <string name="summary_seekbar_deadzone">Catatan: Beberapa game dapat menerapkan zona mati yang lebih besar daripada yang dikonfigurasi untuk digunakan oleh Moonlight.</string>
++    <string name="summary_seekbar_deadzone">Catatan: Beberapa game dapat menerapkan zona mati yang lebih besar daripada yang dikonfigurasi untuk digunakan oleh Couchdogs.</string>
+     <string name="title_checkbox_mouse_emulation">Emulasi mouse melalui gamepad</string>
+     <string name="summary_checkbox_mouse_emulation">Menekan lama tombol Mulai akan mengalihkan gamepad ke mode mouse</string>
+     <string name="title_reset_osc">Hapus tata letak kontrol di layar yang disimpan</string>
+     <string name="summary_checkbox_mouse_nav_buttons">Mengaktifkan opsi ini dapat merusak klik kanan pada beberapa perangkat bermasalah</string>
+     <string name="title_checkbox_enable_pip">Aktifkan mode pengamat Gambar-dalam-Gambar</string>
+-    <string name="summary_language_list">Bahasa yang digunakan untuk Moonlight</string>
++    <string name="summary_language_list">Bahasa yang digunakan untuk Couchdogs</string>
+     <string name="summary_checkbox_enable_sops">Izinkan GFE mengubah setelan game untuk streaming yang optimal</string>
+     <string name="error_code_prefix">Kode galat:</string>
+     <string name="category_gamepad_settings">Setelan Gamepad</string>
+diff --git a/app/src/main/res/values-it/strings.xml b/app/src/main/res/values-it/strings.xml
+index 467d4cef..5b9824b4 100644
+--- a/app/src/main/res/values-it/strings.xml
++++ b/app/src/main/res/values-it/strings.xml
+@@ -42,7 +42,7 @@
+         Usare un software di desktop remoto può causare questo errore. Prova a riavviare il PC o a reinstallare GFE.
+     </string>
+     <string name="title_decoding_error">Il decodificatore video ha smesso di funzionare</string>
+-    <string name="message_decoding_error">Moonlight ha smesso di funzionare per colpa di un problema al decodificatore video di questo dispositivo. Prova a modificare le impostazioni di stream se il problema persiste.</string>
++    <string name="message_decoding_error">Couchdogs ha smesso di funzionare per colpa di un problema al decodificatore video di questo dispositivo. Prova a modificare le impostazioni di stream se il problema persiste.</string>
+     <string name="title_decoding_reset">Ripristino impostazioni video</string>
+     <string name="message_decoding_reset">Il decodificatore video del dispositivo continua a funzionare in modo anomalo con le impostazioni di streaming selezionate. Le impostazioni di streaming sono state ripristinate ai valori predefiniti.</string>
+     <string name="error_usb_prohibited">L\'accesso USB è vietato dall\'amministratore del dispositivo. Verifica le impostazioni Knox o MDM.</string>
+@@ -108,7 +108,7 @@
+     <string name="title_checkbox_xb1_driver">Driver del controller Xbox 360/One</string>
+     <string name="summary_checkbox_xb1_driver">Abilita un driver USB integrato per dispositivi senza supporto al controller Xbox nativo</string>
+     <string name="title_checkbox_usb_bind_all">Sovrascrivi il supporto ai controller su Android</string>
+-    <string name="summary_checkbox_usb_bind_all">Forza i driver USB di Moonlight di assumere il controllo su tutti i controller Xbox supportati</string>
++    <string name="summary_checkbox_usb_bind_all">Forza i driver USB di Couchdogs di assumere il controllo su tutti i controller Xbox supportati</string>
+     <string name="title_checkbox_mouse_emulation">Emulazione del mouse tramite controller</string>
+     <string name="summary_checkbox_mouse_emulation">Tenendo premuto il pulsante Start, il controller passerà alla modalità mouse</string>
+     <string name="category_on_screen_controls_settings">Impostazioni dei controlli a schermo</string>
+@@ -123,7 +123,7 @@
+     <string name="toast_reset_osc_success">I controlli a schermo sono stati ripristinati</string>
+     <string name="category_ui_settings">Impostazioni dell\'interfaccia</string>
+     <string name="title_language_list">Lingua</string>
+-    <string name="summary_language_list">Lingua da usare in Moonlight</string>
++    <string name="summary_language_list">Lingua da usare in Couchdogs</string>
+     <string name="title_checkbox_small_icon_mode">Usa icone piccole</string>
+     <string name="summary_checkbox_small_icon_mode">Usa icone piccole nella griglia per avere più oggetti a schermo</string>
+     <string name="category_host_settings">Impostazioni del PC host</string>
+@@ -162,12 +162,12 @@
+     <string name="perf_overlay_dectime">Tempo medio di decodifica: %1$.2f ms</string>
+     <string name="perf_overlay_streamdetails">Flusso video: %1$s %2$.2f FPS</string>
+     <string name="nettest_title_waiting">Prova della Connessione di Rete</string>
+-    <string name="nettest_text_waiting">Moonlight sta testando la tua connessione di rete per controllare se ogni porta richiesta sia bloccata.
++    <string name="nettest_text_waiting">Couchdogs sta testando la tua connessione di rete per controllare se ogni porta richiesta sia bloccata.
+ \n
+ \nPotrebbero volerci alcuni secondi…</string>
+     <string name="nettest_title_done">Test della Rete Completato</string>
+-    <string name="nettest_text_inconclusive">Il test della rete non è stato effettuato perché nessuno dei server per il test della connessione di Moonlight era raggiungibile. Controlla la tua connessione ad Internet o riprova più tardi.</string>
+-    <string name="nettest_text_success">La tua rete non sembra bloccare Moonlight. Se hai ancora problemi di connessione, controlla le impostazioni del firewall del PC.
++    <string name="nettest_text_inconclusive">Il test della rete non è stato effettuato perché nessuno dei server per il test della connessione di Couchdogs era raggiungibile. Controlla la tua connessione ad Internet o riprova più tardi.</string>
++    <string name="nettest_text_success">La tua rete non sembra bloccare Couchdogs. Se hai ancora problemi di connessione, controlla le impostazioni del firewall del PC.
+ \n
+ \nSe stai cercando di trasmettere via Internet, installa il Moonlight Internet Hosting Tool sul tuo PC ed avvia il Test per la trasmissione via Internet incluso per controllare la connessione ad Internet del tuo PC.</string>
+     <string name="title_checkbox_vibrate_osc">Abilita vibrazione</string>
+@@ -214,11 +214,11 @@
+     <string name="title_frame_pacing">Bilanciamento frame video</string>
+     <string name="summary_frame_pacing">Specifica come bilanciare il ritardo video e la fluidità</string>
+     <string name="summary_enable_perf_overlay">Mostra informazioni real time sulla trasmissione</string>
+-    <string name="nettest_text_failure">Sembra che l\'attuale connessione di rete del tuo dispositivo stia bloccando Moonlight. Trasmettere via Internet potrebbe non funzionare mentre sei connesso a questa rete.
++    <string name="nettest_text_failure">Sembra che l\'attuale connessione di rete del tuo dispositivo stia bloccando Couchdogs. Trasmettere via Internet potrebbe non funzionare mentre sei connesso a questa rete.
+ \n
+ \nQueste porte di rete sono bloccate:
+ \n</string>
+-    <string name="nettest_text_blocked">L\'attuale connessione di rete del tuo dispositivo sta bloccando Moonlight. Trasmettere via Internet potrebbe non funzionare mentre sei connesso a questa rete.</string>
++    <string name="nettest_text_blocked">L\'attuale connessione di rete del tuo dispositivo sta bloccando Couchdogs. Trasmettere via Internet potrebbe non funzionare mentre sei connesso a questa rete.</string>
+     <string name="unable_to_pin_shortcut">Il tuo launcher non permette la creazione di scorciatoie appuntate.</string>
+     <string name="video_decoder_init_failed">Il decoder video non è riuscito ad inizializzarsi. Il tuo dispositivo potrebbe non supportare la risoluzione o il frame rate selezionati.</string>
+     <string name="check_ports_msg">Controlla il tuo firewall e le regole di inoltro delle seguenti porte:</string>
+@@ -244,7 +244,7 @@
+     <string name="category_help">Aiuto</string>
+     <string name="title_setup_guide">Guida configurazione</string>
+     <string name="pacing_balanced_alt">Bilanciato con il limite FPS</string>
+-    <string name="summary_seekbar_deadzone">Nota: Alcuni giochi possono imporre una deadzone più grande di quella che Moonlight è configurato per utilizzare.</string>
++    <string name="summary_seekbar_deadzone">Nota: Alcuni giochi possono imporre una deadzone più grande di quella che Couchdogs è configurato per utilizzare.</string>
+     <string name="title_checkbox_absolute_mouse_mode">Modalità mouse desktop remoto</string>
+     <string name="summary_checkbox_absolute_mouse_mode">Questo può rendere l\'accelerazione del mouse più naturale per l\'utilizzo del desktop remoto, ma è incompatibile con molti giochi.</string>
+     <string name="summary_setup_guide">Visualizza le istruzioni su come configurare il tuo PC da gaming per lo streaming</string>
+diff --git a/app/src/main/res/values-iw/strings.xml b/app/src/main/res/values-iw/strings.xml
+index ec17472f..39bce03b 100644
+--- a/app/src/main/res/values-iw/strings.xml
++++ b/app/src/main/res/values-iw/strings.xml
+@@ -74,7 +74,7 @@
+     <string name="wol_waking_msg">ייקחו כמה שניות להפעיל את המחשב. אם הוא לא, אנא וודא שהוא מוגדר נכון לפונקציית Wake-On-LAN.</string>
+     <string name="nettest_text_success">הרשת שלך איננה חוסמת את מונלייט, בבקשה בדוק את הגדרות חומת האש במחשב המארח.
+ \n
+-\nאם אתה מנסה להזרים דרך האינטרנט, אנא התקן את הכל Moonlight Internet Hosting Tool על המחשב והפעל את כלי הבדיקה המצורף בכדי לבדוק את חיבור האינטרנט.</string>
++\nאם אתה מנסה להזרים דרך האינטרנט, אנא התקן את הכל Couchdogs Internet Hosting Tool על המחשב והפעל את כלי הבדיקה המצורף בכדי לבדוק את חיבור האינטרנט.</string>
+     <string name="pairing">מאמת…</string>
+     <string name="pair_pc_ingame">מחשב באמצע משחק. נא לצאת מהמשחק לפני ביצוע חיבור.</string>
+     <string name="pair_already_in_progress">פעולת החיבור מתבצעת</string>
+diff --git a/app/src/main/res/values-ja/strings.xml b/app/src/main/res/values-ja/strings.xml
+index c5efc5fc..07f03028 100644
+--- a/app/src/main/res/values-ja/strings.xml
++++ b/app/src/main/res/values-ja/strings.xml
+@@ -27,7 +27,7 @@
+     <string name="unpair_error">このデバイスはペアリングされませんでした</string>
+     <!-- Errors -->
+     <string name="error_pc_offline">コンピュータはオフラインです</string>
+-    <string name="error_manager_not_running">ComputerManagerサービスが動作していません。しばらく待つか、Moonlightを再起動してください</string>
++    <string name="error_manager_not_running">ComputerManagerサービスが動作していません。しばらく待つか、Couchdogsを再起動してください</string>
+     <string name="error_unknown_host">ホストが解決できません</string>
+     <string name="error_404">GFEがHTTP 404を返しました。コンピュータでサポートされているGPUが動作しているか確認してください。リモートデスクトップソフトウェアでもこのエラーが発生する可能性があります。コンピュータを再起動するか、GFEを再インストールしてください</string>
+     <!-- Start application messages -->
+@@ -91,7 +91,7 @@
+     <string name="summary_checkbox_show_onscreen_controls">タッチスクリーン上にオンスクリーンコントローラを表示します</string>
+     <string name="category_ui_settings">インターフェース</string>
+     <string name="title_language_list">言語</string>
+-    <string name="summary_language_list">Moonlightで使用する言語</string>
++    <string name="summary_language_list">Couchdogsで使用する言語</string>
+     <string name="title_checkbox_small_icon_mode">小さなアイコン</string>
+     <string name="summary_checkbox_small_icon_mode">グリッドで小さなアイコンを使用します</string>
+     <string name="category_host_settings">ホスト</string>
+@@ -121,17 +121,17 @@
+     <string name="scut_invalid_uuid">指定したコンピュータは有効ではないです</string>
+     <string name="scut_invalid_app_id">指定したアプリは無効です</string>
+     <string name="help_loading_msg">ヘルプページを読み込み中…</string>
+-    <string name="nettest_text_success">ネットワークは Moonlight をブロックしていません。接続に問題があるようでしたらコンピュータのファイアーウォールの設定を確認してください。
++    <string name="nettest_text_success">ネットワークは Couchdogs をブロックしていません。接続に問題があるようでしたらコンピュータのファイアーウォールの設定を確認してください。
+ \n
+ \nインターネット上でゲームをストリームする場合は Moonlight Internet Hosting Tool をインストールして付属のInternet Streaming Tester をはしらせコンピュータの接続を確認してください。</string>
+-    <string name="nettest_text_inconclusive">Moonlight のコネクションテスト用のサーバーがアクセスできなかったためネットワークテストができませんでした。インターネットの接続を確認し、再度お試しください。</string>
++    <string name="nettest_text_inconclusive">Couchdogs のコネクションテスト用のサーバーがアクセスできなかったためネットワークテストができませんでした。インターネットの接続を確認し、再度お試しください。</string>
+     <string name="help_loading_title">ヘルプ表示</string>
+     <string name="pcview_menu_header_unknown">リロード中</string>
+     <string name="scut_deleted_pc">コンピュータを検知しました</string>
+     <string name="scut_pc_not_found">コンピュータが見つかりませんでした</string>
+     <string name="pcview_menu_header_offline">オフライン</string>
+     <string name="pcview_menu_eol">NVIDIA GameStream はサービスが終了しています</string>
+-    <string name="nettest_text_waiting">Moonlight はポートがブロックされていないか確かめるためネットワーク接続をてすとしています。
++    <string name="nettest_text_waiting">Couchdogs はポートがブロックされていないか確かめるためネットワーク接続をてすとしています。
+ \n
+ \n少々お待ちください…</string>
+     <string name="pcview_menu_header_online">オンライン</string>
+@@ -139,9 +139,9 @@
+     <string name="nettest_title_done">ネットワークテスト終了</string>
+     <string name="pcview_menu_details">詳細を表示</string>
+     <string name="nettest_title_waiting">ネットワーク接続テスト中</string>
+-    <string name="nettest_text_blocked">デバイスの設定が Moonlight をブロックしているようです。このネットワークに接続している間ストリーミングが使えないかもしれません。</string>
+-    <string name="message_decoding_error">このデバイスのビデオデコーダーが Moonlight と非対応なため Moonlight がクラッシュしました。クラッシュが継続するようでしたらストリームの設定を変更してください。</string>
+-    <string name="nettest_text_failure">デバイスの設定が Moonlight をブロックしているようです。このネットワークに接続している間ストリーミングが使えないかもしれません。
++    <string name="nettest_text_blocked">デバイスの設定が Couchdogs をブロックしているようです。このネットワークに接続している間ストリーミングが使えないかもしれません。</string>
++    <string name="message_decoding_error">このデバイスのビデオデコーダーが Couchdogs と非対応なため Couchdogs がクラッシュしました。クラッシュが継続するようでしたらストリームの設定を変更してください。</string>
++    <string name="nettest_text_failure">デバイスの設定が Couchdogs をブロックしているようです。このネットワークに接続している間ストリーミングが使えないかもしれません。
+ \n
+ \n次のネットワークポートがブロックされています:
+ \n</string>
+diff --git a/app/src/main/res/values-ko/strings.xml b/app/src/main/res/values-ko/strings.xml
+index 54ba7d09..9c6fb700 100644
+--- a/app/src/main/res/values-ko/strings.xml
++++ b/app/src/main/res/values-ko/strings.xml
+@@ -102,7 +102,7 @@
+     <string name="summary_checkbox_show_onscreen_controls">터치스크린에 가상 컨트롤러 오버레이를 표시합니다</string>
+     <string name="category_ui_settings">UI 설정</string>
+     <string name="title_language_list">언어</string>
+-    <string name="summary_language_list">Moonlight에서 사용할 언어를 선택합니다</string>
++    <string name="summary_language_list">Couchdogs에서 사용할 언어를 선택합니다</string>
+     <string name="title_checkbox_small_icon_mode">작은 아이콘 사용</string>
+     <string name="summary_checkbox_small_icon_mode">한 화면에서 더 많은 게임을 볼 수 있게 게임을 더 작게 표시합니다</string>
+     <string name="category_host_settings">호스트 설정</string>
+@@ -129,7 +129,7 @@
+ \n
+ \n화면 설정과 일치하도록 NVIDIA 제어판에서 사용자 정의 해상도를 생성 할 경우 모니터 손상, PC 불안정 및 기타 잠재적인 문제에 대한 NVIDIA의 경고를 읽고 이해했는지 확인하십시오.
+ \n
+-\nMoonlight는 PC에서 사용자 지정 해상도를 생성하여 발생하는 문제에 대해 책임을 지지 않습니다.
++\nCouchdogs는 PC에서 사용자 지정 해상도를 생성하여 발생하는 문제에 대해 책임을 지지 않습니다.
+ \n
+ \n모니터가 필요한 디스플레이 구성을 지원하지 않을 경우 가상 모니터 설정을 시도할 수 있습니다. 장치나 호스트 PC가 특정 해상도나 새로 고침 빈도로 스트리밍을 지원하지 않을 수 있습니다.</string>
+     <string name="title_native_res_dialog">네이티브 해상도 주의사항</string>
+@@ -159,19 +159,19 @@
+     <string name="error_usb_prohibited">기기 관리자에 의해 USB 액세스가 차단되었습니다. Knox 또는 MDM 설정을 확인하십시오.</string>
+     <string name="message_decoding_reset">선택한 스트리밍 설정에서 장치의 비디오 디코더가 계속 문제가 발생합니다. 스트리밍 설정이 기본값으로 재설정되었습니다.</string>
+     <string name="title_decoding_reset">비디오 설정 초기화</string>
+-    <string name="message_decoding_error">이 장치의 비디오 디코더와 호환되지 않아 Moonlight에서 오류가 발생했습니다. 충돌이 계속되면 스트리밍 설정을 조정 해보십시오.</string>
++    <string name="message_decoding_error">이 장치의 비디오 디코더와 호환되지 않아 Couchdogs에서 오류가 발생했습니다. 충돌이 계속되면 스트리밍 설정을 조정 해보십시오.</string>
+     <string name="title_decoding_error">비디오 디코더 오류</string>
+-    <string name="nettest_text_blocked">기기의 현재 네트워크가 Moonlight를 차단하고 있습니다. 이 네트워크에 연결되어 있으면 인터넷을 통한 스트리밍이 작동하지 않을 수 있습니다.</string>
+-    <string name="nettest_text_failure">기기의 현재 네트워크가 Moonlight를 차단하는 것 같습니다. 이 네트워크에 연결되어 있으면 인터넷을 통한 스트리밍이 작동하지 않을 수 있습니다.
++    <string name="nettest_text_blocked">기기의 현재 네트워크가 Couchdogs를 차단하고 있습니다. 이 네트워크에 연결되어 있으면 인터넷을 통한 스트리밍이 작동하지 않을 수 있습니다.</string>
++    <string name="nettest_text_failure">기기의 현재 네트워크가 Couchdogs를 차단하는 것 같습니다. 이 네트워크에 연결되어 있으면 인터넷을 통한 스트리밍이 작동하지 않을 수 있습니다.
+ \n
+ \n차단된 네트워크 포트:
+ \n</string>
+-    <string name="nettest_text_inconclusive">Moonlight의 테스트 서버에 연결할 수 없기 때문에 네트워크 테스트를 할 수 없습니다. 인터넷 연결을 확인하거나 나중에 다시 시도하십시오.</string>
+-    <string name="nettest_text_success">네트워크가 Moonlight를 차단하지 않는 것 같습니다. 여전히 연결에 문제가 있으면 PC의 방화벽 설정을 확인하십시오
++    <string name="nettest_text_inconclusive">Couchdogs의 테스트 서버에 연결할 수 없기 때문에 네트워크 테스트를 할 수 없습니다. 인터넷 연결을 확인하거나 나중에 다시 시도하십시오.</string>
++    <string name="nettest_text_success">네트워크가 Couchdogs를 차단하지 않는 것 같습니다. 여전히 연결에 문제가 있으면 PC의 방화벽 설정을 확인하십시오
+ \n
+ \n인터넷을 통해 연결하려는 경우 PC에 Moonlight Internet Hosting Tool을 설치하고 Internet Streaming Tester를 실행하여 PC의 인터넷 연결을 확인하십시오.</string>
+     <string name="nettest_title_done">네트워크 연결 테스트 완료</string>
+-    <string name="nettest_text_waiting">Moonlight는 필요한 포트가 차단되었는지 확인하기 위해 네트워크 연결을 테스트하고 있습니다.
++    <string name="nettest_text_waiting">Couchdogs는 필요한 포트가 차단되었는지 확인하기 위해 네트워크 연결을 테스트하고 있습니다.
+ \n
+ \n잠시 기다려 주세요…</string>
+     <string name="pcview_menu_header_unknown">상태 확인중</string>
+@@ -213,7 +213,7 @@
+     <string name="summary_checkbox_mouse_nav_buttons">이 옵션을 활성화하면 일부 장치에서 오른쪽 클릭에 문제가 있을 수 있습니다</string>
+     <string name="title_checkbox_mouse_nav_buttons">마우스 사이드버튼 활성화</string>
+     <string name="summary_checkbox_mouse_emulation">패드의 Start 버튼을 길게 누르면 컨트롤러가 마우스 모드로 전환됩니다</string>
+-    <string name="summary_checkbox_usb_bind_all">Xbox 컨트롤러를 기본으로 지원하는 경우에도 지원되는 모든 컨트롤러에 Moonlight의 USB 드라이버를 사용합니다</string>
++    <string name="summary_checkbox_usb_bind_all">Xbox 컨트롤러를 기본으로 지원하는 경우에도 지원되는 모든 컨트롤러에 Couchdogs의 USB 드라이버를 사용합니다</string>
+     <string name="title_checkbox_usb_bind_all">기본 Xbox 컨트롤러 지원 무시</string>
+     <string name="title_checkbox_mouse_emulation">컨트롤러를 마우스처럼 사용하기</string>
+     <string name="perf_overlay_streamdetails">비디오 스트림 : %1$s %2$.2f FPS</string>
+diff --git a/app/src/main/res/values-nb-rNO/strings.xml b/app/src/main/res/values-nb-rNO/strings.xml
+index a2ea87fa..8072e542 100644
+--- a/app/src/main/res/values-nb-rNO/strings.xml
++++ b/app/src/main/res/values-nb-rNO/strings.xml
+@@ -55,7 +55,7 @@
+     <string name="title_checkbox_host_audio">Spill lyd på PC</string>
+     <string name="title_checkbox_enable_sops">Optimaliser spillinnstillinger</string>
+     <string name="category_host_settings">Vertsinnstillinger</string>
+-    <string name="summary_language_list">Språk brukt i Moonlight</string>
++    <string name="summary_language_list">Språk brukt i Couchdogs</string>
+     <string name="title_language_list">Språk</string>
+     <string name="category_ui_settings">Grensesnittsinnstillinger</string>
+     <string name="suffix_osc_opacity">%</string>
+@@ -134,15 +134,15 @@
+     <string name="title_checkbox_vibrate_fallback">Vibrasjonsemulering</string>
+     <string name="summary_checkbox_touchscreen_trackpad">Får pekeskjermen til å oppføre seg som en pekeflate. Ellers kontrolleres pekeskjermen musen direkte.</string>
+     <string name="title_decoding_reset">Tilbakestilling av videoinnstillinger</string>
+-    <string name="message_decoding_error">Moonlight har krasjet som følge av inkompatibilitet med denne enhetens videodekoder. Prøv å justere strømmingsinnstillingene hvis problemet vedvarer.</string>
++    <string name="message_decoding_error">Couchdogs har krasjet som følge av inkompatibilitet med denne enhetens videodekoder. Prøv å justere strømmingsinnstillingene hvis problemet vedvarer.</string>
+     <string name="error_404">GFE returnerte en HTTP-404-feil. Forsikre deg om at PC-en kjører et støttet skjermkort. Bruk av fjernskrivebordsprogramvare kan også forårsake denne feilen. Prøv å starte maskinen på ny, eller å reinstallere GFE.</string>
+     <string name="error_manager_not_running">ComputerManager-tjenesten kjører ikke. Vent noen sekunder eller start programmet på ny.</string>
+-    <string name="nettest_text_blocked">Nettverkstilkoblingen på din enhet ser ut til å blokkere Moonlight. Strømming over Internett vil muligens ikke fungere tilkoblet gjennom dette nettverket.</string>
+-    <string name="nettest_text_failure">Nettverkstilkoblingen på din enhet ser ut til å blokkere Moonlight. Strømming over Internett vil muligens ikke fungere når tilkoblet gjennom dette nettverket.
++    <string name="nettest_text_blocked">Nettverkstilkoblingen på din enhet ser ut til å blokkere Couchdogs. Strømming over Internett vil muligens ikke fungere tilkoblet gjennom dette nettverket.</string>
++    <string name="nettest_text_failure">Nettverkstilkoblingen på din enhet ser ut til å blokkere Couchdogs. Strømming over Internett vil muligens ikke fungere når tilkoblet gjennom dette nettverket.
+ \n
+ \nFølgende nettverksporter ble blokkert:
+ \n</string>
+-    <string name="nettest_text_inconclusive">Nettverkstesten kunne ikke utføres fordi ingen av Moonlight sine tilkoblingstesttjenere kunne nås. Sjekk din tilkobling til Internett og prøv igjen senere.</string>
++    <string name="nettest_text_inconclusive">Nettverkstesten kunne ikke utføres fordi ingen av Couchdogs sine tilkoblingstesttjenere kunne nås. Sjekk din tilkobling til Internett og prøv igjen senere.</string>
+     <string name="summary_enable_perf_overlay">Viser ytelsesinfo i sanntid under strømming</string>
+     <string name="title_enable_perf_overlay">Vis ytelsesstatistikk under strømming</string>
+     <string name="summary_enable_hdr">Strøm HDR når spillet og PC-ens skjermkort støtter det. HDR krever GTX 1000-eller nyere.</string>
+@@ -153,7 +153,7 @@
+     <string name="summary_checkbox_show_onscreen_controls">Vis virtuelle innstillingskontroller for innstillinger i overleggslag på pekeskjermen</string>
+     <string name="title_checkbox_show_onscreen_controls">Vis innstillingskontroller på skjermen</string>
+     <string name="category_on_screen_controls_settings">Innstillinger for innstillingskontroller som vises på skjermen</string>
+-    <string name="summary_checkbox_usb_bind_all">Bruk Moonlight sin USB-driver for alle støttede spillkontrollere, selv når systemspesifikk kontrollerstøtte er tilgjengelig</string>
++    <string name="summary_checkbox_usb_bind_all">Bruk Couchdogs sin USB-driver for alle støttede spillkontrollere, selv når systemspesifikk kontrollerstøtte er tilgjengelig</string>
+     <string name="summary_audio_config_list">Skru på for 5,1- eller 7,1-kringlyd for hjemmekinosystemer</string>
+     <string name="summary_seekbar_bitrate">Øk for bedret bildekvalitet. Senk for bedre ytelse på trege tilkoblinger.</string>
+     <string name="summary_fps_list">Øk for jevnere videostrøm. Senk for bedre ytelse på trege enheter.</string>
+@@ -183,10 +183,10 @@
+     <string name="summary_checkbox_mouse_nav_buttons">Å skru på dette ødelegger for høyreklikking på noen enheter</string>
+     <string name="title_checkbox_mouse_nav_buttons">Skru på museknapper for forover og tilbake</string>
+     <string name="suffix_seekbar_bitrate_mbps">Mbps</string>
+-    <string name="nettest_text_success">Det ser ikke ut til at nettverket ditt blokkerer Moonlight. Hvis du fremdeles har problemer bør du sjekke PC-ens brannmursinnstillinger.
++    <string name="nettest_text_success">Det ser ikke ut til at nettverket ditt blokkerer Couchdogs. Hvis du fremdeles har problemer bør du sjekke PC-ens brannmursinnstillinger.
+ \n
+ \nHvis du prøver å strømme over Internett, kan du installere Moonlight Internett-vertstjeningsverktøyet på din PC og kjøre den inkluderte Internett-strømmingstesteren for å sjekke PC-ens tilkobling til Internett.</string>
+-    <string name="nettest_text_waiting">Moonlight tester din nettverksforbindelse for å fastsette hvorvidt NVIDIA GameStream er blokkert.
++    <string name="nettest_text_waiting">Couchdogs tester din nettverksforbindelse for å fastsette hvorvidt NVIDIA GameStream er blokkert.
+ \n
+ \nDette kan ta noen sekunder …</string>
+     <string name="pcview_menu_unpair_pc">Opphev parring</string>
+diff --git a/app/src/main/res/values-nl/strings.xml b/app/src/main/res/values-nl/strings.xml
+index a1077ffc..c61f6927 100644
+--- a/app/src/main/res/values-nl/strings.xml
++++ b/app/src/main/res/values-nl/strings.xml
+@@ -93,7 +93,7 @@
+     <string name="summary_checkbox_show_onscreen_controls">Geeft een virtuele controller weer op het touchscreen</string>
+     <string name="category_ui_settings">Interface­instellingen</string>
+     <string name="title_language_list">Taal</string>
+-    <string name="summary_language_list">Taal te gebruiken in Moonlight</string>
++    <string name="summary_language_list">Taal te gebruiken in Couchdogs</string>
+     <string name="title_checkbox_small_icon_mode">Gebruik kleine iconen</string>
+     <string name="summary_checkbox_small_icon_mode">Gebruik kleine iconen in kolom onderdelen zodat meer items tegelijk zichtbaar worden</string>
+     <string name="category_host_settings">Host-instellingen</string>
+@@ -105,7 +105,7 @@
+     <string name="title_video_format">Codec-instellingen wijzigen</string>
+     <string name="summary_video_format">Nieuwere codecs kunnen de vereiste bandbreedte voor video verlagen als uw apparaat deze ondersteunt. Codec-selecties kunnen worden genegeerd als ze niet worden ondersteund door de host-software of GPU.</string>
+     <string name="suffix_osc_opacity">%</string>
+-    <string name="message_decoding_error">Moonlight is gecrasht vanwege een incompatibiliteit met de videodecoder van dit apparaat. Probeer de streaminginstellingen aan te passen als de crashes aanhouden.</string>
++    <string name="message_decoding_error">Couchdogs is gecrasht vanwege een incompatibiliteit met de videodecoder van dit apparaat. Probeer de streaminginstellingen aan te passen als de crashes aanhouden.</string>
+     <string name="scut_deleted_pc">PC verwijderd</string>
+     <string name="scut_not_paired">PC niet gekoppeld</string>
+     <string name="scut_pc_not_found">PC niet gevonden</string>
+@@ -118,17 +118,17 @@
+     <string name="pcview_menu_test_network">Test netwerkverbinding</string>
+     <string name="pcview_menu_details">Details bekijken</string>
+     <string name="nettest_title_waiting">Netwerk­verbinding testen</string>
+-    <string name="nettest_text_waiting">Moonlight test uw netwerkverbinding om te bepalen of er vereiste poorten geblokkeerd zijn.\n\nDit kan enkele seconden duren…</string>
++    <string name="nettest_text_waiting">Couchdogs test uw netwerkverbinding om te bepalen of er vereiste poorten geblokkeerd zijn.\n\nDit kan enkele seconden duren…</string>
+     <string name="nettest_title_done">Netwerktest voltooid</string>
+-    <string name="nettest_text_success">Uw netwerk lijkt Moonlight niet te blokkeren. Als u nog steeds problemen ondervindt met verbinden, controleer de firewall instellingen van uw PC.
++    <string name="nettest_text_success">Uw netwerk lijkt Couchdogs niet te blokkeren. Als u nog steeds problemen ondervindt met verbinden, controleer de firewall instellingen van uw PC.
+ \n
+ \nAls u probeert te streamen over het internet, installeer de Moonlight Internet Hosting Tool op uw PC en voer de inbegrepen Internet Streaming Tester uit om uw PC\'s internetverbinding te controleren.</string>
+-    <string name="nettest_text_inconclusive">De netwerktest kon niet worden uitgevoerd omdat geen Moonlight netwerktesting servers bereikbaar zijn. Controleer uw internetverbinding of probeer later opnieuw.</string>
+-    <string name="nettest_text_failure">De internetverbinding van dit toestel lijkt Moonlight te blokkeren. Streamen over het internet werkt mogelijks niet wanneer u verbonden bent met dit netwerk.
++    <string name="nettest_text_inconclusive">De netwerktest kon niet worden uitgevoerd omdat geen Couchdogs netwerktesting servers bereikbaar zijn. Controleer uw internetverbinding of probeer later opnieuw.</string>
++    <string name="nettest_text_failure">De internetverbinding van dit toestel lijkt Couchdogs te blokkeren. Streamen over het internet werkt mogelijks niet wanneer u verbonden bent met dit netwerk.
+ \n
+ \nDe volgende netwerkpoorten zijn geblokkeerd:
+ \n</string>
+-    <string name="nettest_text_blocked">De internetverbinding van dit toestel blokkeert Moonlight. Streamen over het internet werkt mogelijks niet wanneer u verbonden bent met dit netwerk.</string>
++    <string name="nettest_text_blocked">De internetverbinding van dit toestel blokkeert Couchdogs. Streamen over het internet werkt mogelijks niet wanneer u verbonden bent met dit netwerk.</string>
+     <string name="pair_already_in_progress">Koppelen al bezig</string>
+     <string name="title_decoding_error">Video Decoder Gecrasht</string>
+     <string name="title_decoding_reset">Video Instellingen Resetten</string>
+@@ -185,7 +185,7 @@
+     <string name="summary_fps_list">Verhogen voor een vloeiendere video stream. Verlagen voor betere prestaties op minder krachtige apparaten.</string>
+     <string name="summary_audio_config_list">5.1 of 7.1 surround sound inschakelen voor home-cinema systemen</string>
+     <string name="summary_checkbox_touchscreen_trackpad">Wanneer ingeschakeld functioneert het touchscreen als een trackpad. Wanneer uitgeschakeld bedient het touchscreen rechtstreeks de muiscursor.</string>
+-    <string name="summary_checkbox_usb_bind_all">Gebruik Moonlight\'s USB driver voor alle ondersteunde gamepads, zelfs als een standaard Xbox controller aanwezig is</string>
++    <string name="summary_checkbox_usb_bind_all">Gebruik Couchdogs\'s USB driver voor alle ondersteunde gamepads, zelfs als een standaard Xbox controller aanwezig is</string>
+     <string name="dialog_text_reset_osc">Bent u zeker dat u uw opgeslagen on-screen controle-elementen wilt verwijderen\?</string>
+     <string name="summary_enable_perf_overlay">Real-time prestatie-informatie tonen tijdens het streamen</string>
+     <string name="title_checkbox_vibrate_fallback">Simuleer rumble-ondersteuning met trillingen</string>
+@@ -252,7 +252,7 @@
+     <string name="summary_checkbox_enable_audiofx">Zorgt ervoor dat audio-effecten werken tijdens het streamen, maar kan de audiovertraging verhogen</string>
+     <string name="title_seekbar_vibrate_fallback_strength">Intensiteit van geëmuleerde rumble aanpassen</string>
+     <string name="summary_seekbar_vibrate_fallback_strength">Versterk of verminder de trillingsintensiteit op uw apparaat</string>
+-    <string name="summary_seekbar_deadzone">Let op: Sommige spellen kunnen een grotere dode zone afdwingen dan waar Moonlight voor is geconfigureerd.</string>
++    <string name="summary_seekbar_deadzone">Let op: Sommige spellen kunnen een grotere dode zone afdwingen dan waar Couchdogs voor is geconfigureerd.</string>
+     <string name="title_checkbox_gamepad_touchpad_as_mouse">Bedien de muis altijd met het touchpad</string>
+     <string name="summary_checkbox_gamepad_touchpad_as_mouse">Dwingt de touchpadinvoer van de gamepad om de muis van de host te besturen, zelfs bij het emuleren van een gamepad met een touchpad.</string>
+     <string name="title_checkbox_gamepad_motion_sensors">Sta gebruik van gamepad-bewegingssensoren toe</string>
+diff --git a/app/src/main/res/values-pl/strings.xml b/app/src/main/res/values-pl/strings.xml
+index 7d99219b..175736a1 100644
+--- a/app/src/main/res/values-pl/strings.xml
++++ b/app/src/main/res/values-pl/strings.xml
+@@ -59,14 +59,14 @@
+     <string name="summary_checkbox_vibrate_fallback">Wibruje urządzenie, aby naśladować dudnienie, jeśli gamepad go nie obsługuje</string>
+     <string name="suffix_seekbar_vibrate_fallback_strength">%</string>
+     <string name="title_seekbar_deadzone">Regulacja strefy martwej drążka analogowego</string>
+-    <string name="summary_seekbar_deadzone">Uwaga: Niektóre gry mogą wymuszać większą strefę martwą niż ta, do której skonfigurowany jest Moonlight.</string>
++    <string name="summary_seekbar_deadzone">Uwaga: Niektóre gry mogą wymuszać większą strefę martwą niż ta, do której skonfigurowany jest Couchdogs.</string>
+     <string name="suffix_seekbar_deadzone">%</string>
+     <string name="title_checkbox_xb1_driver">Sterownik USB gamepada Xbox 360/One</string>
+     <string name="title_checkbox_usb_bind_all">Zastąpienie natywnej obsługi gamepada Xbox</string>
+     <string name="title_checkbox_mouse_emulation">Emulacja myszy za pomocą gamepada</string>
+     <string name="title_checkbox_flip_face_buttons">Zamiana przycisków akcji A/B/X/Y</string>
+     <string name="summary_checkbox_xb1_driver">Włącza wbudowany sterownik USB dla urządzeń bez natywnej obsługi kontrolera Xbox</string>
+-    <string name="summary_checkbox_usb_bind_all">Użyj sterownika USB Moonlight dla wszystkich obsługiwanych gamepadów, nawet jeśli natywna obsługa kontrolera Xbox jest obecna</string>
++    <string name="summary_checkbox_usb_bind_all">Użyj sterownika USB Couchdogs dla wszystkich obsługiwanych gamepadów, nawet jeśli natywna obsługa kontrolera Xbox jest obecna</string>
+     <string name="title_checkbox_gamepad_touchpad_as_mouse">Zawsze kontroluj mysz za pomocą touchpada</string>
+     <string name="summary_checkbox_gamepad_touchpad_as_mouse">Wymusza sterowanie myszą za pomocą touchpada gamepada, nawet w przypadku emulacji gamepada z touchpadem.</string>
+     <string name="title_checkbox_gamepad_motion_sensors">Zezwalaj na korzystanie z czujników ruchu gamepada</string>
+@@ -95,7 +95,7 @@
+     <string name="title_checkbox_enable_pip">Włącz tryb obserwatora obrazu w obrazie</string>
+     <string name="summary_reset_osc">Przywraca domyślny rozmiar i położenie wszystkich elementów sterujących na ekranie</string>
+     <string name="title_language_list">Język</string>
+-    <string name="summary_language_list">Język używany w Moonlight</string>
++    <string name="summary_language_list">Język używany w Couchdogs</string>
+     <string name="category_host_settings">Ustawienia hosta</string>
+     <string name="summary_checkbox_small_icon_mode">Mniejsze ramki w siatce aplikacji pozwalają na wyświetlanie większej liczby aplikacji na ekranie</string>
+     <string name="title_checkbox_enable_sops">Optymalizacja ustawień gry</string>
+@@ -145,11 +145,11 @@
+     <string name="pcview_menu_test_network">Test połączenia sieciowego</string>
+     <string name="pcview_menu_details">Wyświetl szczegóły</string>
+     <string name="nettest_title_done">Test sieci zakończony</string>
+-    <string name="nettest_text_failure">Bieżące połączenie sieciowe urządzenia wydaje się blokować Moonlight. Przesyłanie strumieniowe przez Internet może nie działać podczas połączenia z tą siecią.
++    <string name="nettest_text_failure">Bieżące połączenie sieciowe urządzenia wydaje się blokować Couchdogs. Przesyłanie strumieniowe przez Internet może nie działać podczas połączenia z tą siecią.
+ \n
+ \nNastępujące porty sieciowe zostały zablokowane:
+ \n</string>
+-    <string name="nettest_text_blocked">Bieżące połączenie sieciowe urządzenia blokuje Moonlight. Przesyłanie strumieniowe przez Internet może nie działać podczas połączenia z tą siecią.</string>
++    <string name="nettest_text_blocked">Bieżące połączenie sieciowe urządzenia blokuje Couchdogs. Przesyłanie strumieniowe przez Internet może nie działać podczas połączenia z tą siecią.</string>
+     <string name="pair_pairing_title">Parowanie</string>
+     <string name="pair_pc_offline">Komputer jest offline</string>
+     <string name="pair_incorrect_pin">Nieprawidłowy kod PIN</string>
+@@ -163,7 +163,7 @@
+     <string name="unpair_error">Urządzenie nie zostało sparowane</string>
+     <string name="error_pc_offline">Komputer jest offline</string>
+     <string name="error_unknown_host">Nie udało się zlokalizować hosta</string>
+-    <string name="message_decoding_error">Moonlight uległ awarii z powodu niezgodności z dekoderem wideo tego urządzenia. Spróbuj dostosować ustawienia przesyłania strumieniowego jeśli awarie będą się powtarzać.</string>
++    <string name="message_decoding_error">Couchdogs uległ awarii z powodu niezgodności z dekoderem wideo tego urządzenia. Spróbuj dostosować ustawienia przesyłania strumieniowego jeśli awarie będą się powtarzać.</string>
+     <string name="error_404">GFE zwrócił błąd HTTP 404. Upewnij się, że w Twoim komputerze działa obsługiwany procesor graficzny. Używanie oprogramowania pulpitu zdalnego może również powodować ten błąd. Spróbuj ponownie uruchomić komputer lub ponownie zainstalować GFE.</string>
+     <string name="title_decoding_reset">Reset ustawień wideo</string>
+     <string name="error_usb_prohibited">Dostęp USB jest zabroniony przez administratora urządzenia. Sprawdź ustawienia Knox lub MDM.</string>
+@@ -228,16 +228,16 @@
+     <string name="pcview_menu_pair_pc">Sparuj z PC</string>
+     <string name="pcview_menu_unpair_pc">Rozparuj</string>
+     <string name="pcview_menu_send_wol">Wyślij żądanie Wake-On-LAN</string>
+-    <string name="nettest_text_waiting">Moonlight testuje połączenie sieciowe w celu ustalenia, czy wymagane porty są zablokowane.
++    <string name="nettest_text_waiting">Couchdogs testuje połączenie sieciowe w celu ustalenia, czy wymagane porty są zablokowane.
+ \n
+ \nMoże to potrwać kilka sekund…</string>
+     <string name="pairing">Parowanie…</string>
+     <string name="pair_pc_ingame">Komputer jest obecnie w trakcie gry. Przed sparowaniem należy zamknąć grę.</string>
+-    <string name="nettest_text_success">Wygląda na to, że sieć nie blokuje Moonlight. Jeśli nadal masz problemy z połączeniem, sprawdź ustawienia zapory sieciowej na swoim komputerze.
++    <string name="nettest_text_success">Wygląda na to, że sieć nie blokuje Couchdogs. Jeśli nadal masz problemy z połączeniem, sprawdź ustawienia zapory sieciowej na swoim komputerze.
+ \n
+ \nJeśli próbujesz przesyłać strumieniowo przez Internet, zainstaluj narzędzie Moonlight Internet Hosting Tool na swoim komputerze i uruchom dołączony tester przesyłania strumieniowego przez Internet, aby sprawdzić połączenie internetowe komputera.</string>
+     <string name="pcview_menu_eol">Zakończenie usług NVIDIA GameStream</string>
+-    <string name="nettest_text_inconclusive">Nie można było wykonać testu sieci ponieważ żaden z serwerów testujących połączenie Moonlight nie był osiągalny. Sprawdź połączenie internetowe lub spróbuj ponownie później.</string>
++    <string name="nettest_text_inconclusive">Nie można było wykonać testu sieci ponieważ żaden z serwerów testujących połączenie Couchdogs nie był osiągalny. Sprawdź połączenie internetowe lub spróbuj ponownie później.</string>
+     <string name="nettest_title_waiting">Testowanie połączenia sieciowego</string>
+     <string name="wol_fail">Nie udało się wysłać pakietów Wake-On-LAN</string>
+     <string name="error_manager_not_running">Usługa ComputerManager nie jest uruchomiona. Poczekaj kilka sekund lub uruchom ponownie aplikację.</string>
+diff --git a/app/src/main/res/values-pt-rBR/strings.xml b/app/src/main/res/values-pt-rBR/strings.xml
+index db2d879f..ab14ef5f 100644
+--- a/app/src/main/res/values-pt-rBR/strings.xml
++++ b/app/src/main/res/values-pt-rBR/strings.xml
+@@ -24,14 +24,14 @@
+     <string name="searching_pc">Procurando por PCs rodando o GameStream...
+ \n
+ \nCertifique-se de que o GameStream esteja ativado nas configurações do SHIELD do GeForce Experience.</string>
+-    <string name="nettest_text_success">Sua rede não parece estar bloqueando o Moonlight. Se você ainda tiver problemas para se conectar, verifique as configurações de firewall do seu PC.
++    <string name="nettest_text_success">Sua rede não parece estar bloqueando o Couchdogs. Se você ainda tiver problemas para se conectar, verifique as configurações de firewall do seu PC.
+ \n
+ \nSe você estiver tentando transmitir pela Internet, instale o Moonlight Internet Hosting Tool em seu PC e execute o Internet Streaming Tester para verificar a conexão com a Internet do seu PC.</string>
+     <string name="check_ports_msg">Verifique o firewall e permita a(s) seguinte(s) para porta(s):</string>
+     <string name="wol_no_mac">Não foi possível acordar o PC porque não tem um endereço MAC armazenado</string>
+     <string name="wol_waking_msg">Pode levar alguns segundos para o seu PC acordar. Se isso não acontecer, verifique se ele está configurado corretamente para Wake-On-LAN.</string>
+     <string name="error_404">GFE retornou um erro HTTP 404. Verifique se o seu PC está executando uma GPU compatível. O uso do software de área de trabalho remota também pode causar esse erro. Tente reiniciar sua máquina ou reinstalar o GFE.</string>
+-    <string name="message_decoding_error">Moonlight crashou devido a uma incompatibilidade com o decodificador de vídeo deste dispositivo. Tente ajustar as configurações de transmissão se as falhas continuarem.</string>
++    <string name="message_decoding_error">Couchdogs crashou devido a uma incompatibilidade com o decodificador de vídeo deste dispositivo. Tente ajustar as configurações de transmissão se as falhas continuarem.</string>
+     <string name="message_decoding_reset">O decodificador de vídeo do seu dispositivo continua crashando nas configurações de transmissão selecionadas. Suas configurações de transmissão foram redefinidas para o padrão.</string>
+     <string name="error_usb_prohibited">O acesso USB é proibido pelo administrador do seu dispositivo. Verifique suas configurações de Knox ou MDM.</string>
+     <string name="unable_to_pin_shortcut">Seu launcher atual não permite a criação de atalhos fixados.</string>
+@@ -73,13 +73,13 @@
+     <string name="nettest_title_done">Teste de Internet Completo</string>
+     <string name="pcview_menu_pair_pc">Parear com o PC</string>
+     <string name="pcview_menu_send_wol">Enviar Wake-On-LAN</string>
+-    <string name="nettest_text_waiting">O Moonlight está testando a sua conexão de internet para determinar se alguma das portas requeridas estão bloqueadas.\n\nIsso pode levar alguns segundos…</string>
+-    <string name="nettest_text_inconclusive">O teste de rede não pôde ser executado porque nenhum dos servidores de teste de conexão do Moonlight estava acessível. Verifique sua conexão com a Internet ou tente novamente mais tarde.</string>
+-    <string name="nettest_text_failure">A conexão de rede atual do seu dispositivo parece estar bloqueando o Moonlight. A transmissão pela Internet pode não funcionar enquanto estiver conectado a esta rede.
++    <string name="nettest_text_waiting">O Couchdogs está testando a sua conexão de internet para determinar se alguma das portas requeridas estão bloqueadas.\n\nIsso pode levar alguns segundos…</string>
++    <string name="nettest_text_inconclusive">O teste de rede não pôde ser executado porque nenhum dos servidores de teste de conexão do Couchdogs estava acessível. Verifique sua conexão com a Internet ou tente novamente mais tarde.</string>
++    <string name="nettest_text_failure">A conexão de rede atual do seu dispositivo parece estar bloqueando o Couchdogs. A transmissão pela Internet pode não funcionar enquanto estiver conectado a esta rede.
+ \n
+ \nAs seguintes portas de rede estão bloqueadas:
+ \n</string>
+-    <string name="nettest_text_blocked">A conexão de rede atual do seu dispositivo está bloqueando o Moonlight. A transmissão pela Internet pode não funcionar enquanto estiver conectado a esta rede.</string>
++    <string name="nettest_text_blocked">A conexão de rede atual do seu dispositivo está bloqueando o Couchdogs. A transmissão pela Internet pode não funcionar enquanto estiver conectado a esta rede.</string>
+     <string name="pairing">Pareando…</string>
+     <string name="pair_pc_offline">Esse computador está indisponível</string>
+     <string name="pair_pc_ingame">Esse computador está atualmente em um jogo. Você deve fechar o jogo antes de parear.</string>
+@@ -185,7 +185,7 @@
+     <string name="suffix_seekbar_deadzone">%</string>
+     <string name="title_checkbox_xb1_driver">Driver de gamepad USB Xbox 360/One</string>
+     <string name="title_checkbox_usb_bind_all">Substituir o suporte nativo ao gamepad do Xbox</string>
+-    <string name="summary_checkbox_usb_bind_all">Use o driver USB do Moonlight para todos os gamepads suportados, mesmo se houver suporte nativo ao controle Xbox</string>
++    <string name="summary_checkbox_usb_bind_all">Use o driver USB do Couchdogs para todos os gamepads suportados, mesmo se houver suporte nativo ao controle Xbox</string>
+     <string name="title_checkbox_mouse_emulation">Emulação de mouse via gamepad</string>
+     <string name="summary_checkbox_mouse_emulation">Segure o botão Start para mudar o gamepad para o modo de mouse</string>
+     <string name="summary_checkbox_mouse_nav_buttons">Ativar esta opção pode bugar o clique com o botão direito em alguns dispositivos com bugs</string>
+@@ -199,7 +199,7 @@
+     <string name="title_checkbox_enable_sops">Otimizar configurações de jogo</string>
+     <string name="summary_checkbox_enable_sops">Permitir que o GFE modifique as configurações do jogo para otimizar a transmissão</string>
+     <string name="title_language_list">Idioma</string>
+-    <string name="summary_language_list">Idioma para ser usado no Moonlight</string>
++    <string name="summary_language_list">Idioma para ser usado no Couchdogs</string>
+     <string name="summary_checkbox_enable_pip">Permite que a transmissão seja visualizada (mas não controlada) enquanto usa outros apps</string>
+     <string name="category_ui_settings">Configurações de Interface</string>
+     <string name="suffix_osc_opacity">%</string>
+@@ -230,7 +230,7 @@
+     <string name="summary_checkbox_absolute_mouse_mode">Isso pode alterar a aceleração do mouse para se comportar mais naturalmente para uso em desktop remoto, mas é incompatível com muitos jogos.</string>
+     <string name="summary_privacy_policy">Veja a política de privacidade do Moonlight</string>
+     <string name="pacing_balanced_alt">Equilibrado com limite de FPS</string>
+-    <string name="summary_seekbar_deadzone">Nota: Alguns jogos podem impor uma zona morta maior do que o Moonlight está configurado para usar.</string>
++    <string name="summary_seekbar_deadzone">Nota: Alguns jogos podem impor uma zona morta maior do que o Couchdogs está configurado para usar.</string>
+     <string name="title_checkbox_absolute_mouse_mode">Modo de mouse para área de trabalho remota</string>
+     <string name="resolution_prefix_native_landscape">(Paisagem)</string>
+     <string name="title_checkbox_reduce_refresh_rate">Permitir redução de taxa de atualização</string>
+diff --git a/app/src/main/res/values-pt/strings.xml b/app/src/main/res/values-pt/strings.xml
+index 88a44122..9b8d2882 100644
+--- a/app/src/main/res/values-pt/strings.xml
++++ b/app/src/main/res/values-pt/strings.xml
+@@ -20,25 +20,25 @@
+     <string name="pcview_menu_send_wol">Enviar pedido Wake-On-LAN</string>
+     <string name="pcview_menu_delete_pc">Apagar PC</string>
+     <string name="pcview_menu_test_network">Testar conexão com a Internet</string>
+-    <string name="nettest_text_waiting">Moonlight está testando sua conexão com a rede para determinar se o NVIDIA GameStream está bloqueado.
++    <string name="nettest_text_waiting">Couchdogs está testando sua conexão com a rede para determinar se o NVIDIA GameStream está bloqueado.
+ \n
+ \nEste processo pode demorar alguns segundos…</string>
+     <string name="pacing_balanced">Balanceado</string>
+-    <string name="nettest_text_success">A sua rede não parece estar a bloquear o Moonlight. Se ainda tiver problemas a se conectar, verifique as configurações de firewall do seu PC.
++    <string name="nettest_text_success">A sua rede não parece estar a bloquear o Couchdogs. Se ainda tiver problemas a se conectar, verifique as configurações de firewall do seu PC.
+ \n
+ \nSe estiver a tentar transmitir pela Internet, instale o Moonlight Internet Hosting Tool no seu PC e execute o Internet Streaming Tester para verificar a conexão com a Internet do seu PC.</string>
+-    <string name="nettest_text_failure">A conexão de rede atual do seu aparelho parece estar a bloquear o Moonlight. A transmissão pela Internet pode não funcionar enquanto estiver conectado a esta rede.
++    <string name="nettest_text_failure">A conexão de rede atual do seu aparelho parece estar a bloquear o Couchdogs. A transmissão pela Internet pode não funcionar enquanto estiver conectado a esta rede.
+ \n
+ \nAs seguintes portas de rede estão bloqueadas:
+ \n</string>
+-    <string name="nettest_text_blocked">A conexão de rede atual do seu aparelho está a bloquear o Moonlight. A transmissão pela Internet pode não funcionar enquanto estiver conectado a esta rede.</string>
++    <string name="nettest_text_blocked">A conexão de rede atual do seu aparelho está a bloquear o Couchdogs. A transmissão pela Internet pode não funcionar enquanto estiver conectado a esta rede.</string>
+     <string name="wol_waking_msg">Pode levar alguns segundos até o seu PC acordar. Se isso não acontecer, verifique se ele está configurado corretamente para Wake-On-LAN.</string>
+     <string name="wol_fail">Falha ao enviar pacotes Wake-On-LAN</string>
+     <string name="unpair_success">Despareado com sucesso</string>
+     <string name="unpair_fail">Falha ao desparear</string>
+     <string name="title_decoding_error">Decodificador de Vídeo Crashou</string>
+     <string name="title_decoding_reset">Resetar Configurações de Vídeo</string>
+-    <string name="message_decoding_error">Moonlight crashou devido a uma incompatibilidade com o decodificador de vídeo deste aparelho. Certifique-se de que o GeForce Experience esteja atualizado à versão mais recente no seu PC. Tente ajustar as configurações de transmissão se as falhas continuarem.</string>
++    <string name="message_decoding_error">Couchdogs crashou devido a uma incompatibilidade com o decodificador de vídeo deste aparelho. Certifique-se de que o GeForce Experience esteja atualizado à versão mais recente no seu PC. Tente ajustar as configurações de transmissão se as falhas continuarem.</string>
+     <string name="unable_to_pin_shortcut">O seu launcher atual não permite a criação de atalhos fixados.</string>
+     <string name="video_decoder_init_failed">Falha ao iniciar o decodificador de vídeo. O seu aparelho pode não suportar a resolução ou taxa de quadros selecionada.</string>
+     <string name="frame_conversion_error">O PC host relatou um erro fatal de codificação de vídeo.
+@@ -86,7 +86,7 @@
+     <string name="summary_checkbox_enable_audiofx">Permitir que efeitos de audio funcionem durante o streaming, pode acrescentar latência de audio</string>
+     <string name="summary_checkbox_xb1_driver">Ativa um driver USB integrado para aparelhos sem suporte nativo aos controles Xbox</string>
+     <string name="title_checkbox_usb_bind_all">Substituir o suporte nativo ao gamepad do Xbox</string>
+-    <string name="summary_checkbox_usb_bind_all">Use o driver USB do Moonlight para todos os gamepads suportados, mesmo se houver suporte nativo ao controle Xbox</string>
++    <string name="summary_checkbox_usb_bind_all">Use o driver USB do Couchdogs para todos os gamepads suportados, mesmo se houver suporte nativo ao controle Xbox</string>
+     <string name="title_checkbox_mouse_emulation">Emulação de rato pelo gamepad</string>
+     <string name="summary_checkbox_mouse_emulation">Segure o botão Start para mudar o gamepad ao modo de rato</string>
+     <string name="summary_checkbox_flip_face_buttons">Inverte os botões A/B e X/Y dos gamepads e controles de ecrã</string>
+@@ -131,7 +131,7 @@
+     <string name="videoformat_auto">Automático (recomendado)</string>
+     <string name="title_frame_pacing">Ritmo de quadros</string>
+     <string name="pacing_smoothness">Preferir vídeo mais suave (pode aumentar significativamente a latência)</string>
+-    <string name="summary_seekbar_deadzone">Nota: Alguns jogos podem impor uma zona morta maior do que o Moonlight está configurado para usar.</string>
++    <string name="summary_seekbar_deadzone">Nota: Alguns jogos podem impor uma zona morta maior do que o Couchdogs está configurado para usar.</string>
+     <string name="dialog_text_reset_osc">Tem certeza de que deseja apagar o layout salvo dos controles de ecrã\?</string>
+     <string name="category_host_settings">Configurações de Host</string>
+     <string name="pacing_balanced_alt">Equilibrado com limite de FPS</string>
+@@ -201,7 +201,7 @@
+     <string name="summary_reset_osc">Redefine todos os controles no ecrã para tamanho e posição padrão dele</string>
+     <string name="summary_osc_opacity">Deixe os controles de ecrã mais/menos transparentes</string>
+     <string name="title_language_list">Idioma</string>
+-    <string name="summary_language_list">Idioma para ser usado no Moonlight</string>
++    <string name="summary_language_list">Idioma para ser usado no Couchdogs</string>
+     <string name="title_checkbox_small_icon_mode">Mostrar ícones menores</string>
+     <string name="summary_checkbox_enable_sops">Permitir que o GFE modifique as configurações do jogo para otimizar a transmissão</string>
+     <string name="title_checkbox_host_audio">Reproduzir áudio no PC</string>
+@@ -210,7 +210,7 @@
+     <string name="summary_enable_hdr">Transmita HDR quando o jogo e a GPU do PC suportarem. O HDR requer uma GPU da série GTX 1000 ou posterior.</string>
+     <string name="title_enable_perf_overlay">Mostrar status de performance durante a transmissão</string>
+     <string name="nettest_title_done">Teste completo da rede</string>
+-    <string name="nettest_text_inconclusive">O teste de rede não pôde ser executado porque nenhum dos servidores de teste de conexão do Moonlight estava acessível. Verifique a sua conexão com a Internet ou tente novamente mais tarde.</string>
++    <string name="nettest_text_inconclusive">O teste de rede não pôde ser executado porque nenhum dos servidores de teste de conexão do Couchdogs estava acessível. Verifique a sua conexão com a Internet ou tente novamente mais tarde.</string>
+     <string name="pairing">A parear…</string>
+     <string name="pair_pc_offline">Esse computador está offline</string>
+     <string name="pair_pc_ingame">Esse computador está atualmente num jogo. Deve fechar o jogo antes de parear.</string>
+diff --git a/app/src/main/res/values-ro/strings.xml b/app/src/main/res/values-ro/strings.xml
+index b145f4d7..548ffc46 100644
+--- a/app/src/main/res/values-ro/strings.xml
++++ b/app/src/main/res/values-ro/strings.xml
+@@ -44,7 +44,7 @@
+ 	Este posibil sa apară această eroare daca folosești o alta aplicație de remote desktop. Încearcă să repornești PC-ul sau să reinstalezi GFE.
+     </string>
+     <string name="title_decoding_error">Decodorul video s-a închis în mod neașteptat</string>
+-    <string name="message_decoding_error">Moonlight s-a închis în mod neașteptat datorită unei incompatibilități cu decodorul video al acestui dispozitiv. Asigură-te ca folosești ultima versiune de GFE. Dacă problema persistă, ajustează setările de streaming.</string>
++    <string name="message_decoding_error">Couchdogs s-a închis în mod neașteptat datorită unei incompatibilități cu decodorul video al acestui dispozitiv. Asigură-te ca folosești ultima versiune de GFE. Dacă problema persistă, ajustează setările de streaming.</string>
+     <string name="title_decoding_reset">Resetează setările video</string>
+     <string name="message_decoding_reset">Decodorul video al acestui dispozitiv continuă să se blocheze folosind setările video curente. Au fost resetate cele implicite.</string>
+     <string name="error_usb_prohibited">Accesul USB este interzis de către administratorul dispozitivului. Verifică setarile Knox sau MDM.</string>
+@@ -133,7 +133,7 @@
+     <string name="title_checkbox_xb1_driver">Driver pentru controllerele de Xbox 360/One</string>
+     <string name="summary_checkbox_xb1_driver">Activează un driver USB pentru dispozitivele fără suport nativ pentru controllere Xbox</string>
+     <string name="title_checkbox_usb_bind_all">Inlocuiește driverul implicit pentru controllere</string>
+-    <string name="summary_checkbox_usb_bind_all">Forțează driverul USB Moonlight să preia toate controllerele Xbox suportate</string>
++    <string name="summary_checkbox_usb_bind_all">Forțează driverul USB Couchdogs să preia toate controllerele Xbox suportate</string>
+     <string name="title_checkbox_mouse_emulation">Simulează mouse cu controllerul</string>
+     <string name="summary_checkbox_mouse_emulation">Apăsarea lungă pe butonul Start schimba modul de operare a controllerului în modul mouse.</string>
+     <string name="title_checkbox_mouse_nav_buttons">Activează butoanele de înainte și înapoi ale mousului</string>
+@@ -156,7 +156,7 @@
+     <string name="suffix_osc_opacity">%</string>
+     <string name="category_ui_settings">Setari UI</string>
+     <string name="title_language_list">Limba (Language)</string>
+-    <string name="summary_language_list">Limba folosită de către Moonlight</string>
++    <string name="summary_language_list">Limba folosită de către Couchdogs</string>
+     <string name="title_checkbox_small_icon_mode">Folosește iconițe mici</string>
+     <string name="summary_checkbox_small_icon_mode">Iconițele folosite în grile vor fi mici pentru a încăpea mai multe odata</string>
+     <string name="category_host_settings">Setările PC-ului gazdă</string>
+diff --git a/app/src/main/res/values-ru/strings.xml b/app/src/main/res/values-ru/strings.xml
+index 7c9e8dae..674cae40 100644
+--- a/app/src/main/res/values-ru/strings.xml
++++ b/app/src/main/res/values-ru/strings.xml
+@@ -8,13 +8,13 @@
+     <string name="pcview_menu_delete_pc">Удалить ПК</string>
+     <!-- Network test strings -->
+     <string name="nettest_title_waiting">Тестирование сетевого подключения</string>
+-    <string name="nettest_text_waiting">Moonlight тестирует ваше сетевое подключение, чтобы определить, заблокированы ли нужные порты.
++    <string name="nettest_text_waiting">Couchdogs тестирует ваше сетевое подключение, чтобы определить, заблокированы ли нужные порты.
+ \n
+ \nЭто может занять некоторое время…</string>
+     <string name="nettest_title_done">Тестирование подключения завершено</string>
+-    <string name="nettest_text_success">Ваша сеть не блокирует Moonlight. Если у вас всё ещё есть проблемы с соединением, проверьте настройки брандмауэра на компьютере.\n\nЕсли вы пытаетесь транслировать через интернет, установите Moonlight Internet Hosting Tool на ваш компьютер и запустите установленный Internet Streaming Tester, чтобы проверить Интернет-соединение на вашем компьютере.</string>
+-    <string name="nettest_text_inconclusive">Тестирование подключения не может быть выполнено, потому что сервера тестирования подключения Moonlight не доступны. Проверьте ваше Интернет-соединение или повторите попытку позже.</string>
+-    <string name="nettest_text_failure">Похоже, что текущее сетевое подключение вашего устройства блокирует Moonlight. Трансляция через Интернет может не работать при подключении к этой сети.\n\nСледующие сетевые порты были заблокированы:\n</string>
++    <string name="nettest_text_success">Ваша сеть не блокирует Couchdogs. Если у вас всё ещё есть проблемы с соединением, проверьте настройки брандмауэра на компьютере.\n\nЕсли вы пытаетесь транслировать через интернет, установите Couchdogs Internet Hosting Tool на ваш компьютер и запустите установленный Internet Streaming Tester, чтобы проверить Интернет-соединение на вашем компьютере.</string>
++    <string name="nettest_text_inconclusive">Тестирование подключения не может быть выполнено, потому что сервера тестирования подключения Couchdogs не доступны. Проверьте ваше Интернет-соединение или повторите попытку позже.</string>
++    <string name="nettest_text_failure">Похоже, что текущее сетевое подключение вашего устройства блокирует Couchdogs. Трансляция через Интернет может не работать при подключении к этой сети.\n\nСледующие сетевые порты были заблокированы:\n</string>
+     <!-- Pair messages -->
+     <string name="pairing">Создание пары…</string>
+     <string name="pair_pc_offline">Компьютер выключен или находится не в сети</string>
+@@ -102,7 +102,7 @@
+     <string name="summary_checkbox_flip_face_buttons">Меняет местами кнопки A/B и X/Y на геймпадах и экранных кнопках</string>
+     <string name="category_ui_settings">Настройки интерфейса</string>
+     <string name="title_language_list">Язык</string>
+-    <string name="summary_language_list">Язык, который будет использоваться в Moonlight</string>
++    <string name="summary_language_list">Язык, который будет использоваться в Couchdogs</string>
+     <string name="title_checkbox_small_icon_mode">Использовать маленькие иконки</string>
+     <string name="summary_checkbox_small_icon_mode">Использовать маленькие иконки в сетке для отображения большего числа элементов на экране</string>
+     <string name="category_host_settings">Настройки хоста</string>
+@@ -128,7 +128,7 @@
+     <string name="help">Помощь</string>
+     <string name="applist_connect_msg">Подключение к ПК…</string>
+     <string name="title_decoding_error">Сбой декодирования видео</string>
+-    <string name="message_decoding_error">Moonlight произошел сбой из-за несовместимости с видеодекодером этого устройства. Попробуйте изменить настройки потоковой передачи, если сбои продолжаются.</string>
++    <string name="message_decoding_error">Couchdogs произошел сбой из-за несовместимости с видеодекодером этого устройства. Попробуйте изменить настройки потоковой передачи, если сбои продолжаются.</string>
+     <string name="title_decoding_reset">Настройки видео были сброшены</string>
+     <string name="message_decoding_reset">Видео декодер Вашего устройства давал сбои с выбранными настройками. Настройки трансляции были сброшены до значений по умолчанию.</string>
+     <string name="error_usb_prohibited">USB доступ запрещён администратором устройства. Проверьте настройки Knox или MDM.</string>
+@@ -136,7 +136,7 @@
+     <string name="title_checkbox_enable_pip">Включить просмотр в режиме \"Картинка в картинке\"</string>
+     <string name="summary_checkbox_enable_pip">Позволяет просматривать трансляцию (но не управлять ей) во время работы в других приложениях</string>
+     <string name="title_checkbox_usb_bind_all">Переопределить поддержку контроллеров Android</string>
+-    <string name="summary_checkbox_usb_bind_all">Заставляет USB драйвер Moonlight взять на себя работу со всеми поддерживаемыми Xbox геймпадами</string>
++    <string name="summary_checkbox_usb_bind_all">Заставляет USB драйвер Couchdogs взять на себя работу со всеми поддерживаемыми Xbox геймпадами</string>
+     <string name="title_checkbox_mouse_emulation">Эмуляция мыши на геймпаде</string>
+     <string name="summary_checkbox_mouse_emulation">Долгое нажатие кнопки Start переключит геймпад в режим мыши</string>
+     <string name="title_reset_osc">Сбросить схему расположения экранных кнопок</string>
+@@ -197,7 +197,7 @@
+ \nУбедитесь, что на вашем хост-ПК не открыт контент, защищенный DRM. Вы также можете попробовать перезагрузить хост-компьютер.</string>
+     <string name="no_frame_received_error">Ваше сетевое подключение не справляется с заданными настройками. Попробуйте изменить битрейт или использовать более быстрое подключение.</string>
+     <string name="no_video_received_error">Видео от хоста не получено.</string>
+-    <string name="nettest_text_blocked">Текущее сетевое соединение вашего устройства блокирует Moonlight. Потоковая передача через Интернет может не работать при подключении к этой сети.</string>
++    <string name="nettest_text_blocked">Текущее сетевое соединение вашего устройства блокирует Couchdogs. Потоковая передача через Интернет может не работать при подключении к этой сети.</string>
+     <string name="resolution_prefix_native">Родное</string>
+     <string name="text_native_res_dialog">Режимы родного разрешения официально не поддерживаются GeForce Experience, поэтому он не будет устанавливать разрешение экрана вашего хоста самостоятельно. Вам нужно будет установить его вручную.
+ \n
+@@ -244,7 +244,7 @@
+     <string name="category_help">Помощь</string>
+     <string name="resolution_720p">720p</string>
+     <string name="resolution_prefix_native_portrait">(Портретный)</string>
+-    <string name="summary_seekbar_deadzone">Некоторые игры могут принудительно увеличить мёртвую зону вместо указанной в Moonlight.</string>
++    <string name="summary_seekbar_deadzone">Некоторые игры могут принудительно увеличить мёртвую зону вместо указанной в Couchdogs.</string>
+     <string name="title_checkbox_absolute_mouse_mode">Режим удалённого рабочего стола для мыши</string>
+     <string name="title_checkbox_reduce_refresh_rate">Разрешить снижение частоты обновления</string>
+     <string name="resolution_4k">4K</string>
+diff --git a/app/src/main/res/values-sv/strings.xml b/app/src/main/res/values-sv/strings.xml
+index 175af18c..2a8a7eea 100644
+--- a/app/src/main/res/values-sv/strings.xml
++++ b/app/src/main/res/values-sv/strings.xml
+@@ -19,7 +19,7 @@
+     <string name="pcview_menu_details">Visa detaljer</string>
+     <string name="pcview_menu_eol">NVIDIA GameStream upphör att fungera</string>
+     <string name="nettest_title_waiting">Testning av nätverksanslutning</string>
+-    <string name="nettest_text_waiting">Moonlight testar din nätverksanslutning för att avgöra om några nödvändiga portar är blockerade.
++    <string name="nettest_text_waiting">Couchdogs testar din nätverksanslutning för att avgöra om några nödvändiga portar är blockerade.
+ \n
+ \nDetta kan ta några sekunder…</string>
+     <string name="pair_pc_ingame">Datorn är för närvarande i ett spel. Du måste stänga spelet innan fogning.</string>
+@@ -42,7 +42,7 @@
+     <string name="error_pc_offline">Dator är offline</string>
+     <string name="error_unknown_host">Misslyckades med att lösa värd</string>
+     <string name="title_decoding_error">Videoavkodare brakade</string>
+-    <string name="message_decoding_error">Moonlight har brakat på grund av en inkompatibilitet med den här enhetens videodekoder. Försök att jämka streaminginställningarna om braket fortsätter.</string>
++    <string name="message_decoding_error">Couchdogs har brakat på grund av en inkompatibilitet med den här enhetens videodekoder. Försök att jämka streaminginställningarna om braket fortsätter.</string>
+     <string name="title_decoding_reset">Återställning av videoinställningar</string>
+     <string name="error_usb_prohibited">USB-åtkomst är förbjuden av enhetens administratör. Kontrollera dina Knox- eller MDM-inställningar.</string>
+     <string name="unable_to_pin_shortcut">Din nuvarande lanseringsprogramvara tillåter inte att du skapar genvägar som är fastlåsta.</string>
+@@ -119,7 +119,7 @@
+     <string name="title_checkbox_multi_controller">Automatiskt upptäckande av närvarande spelkontroll</string>
+     <string name="title_checkbox_vibrate_fallback">Efterlikna stöd för rumble med vibrationer</string>
+     <string name="summary_checkbox_vibrate_fallback">Vibrerar enheten för att efterlikna rumble om din spelplatta inte har stöd för det</string>
+-    <string name="summary_seekbar_deadzone">Observera: Vissa spel kan kräva en större dödzon än vad Moonlight är konfigurerat för att använda.</string>
++    <string name="summary_seekbar_deadzone">Observera: Vissa spel kan kräva en större dödzon än vad Couchdogs är konfigurerat för att använda.</string>
+     <string name="title_seekbar_deadzone">Jämka analogstickans dödzon</string>
+     <string name="suffix_seekbar_deadzone">%</string>
+     <string name="title_checkbox_xb1_driver">Drivrutin för Xbox 360/One USB-spelplatta</string>
+@@ -145,7 +145,7 @@
+     <string name="suffix_osc_opacity">%</string>
+     <string name="title_checkbox_enable_pip">Sätt på bild-i-bild-observatörsläge</string>
+     <string name="title_language_list">Språk</string>
+-    <string name="summary_language_list">Språk att använda för Moonlight</string>
++    <string name="summary_language_list">Språk att använda för Couchdogs</string>
+     <string name="title_checkbox_small_icon_mode">Använd liten omslagskonst</string>
+     <string name="summary_checkbox_small_icon_mode">Mindre lådor i appgallret gör att fler appar syns på skärmen</string>
+     <string name="category_host_settings">Värdinställningar</string>
+@@ -190,15 +190,15 @@
+     <string name="pacing_balanced_alt">Balanserad med FPS-gräns</string>
+     <string name="pacing_smoothness">Föredrar smidigast video (kan öka latensen avsevärt)</string>
+     <string name="nettest_title_done">Nätverkstestet fullföljt</string>
+-    <string name="nettest_text_failure">Din enhets aktuella nätverksanslutning verkar blockera Moonlight. Streaming via Internet kanske inte fungerar när du är ansluten till det här nätverket.
++    <string name="nettest_text_failure">Din enhets aktuella nätverksanslutning verkar blockera Couchdogs. Streaming via Internet kanske inte fungerar när du är ansluten till det här nätverket.
+ \n
+ \nFöljande nätverksportar blockerades:
+ \n</string>
+-    <string name="nettest_text_success">Ditt nätverk verkar inte blockera Moonlight. Om du fortfarande har problem med anslutningen kan du kontrollera datorns brandväggsinställningar.
++    <string name="nettest_text_success">Ditt nätverk verkar inte blockera Couchdogs. Om du fortfarande har problem med anslutningen kan du kontrollera datorns brandväggsinställningar.
+ \n
+ \nOm du försöker streama via Internet installerar du Moonlight Internet Hosting Tool på din dator och kör den medföljande Internet Streaming Tester för att kontrollera datorns Internetanslutning.</string>
+-    <string name="nettest_text_inconclusive">Nätverkstestet kunde inte utföras eftersom ingen av Moonlights servrar för anslutningstestning kunde nås. Kontrollera din internetanslutning eller försök igen senare.</string>
+-    <string name="nettest_text_blocked">Enhetens aktuella nätverksanslutning blockerar Moonlight. Streaming via Internet kanske inte fungerar när du är ansluten till det här nätverket.</string>
++    <string name="nettest_text_inconclusive">Nätverkstestet kunde inte utföras eftersom ingen av Couchdogss servrar för anslutningstestning kunde nås. Kontrollera din internetanslutning eller försök igen senare.</string>
++    <string name="nettest_text_blocked">Enhetens aktuella nätverksanslutning blockerar Couchdogs. Streaming via Internet kanske inte fungerar när du är ansluten till det här nätverket.</string>
+     <string name="pair_pc_offline">Dator är offline</string>
+     <string name="error_manager_not_running">Tjänsten ComputerManager körs inte. Vänta några sekunder eller starta om programmet.</string>
+     <string name="error_404">GFE returnerade ett HTTP 404-fel. Kontrollera att din dator har en GPU som stöds. Användning av fjärrskrivbordsprogram kan också orsaka det här felet. Försök att starta om maskinen eller installera om GFE.</string>
+@@ -229,7 +229,7 @@
+     <string name="summary_audio_config_list">Aktivera 5.1 eller 7.1 surroundljud för hemmabiosystem</string>
+     <string name="summary_checkbox_enable_audiofx">Ljudeffekter kan fungera under streaming, men kan öka ljudfördröjningen</string>
+     <string name="summary_checkbox_multi_controller">Om du avmarkerar det här alternativet tvingas en spelplatta att alltid finnas med</string>
+-    <string name="summary_checkbox_usb_bind_all">Använd Moonlights USB-drivrutin för alla gamepads som stöds, även om det finns stöd för Xbox-kontroller i original</string>
++    <string name="summary_checkbox_usb_bind_all">Använd Couchdogss USB-drivrutin för alla gamepads som stöds, även om det finns stöd för Xbox-kontroller i original</string>
+     <string name="summary_checkbox_mouse_nav_buttons">Om du lägger till det här alternativet kan högerklickandet gå sönder på vissa felaktiga enheter</string>
+     <string name="title_checkbox_show_onscreen_controls">Visa kontrollerna på skärmen</string>
+     <string name="summary_checkbox_show_onscreen_controls">Visa en virtuell styrenhet på pekskärmen</string>
+diff --git a/app/src/main/res/values-tr/strings.xml b/app/src/main/res/values-tr/strings.xml
+index b5ea418d..5bfddbee 100644
+--- a/app/src/main/res/values-tr/strings.xml
++++ b/app/src/main/res/values-tr/strings.xml
+@@ -3,7 +3,7 @@
+     <string name="summary_reset_osc">Tüm ekran kontrollerini varsayılan boyutu ve pozisyonuna sıfırlar</string>
+     <string name="title_checkbox_touchscreen_trackpad">Dokunmatik ekranı trackpad olarak kullan</string>
+     <string name="category_input_settings">Girdi Ayarları</string>
+-    <string name="summary_language_list">Moonlight için kullanılacak olan dil</string>
++    <string name="summary_language_list">Couchdogs için kullanılacak olan dil</string>
+     <string name="ip_hint">Ana bilgisayarın IP adresi</string>
+     <string name="title_details">Detaylar</string>
+     <string name="dialog_title_osc_opacity">Saydamlığı değiştir</string>
+@@ -38,16 +38,16 @@
+     <string name="help_loading_title">Yardım</string>
+     <string name="scut_invalid_app_id">Tanımlanmış uygulama geçerli değil</string>
+     <string name="scut_invalid_uuid">Tanımlanmış bilgisayar geçerli değil</string>
+-    <string name="nettest_text_waiting">Moonlight, gerekli bağlantı noktalarının engellenmediğini belirlemek için ağ bağlantınızı test ediyor.
++    <string name="nettest_text_waiting">Couchdogs, gerekli bağlantı noktalarının engellenmediğini belirlemek için ağ bağlantınızı test ediyor.
+ \n
+ \nBu bir kaç saniye sürebilir…</string>
+     <string name="nettest_title_done">Ağ Testi Tamamlandı</string>
+-    <string name="nettest_text_inconclusive">Moonlight\'ın bağlantı testi sunucularından hiçbirine erişilemediği için ağ testi gerçekleştirilemedi. İnternet bağlantınızı kontrol edin veya daha sonra tekrar deneyin.</string>
+-    <string name="nettest_text_failure">Cihazınızın mevcut ağ bağlantısı Moonlight\'ı engelliyor gibi görünüyor. Bu ağa bağlıyken İnternet üzerinden yayın akışı çalışmayabilir.
++    <string name="nettest_text_inconclusive">Couchdogs\'ın bağlantı testi sunucularından hiçbirine erişilemediği için ağ testi gerçekleştirilemedi. İnternet bağlantınızı kontrol edin veya daha sonra tekrar deneyin.</string>
++    <string name="nettest_text_failure">Cihazınızın mevcut ağ bağlantısı Couchdogs\'ı engelliyor gibi görünüyor. Bu ağa bağlıyken İnternet üzerinden yayın akışı çalışmayabilir.
+ \n
+ \nAşağıdaki ağ bağlantı noktaları engellenmiş:
+ \n</string>
+-    <string name="nettest_text_blocked">Cihazınızın mevcut ağ bağlantısı Moonlight\'ı engelliyor. Bu ağa bağlıyken internet üzerinden yayın akışı çalışmayabilir.</string>
++    <string name="nettest_text_blocked">Cihazınızın mevcut ağ bağlantısı Couchdogs\'ı engelliyor. Bu ağa bağlıyken internet üzerinden yayın akışı çalışmayabilir.</string>
+     <string name="pair_pc_ingame">Bilgisayar şu anda bir oyunda. Eşleştirmeden önce oyunu kapatmalısınız.</string>
+     <string name="pair_pairing_msg">Lütfen hedef bilgisayarda aşağıdaki PIN kodunu girin:</string>
+     <string name="pair_already_in_progress">Eşleştirme zaten devam ediyor</string>
+@@ -58,7 +58,7 @@
+     <string name="wol_waking_msg">Bilgisayarınızın uyanması birkaç saniye sürebilir. Eğer uyanmazsa, Yerel Ağda Uyandırma için doğru şekilde yapılandırıldığından emin olun.</string>
+     <string name="unpair_fail">Eşleşme kaldırılamadı</string>
+     <string name="unpair_error">Cihaz eşleştirilmedi</string>
+-    <string name="nettest_text_success">Ağınız Moonlight\'ı engelliyor gibi görünmüyor. Bağlanmakta hala sorun yaşıyorsanız, bilgisayarınızın güvenlik duvarı ayarlarını kontrol edin.
++    <string name="nettest_text_success">Ağınız Couchdogs\'ı engelliyor gibi görünmüyor. Bağlanmakta hala sorun yaşıyorsanız, bilgisayarınızın güvenlik duvarı ayarlarını kontrol edin.
+ \n
+ \nİnternet üzerinden yayın yapmaya çalışıyorsanız, Moonlight İnternet Barındırma Aracını bilgisayarınıza yükleyin ve bilgisayarınızın internet bağlantısını kontrol etmek için birlikte verilen İnternet Akış Test Cihazını çalıştırın.</string>
+     <string name="title_checkbox_multi_controller">Oyun kumandası varlığını otomatik algıla</string>
+@@ -139,7 +139,7 @@
+     <string name="resolution_prefix_native_fullscreen">Yerel tam ekran</string>
+     <string name="category_audio_settings">Ses Ayarları</string>
+     <string name="title_audio_config_list">Çevresel ses yapılandırması</string>
+-    <string name="summary_seekbar_deadzone">Not: Bazı oyunlar Moonlight\'ın kullanmak üzere yapılandırıldığından daha büyük bir ölü bölge uygulayabilir.</string>
++    <string name="summary_seekbar_deadzone">Not: Bazı oyunlar Couchdogs\'ın kullanmak üzere yapılandırıldığından daha büyük bir ölü bölge uygulayabilir.</string>
+     <string name="suffix_seekbar_deadzone">%</string>
+     <string name="title_checkbox_xb1_driver">Xbox 360/One USB oyun kumandası sürücüsü</string>
+     <string name="title_checkbox_usb_bind_all">Xbox doğal oyun kumanda desteğini geçersiz kıl</string>
+@@ -148,7 +148,7 @@
+     <string name="title_checkbox_flip_face_buttons">Yüzey düğmelerini çevir</string>
+     <string name="title_checkbox_absolute_mouse_mode">Uzak masaüstü fare modu</string>
+     <string name="error_404">GFE bir HTTP 404 hatası bildirdi. Bilgisayarınızın desteklenen bir GPU çalıştırdığından emin olun. Uzak masaüstü yazılımı kullanmak da bu hataya neden olabilir. Cihazınızı yeniden başlatmayı veya GFE\'yi yeniden yüklemeyi deneyin.</string>
+-    <string name="message_decoding_error">Moonlight, bu cihazın video kod çözücüsüyle uyumsuzluk nedeniyle çöktü. Kilitlenmeler devam ederse akış ayarlarını değiştirmeyi deneyin.</string>
++    <string name="message_decoding_error">Couchdogs, bu cihazın video kod çözücüsüyle uyumsuzluk nedeniyle çöktü. Kilitlenmeler devam ederse akış ayarlarını değiştirmeyi deneyin.</string>
+     <string name="conn_hardware_latency">Ortalama donanım kod çözme gecikmesi:</string>
+     <string name="title_decoding_reset">Video Ayarlarını Sıfırla</string>
+     <string name="searching_pc">Yerel ağınızdaki ana bilgisayarlar aranıyor…
+@@ -168,7 +168,7 @@
+     <string name="summary_seekbar_bitrate">Daha iyi görüntü kalitesi için artırın. Daha yavaş bağlantılarda performansı artırmak için azaltın.</string>
+     <string name="title_checkbox_stretch_video">Videoyu tam ekrana genişlet</string>
+     <string name="title_checkbox_vibrate_fallback">Titreşim ile gürültü desteğini taklit et</string>
+-    <string name="summary_checkbox_usb_bind_all">Yerel Xbox oyun kumandası desteği mevcut olsa bile desteklenen tüm oyun kumandaları için Moonlight\'ın USB sürücüsünü kullan</string>
++    <string name="summary_checkbox_usb_bind_all">Yerel Xbox oyun kumandası desteği mevcut olsa bile desteklenen tüm oyun kumandaları için Couchdogs\'ın USB sürücüsünü kullan</string>
+     <string name="summary_checkbox_flip_face_buttons">Oyun kumandaları ve ekran kontrolleri için A/B ve X/Y yüzey düğmelerini değiştirir</string>
+     <string name="summary_checkbox_absolute_mouse_mode">Bu fare hızlandırmanın uzak masaüstü kullanımı için daha doğal davranmasını sağlayabilir, ancak birçok oyunla uyumsuzdur.</string>
+     <string name="summary_checkbox_show_onscreen_controls">Dokunmatik ekranda sanal denetleyici katmanını göster</string>
+diff --git a/app/src/main/res/values-uk/strings.xml b/app/src/main/res/values-uk/strings.xml
+index 48dee59c..1cabf52d 100644
+--- a/app/src/main/res/values-uk/strings.xml
++++ b/app/src/main/res/values-uk/strings.xml
+@@ -91,7 +91,7 @@
+     <string name="summary_checkbox_xb1_driver">Вмикає вбудований USB драйвер для пристроїв без власної підтримки контролерів Xbox</string>
+     <string name="category_ui_settings">Налаштування інтерфейсу</string>
+     <string name="title_language_list">Мова</string>
+-    <string name="summary_language_list">Мова, яка буде використовуватися в Moonlight</string>
++    <string name="summary_language_list">Мова, яка буде використовуватися в Couchdogs</string>
+     <string name="title_checkbox_small_icon_mode">Використовувати маленькі іконки</string>
+     <string name="summary_checkbox_small_icon_mode">Використовувати маленькі іконки в сітці застосунків, для відображення більшої кількості елементів на екрані</string>
+     <string name="category_host_settings">Налаштування хоста</string>
+@@ -115,7 +115,7 @@
+     <string name="help">Допомога</string>
+     <string name="applist_connect_msg">Підключення до пристрою…</string>
+     <string name="title_decoding_error">Збій відео розцифрувача</string>
+-    <string name="message_decoding_error">Moonlight аварійно завершив роботу через несумісність із відеодекодером цього пристрою. Спробуйте налаштувати параметри потокового передавання, якщо збої триватимуть.</string>
++    <string name="message_decoding_error">Couchdogs аварійно завершив роботу через несумісність із відеодекодером цього пристрою. Спробуйте налаштувати параметри потокового передавання, якщо збої триватимуть.</string>
+     <string name="title_decoding_reset">Налаштування відео скинуті</string>
+     <string name="message_decoding_reset">Відео розцифрувач вашого пристрою продовжує давати збої з поточними налаштуваннями трансляції. Налаштування трансляції були скинуті до значень за замовчуванням.</string>
+     <string name="error_usb_prohibited">USB доступ заборонений адміністратором пристрою. Перевірте налаштування Knox або MDM.</string>
+@@ -123,7 +123,7 @@
+     <string name="title_checkbox_enable_pip">Увімкнути режим перегляду \"Картинка в картинці\"</string>
+     <string name="summary_checkbox_enable_pip">Дозволяє переглядати стрім (але не контролювати) під час багатозадачності</string>
+     <string name="title_checkbox_usb_bind_all">Вимкнути рідну підтримку Xbox контролерів від Андроїда</string>
+-    <string name="summary_checkbox_usb_bind_all">Використовувати USB драйвер Moonlight для усіх підтриманих контролерів, навіть якщо існує рідна підтримка</string>
++    <string name="summary_checkbox_usb_bind_all">Використовувати USB драйвер Couchdogs для усіх підтриманих контролерів, навіть якщо існує рідна підтримка</string>
+     <string name="title_checkbox_mouse_emulation">Емуляція миші через контролер</string>
+     <string name="summary_checkbox_mouse_emulation">Довге натиснення ґудзика Start, перемкне контролер в режим миші</string>
+     <string name="title_reset_osc">Скинути власне розташування ґудзиків на екрані</string>
+@@ -179,7 +179,7 @@
+     <string name="early_termination_error">Щось пішло не так на вашому головному ПК під час запуску потоку.
+ \n
+ \nПереконайтеся, що на головному ПК немає відкритого вмісту, захищеного DRM. Ви також можете спробувати перезавантажити головний ПК.</string>
+-    <string name="nettest_text_success">Схоже що ваша мережа не блокує Moonlight. Якщо у вас й надалі проблеми з підключенням, перевірте налаштування брандмауера.
++    <string name="nettest_text_success">Схоже що ваша мережа не блокує Couchdogs. Якщо у вас й надалі проблеми з підключенням, перевірте налаштування брандмауера.
+ \n
+ \nЯкщо ви намагаєтеся транслювати через Інтернет, встановіть на своєму пристрої Moonlight Internet Hosting Tool, та запустіть випробування мережі щоб перевірити ваше з\'єднання до Інтернету.</string>
+     <string name="resolution_prefix_native_fullscreen">Рідний повноекранний</string>
+@@ -200,14 +200,14 @@
+     <string name="no_frame_received_error">Здається, ваше мережеве з\'єднання човпає. Спробуйте зменшити швидкість потоку (бітрейт) чи переключіть пристрій на швидшу мережу.</string>
+     <string name="no_video_received_error">Не отримано відео від хоста.</string>
+     <string name="video_decoder_init_failed">Не вдалося запустити відео розцифрувач. Ваш пристрій може не підтримувати розмір екрану чи частоту кадрів.</string>
+-    <string name="nettest_text_blocked">Поточне мережеве з’єднання вашого пристрою блокує Moonlight. Трансляції через Інтернет можуть не працювати на цієї мережі.</string>
+-    <string name="nettest_text_failure">Поточне мережеве з’єднання вашого пристрою блокує Moonlight. Трансляції через Інтернет можуть не працювати на цієї мережі.
++    <string name="nettest_text_blocked">Поточне мережеве з’єднання вашого пристрою блокує Couchdogs. Трансляції через Інтернет можуть не працювати на цієї мережі.</string>
++    <string name="nettest_text_failure">Поточне мережеве з’єднання вашого пристрою блокує Couchdogs. Трансляції через Інтернет можуть не працювати на цієї мережі.
+ \n
+ \nНаступні мережеві порти були заблоковані:
+ \n</string>
+-    <string name="nettest_text_inconclusive">Не вдалося перевірити мережу, тому що усі мережо-перевірочні сервери Moonlight недосяжні. Перевірте ваше з\'єднання з інтернетом та спробуйте знову.</string>
++    <string name="nettest_text_inconclusive">Не вдалося перевірити мережу, тому що усі мережо-перевірочні сервери Couchdogs недосяжні. Перевірте ваше з\'єднання з інтернетом та спробуйте знову.</string>
+     <string name="nettest_title_done">Перевірка мережі завершена</string>
+-    <string name="nettest_text_waiting">Moonlight перевіряє ваше мережеве з’єднання, щоб визначити, чи заблоковані необхідні порти.
++    <string name="nettest_text_waiting">Couchdogs перевіряє ваше мережеве з’єднання, щоб визначити, чи заблоковані необхідні порти.
+ \n
+ \nЦе може зайняти кілька секунд…</string>
+     <string name="nettest_title_waiting">Перевіряємо з\'єднання</string>
+@@ -241,7 +241,7 @@
+     <string name="title_privacy_policy">Політика конфіденційності</string>
+     <string name="summary_troubleshooting">Переглянути поради щодо діагностики та усунення поширених проблем з потоковою передачею</string>
+     <string name="summary_checkbox_reduce_refresh_rate">Більш низька частота оновлення дисплея може заощадити енергію за рахунок деякої додаткової затримки відео</string>
+-    <string name="summary_seekbar_deadzone">Примітка: Деякі ігри можуть встановлювати більшу мертву зону, ніж та, на яку налаштовано Moonlight.</string>
++    <string name="summary_seekbar_deadzone">Примітка: Деякі ігри можуть встановлювати більшу мертву зону, ніж та, на яку налаштовано Couchdogs.</string>
+     <string name="title_checkbox_absolute_mouse_mode">Режим миші віддаленого робочого столу</string>
+     <string name="title_setup_guide">Гайд по налаштуванню</string>
+     <string name="summary_setup_guide">Переглянути інструкцію, як налаштувати ігровий ПК для стрімінгу</string>
+diff --git a/app/src/main/res/values-vi/strings.xml b/app/src/main/res/values-vi/strings.xml
+index a85727d7..e9dac2df 100644
+--- a/app/src/main/res/values-vi/strings.xml
++++ b/app/src/main/res/values-vi/strings.xml
+@@ -19,7 +19,7 @@
+     <string name="title_checkbox_host_audio">Phát âm thanh trên PC</string>
+     <string name="summary_checkbox_small_icon_mode">Bìa nhỏ trong lưới ứng dụng cho phép hiển thị nhiều ứng dụng hơn trên màn hình</string>
+     <string name="title_checkbox_small_icon_mode">Sử dụng bìa nhỏ</string>
+-    <string name="summary_language_list">Ngôn ngữ để sử dụng cho Moonlight</string>
++    <string name="summary_language_list">Ngôn ngữ để sử dụng cho Couchdogs</string>
+     <string name="title_language_list">Ngôn ngữ</string>
+     <string name="summary_checkbox_enable_pip">Cho phép stream được xem (nhưng không được điều khiển) trong khi đa nhiệm</string>
+     <string name="title_checkbox_enable_pip">Bật chế độ quan sát Hình-trong-Hình</string>
+@@ -46,7 +46,7 @@
+     <string name="title_checkbox_mouse_nav_buttons">Bật các nút quay lại và đi trước của chuột</string>
+     <string name="summary_checkbox_mouse_emulation">Việc nhấn giữ nút Start sẽ chuyển tay cầm điều khiển vào chế độ chuột</string>
+     <string name="title_checkbox_mouse_emulation">Giả lập chuột qua tay cầm điều khiển</string>
+-    <string name="summary_checkbox_usb_bind_all">Sử dụng driver USB của Moonlight cho tất cả tay cầm điều khiển được hỗ trợ, kể cả nếu có hỗ trợ tay cầm điều khiển Xbox</string>
++    <string name="summary_checkbox_usb_bind_all">Sử dụng driver USB của Couchdogs cho tất cả tay cầm điều khiển được hỗ trợ, kể cả nếu có hỗ trợ tay cầm điều khiển Xbox</string>
+     <string name="title_checkbox_usb_bind_all">Ghi đè lên sự hỗ trợ tay cầm điều khiển Xbox</string>
+     <string name="summary_checkbox_xb1_driver">Bật một driver USB được tích hợp cho các thiết bị không hỗ trợ tay cầm điều khiển Xbox</string>
+     <string name="title_checkbox_xb1_driver">Driver tay cầm điều khiển USB Xbox 360/One</string>
+@@ -142,7 +142,7 @@
+     <string name="error_usb_prohibited">Quyền truy cập USB bị cấm bởi quản trị viên thiết bị. Hãy kiểm tra cài đặt Knox hoặc MDM.</string>
+     <string name="message_decoding_reset">Trình giải mã video của thiết bị vẫn tiếp tục dừng đột ngột tại các cài đặt stream đã chọn. Các cài đặt stream đã được đặt lại về mặc định.</string>
+     <string name="title_decoding_reset">Đã đặt lại cài đặt video</string>
+-    <string name="message_decoding_error">Moonlight đã bị dừng đột ngột vì một sự không tương thích với trình giải mã video của thiết bị này. Hãy chắc chắn là GeForce Experience được cập nhật lên phiên bản mới nhất trên PC. Hãy thử điều chỉnh cài đặt stream nếu việc dừng đột ngột vẫn tiếp tục.</string>
++    <string name="message_decoding_error">Couchdogs đã bị dừng đột ngột vì một sự không tương thích với trình giải mã video của thiết bị này. Hãy chắc chắn là GeForce Experience được cập nhật lên phiên bản mới nhất trên PC. Hãy thử điều chỉnh cài đặt stream nếu việc dừng đột ngột vẫn tiếp tục.</string>
+     <string name="title_decoding_error">Trình giải mã video bị dừng đột ngột</string>
+     <string name="error_404">GFE đã trả lời bằng lỗi HTTP 404. Hãy chắc chắn rằng PC của bạn đang chạy một GPU được hỗ trợ. Việc sử dụng phần mềm máy tính từ xa cũng có thể gây ra lỗi này. Hãy thử khởi động lại máy hoặc cài đặt lại GFE.</string>
+     <string name="error_unknown_host">Xử lý máy chủ thất bại</string>
+@@ -173,17 +173,17 @@
+     <string name="pair_pc_ingame">Máy tính hiện đang trong một trò chơi. Bạn phải đóng trò chơi trước khi ghép đôi.</string>
+     <string name="pair_pc_offline">Máy tính đang ngoại tuyến</string>
+     <string name="pairing">Đang ghép đôi…</string>
+-    <string name="nettest_text_blocked">Kết nối mạng hiện tại của thiết bị đang chặn Moonlight. Việc stream qua Internet có thể sẽ không được khi đang kết nối đến mạng này.</string>
+-    <string name="nettest_text_failure">Kết nối mạng hiện tại của thiết bị có vẻ là đang chặn Moonlight. Việc stream qua Internet có thể sẽ không được khi đang kết nối đến mạng này.
++    <string name="nettest_text_blocked">Kết nối mạng hiện tại của thiết bị đang chặn Couchdogs. Việc stream qua Internet có thể sẽ không được khi đang kết nối đến mạng này.</string>
++    <string name="nettest_text_failure">Kết nối mạng hiện tại của thiết bị có vẻ là đang chặn Couchdogs. Việc stream qua Internet có thể sẽ không được khi đang kết nối đến mạng này.
+ \n
+ \nCác cổng mạng sau bị chặn:
+ \n</string>
+-    <string name="nettest_text_inconclusive">Việc thử nghiệm mạng không thể được thực hiện vì không có máy chủ thử nghiệm kết nối nào của Moonlight có thể được kết nối đến. Hãy kiểm tra kết nối Internet của bạn hoặc thử lại sau.</string>
+-    <string name="nettest_text_success">Mạng của bạn có vẻ là không chặn Moonlight. Nếu bạn vẫn gặp rắc rối trong việc kết nối, hãy kiểm tra cài đặt tường lửa của PC.
++    <string name="nettest_text_inconclusive">Việc thử nghiệm mạng không thể được thực hiện vì không có máy chủ thử nghiệm kết nối nào của Couchdogs có thể được kết nối đến. Hãy kiểm tra kết nối Internet của bạn hoặc thử lại sau.</string>
++    <string name="nettest_text_success">Mạng của bạn có vẻ là không chặn Couchdogs. Nếu bạn vẫn gặp rắc rối trong việc kết nối, hãy kiểm tra cài đặt tường lửa của PC.
+ \n
+ \nNếu bạn đang cố stream qua Internet, hãy cài đặt Moonlight Internet Hosting Tool trên PC và chạy Internet Streaming Tester được bao gồm trong đó để kiểm tra kết nối Internet của PC.</string>
+     <string name="nettest_title_done">Thử nghiệm mạng hoàn tất</string>
+-    <string name="nettest_text_waiting">Moonlight đang thử nghiệm kết nối mạng của bạn để xác định xem NVIDIA GameStream có bị chặn không.
++    <string name="nettest_text_waiting">Couchdogs đang thử nghiệm kết nối mạng của bạn để xác định xem NVIDIA GameStream có bị chặn không.
+ \n
+ \nViệc này có thể sẽ mất một vài giây…</string>
+     <string name="nettest_title_waiting">Đang thử nghiệm kết nối mạng</string>
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+index c03cd575..a39ebc29 100644
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -42,7 +42,7 @@
+     <string name="error_unknown_host"> 无法解析主机地址 </string>
+     <string name="error_404">GFE返回了HTTP 404 错误，确保你的电脑显卡支持串流。使用远程桌面软件同样会引起此错误，请尝试重启电脑或重装GFE。</string>
+     <string name="title_decoding_error"> 视频解码器崩溃 </string>
+-    <string name="message_decoding_error">由于与该设备的视频解码器不兼容，Moonlight已崩溃。如果崩溃继续，请尝试调整串流设置。</string>
++    <string name="message_decoding_error">由于与该设备的视频解码器不兼容，Couchdogs已崩溃。如果崩溃继续，请尝试调整串流设置。</string>
+     <string name="title_decoding_reset"> 重置视频设置 </string>
+     <string name="message_decoding_reset"> 由于设备的视频解码器在你选择的串流设置上持续崩溃，已重置你的串流设置。 </string>
+     <string name="error_usb_prohibited"> 设备管理员已禁止USB访问。请检查您的Knox或MDM设置。 </string>
+@@ -133,7 +133,7 @@
+     <string name="title_checkbox_xb1_driver">Xbox 360/One 手柄驱动 </string>
+     <string name="summary_checkbox_xb1_driver"> 为缺少原生Xbox手柄支持的设备启用内置USB驱动 </string>
+     <string name="title_checkbox_usb_bind_all"> 覆盖安卓手柄支持 </string>
+-    <string name="summary_checkbox_usb_bind_all"> 强制Moonlight的USB驱动接管所有受支持的Xbox手柄 </string>
++    <string name="summary_checkbox_usb_bind_all"> 强制Couchdogs的USB驱动接管所有受支持的Xbox手柄 </string>
+     <string name="title_checkbox_mouse_emulation"> 通过手柄模拟鼠标 </string>
+     <string name="summary_checkbox_mouse_emulation"> 长按开始键将手柄切换为鼠标模式 </string>
+     <string name="title_checkbox_mouse_nav_buttons"> 启用前进后退鼠标键 </string>
+@@ -154,7 +154,7 @@
+     <string name="toast_reset_osc_success"> 屏幕按钮布局已经重置 </string>
+     <string name="category_ui_settings"> 界面设置 </string>
+     <string name="title_language_list"> 语言 </string>
+-    <string name="summary_language_list"> 选择Moonlight显示的语言 </string>
++    <string name="summary_language_list"> 选择Couchdogs显示的语言 </string>
+     <string name="title_checkbox_small_icon_mode"> 使用小图标 </string>
+     <string name="summary_checkbox_small_icon_mode"> 使用小图标以在屏幕上显示更多项目 </string>
+     <string name="category_host_settings"> 主机设置 </string>
+@@ -177,16 +177,16 @@
+     <string name="dialog_title_osc_opacity">透明度</string>
+     <string name="suffix_osc_opacity">%</string>
+     <string name="summary_osc_opacity">令屏幕按钮变得更透明/更不透明</string>
+-    <string name="nettest_text_failure">您设备的当前网络似乎正在阻止Moonlight。连接到该网络时，可能无法通过互联网串流。
++    <string name="nettest_text_failure">您设备的当前网络似乎正在阻止Couchdogs。连接到该网络时，可能无法通过互联网串流。
+ \n
+ \n以下网络端口被阻止：
+ \n</string>
+-    <string name="nettest_text_inconclusive">网络测试无法执行，因为无法连接到Moonlight的连接测试服务器。检查您的互联网连接或稍后再试。</string>
+-    <string name="nettest_text_success">您的网络似乎没有屏蔽Moonlight。如果您仍然无法连接，请检查您的电脑的防火墙设置。
++    <string name="nettest_text_inconclusive">网络测试无法执行，因为无法连接到Couchdogs的连接测试服务器。检查您的互联网连接或稍后再试。</string>
++    <string name="nettest_text_success">您的网络似乎没有屏蔽Couchdogs。如果您仍然无法连接，请检查您的电脑的防火墙设置。
+ \n
+ \n如果您想通过互联网进行流媒体传输，请在您的电脑上安装Moonlight互联网主机工具，并运行附带的互联网流媒体测试器来检查您的电脑的互联网连接。</string>
+     <string name="nettest_title_done">网络测试完成</string>
+-    <string name="nettest_text_waiting">Moonlight正在测试你的网络连接，请确保所需端口没有被屏蔽。
++    <string name="nettest_text_waiting">Couchdogs正在测试你的网络连接，请确保所需端口没有被屏蔽。
+ \n
+ \n这可能需要几秒钟……</string>
+     <string name="nettest_title_waiting">测试网络连接中</string>
+@@ -212,7 +212,7 @@
+     <string name="no_frame_received_error">您的网络连接质量不佳。请降低视频码率设置或更换更快的网络连接。</string>
+     <string name="no_video_received_error">没有接收到来自主机的视频。</string>
+     <string name="video_decoder_init_failed">视频解码器初始化失败。您的设备可能不支持选定的分辨率或帧数。</string>
+-    <string name="nettest_text_blocked">您设备当前的网络连接拦截了Moonlight。连接到该网络时可能无法通过互联网串流。</string>
++    <string name="nettest_text_blocked">您设备当前的网络连接拦截了Couchdogs。连接到该网络时可能无法通过互联网串流。</string>
+     <string name="perf_overlay_netlatency">平均网络延迟： %1$d ms (抖动： %2$d ms)</string>
+     <string name="perf_overlay_streamdetails">视频流： %1$s %2$.2f FPS</string>
+     <string name="resolution_prefix_native_fullscreen">原生全屏</string>
+@@ -245,7 +245,7 @@
+     <string name="summary_frame_pacing">指定如何平衡视频延迟和流畅度</string>
+     <string name="pacing_balanced_alt">有FPS限制的平衡</string>
+     <string name="pacing_latency">优先最低延迟</string>
+-    <string name="summary_seekbar_deadzone">注意：有些游戏可以执行一个比Moonlight摇杆配置的更大的盲区。</string>
++    <string name="summary_seekbar_deadzone">注意：有些游戏可以执行一个比Couchdogs摇杆配置的更大的盲区。</string>
+     <string name="title_checkbox_absolute_mouse_mode">适合远程桌面的鼠标模式</string>
+     <string name="summary_checkbox_absolute_mouse_mode">这可以使得鼠标加速在远程桌面使用中表现得更自然，但它与许多游戏不兼容。</string>
+     <string name="resolution_prefix_native_landscape">（横向）</string>
+diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
+index 7f3a3429..5253ea44 100644
+--- a/app/src/main/res/values-zh-rTW/strings.xml
++++ b/app/src/main/res/values-zh-rTW/strings.xml
+@@ -42,7 +42,7 @@
+     <string name="error_unknown_host"> 無法解析主機位址 </string>
+     <string name="error_404">GFE 傳回了 HTTP 404 錯誤，請確保你的電腦 GPU 支援串流。使用遠端桌面軟體同樣會引起此錯誤，請嘗試重啟電腦或重新安裝 GFE。</string>
+     <string name="title_decoding_error">視訊解碼器已當機</string>
+-    <string name="message_decoding_error">由於與這個裝置的視訊解碼器不相容，Moonlight 已當機。若當機持續，請嘗試調整串流設定。</string>
++    <string name="message_decoding_error">由於與這個裝置的視訊解碼器不相容，Couchdogs 已當機。若當機持續，請嘗試調整串流設定。</string>
+     <string name="title_decoding_reset">重設視訊設定</string>
+     <string name="message_decoding_reset">由於裝置的視訊解碼器在你選取的串流設定上持續當機，已重設你的串流設定。</string>
+     <string name="error_usb_prohibited">裝置管理員已禁止 USB 訪問。請檢查您的 Knox 或 MDM 設定。</string>
+@@ -134,7 +134,7 @@
+     <string name="title_checkbox_xb1_driver">Xbox 360/One USB 手把驅動程式</string>
+     <string name="summary_checkbox_xb1_driver">為缺少原生 Xbox 控制器支援的裝置啟用內建 USB 驅動程式</string>
+     <string name="title_checkbox_usb_bind_all">覆寫原生 Xbox 手把支援</string>
+-    <string name="summary_checkbox_usb_bind_all">強制 Moonlight 的 USB 驅動程式接管所有受支援的原生 Xbox 控制器</string>
++    <string name="summary_checkbox_usb_bind_all">強制 Couchdogs 的 USB 驅動程式接管所有受支援的原生 Xbox 控制器</string>
+     <string name="title_checkbox_mouse_emulation">透過手把仿真滑鼠</string>
+     <string name="summary_checkbox_mouse_emulation">長按開始鍵將手把切換為滑鼠模式</string>
+     <string name="title_checkbox_mouse_nav_buttons"> 啟用前進後退滑鼠鍵 </string>
+@@ -155,7 +155,7 @@
+     <string name="toast_reset_osc_success">螢幕控制按鈕已重設為預設值</string>
+     <string name="category_ui_settings">使用者介面設定</string>
+     <string name="title_language_list"> 語言 </string>
+-    <string name="summary_language_list">選擇 Moonlight 顯示的語言</string>
++    <string name="summary_language_list">選擇 Couchdogs 顯示的語言</string>
+     <string name="title_checkbox_small_icon_mode"> 使用小圖示 </string>
+     <string name="summary_checkbox_small_icon_mode">使用小圖示以在螢幕上顯示更多應用程式</string>
+     <string name="category_host_settings">主機設定</string>
+@@ -196,17 +196,17 @@
+     <string name="no_frame_received_error">您的網路連線品質不佳。降低視訊位元速率設定或更換更快的連線。</string>
+     <string name="no_video_received_error">沒有接收到來自主機的視訊。</string>
+     <string name="video_decoder_init_failed">無法初始化視訊解碼器，您的裝置可能不支援選取的解析度或影格速率。</string>
+-    <string name="nettest_text_blocked">您裝置目前的網路連線封鎖了 Moonlight。連線到該網路時可能無法透過網際網路串流。</string>
+-    <string name="nettest_text_failure">您裝置目前的網路連線似乎封鎖了 Moonlight。連線到該網路時可能無法透過網際網路串流。
++    <string name="nettest_text_blocked">您裝置目前的網路連線封鎖了 Couchdogs。連線到該網路時可能無法透過網際網路串流。</string>
++    <string name="nettest_text_failure">您裝置目前的網路連線似乎封鎖了 Couchdogs。連線到該網路時可能無法透過網際網路串流。
+ \n
+ \n以下網路通訊埠被封鎖：
+ \n</string>
+-    <string name="nettest_text_inconclusive">由於沒有 Moonlight 連線測試伺服器可供訪問，因此無法執行網路測試。請檢查您的 Internet 連線或稍後再試。</string>
+-    <string name="nettest_text_success">您的網路似乎沒有封鎖 Moonlight。如果仍然無法連線，請檢查您電腦的防火牆設定。
++    <string name="nettest_text_inconclusive">由於沒有 Couchdogs 連線測試伺服器可供訪問，因此無法執行網路測試。請檢查您的 Internet 連線或稍後再試。</string>
++    <string name="nettest_text_success">您的網路似乎沒有封鎖 Couchdogs。如果仍然無法連線，請檢查您電腦的防火牆設定。
+ \n
+ \n如果您是嘗試透過網際網路串流，請在您的電腦上安裝 Moonlight Internet Hosting Tool，然後執行裡面的 Internet Streaming Tester 來檢查電腦的網際網路連線。</string>
+     <string name="nettest_title_done">網路檢測完畢</string>
+-    <string name="nettest_text_waiting">Moonlight 正在測試您的網路連線以確認必要連接埠是否被封鎖。
++    <string name="nettest_text_waiting">Couchdogs 正在測試您的網路連線以確認必要連接埠是否被封鎖。
+ \n
+ \n可能需要等待一些時間…</string>
+     <string name="nettest_title_waiting">正在測試網路連線</string>
+@@ -246,7 +246,7 @@
+     <string name="title_setup_guide">設定指南</string>
+     <string name="summary_troubleshooting">檢視診斷和修正常見串流問題的提示</string>
+     <string name="summary_privacy_policy">檢視 Moonlight 的隱私權政策</string>
+-    <string name="summary_seekbar_deadzone">注意：有些遊戲可以強制執行一個比 Moonlight 設定大的死區。</string>
++    <string name="summary_seekbar_deadzone">注意：有些遊戲可以強制執行一個比 Couchdogs 設定大的死區。</string>
+     <string name="title_checkbox_absolute_mouse_mode">遠端桌面滑鼠模式</string>
+     <string name="summary_checkbox_absolute_mouse_mode">這可以讓滑鼠在遠端桌面使用中的加速表現更加自然，但與很多遊戲不相容。</string>
+     <string name="title_checkbox_enable_audiofx">啟用系統等化器支援</string>
 diff --git a/app/src/main/res/values/ic_launcher_background.xml b/app/src/main/res/values/ic_launcher_background.xml
 index edbfd3a9..442057c3 100644
 --- a/app/src/main/res/values/ic_launcher_background.xml
@@ -205,9 +1764,69 @@ index edbfd3a9..442057c3 100644
  </resources>
 \ No newline at end of file
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index b20e8bee..55fd47fa 100644
+index b20e8bee..7eaff981 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
+@@ -26,12 +26,12 @@
+ 
+     <!-- Network test strings -->
+     <string name="nettest_title_waiting">Testing Network Connection</string>
+-    <string name="nettest_text_waiting">Moonlight is testing your network connection to determine if any required ports are blocked.\n\nThis may take a few seconds…</string>
++    <string name="nettest_text_waiting">Couchdogs is testing your network connection to determine if any required ports are blocked.\n\nThis may take a few seconds…</string>
+     <string name="nettest_title_done">Network Test Complete</string>
+-    <string name="nettest_text_success">Your network does not appear to be blocking Moonlight. If you still have trouble connecting, check your PC\'s firewall settings.\n\nIf you are trying to stream over the Internet, install the Moonlight Internet Hosting Tool on your PC and run the included Internet Streaming Tester to check your PC\'s Internet connection.</string>
+-    <string name="nettest_text_inconclusive">The network test could not be performed because none of Moonlight\'s connection testing servers were reachable. Check your Internet connection or try again later.</string>
+-    <string name="nettest_text_failure">Your device\'s current network connection seems to be blocking Moonlight. Streaming over the Internet may not work while connected to this network.\n\nThe following network ports were blocked:\n</string>
+-    <string name="nettest_text_blocked">Your device\'s current network connection is blocking Moonlight. Streaming over the Internet may not work while connected to this network.</string>
++    <string name="nettest_text_success">Your network does not appear to be blocking Couchdogs. If you still have trouble connecting, check your PC\'s firewall settings.\n\nIf you are trying to stream over the Internet, install the Moonlight Internet Hosting Tool on your PC and run the included Internet Streaming Tester to check your PC\'s Internet connection.</string>
++    <string name="nettest_text_inconclusive">The network test could not be performed because none of Couchdogs\' connection testing servers were reachable. Check your Internet connection or try again later.</string>
++    <string name="nettest_text_failure">Your device\'s current network connection seems to be blocking Couchdogs. Streaming over the Internet may not work while connected to this network.\n\nThe following network ports were blocked:\n</string>
++    <string name="nettest_text_blocked">Your device\'s current network connection is blocking Couchdogs. Streaming over the Internet may not work while connected to this network.</string>
+ 
+     <!-- Pair messages -->
+     <string name="pairing">Pairing…</string>
+@@ -67,7 +67,7 @@
+ 	    Using remote desktop software can also cause this error. Try rebooting your machine or reinstalling GFE.
+     </string>
+     <string name="title_decoding_error">Video Decoder Crashed</string>
+-    <string name="message_decoding_error">Moonlight has crashed due to an incompatibility with this device\'s video decoder. Try adjusting the streaming settings if the crashes continue.</string>
++    <string name="message_decoding_error">Couchdogs has crashed due to an incompatibility with this device\'s video decoder. Try adjusting the streaming settings if the crashes continue.</string>
+     <string name="title_decoding_reset">Video Settings Reset</string>
+     <string name="message_decoding_reset">Your device\'s video decoder continues to crash at your selected streaming settings. Your streaming settings have been reset to default.</string>
+     <string name="error_usb_prohibited">USB access is prohibited by your device administrator. Check your Knox or MDM settings.</string>
+@@ -177,12 +177,12 @@
+     <string name="summary_seekbar_vibrate_fallback_strength">Amplify or reduce the vibration intensity on your device</string>
+     <string name="suffix_seekbar_vibrate_fallback_strength">%</string>
+     <string name="title_seekbar_deadzone">Adjust analog stick deadzone</string>
+-    <string name="summary_seekbar_deadzone">Note: Some games can enforce a larger deadzone than what Moonlight is configured to use.</string>
++    <string name="summary_seekbar_deadzone">Note: Some games can enforce a larger deadzone than what Couchdogs is configured to use.</string>
+     <string name="suffix_seekbar_deadzone">%</string>
+     <string name="title_checkbox_xb1_driver">Xbox 360/One USB gamepad driver</string>
+     <string name="summary_checkbox_xb1_driver">Enables a built-in USB driver for devices without native Xbox controller support</string>
+     <string name="title_checkbox_usb_bind_all">Override native Xbox gamepad support</string>
+-    <string name="summary_checkbox_usb_bind_all">Use Moonlight\'s USB driver for all supported gamepads, even if native Xbox controller support is present</string>
++    <string name="summary_checkbox_usb_bind_all">Use Couchdogs\'s USB driver for all supported gamepads, even if native Xbox controller support is present</string>
+     <string name="title_checkbox_mouse_emulation">Mouse emulation via gamepad</string>
+     <string name="summary_checkbox_mouse_emulation">Long pressing the Start button will switch the gamepad into mouse mode</string>
+     <string name="title_checkbox_flip_face_buttons">Flip face buttons</string>
+@@ -225,7 +225,7 @@
+     <string name="title_checkbox_enable_pip">Enable Picture-in-Picture observer mode</string>
+     <string name="summary_checkbox_enable_pip">Allows the stream to be viewed (but not controlled) while multitasking</string>
+     <string name="title_language_list">Language</string>
+-    <string name="summary_language_list">Language to use for Moonlight</string>
++    <string name="summary_language_list">Language to use for Couchdogs</string>
+     <string name="title_checkbox_small_icon_mode">Use small box art</string>
+     <string name="summary_checkbox_small_icon_mode">Smaller box art in the app grid allows more apps to be visible on screen</string>
+ 
+@@ -267,7 +267,7 @@
+     <string name="toast_controller_type_changed">Gamepad type may be changed due to motion sensor emulation</string>
+ 
+     <!-- Permission justification -->
+-    <string name="local_network_rationale">Moonlight requires local network permissions to communicate with nearby hosts</string>
++    <string name="local_network_rationale">Couchdogs requires local network permissions to communicate with nearby hosts</string>
+ 
+     <!-- Array strings -->
+     <string name="resolution_360p">360p</string>
 @@ -303,4 +303,9 @@
      <string name="analogscroll_none">None (both sticks move the mouse)</string>
      <string name="analogscroll_right">Right analog stick</string>
