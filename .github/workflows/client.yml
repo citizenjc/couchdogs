@@ -30,10 +30,10 @@ jobs:
       - name: Apply patches
         run: bash client/scripts/apply.sh qt src
       # The recipe below is moonlight-qt v6.2.0's own build-appimage.yml, the
-      # one that built the release we pin. Two refs differ on purpose: v6.2.0
-      # built SDL3 and sdl2-compat from the release-3.4.18 / release-2.32.74
-      # branches, which upstream has since deleted and replaced with the
-      # commit pins used here, so those are the same code, frozen.
+      # one that built the release we pin. The refs are pinned by the SHAs of
+      # upstream's release-3.4.18 / release-2.32.74 tags (v6.2.0 named the
+      # tags; master pins newer SDL for newer Moonlight, which we do not
+      # want here).
       - name: Setup environment
         run: |
           wget -qO - https://packages.lunarg.com/lunarg-signing-key-pub.asc | sudo apt-key add -
@@ -52,7 +52,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: libsdl-org/SDL
-          ref: d3926e74bd58eaf5f157ff809f0cb781f2a574b0
+          ref: 829a65d769d935c4852f8159e964312c0957260a # release-3.4.18
           path: deps/SDL
       - name: Build SDL3
         working-directory: deps/SDL
@@ -64,7 +64,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: libsdl-org/sdl2-compat
-          ref: bebc6eb01397497130ca58a1cb48c8bd141422f5
+          ref: e4df8a55f20da762290a78c2bbe8f8d89d01486a # release-2.32.74
           path: deps/sdl2-compat
       - name: Build sdl2-compat
         working-directory: deps/sdl2-compat
