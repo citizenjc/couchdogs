@@ -7,8 +7,9 @@ same two things the TV's shell uses: the runner's internal API and the server's
 pair socket. RunnerShell and PairSocket come from the shell's code (mounted
 read-only), not a copy.
 
-  GET  /                          the page (static/; its launcher link is
-                                  LAUNCHER_RELEASES_URL, default our releases)
+  GET  /                          the page (static/; its client download
+                                  link is CLIENT_RELEASES_URL, default our
+                                  releases)
   GET  /api/me                    {signed_in, wizard}; no cookie needed
   POST /api/login {code}          200 and the session cookie | 401 | 429 locked
   POST /api/logout                clears the cookie
@@ -82,21 +83,21 @@ def allowed_hosts(env) -> set[str]:
     return names
 
 
-# Where the Get the app card sends the launcher download. The placeholder in
+# Where the Get the app card sends the client download. The placeholder in
 # index.html is replaced with this, escaped, so the link always points at the
 # page's own builds.
-DEFAULT_LAUNCHER_URL = "https://github.com/citizenjc/couchdogs/releases/latest"
-LAUNCHER_PLACEHOLDER = "__LAUNCHER_RELEASES_URL__"
+DEFAULT_CLIENT_URL = "https://github.com/citizenjc/couchdogs/releases/latest"
+CLIENT_PLACEHOLDER = "__CLIENT_RELEASES_URL__"
 
 
-def launcher_url(env) -> str:
+def client_url(env) -> str:
     # Only a web link: escaping keeps the value inside the href, but a
     # javascript: (or any other scheme) value would still run or misfire
     # when a household member taps it.
-    url = (env.get("LAUNCHER_RELEASES_URL") or "").strip()
+    url = (env.get("CLIENT_RELEASES_URL") or "").strip()
     if url.lower().startswith(("https://", "http://")):
         return url
-    return DEFAULT_LAUNCHER_URL
+    return DEFAULT_CLIENT_URL
 
 
 def host_ok(header: str | None, names: set[str]) -> bool:
@@ -189,7 +190,7 @@ class Server(ThreadingHTTPServer):
 
 def make_server(shell: RunnerShell, static: Path, host: str, port: int,
                 clock=time.monotonic, hosts: set[str] = frozenset(),
-                launcher_url: str = DEFAULT_LAUNCHER_URL) -> ThreadingHTTPServer:
+                client_url: str = DEFAULT_CLIENT_URL) -> ThreadingHTTPServer:
     root = Path(static).resolve()
     names = {n.lower() for n in hosts}
     lockout = Lockout(clock)
@@ -334,11 +335,11 @@ def make_server(shell: RunnerShell, static: Path, host: str, port: int,
                 return self.send(404, b"not found", "text/plain", page=True)
             ctype = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
             data = file.read_bytes()
-            if file.name == "index.html" and LAUNCHER_PLACEHOLDER.encode() in data:
-                # The launcher link comes from the environment, escaped, into
-                # the href attribute (M8).
-                filled = html.escape(launcher_url, quote=True).encode()
-                data = data.replace(LAUNCHER_PLACEHOLDER.encode(), filled)
+            if file.name == "index.html" and CLIENT_PLACEHOLDER.encode() in data:
+                # The client download link comes from the environment, escaped,
+                # into the href attribute (M8b).
+                filled = html.escape(client_url, quote=True).encode()
+                data = data.replace(CLIENT_PLACEHOLDER.encode(), filled)
             return self.send(200, data, ctype, page=True)
 
         def do_POST(self):
@@ -445,7 +446,7 @@ def main() -> None:
     static = Path(env.get("WEB_STATIC", Path(__file__).parent / "static"))
     port = int(env.get("WEB_LISTEN_PORT", "8970"))
     srv = make_server(RunnerShell(env), static, "0.0.0.0", port, hosts=allowed_hosts(env),
-                      launcher_url=launcher_url(env))
+                      client_url=client_url(env))
     print(f"web: serving {static} on 0.0.0.0:{port}", flush=True)
     srv.serve_forever()
 

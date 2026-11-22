@@ -80,7 +80,11 @@ An install with no TV (ADR 0032): setup detects that nothing is connected, asks,
 
 ## M8: Moonlight that opens into Couchdogs
 
-Built. The server announces itself over mDNS, its serverinfo marks it with a `<Couchdogs>` element before pairing, and the launcher (`client/launcher/`, ADR 0039, [design](superpowers/specs/2026-11-21-m8-launcher-design.md)) finds Couchdogs hosts on the LAN, pairs through stock Moonlight and opens straight into the Couchdogs home; Moonlight itself stays stock and still reaches plain Sunshine and Wolf hosts. CI builds the launcher for Windows, macOS and Linux on `launcher-v*` tags (`.github/workflows/launcher.yml`) and the LAN page links it (Get the app). Left to the owner: the laptop and handheld checks (first run, pairing, opening on every start), so ADR 0039 stays Proposed until then.
+Built. The server announces itself over mDNS and its serverinfo marks it with a `<Couchdogs>` element before pairing, so a Moonlight client can tell a Couchdogs host from a plain Sunshine or Wolf one without pairing (ADR 0039's server parts, which stand). The M8 launcher that drove stock Moonlight's command line left the stack in M8b (ADR 0039 is superseded in part by 0040); `launcher-v0.1.0` stays an old release.
+
+## M8b: the Couchdogs client on every platform
+
+Built (ADR 0040, [design](superpowers/specs/2026-11-22-m8b-couchdogs-client-design.md)). The client in [client/](../client/README.md) is moonlight-qt and moonlight-android plus a small patch series: it lists Couchdogs servers first, pairs with the PIN the TV shows, and opens the server's "Couchdogs" app on every later start (cancellable while it connects). One install per platform, beside stock Moonlight, which still reaches the server and other hosts. CI (`.github/workflows/client.yml`) builds `Couchdogs-windows-x64.zip`, `Couchdogs-macos.dmg`, `Couchdogs-linux-x86_64.AppImage` and `Couchdogs-android.apk`, and a `client-v*` tag publishes them; the LAN page links one release for all four. Left to the owner: create the `client-signing` environment (Android keystore and passwords, allowing `client-v*` tags) before the first tag, then the device checks from the design's "Checks that need the owner": Android phone, Android TV, macOS laptop, ARM Android handheld.
 
 ## Before going public
 

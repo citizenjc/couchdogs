@@ -1,6 +1,6 @@
 # 0039: A Couchdogs launcher around stock Moonlight, and the server announces itself
 
-Status: Proposed, launcher part superseded by 0040 (2026-11-22). Originally 2026-11-21; replaces the same-day "patch moonlight-qt with Open on start" draft, which the owner turned down: "I thought we wanted a launcher")
+Status: Superseded in part by 0040 (2026-11-22): the launcher is gone, its server parts (mDNS announce, `<Couchdogs>` in serverinfo) stand. Originally 2026-11-21; replaces the same-day "patch moonlight-qt with Open on start" draft, which the owner turned down: "I thought we wanted a launcher")
 
 ## Context
 

@@ -520,37 +520,43 @@ def _serve(static, runner, pair_socket, **kwargs):
         srv.server_close()
 
 
-def test_get_the_app_links_the_launcher(runner, pair_socket):
-    # The Devices card gets a Get the app block above the pair hint; with
-    # nothing set the launcher link goes to our own releases page.
+def test_get_the_app_links_the_client(runner, pair_socket):
+    # The Devices card gets a Get the app block above the pair hint. One client,
+    # one release: the link goes to our releases page, whose four assets are the
+    # Windows, macOS, Linux and Android builds (M8b). Stock Moonlight still
+    # works and finds the machine by itself, so it keeps its page too.
     page = (STACK / "web" / "static" / "index.html").read_text()
     assert page.index("Get the app") < page.index('id="pair-hint"')
     assert 'href="https://moonlight-stream.org"' in page
+    for name in ("Windows", "macOS", "Linux", "Android"):
+        assert name in page, name
+    # Phones install the APK itself now; the shortcut tip was the launcher's.
+    assert "Create shortcut" not in page
     for lan in _serve(STACK / "web" / "static", runner, pair_socket):
         resp, body = lan.call("GET", "/")
         assert resp.status == 200
         assert 'href="https://github.com/citizenjc/couchdogs/releases/latest"' in body.decode()
 
 
-def test_launcher_url_comes_from_the_environment(runner, pair_socket, tmp_path):
-    # An install can point the launcher link at its own builds; the URL is
+def test_client_url_comes_from_the_environment(runner, pair_socket, tmp_path):
+    # An install can point the client link at its own builds; the URL is
     # escaped into the href attribute, whatever it contains.
     static = tmp_path / "static"
     static.mkdir()
-    (static / "index.html").write_text('<a href="__LAUNCHER_RELEASES_URL__">launcher</a>')
-    env = {"LAUNCHER_RELEASES_URL": "https://example.com/dl</a>"}
-    for lan in _serve(static, runner, pair_socket, launcher_url=web.launcher_url(env)):
+    (static / "index.html").write_text('<a href="__CLIENT_RELEASES_URL__">client</a>')
+    env = {"CLIENT_RELEASES_URL": "https://example.com/dl</a>"}
+    for lan in _serve(static, runner, pair_socket, client_url=web.client_url(env)):
         resp, body = lan.call("GET", "/")
         assert resp.status == 200
         assert 'href="https://example.com/dl&lt;/a&gt;"' in body.decode()
-    assert web.launcher_url({}) == "https://github.com/citizenjc/couchdogs/releases/latest"
+    assert web.client_url({}) == "https://github.com/citizenjc/couchdogs/releases/latest"
 
 
-def test_launcher_url_is_only_a_web_link():
+def test_client_url_is_only_a_web_link():
     default = "https://github.com/citizenjc/couchdogs/releases/latest"
-    assert web.launcher_url({"LAUNCHER_RELEASES_URL": "javascript:alert(1)"}) == default
-    assert web.launcher_url({"LAUNCHER_RELEASES_URL": "  "}) == default
-    assert web.launcher_url({"LAUNCHER_RELEASES_URL": "http://builds.lan/couchdogs/"}) == "http://builds.lan/couchdogs/"
+    assert web.client_url({"CLIENT_RELEASES_URL": "javascript:alert(1)"}) == default
+    assert web.client_url({"CLIENT_RELEASES_URL": "  "}) == default
+    assert web.client_url({"CLIENT_RELEASES_URL": "http://builds.lan/couchdogs/"}) == "http://builds.lan/couchdogs/"
 
 
 def test_store_icon_needs_signing_in_and_relays_the_type(lan):

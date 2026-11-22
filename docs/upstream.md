@@ -1,6 +1,6 @@
 # Upstream: the Games on Whales ecosystem
 
-Everything here is MIT licensed. Snapshot as of 2026-11-12. Since ADR 0011 these are parts we pick from on merit, not a base we layer on; Wolf left the stack on 2026-11-15 when our own server replaced it (ADR 0012); its protocol code came with us, credited.
+Everything here is MIT licensed except the two Moonlight forks at the end, which are GPLv3. Snapshot as of 2026-11-12. Since ADR 0011 these are parts we pick from on merit, not a base we layer on; Wolf left the stack on 2026-11-15 when our own server replaced it (ADR 0012); its protocol code came with us, credited.
 
 | Repo | What it is | Notes |
 |---|---|---|
@@ -33,3 +33,7 @@ Everything here is MIT licensed. Snapshot as of 2026-11-12. Since ADR 0011 these
 | Small fixes found along the way (ES-DE launch script under Gamescope, drafted) | Product name, curation, defaults |
 
 Rule: no issue, PR or comment goes to any games-on-whales repo without the owner's explicit OK.
+
+## Moonlight (moonlight-qt, moonlight-android)
+
+The client (ADR 0040) is a small patch series on both, kept in `client/`. Nothing in it is a fix Moonlight needs: Moonlight already ignores unknown `/serverinfo` elements (that is how our `<Couchdogs>` element reaches it), and a host preference is our product choice, not a bug. So there is nothing to offer upstream yet. Two things worth watching: the patches must stay few and small, because a patch that no longer applies at `git am` is how a Moonlight release is followed; and CI builds from pinned release tags, so an upstream change to its build scripts is felt at the next bump, not before.

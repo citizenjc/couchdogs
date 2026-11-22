@@ -37,7 +37,7 @@ def test_web_gets_the_settings_web_py_reads():
     # web.py reads these from its own environment: without them a page opened
     # by name answers 421 and the Get the app link ignores the override.
     env = COMPOSE["services"]["web"]["environment"]
-    for name in ("WEB_URL", "WEB_HOSTS", "LAUNCHER_RELEASES_URL"):
+    for name in ("WEB_URL", "WEB_HOSTS", "CLIENT_RELEASES_URL"):
         assert name in env, name
 
 BUILD = yaml.safe_load((STACK / "compose.build.yml").read_text())

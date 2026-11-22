@@ -533,11 +533,11 @@ TEST_CASE("serverinfo advertises H264 and HEVC, not AV1", "[HTTP]") {
 
 TEST_CASE("serverinfo carries the Couchdogs marker", "[HTTP]") {
   TestServer server;
-  auto client = server.pair("launcher");
+  auto client = server.pair("client");
   server.start();
 
-  // The launcher asks over plain HTTP before it is paired, and again over
-  // HTTPS once it is; both answers have to say this is a Couchdogs server.
+  // The Couchdogs client asks over plain HTTP before it is paired, and again
+  // over HTTPS once it is; both answers have to say this is a Couchdogs server.
   auto http = http_get(server.http->http_port(), "/serverinfo");
   REQUIRE(http.status == 200);
   REQUIRE(xml_value(http.body, "root.Couchdogs") == "1");

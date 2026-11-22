@@ -930,9 +930,9 @@ struct Http::Impl {
                                    secure ? 1 : 0,
                                    /*support_hevc=*/true,
                                    /*support_av1=*/false);
-    // The launcher asks /serverinfo before pairing to tell a Couchdogs host
-    // from a plain Sunshine or Wolf one. Moonlight ignores elements it does
-    // not know, so this changes nothing for it.
+    // The Couchdogs client asks /serverinfo before pairing to tell a Couchdogs
+    // host from a plain Sunshine or Wolf one. Moonlight ignores elements it
+    // does not know, so this changes nothing for it.
     xml.put("root.Couchdogs", 1);
     return xml;
   }

@@ -443,8 +443,7 @@ jobs:
           if-no-files-found: error
 
   # One job uploads every package, so parallel builds never race to create
-  # the same release. A dispatch run builds everything but uploads nothing,
-  # like launcher.yml.
+  # the same release. A dispatch run builds everything but uploads nothing.
   release:
     if: github.event_name == 'push'
     needs: [linux, windows, macos, android]
