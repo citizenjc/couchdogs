@@ -1,0 +1,213 @@
+From a748479b8de552f12ca77235bdd4ccf079ba7564 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Jo=C3=A3o=20Campos?= <0heyjc@gmail.com>
+Date: Sun, 22 Nov 2026 21:57:58 +0000
+Subject: [PATCH 3/4] Credit Moonlight in the About dialog, ship the licence,
+ point appdata and installer at Couchdogs
+
+---
+ app/app.pro                                        |  5 +++--
+ app/cli/commandlineparser.cpp                      |  2 +-
+ .../linux/com.couchdogs.Couchdogs.appdata.xml      | 14 +++++++-------
+ app/gui/main.qml                                   |  6 ++++++
+ app/main.cpp                                       |  2 +-
+ app/streaming/video/ffmpeg-renderers/drm.cpp       |  2 +-
+ app/streaming/video/ffmpeg-renderers/vaapi.cpp     |  4 ++--
+ scripts/build-appimage.sh                          |  4 ++++
+ scripts/build-arch.bat                             |  6 ++++++
+ wix/Moonlight/Product.wxs                          |  2 +-
+ wix/MoonlightSetup/Bundle.wxs                      |  2 +-
+ 11 files changed, 33 insertions(+), 16 deletions(-)
+
+diff --git a/app/app.pro b/app/app.pro
+index 557d9623..d766a26e 100644
+--- a/app/app.pro
++++ b/app/app.pro
+@@ -558,7 +558,7 @@ unix:!macx: {
+ }
+ win32 {
+     RC_ICONS = moonlight.ico
+-    QMAKE_TARGET_COMPANY = Moonlight Game Streaming Project
++    QMAKE_TARGET_COMPANY = The Couchdogs project
+     QMAKE_TARGET_DESCRIPTION = Couchdogs Game Streaming Client
+     QMAKE_TARGET_PRODUCT = Couchdogs
+ 
+@@ -578,7 +578,8 @@ macx {
+ 
+     QMAKE_INFO_PLIST = $$OUT_PWD/Info.plist
+ 
+-    APP_BUNDLE_RESOURCES.files = moonlight.icns
++    # The GPLv3 text and the modification notice travel inside the bundle.
++    APP_BUNDLE_RESOURCES.files = moonlight.icns $$PWD/../LICENSE $$PWD/../NOTICE-Couchdogs.txt
+     APP_BUNDLE_RESOURCES.path = Contents/Resources
+ 
+     APP_BUNDLE_PLIST.files = $$OUT_PWD/Info.plist
+diff --git a/app/cli/commandlineparser.cpp b/app/cli/commandlineparser.cpp
+index 036adf08..0ea922fb 100644
+--- a/app/cli/commandlineparser.cpp
++++ b/app/cli/commandlineparser.cpp
+@@ -162,7 +162,7 @@ GlobalCommandLineParser::ParseResult GlobalCommandLineParser::parse(const QStrin
+         "  stream          Start streaming an app\n"
+         "  pair            Pair a new host\n"
+         "\n"
+-        "See 'moonlight <action> --help' for help of specific action."
++        "See 'Couchdogs <action> --help' for help of specific action."
+     );
+     parser.addPositionalArgument("action", "Action to execute", "<action>");
+     parser.parse(args);
+diff --git a/app/deploy/linux/com.couchdogs.Couchdogs.appdata.xml b/app/deploy/linux/com.couchdogs.Couchdogs.appdata.xml
+index 5f7279e9..d3ba2fda 100644
+--- a/app/deploy/linux/com.couchdogs.Couchdogs.appdata.xml
++++ b/app/deploy/linux/com.couchdogs.Couchdogs.appdata.xml
+@@ -7,7 +7,8 @@
+ 	<summary>Stream games and other applications from another PC running Sunshine or GeForce Experience</summary>
+ 
+ 	<description>
+-		<p>Moonlight can stream games and other applications from another PC with Sunshine or GeForce Experience software installed.</p>
++		<p>Couchdogs can stream games and other applications from another PC with Sunshine or GeForce Experience software installed, and from a Couchdogs server.</p>
++		<p>Couchdogs is based on Moonlight (moonlight-stream.org) by the Moonlight Game Streaming Project and is licensed under the GPLv3.</p>
+ 		<p>Features include:</p>
+ 		<ul>
+ 			<li>Hardware accelerated video decoding with VAAPI, VDPAU, and Vulkan Video support</li>
+@@ -20,14 +21,13 @@
+ 		</ul>
+ 	</description>
+ 
+-	<url type="homepage">https://moonlight-stream.org</url>
+-	<url type="bugtracker">https://github.com/moonlight-stream/moonlight-qt/issues</url>
++	<url type="homepage">https://github.com/citizenjc/couchdogs</url>
++	<url type="bugtracker">https://github.com/citizenjc/couchdogs/issues</url>
+ 	<url type="help">https://github.com/moonlight-stream/moonlight-docs/wiki/Setup-Guide</url>
+-	<url type="vcs-browser">https://github.com/moonlight-stream/moonlight-qt</url>
+-	<developer id="org.moonlight-stream">
+-		<name>Moonlight Game Streaming Team</name>
++	<url type="vcs-browser">https://github.com/citizenjc/couchdogs</url>
++	<developer id="org.couchdogs">
++		<name>The Couchdogs project</name>
+ 	</developer>
+-	<update_contact>cameron@moonlight-stream.org</update_contact>
+ 	<launchable type="desktop-id">com.couchdogs.Couchdogs.desktop</launchable>
+ 	<provides>
+ 		<binary>moonlight</binary>
+diff --git a/app/gui/main.qml b/app/gui/main.qml
+index 90dcc949..bd700d73 100644
+--- a/app/gui/main.qml
++++ b/app/gui/main.qml
+@@ -601,6 +601,12 @@ ApplicationWindow {
+                 wrapMode: Text.Wrap
+                 Layout.maximumWidth: 400
+             }
++
++            Label {
++                text: qsTr("Modified by the Couchdogs project, November 2026. Licensed under the GPLv3 (the licence text is shipped with this app). Moonlight: moonlight-stream.org. Source: https://github.com/citizenjc/couchdogs")
++                wrapMode: Text.Wrap
++                Layout.maximumWidth: 400
++            }
+         }
+ 
+         footer: DialogButtonBox {
+diff --git a/app/main.cpp b/app/main.cpp
+index 5666a120..f3b741c9 100644
+--- a/app/main.cpp
++++ b/app/main.cpp
+@@ -554,7 +554,7 @@ int main(int argc, char *argv[])
+ 
+             if (!QFile("/dev/dri").exists()) {
+                 qWarning() << "Unable to find a KMSDRM display device!";
+-                qWarning() << "On the Raspberry Pi, you must enable the 'fake KMS' driver in raspi-config to use Moonlight outside of the GUI environment.";
++                qWarning() << "On the Raspberry Pi, you must enable the 'fake KMS' driver in raspi-config to use Couchdogs outside of the GUI environment.";
+             }
+             else if (!qEnvironmentVariableIsSet("QT_QPA_EGLFS_KMS_CONFIG")) {
+                 // HACK: Remove this when Qt is fixed to properly check for display support before picking a card
+diff --git a/app/streaming/video/ffmpeg-renderers/drm.cpp b/app/streaming/video/ffmpeg-renderers/drm.cpp
+index 50d7a395..a9ee0474 100644
+--- a/app/streaming/video/ffmpeg-renderers/drm.cpp
++++ b/app/streaming/video/ffmpeg-renderers/drm.cpp
+@@ -1019,7 +1019,7 @@ int DrmRenderer::getRendererAttributes()
+                         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                                     "Streaming resolution is limited to 1080p on the Pi 4 inside the desktop environment!");
+                         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+-                                    "Run Moonlight directly from the console to stream above 1080p resolution!");
++                                    "Run Couchdogs directly from the console to stream above 1080p resolution!");
+                         attributes |= RENDERER_ATTRIBUTE_1080P_MAX;
+                         break;
+                     }
+diff --git a/app/streaming/video/ffmpeg-renderers/vaapi.cpp b/app/streaming/video/ffmpeg-renderers/vaapi.cpp
+index 90e042eb..3170362e 100644
+--- a/app/streaming/video/ffmpeg-renderers/vaapi.cpp
++++ b/app/streaming/video/ffmpeg-renderers/vaapi.cpp
+@@ -124,7 +124,7 @@ VAAPIRenderer::openDisplay(SDL_Window* window)
+         }
+ #else
+         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+-                     "Moonlight not compiled with VAAPI X11 support!");
++                     "Couchdogs not compiled with VAAPI X11 support!");
+         return nullptr;
+ #endif
+     }
+@@ -138,7 +138,7 @@ VAAPIRenderer::openDisplay(SDL_Window* window)
+         }
+ #else
+         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+-                     "Moonlight not compiled with VAAPI Wayland support!");
++                     "Couchdogs not compiled with VAAPI Wayland support!");
+         return nullptr;
+ #endif
+     }
+diff --git a/scripts/build-appimage.sh b/scripts/build-appimage.sh
+index 92670e91..04e34a6f 100755
+--- a/scripts/build-appimage.sh
++++ b/scripts/build-appimage.sh
+@@ -120,6 +120,10 @@ exec "$APPDIR/usr/bin/moonlight" "$@"
+ APPRUN_EOF
+ chmod +x $APP_RUN
+ 
++echo Adding the licence and the modification notice
++mkdir -p $DEPLOY_FOLDER/usr/share/licenses/couchdogs || fail "licence folder failed!"
++cp $SOURCE_ROOT/LICENSE $SOURCE_ROOT/NOTICE-Couchdogs.txt $DEPLOY_FOLDER/usr/share/licenses/couchdogs/ || fail "licence copy failed!"
++
+ echo Creating AppImage
+ pushd $INSTALLER_FOLDER
+ # Don't bundle libva: the bundled build-environment version (jammy: VA-API 1.20/1.22)
+diff --git a/scripts/build-arch.bat b/scripts/build-arch.bat
+index d613e063..b54b040d 100644
+--- a/scripts/build-arch.bat
++++ b/scripts/build-arch.bat
+@@ -300,6 +300,12 @@ echo Copying application binary to deployment directory
+ copy %BUILD_FOLDER%\app\%BUILD_CONFIG%\Couchdogs.exe %DEPLOY_FOLDER%
+ if !ERRORLEVEL! NEQ 0 goto Error
+ 
++echo Adding the licence and the modification notice
++copy %SOURCE_ROOT%\LICENSE %DEPLOY_FOLDER%\LICENSE.txt
++if !ERRORLEVEL! NEQ 0 goto Error
++copy %SOURCE_ROOT%\NOTICE-Couchdogs.txt %DEPLOY_FOLDER%\NOTICE-Couchdogs.txt
++if !ERRORLEVEL! NEQ 0 goto Error
++
+ echo Building portable package
+ rem This must be done after WiX harvesting and signing, since the VCRT dlls are MS signed
+ rem and should not be harvested for inclusion in the full installer
+diff --git a/wix/Moonlight/Product.wxs b/wix/Moonlight/Product.wxs
+index 1f483725..14fae16d 100644
+--- a/wix/Moonlight/Product.wxs
++++ b/wix/Moonlight/Product.wxs
+@@ -10,7 +10,7 @@
+   <Package Name="$(var.FullName)"
+            Language="1033"
+            Version="!(bind.fileVersion.MoonlightExe)"
+-           Manufacturer="Moonlight Game Streaming Project"
++           Manufacturer="The Couchdogs project"
+            UpgradeCode="5c09f94e-f809-4c6a-9b7b-597c99f041fe">
+     <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." Schedule="afterInstallInitialize" />
+     <MediaTemplate CompressionLevel="high" EmbedCab="yes" />
+diff --git a/wix/MoonlightSetup/Bundle.wxs b/wix/MoonlightSetup/Bundle.wxs
+index f65f6192..bf9e3703 100644
+--- a/wix/MoonlightSetup/Bundle.wxs
++++ b/wix/MoonlightSetup/Bundle.wxs
+@@ -13,7 +13,7 @@
+ 
+   <Bundle Name="Couchdogs Game Streaming Client"
+           Version="!(bind.PackageVersion.Moonlight_x64)"
+-          Manufacturer="Moonlight Game Streaming Project"
++          Manufacturer="The Couchdogs project"
+           UpgradeCode="466fa35d-4be4-40ef-9ce5-afadc3b63bc5"
+           HelpUrl="https://github.com/moonlight-stream/moonlight-docs/wiki/Setup-Guide"
+           UpdateUrl="https://github.com/citizenjc/couchdogs/releases"
