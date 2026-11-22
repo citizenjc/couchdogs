@@ -100,14 +100,16 @@ FetchContent_MakeAvailable(simplewebserver)
 set(BUILD_TESTING ${COUCHDOGS_BUILD_TESTING} CACHE BOOL "" FORCE)
 
 # mDNS: announces _nvstream._tcp so Moonlight finds the server on the LAN by
-# itself, as Wolf did (wolf.cpp starts it the same way). The Games on Whales fork
-# of mdns_cpp that Wolf fetches, pinned here; MIT. Its example programs are off.
-set(MDNS_CPP_BUILD_EXAMPLE OFF CACHE BOOL "" FORCE)
+# itself. mjansson/mdns's single header mdns.h (Unlicense), pinned and used
+# unmodified; what to answer is ours (src/mdns_responder.cpp, ADR 0041). Its own
+# CMakeLists builds example programs: SOURCE_SUBDIR points at a folder without
+# one, so only the source is fetched.
 FetchContent_Declare(
-        mdns_cpp
-        GIT_REPOSITORY https://github.com/games-on-whales/mdns_cpp.git
-        GIT_TAG 0d57ae3db73d94ab2e7ac0a799a9165c8a221c80)
-FetchContent_MakeAvailable(mdns_cpp)
+        mjansson_mdns
+        GIT_REPOSITORY https://github.com/mjansson/mdns.git
+        GIT_TAG a569c4759bd47e0f2a7bfc4d4c19620445782806
+        SOURCE_SUBDIR couchdogs-header-only)
+FetchContent_MakeAvailable(mjansson_mdns)
 
 # The app icon Moonlight asks for on /appasset and the status pill's PNGs
 # (ADR 0033). They are baked into the binary the way Wolf bakes its PIN page, so
@@ -170,6 +172,7 @@ if(CORE_SOURCES)
     add_library(couchdogs_core STATIC ${CORE_SOURCES})
     target_link_libraries(couchdogs_core PUBLIC wolf::moonlight simple-web-server enet PkgConfig::PipeWire PkgConfig::LibAV)
     target_include_directories(couchdogs_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_include_directories(couchdogs_core PRIVATE ${mjansson_mdns_SOURCE_DIR})
     # src/http.cpp includes the generated icon header and src/marker.cpp the two
     # marker headers (brand/*.include.hpp).
     target_include_directories(couchdogs_core PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
@@ -184,7 +187,7 @@ else()
 endif()
 
 add_executable(couchdogs-server src/main.cpp)
-target_link_libraries(couchdogs-server PRIVATE couchdogs_core mdns_cpp::mdns_cpp)
+target_link_libraries(couchdogs-server PRIVATE couchdogs_core)
 target_compile_options(couchdogs-server PRIVATE -Wall -Wextra)
 
 # --- Tests -------------------------------------------------------------------
@@ -209,6 +212,7 @@ add_executable(server_tests
         tests/test_http.cpp
         tests/test_key_hold.cpp
         tests/test_marker.cpp
+        tests/test_mdns.cpp
         tests/test_moonlight.cpp
         tests/test_notice_frame.cpp
         tests/test_pacer.cpp

@@ -8,7 +8,7 @@ Owner: a client "that can still connect to moonlight but by default connect dire
 
 ## Decision
 
-1. The server announces `_nvstream._tcp` over mDNS like Wolf, with the Games on Whales fork of mdns_cpp (MIT, pinned; done in `961456a`). Every stock Moonlight then lists the host.
+1. The server announces `_nvstream._tcp` over mDNS like Wolf, with the Games on Whales fork of mdns_cpp (MIT, pinned; done in `961456a`; replaced by our own responder on mdns.h, ADR 0041). Every stock Moonlight then lists the host.
 2. The server's `/serverinfo` carries a `<Couchdogs>` element (Moonlight ignores unknown elements), so the launcher can tell a Couchdogs server from a plain Sunshine or Wolf host without pairing.
 3. A small Couchdogs launcher for Windows, macOS and Linux finds Couchdogs servers on the LAN (or takes an address), pairs through Moonlight's own `pair --pin`, remembers the server and then runs `moonlight stream <server> Couchdogs` each time it opens. Stock Moonlight is installed beside it and never modified. CI builds the launcher; the LAN page links it. Design: `docs/superpowers/specs/2026-11-21-m8-launcher-design.md`.
 
