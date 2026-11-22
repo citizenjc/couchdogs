@@ -1,0 +1,65 @@
+From 7be28cefc35a8bf288c2793996ec5d107942c46b Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Jo=C3=A3o=20Campos?= <0heyjc@gmail.com>
+Date: Sun, 22 Nov 2026 21:58:55 +0000
+Subject: [PATCH 4/4] Keep Moonlight Internet Hosting Tool named as upstream's
+ tool in four translations
+
+---
+ app/src/main/res/values-bg/strings.xml | 2 +-
+ app/src/main/res/values-hu/strings.xml | 2 +-
+ app/src/main/res/values-iw/strings.xml | 2 +-
+ app/src/main/res/values-ru/strings.xml | 2 +-
+ 4 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/app/src/main/res/values-bg/strings.xml b/app/src/main/res/values-bg/strings.xml
+index 637ce5c0..1130291a 100644
+--- a/app/src/main/res/values-bg/strings.xml
++++ b/app/src/main/res/values-bg/strings.xml
+@@ -47,7 +47,7 @@
+     <string name="pcview_menu_app_list">Преглед на всички приложения</string>
+     <string name="pcview_menu_unpair_pc">Раздвояване</string>
+     <string name="nettest_text_waiting">Couchdogs тества мрежовата връзка, за да определи дали някой от необходимите портове не е блокиран.\n\nТова може да отнеме няколко секунди…</string>
+-    <string name="nettest_text_success">Вашата мрежа изглежда не блокира Couchdogs. Ако все още имате проблеми със свързването, проверете настройките на защитната стена на компютъра си.\n\nАко се опитвате да осъществите достъп през Интернет, инсталирайте „Couchdogs Internet Hosting Tool“ на компютъра си и стартирайте включения тестер за достъп през Интернет, за да проверите връзката на компютъра си с Интернет.</string>
++    <string name="nettest_text_success">Вашата мрежа изглежда не блокира Couchdogs. Ако все още имате проблеми със свързването, проверете настройките на защитната стена на компютъра си.\n\nАко се опитвате да осъществите достъп през Интернет, инсталирайте „Moonlight Internet Hosting Tool“ на компютъра си и стартирайте включения тестер за достъп през Интернет, за да проверите връзката на компютъра си с Интернет.</string>
+     <string name="nettest_text_inconclusive">Мрежовият тест не може да бъде извършен, защото нито един от сървърите за проверка на връзката на Couchdogs не е достъпен. Проверете връзката си с Интернет или опитайте отново по-късно.</string>
+     <string name="nettest_text_failure">Текущата мрежова връзка на устройството изглежда блокира Couchdogs. Достъпът през Интернет може да не работи, докато компютърът е свързан към тази мрежа.\n\nСледните мрежови портове са блокирани:\n</string>
+     <string name="nettest_text_blocked">Текущата мрежова връзка на устройството блокира Couchdogs. Достъпът през Интернет може да не работи, докато компютърът е свързан към тази мрежа.</string>
+diff --git a/app/src/main/res/values-hu/strings.xml b/app/src/main/res/values-hu/strings.xml
+index f2893af7..82a563f2 100644
+--- a/app/src/main/res/values-hu/strings.xml
++++ b/app/src/main/res/values-hu/strings.xml
+@@ -165,7 +165,7 @@
+     <string name="nettest_text_blocked">Az eszköz jelenlegi hálózati kapcsolata blokkolja a Couchdogs-ot. Előfordulhat, hogy az interneten keresztüli streamelés nem működik, ha csatlakozik ehhez a hálózathoz.</string>
+     <string name="nettest_text_failure">Úgy tűnik, hogy az eszköz jelenlegi hálózati kapcsolata blokkolja a Couchdogs-ot. Előfordulhat, hogy az interneten keresztüli streamelés nem működik, ha csatlakozik ehhez a hálózathoz.\n\nA következő hálózati portokat blokkolták:\n</string>
+     <string name="nettest_text_inconclusive">A hálózati tesztet nem sikerült elvégezni, mert a Couchdogs egyik kapcsolat tesztelő szervere sem volt elérhető. Ellenőrizd az internetkapcsolatot, vagy próbáld újra később.</string>
+-    <string name="nettest_text_success">Úgy tűnik, a hálózatod nem blokkolja a Couchdogsot. Ha továbbra is problémáid vannak a csatlakozással, ellenőrizd a számítógép tűzfalbeállításait.\n\nHa az interneten keresztül szeretnél streamelni, telepítsd a Couchdogs Internet Hosting Toolt a számítógépedre, és futtassd a mellékelt Internet Streaming Testert a számítógép internetkapcsolatának ellenőrzéséhez.</string>
++    <string name="nettest_text_success">Úgy tűnik, a hálózatod nem blokkolja a Couchdogsot. Ha továbbra is problémáid vannak a csatlakozással, ellenőrizd a számítógép tűzfalbeállításait.\n\nHa az interneten keresztül szeretnél streamelni, telepítsd a Moonlight Internet Hosting Toolt a számítógépedre, és futtassd a mellékelt Internet Streaming Testert a számítógép internetkapcsolatának ellenőrzéséhez.</string>
+     <string name="nettest_title_done">Hálózati kapcsolat tesztelése befejeződött</string>
+     <string name="nettest_text_waiting">A Couchdogs teszteli a hálózati kapcsolatot, hogy megállapítsa, nem blokkoltak-e szükséges portokat.\n\nEz eltarthat néhány másodpercig…</string>
+     <string name="pcview_menu_test_network">Hálózati kapcsolat tesztelése</string>
+diff --git a/app/src/main/res/values-iw/strings.xml b/app/src/main/res/values-iw/strings.xml
+index 39bce03b..ec17472f 100644
+--- a/app/src/main/res/values-iw/strings.xml
++++ b/app/src/main/res/values-iw/strings.xml
+@@ -74,7 +74,7 @@
+     <string name="wol_waking_msg">ייקחו כמה שניות להפעיל את המחשב. אם הוא לא, אנא וודא שהוא מוגדר נכון לפונקציית Wake-On-LAN.</string>
+     <string name="nettest_text_success">הרשת שלך איננה חוסמת את מונלייט, בבקשה בדוק את הגדרות חומת האש במחשב המארח.
+ \n
+-\nאם אתה מנסה להזרים דרך האינטרנט, אנא התקן את הכל Couchdogs Internet Hosting Tool על המחשב והפעל את כלי הבדיקה המצורף בכדי לבדוק את חיבור האינטרנט.</string>
++\nאם אתה מנסה להזרים דרך האינטרנט, אנא התקן את הכל Moonlight Internet Hosting Tool על המחשב והפעל את כלי הבדיקה המצורף בכדי לבדוק את חיבור האינטרנט.</string>
+     <string name="pairing">מאמת…</string>
+     <string name="pair_pc_ingame">מחשב באמצע משחק. נא לצאת מהמשחק לפני ביצוע חיבור.</string>
+     <string name="pair_already_in_progress">פעולת החיבור מתבצעת</string>
+diff --git a/app/src/main/res/values-ru/strings.xml b/app/src/main/res/values-ru/strings.xml
+index 674cae40..0b149156 100644
+--- a/app/src/main/res/values-ru/strings.xml
++++ b/app/src/main/res/values-ru/strings.xml
+@@ -12,7 +12,7 @@
+ \n
+ \nЭто может занять некоторое время…</string>
+     <string name="nettest_title_done">Тестирование подключения завершено</string>
+-    <string name="nettest_text_success">Ваша сеть не блокирует Couchdogs. Если у вас всё ещё есть проблемы с соединением, проверьте настройки брандмауэра на компьютере.\n\nЕсли вы пытаетесь транслировать через интернет, установите Couchdogs Internet Hosting Tool на ваш компьютер и запустите установленный Internet Streaming Tester, чтобы проверить Интернет-соединение на вашем компьютере.</string>
++    <string name="nettest_text_success">Ваша сеть не блокирует Couchdogs. Если у вас всё ещё есть проблемы с соединением, проверьте настройки брандмауэра на компьютере.\n\nЕсли вы пытаетесь транслировать через интернет, установите Moonlight Internet Hosting Tool на ваш компьютер и запустите установленный Internet Streaming Tester, чтобы проверить Интернет-соединение на вашем компьютере.</string>
+     <string name="nettest_text_inconclusive">Тестирование подключения не может быть выполнено, потому что сервера тестирования подключения Couchdogs не доступны. Проверьте ваше Интернет-соединение или повторите попытку позже.</string>
+     <string name="nettest_text_failure">Похоже, что текущее сетевое подключение вашего устройства блокирует Couchdogs. Трансляция через Интернет может не работать при подключении к этой сети.\n\nСледующие сетевые порты были заблокированы:\n</string>
+     <!-- Pair messages -->

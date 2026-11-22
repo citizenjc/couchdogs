@@ -1,0 +1,21 @@
+Couchdogs client
+================
+
+This program is a modified version of moonlight-android v12.2
+(https://github.com/moonlight-stream/moonlight-android), copyright the Moonlight Game
+Streaming Project and contributors, released under the GNU General Public
+License version 3 (see the LICENSE file shipped with this program).
+
+It was modified by the Couchdogs project, November 2026: renamed to
+Couchdogs, new icons, and Couchdogs servers listed first and opened
+directly. The modifications are released under the same licence, GPLv3.
+
+Moonlight is a project of the Moonlight Game Streaming Project:
+https://moonlight-stream.org
+
+Corresponding source, as the GPLv3 requires:
+  Couchdogs repository   https://github.com/citizenjc/couchdogs
+  Our changes            client/moonlight-android/patches/ in that repository
+  Upstream release       https://github.com/moonlight-stream/moonlight-android
+                         tag v12.2, commit b48494cb96bff23d8886c4775cc4f39a1075495d
+  Rebuild with           bash client/scripts/apply.sh android <dir>
