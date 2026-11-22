@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Builds a Couchdogs client source tree: clone the upstream Moonlight release
+# pinned in client/moonlight-<flavor>/UPSTREAM, check the commit, copy assets/
+# over the tree, then git-am our patch series in name order. CI runs this
+# before every build; a patch that stops applying fails the build, which is
+# the signal to rebase the series on the new release.
+#
+#   apply.sh <qt|android> <dest-dir>
+#
+set -euo pipefail
+
+usage() {
+	echo "usage: apply.sh <qt|android> <dest-dir>" >&2
+	exit 2
+}
+
+[ $# -eq 2 ] || usage
+FLAVOR=$1
+DEST=$2
+case $FLAVOR in
+qt | android) ;;
+*) usage ;;
+esac
+
+# APPLY_ROOT is the client/ folder holding the pins, assets and patches.
+# The test points it at a throwaway tree; CI uses the default.
+APPLY_ROOT=${APPLY_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
+DIR=$APPLY_ROOT/moonlight-$FLAVOR
+
+die() {
+	echo "apply.sh: $1" >&2
+	exit 1
+}
+
+[ -f "$DIR/UPSTREAM" ] || die "no UPSTREAM pin at $DIR/UPSTREAM"
+
+# The pin file is shell KEY=value lines (REPO=, TAG=, COMMIT=).
+REPO=
+TAG=
+COMMIT=
+# The path is pinned by us, so the file is safe to source; shellcheck cannot
+# follow a dynamic path and UPSTREAM is not committed shell code to lint.
+# shellcheck disable=SC1090,SC1091
+. "$DIR/UPSTREAM"
+[ -n "$REPO" ] && [ -n "$TAG" ] && [ -n "$COMMIT" ] ||
+	die "UPSTREAM at $DIR/UPSTREAM must set REPO, TAG and COMMIT"
+
+git clone --quiet --branch "$TAG" --recursive "$REPO" "$DEST" ||
+	die "clone of $REPO at $TAG failed"
+
+# The pin is the whole point: refuse anything but the recorded commit, so a
+# moved or repointed tag can never build silently.
+HEAD_COMMIT=$(git -C "$DEST" rev-parse HEAD)
+[ "$HEAD_COMMIT" = "$COMMIT" ] ||
+	die "$REPO tag $TAG is $HEAD_COMMIT, UPSTREAM pins $COMMIT"
+
+if [ -d "$DIR/assets" ]; then
+	cp -a "$DIR/assets/." "$DEST/"
+fi
+
+for patch in "$DIR"/patches/*.patch; do
+	[ -e "$patch" ] || continue
+	name=$(basename "$patch")
+	# git am needs an identity to record the committer; the author comes
+	# from the patch itself.
+	if ! git -C "$DEST" -c user.name=couchdogs \
+		-c user.email=couchdogs@invalid am --3way "$patch"; then
+		die "patch $name failed to apply (rebase the series on $TAG and regenerate it with git format-patch)"
+	fi
+done

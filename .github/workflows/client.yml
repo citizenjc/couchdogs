@@ -1,0 +1,235 @@
+# Builds the Couchdogs client: moonlight-qt and moonlight-android at the pins
+# in client/*/UPSTREAM plus our patch series (client/scripts/apply.sh), and
+# attaches the packages to the tag's release (client-v1.2.3 ->
+# Couchdogs-windows-x64.zip, Couchdogs-macos.dmg,
+# Couchdogs-linux-x86_64.AppImage, Couchdogs-android.apk). workflow_dispatch
+# builds without uploading, as a check; the first real run is the test.
+name: client
+
+on:
+  push:
+    tags: ["client-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    # Read only: the build runs third-party code (upstream sources,
+    # linuxdeploy), so the token that can write releases is kept to the
+    # release job below.
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Couchdogs
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Apply patches
+        run: bash client/scripts/apply.sh qt src
+      # The recipe below is moonlight-qt v6.2.0's own build-appimage.yml, the
+      # one that built the release we pin. Two refs differ on purpose: v6.2.0
+      # built SDL3 and sdl2-compat from the release-3.4.18 / release-2.32.74
+      # branches, which upstream has since deleted and replaced with the
+      # commit pins used here, so those are the same code, frozen.
+      - name: Setup environment
+        run: |
+          wget -qO - https://packages.lunarg.com/lunarg-signing-key-pub.asc | sudo apt-key add -
+          sudo wget -qO /etc/apt/sources.list.d/lunarg-vulkan-1.4.313-jammy.list https://packages.lunarg.com/vulkan/1.4.313/lunarg-vulkan-1.4.313-jammy.list
+          sudo apt update
+          sudo apt install -y qt6-base-dev qt6-declarative-dev libqt6svg6-dev qml6-module-qtquick-controls qml6-module-qtquick-templates qml6-module-qtquick-layouts \
+            qml6-module-qtqml-workerscript qml6-module-qtquick-window qml6-module-qtquick python3-pip nasm libgbm-dev libdrm-dev libfreetype-dev libasound2-dev \
+            libdbus-1-dev libegl1-mesa-dev libgl1-mesa-dev libgles2-mesa-dev libglu1-mesa-dev libibus-1.0-dev libpulse-dev libudev-dev libx11-dev libxcursor-dev \
+            libxext-dev libxi-dev libxinerama-dev libxkbcommon-dev libxrandr-dev libxss-dev libxt-dev libxv-dev libxxf86vm-dev libxcb-dri3-dev libx11-xcb-dev \
+            libxfixes-dev libxtst-dev wayland-protocols libopus-dev libvdpau-dev libgl-dev libpipewire-0.3-dev liburing-dev vulkan-sdk cmake
+          sudo pip3 install meson
+          mkdir -p dep_root/{bin,include,lib}
+          echo "DEP_ROOT=$PWD/dep_root" >> "${GITHUB_ENV}"
+          echo "$PWD/dep_root/bin" >> "${GITHUB_PATH}"
+      - name: Checkout SDL3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: libsdl-org/SDL
+          ref: d3926e74bd58eaf5f157ff809f0cb781f2a574b0
+          path: deps/SDL
+      - name: Build SDL3
+        working-directory: deps/SDL
+        run: |
+          cmake -DSDL_KMSDRM=OFF -DSDL_TEST_LIBRARY=OFF -DSDL_INSTALL_DOCS=OFF -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON -S . -B build
+          cmake --build build -j
+          sudo cmake --install build
+      - name: Checkout sdl2-compat
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: libsdl-org/sdl2-compat
+          ref: bebc6eb01397497130ca58a1cb48c8bd141422f5
+          path: deps/sdl2-compat
+      - name: Build sdl2-compat
+        working-directory: deps/sdl2-compat
+        run: |
+          cmake -DSDL2COMPAT_TESTS=OFF -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON -S . -B build
+          cmake --build build -j
+          sudo cmake --install build
+      - name: Checkout SDL_ttf
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: libsdl-org/SDL_ttf
+          ref: a883e490e30fb44a5336ea3dcb990c6982c5216f
+          path: deps/SDL_ttf
+          submodules: 'recursive'
+      - name: Build SDL_ttf
+        working-directory: deps/SDL_ttf
+        run: |
+          ./autogen.sh
+          ./configure
+          make -j$(nproc)
+          sudo make install
+      - name: Checkout libva
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: intel/libva
+          ref: 2.24.1
+          path: deps/libva
+      - name: Build libva
+        working-directory: deps/libva
+        run: |
+          ./autogen.sh
+          ./configure --enable-x11=yes --enable-glx=no --enable-drm=no --enable-wayland=no
+          make -j$(nproc)
+          sudo make install
+      - name: Checkout libplacebo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: haasn/libplacebo
+          ref: 92b5ac6db79f4d680eb656692f7bf51e9606f42a
+          path: deps/libplacebo
+          submodules: 'recursive'
+      - name: Build libplacebo
+        working-directory: deps/libplacebo
+        # The patch is Moonlight's own, shipped in the tree apply.sh cloned
+        # (../../src is our workspace root with the Moonlight tree in src/).
+        run: |
+          git apply ../../src/app/deploy/linux/appimage/*.patch
+          meson setup build -Dvulkan=enabled -Dopengl=disabled -Ddemos=false
+          ninja -C build
+          sudo ninja install -C build
+      - name: Build dav1d
+        working-directory: deps
+        env:
+          DAV1D_VER: 1.5.4
+        run: |
+          git clone --branch $DAV1D_VER --depth 1 https://code.videolan.org/videolan/dav1d.git
+          pushd dav1d
+          meson setup build -Ddefault_library=static -Dbuildtype=release -Denable_tools=false -Denable_tests=false
+          ninja -C build
+          sudo ninja install -C build
+          popd
+      - name: Checkout FFmpeg
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FFmpeg/FFmpeg
+          ref: n9.0.2
+          path: deps/FFmpeg
+      - name: Build FFmpeg
+        working-directory: deps/FFmpeg
+        run: |
+          ./configure --enable-pic --enable-lto --disable-static --enable-shared --disable-all --disable-autodetect \
+            --enable-avcodec --enable-avformat --enable-swscale \
+            --enable-decoder=h264 --enable-decoder=hevc --enable-decoder=av1 \
+            --enable-vaapi --enable-hwaccel=h264_vaapi --enable-hwaccel=hevc_vaapi --enable-hwaccel=av1_vaapi \
+            --enable-vdpau --enable-hwaccel=h264_vdpau  --enable-hwaccel=hevc_vdpau --enable-hwaccel=av1_vdpau \
+            --enable-libdrm --enable-vulkan --enable-hwaccel=h264_vulkan --enable-hwaccel=hevc_vulkan --enable-hwaccel=av1_vulkan \
+            --enable-libdav1d --enable-decoder=libdav1d
+          make -j$(nproc)
+          sudo make install
+      - name: Install linuxdeploy
+        working-directory: dep_root/bin
+        run: |
+          wget https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          wget https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
+          chmod +x linuxdeploy*.AppImage
+      - name: Build AppImage
+        working-directory: src
+        run: |
+          sudo ldconfig
+          scripts/build-appimage.sh
+      - name: Package
+        working-directory: src/build/installer-release
+        run: |
+          set -euo pipefail
+          appimage=$(find . -maxdepth 1 -name '*.AppImage' -print -quit)
+          [ -n "$appimage" ] || { echo "no AppImage was produced"; exit 1; }
+          mv "$appimage" "$GITHUB_WORKSPACE/Couchdogs-linux-x86_64.AppImage"
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Couchdogs-linux-x86_64.AppImage
+          path: Couchdogs-linux-x86_64.AppImage
+          compression-level: 0
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - run: echo "Windows client build is added in task 4"
+
+  macos:
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - run: echo "macOS client build is added in task 4"
+
+  android:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - run: echo "Android client build is added in task 7"
+
+  # One job uploads every package, so parallel builds never race to create
+  # the same release. A dispatch run builds everything but uploads nothing,
+  # like launcher.yml.
+  release:
+    if: github.event_name == 'push'
+    needs: [linux, windows, macos, android]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout Couchdogs
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Upload to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # The body names the upstreams we fork, so read the pins rather
+          # than repeating the tags here.
+          . client/moonlight-qt/UPSTREAM
+          qt_tag=$TAG
+          . client/moonlight-android/UPSTREAM
+          android_tag=$TAG
+          cat >release-body.md <<EOF
+          Couchdogs client, based on Moonlight by the Moonlight Game Streaming Project (GPLv3).
+
+          Upstream releases: moonlight-qt ${qt_tag}, moonlight-android ${android_tag}.
+
+          The patch series and how to rebuild from source: https://github.com/${GITHUB_REPOSITORY}/tree/${GITHUB_REF_NAME}/client
+          EOF
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag -F release-body.md
+          fi
+          gh release upload "$GITHUB_REF_NAME" packages/* --clobber
