@@ -1,0 +1,17 @@
+# 0040: The Couchdogs client is a thin fork of Moonlight on every platform
+
+Status: Proposed (2026-11-22). Supersedes the launcher part of ADR 0039; 0039's server parts (mDNS announce, `<Couchdogs>` in serverinfo) stay.
+
+## Context
+
+The M8 launcher (0039) drives stock moonlight-qt's command line, which can pair with a PIN the launcher chooses. Moonlight Android has no such entry point: it makes a random PIN (`SecureRandom`) in its own screen, and no other app can start pairing or hand it a PIN, so any Android app around stock Moonlight leaves a manual step inside Moonlight. Owner: Android users must open straight into Couchdogs, APK from releases; and if Android needs a fork, "fork on all platforms. People can still just use moonlight if they'd rather not have another app". iOS is out for now.
+
+## Decision
+
+One "Couchdogs" app per platform (Windows, macOS, Linux x86_64 AppImage, one Android APK for phone, TV and Android handhelds), built from a pinned moonlight-qt / moonlight-android release plus a small patch series kept in this repo (`client/moonlight-qt/`, `client/moonlight-android/`), like the patched Gamescope (0035). The patch only: recognises Couchdogs servers, lists them first, pairs with Moonlight's own flow, remembers the last one and opens its "Couchdogs" app on a cold start (cancellable, never on return from a stream), and gives the app its own name, icons and identity so it sits beside stock Moonlight. The Python launcher is removed. Design: `docs/superpowers/specs/2026-11-22-m8b-couchdogs-client-design.md`.
+
+Not chosen: forking Android only and keeping the launcher (two installs and a window flash on desktop); an Android app around stock Moonlight (manual pairing step).
+
+## Consequences
+
+Two GPLv3 patch series to rebase on each Moonlight release (CI fails at `git am` when one no longer applies); heavier CI (Qt, FFmpeg, SDL, Android NDK). This goes against "consume upstream unmodified" (0011) on the client, accepted for one install and no manual step. The APK needs a release key the owner keeps in a GitHub environment. Stock Moonlight keeps working against the server unchanged.
