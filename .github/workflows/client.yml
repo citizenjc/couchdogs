@@ -90,10 +90,13 @@ jobs:
         with:
           repository: libsdl-org/SDL_ttf
           ref: a883e490e30fb44a5336ea3dcb990c6982c5216f
-          path: deps/SDL_ttf
+          # Autotools deps go one level deeper (deps/src/): autoconf searches
+          # . .. ../.. for the aux dir, and this repo's own install.sh at the
+          # root would otherwise become it.
+          path: deps/src/SDL_ttf
           submodules: 'recursive'
       - name: Build SDL_ttf
-        working-directory: deps/SDL_ttf
+        working-directory: deps/src/SDL_ttf
         run: |
           ./autogen.sh
           ./configure
@@ -104,9 +107,9 @@ jobs:
         with:
           repository: intel/libva
           ref: 2.24.1
-          path: deps/libva
+          path: deps/src/libva
       - name: Build libva
-        working-directory: deps/libva
+        working-directory: deps/src/libva
         run: |
           ./autogen.sh
           ./configure --enable-x11=yes --enable-glx=no --enable-drm=no --enable-wayland=no
