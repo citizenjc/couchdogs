@@ -63,7 +63,7 @@
 - Create: `client/moonlight-qt/patches/0001-Couchdogs-identity.patch`, `client/moonlight-qt/assets/` (icons rendered from `brand/` at the sizes upstream ships: `app/moonlight.ico`, `app/moonlight.icns`, `app/res/moonlight.svg`, the AppImage/desktop icon PNGs)
 
 **Interfaces:**
-- Produces: organisation/app names per Global Constraints; window title and `.desktop`/Info.plist/AppImage name "Couchdogs"; About text per Global Constraints; AutoUpdateChecker returns no update (keep the QML type registered, make `start()` a no-op) so QML stays unchanged.
+- Produces: organisation/app names per Global Constraints; window title and `.desktop`/Info.plist/AppImage name "Couchdogs"; About text per Global Constraints plus the client version (`COUCHDOGS_CLIENT_VERSION` define, from the `client-v*` tag in CI, "dev" otherwise); AutoUpdateChecker returns no update (keep the QML type registered, make `start()` a no-op) so QML stays unchanged.
 
 - [ ] **Step 1:** Work in a scratch checkout from `apply.sh qt`. Change `main.cpp:435-437`, the window title, desktop entry, Info.plist name, About dialog, AutoUpdateChecker. Keep the executable/binary names upstream uses unless a build script needs otherwise; only user-visible names change.
 - [ ] **Step 2:** Build locally on Linux if the container allows (qmake + Qt 6 dev packages), else rely on CI. Check: `strings` on the binary shows "Couchdogs" org; running it with `QT_QPA_PLATFORM=offscreen` creates `~/.config/Couchdogs/` not `~/.config/Moonlight Game Streaming Project/`.
