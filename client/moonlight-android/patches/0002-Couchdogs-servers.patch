@@ -1,4 +1,4 @@
-From 82d1f4fc8a6c16cde395bc70f4b278c62b7d2945 Mon Sep 17 00:00:00 2001
+From 8e0cfdd9ef3eca50e7fb46691fe24da2ebce8974 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Jo=C3=A3o=20Campos?= <0heyjc@gmail.com>
 Date: Sun, 22 Nov 2026 10:33:31 +0000
 Subject: [PATCH] Open Couchdogs servers first and straight into the Couchdogs
@@ -1022,7 +1022,7 @@ index 4569dc84..ffdee24d 100644
      <TextView
          android:id="@+id/grid_text"
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 61ee3073..8dadaf11 100644
+index 55fd47fa..fc5cb602 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
 @@ -39,6 +39,7 @@

@@ -1,4 +1,4 @@
-From 68dcc033584fb866c859d8c24cb4e9d2f838031e Mon Sep 17 00:00:00 2001
+From ec51bfec7107d8fef15b9d620a39e776d0c304f5 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Jo=C3=A3o=20Campos?= <0heyjc@gmail.com>
 Date: Sun, 22 Nov 2026 00:59:49 +0000
 Subject: [PATCH] Give the app its Couchdogs identity
@@ -17,9 +17,9 @@ Couchdogs client, GPLv3, based on moonlight-qt by the Moonlight Game
 Streaming Project (https://github.com/moonlight-stream/moonlight-qt);
 Couchdogs repository: https://github.com/citizenjc/couchdogs
 ---
- app/Info.plist                                |  6 +-
+ app/Info.plist                                |  8 +-
  app/Moonlight.exe.manifest                    |  2 +-
- app/app.pro                                   | 17 ++--
+ app/app.pro                                   | 27 ++++--
  app/backend/autoupdatechecker.cpp             | 29 ++----
  app/backend/systemproperties.cpp              |  1 +
  app/backend/systemproperties.h                |  2 +
@@ -30,16 +30,26 @@ Couchdogs repository: https://github.com/citizenjc/couchdogs
  app/res/{moonlight.svg => couchdogs.svg}      |  0
  app/resources.qrc                             |  2 +-
  app/streaming/session.cpp                     |  4 +-
+ scripts/generate-dmg.sh                       | 20 ++---
  scripts/generate-ico.sh                       |  4 +-
- 14 files changed, 135 insertions(+), 53 deletions(-)
+ 15 files changed, 155 insertions(+), 65 deletions(-)
  rename app/deploy/linux/{com.moonlight_stream.Moonlight.appdata.xml => com.couchdogs.Couchdogs.appdata.xml} (99%)
  rename app/deploy/linux/{com.moonlight_stream.Moonlight.desktop => com.couchdogs.Couchdogs.desktop} (67%)
  rename app/res/{moonlight.svg => couchdogs.svg} (100%)
 
 diff --git a/app/Info.plist b/app/Info.plist
-index 24980b77..77796dfb 100644
+index 24980b77..27a42bd5 100644
 --- a/app/Info.plist
 +++ b/app/Info.plist
+@@ -5,7 +5,7 @@
+ 	<key>GCSupportsGameMode</key>
+ 	<true/>
+ 	<key>CFBundleExecutable</key>
+-	<string>Moonlight</string>
++	<string>Couchdogs</string>
+ 	<key>LSSupportsGameMode</key>
+ 	<true/>
+ 	<key>CFBundleGetInfoString</key>
 @@ -13,7 +13,7 @@
  	<key>CFBundleIconFile</key>
  	<string>moonlight</string>
@@ -81,10 +91,21 @@ index ed3a584d..164531d0 100644
          <asmv3:windowsSettings>
              <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
 diff --git a/app/app.pro b/app/app.pro
-index 1c0661b3..961690ba 100644
+index 1c0661b3..ef249efb 100644
 --- a/app/app.pro
 +++ b/app/app.pro
-@@ -533,13 +533,13 @@ unix:!macx: {
+@@ -4,7 +4,9 @@ CONFIG += c++17
+ unix:!macx {
+     TARGET = moonlight
+ } else {
+-    # On macOS, this is the name displayed in the global menu bar
++    # Upstream's binary name. The macx block below renames the macOS bundle to
++    # Couchdogs, so the dmg installs beside stock Moonlight.app rather than
++    # replacing it.
+     TARGET = Moonlight
+ }
+ 
+@@ -533,13 +535,13 @@ unix:!macx: {
  
      target.path = $$PREFIX/$$BINDIR/
  
@@ -101,7 +122,7 @@ index 1c0661b3..961690ba 100644
      appstream.path = $$PREFIX/$$DATADIR/metainfo/
  
      INSTALLS += target desktop icons appstream
-@@ -547,8 +547,8 @@ unix:!macx: {
+@@ -547,13 +549,19 @@ unix:!macx: {
  win32 {
      RC_ICONS = moonlight.ico
      QMAKE_TARGET_COMPANY = Moonlight Game Streaming Project
@@ -112,7 +133,18 @@ index 1c0661b3..961690ba 100644
  
      CONFIG -= embed_manifest_exe
      QMAKE_LFLAGS += /MANIFEST:embed /MANIFESTINPUT:$${PWD}/Moonlight.exe.manifest
-@@ -580,3 +580,10 @@ macx {
+ }
+ macx {
++    # The bundle and its executable are Couchdogs (Info.plist sets
++    # CFBundleExecutable to match, and scripts/generate-dmg.sh packages
++    # Couchdogs.app), so the dmg installs beside stock Moonlight.app instead of
++    # replacing it. This is also the name macOS shows in the global menu bar.
++    TARGET = Couchdogs
++
+     # Create Info.plist in object dir with the correct version string
+     system(cp $$PWD/Info.plist $$OUT_PWD/Info.plist)
+     system(sed -i -e 's/VERSION/$$cat(version.txt)/g' $$OUT_PWD/Info.plist)
+@@ -580,3 +588,10 @@ macx {
  
  VERSION = "$$cat(version.txt)"
  DEFINES += VERSION_STR=\\\"$$cat(version.txt)\\\"
@@ -442,6 +474,63 @@ index 40c1e59c..d520d48e 100644
      QImage svgImage(ICON_SIZE, ICON_SIZE, QImage::Format_RGBA8888);
      svgImage.fill(0);
  
+diff --git a/scripts/generate-dmg.sh b/scripts/generate-dmg.sh
+index 27a87132..f6196708 100755
+--- a/scripts/generate-dmg.sh
++++ b/scripts/generate-dmg.sh
+@@ -58,29 +58,29 @@ popd
+ 
+ echo Saving dSYM file
+ pushd $BUILD_FOLDER
+-dsymutil app/Moonlight.app/Contents/MacOS/Moonlight -o Moonlight-$VERSION.dsym || fail "dSYM creation failed!"
+-cp -R Moonlight-$VERSION.dsym $INSTALLER_FOLDER || fail "dSYM copy failed!"
++dsymutil app/Couchdogs.app/Contents/MacOS/Couchdogs -o Couchdogs-$VERSION.dsym || fail "dSYM creation failed!"
++cp -R Couchdogs-$VERSION.dsym $INSTALLER_FOLDER || fail "dSYM copy failed!"
+ popd
+ 
+ echo Creating app bundle
+ EXTRA_ARGS=
+ if [ "$BUILD_CONFIG" == "Debug" ]; then EXTRA_ARGS="$EXTRA_ARGS -use-debug-libs"; fi
+ echo Extra deployment arguments: $EXTRA_ARGS
+-macdeployqt $BUILD_FOLDER/app/Moonlight.app $EXTRA_ARGS -qmldir=$SOURCE_ROOT/app/gui -appstore-compliant || fail "macdeployqt failed!"
++macdeployqt $BUILD_FOLDER/app/Couchdogs.app $EXTRA_ARGS -qmldir=$SOURCE_ROOT/app/gui -appstore-compliant || fail "macdeployqt failed!"
+ 
+ echo Removing dSYM files from app bundle
+-find $BUILD_FOLDER/app/Moonlight.app/ -name '*.dSYM' | xargs rm -rf
++find $BUILD_FOLDER/app/Couchdogs.app/ -name '*.dSYM' | xargs rm -rf
+ 
+ if [ "$SIGNING_IDENTITY" != "" ]; then
+   echo Signing app bundle
+-  codesign --force --deep --options runtime --timestamp --sign "$SIGNING_IDENTITY" $BUILD_FOLDER/app/Moonlight.app || fail "Signing failed!"
++  codesign --force --deep --options runtime --timestamp --sign "$SIGNING_IDENTITY" $BUILD_FOLDER/app/Couchdogs.app || fail "Signing failed!"
+ fi
+ 
+ echo Creating DMG
+ if [ "$SIGNING_IDENTITY" != "" ]; then
+-  create-dmg $BUILD_FOLDER/app/Moonlight.app $INSTALLER_FOLDER --identity="$SIGNING_IDENTITY" --no-version-in-filename || fail "create-dmg failed!"
++  create-dmg $BUILD_FOLDER/app/Couchdogs.app $INSTALLER_FOLDER --identity="$SIGNING_IDENTITY" --no-version-in-filename || fail "create-dmg failed!"
+ else
+-  create-dmg $BUILD_FOLDER/app/Moonlight.app $INSTALLER_FOLDER --no-version-in-filename
++  create-dmg $BUILD_FOLDER/app/Couchdogs.app $INSTALLER_FOLDER --no-version-in-filename
+   case $? in
+     0) ;;
+     2) ;;
+@@ -90,11 +90,11 @@ fi
+ 
+ if [ "$NOTARY_KEYCHAIN_PROFILE" != "" ]; then
+   echo Uploading to App Notary service
+-  xcrun notarytool submit --keychain-profile "$NOTARY_KEYCHAIN_PROFILE" --wait $INSTALLER_FOLDER/Moonlight.dmg || fail "Notary submission failed"
++  xcrun notarytool submit --keychain-profile "$NOTARY_KEYCHAIN_PROFILE" --wait $INSTALLER_FOLDER/Couchdogs.dmg || fail "Notary submission failed"
+ 
+   echo Stapling notary ticket to DMG
+-  xcrun stapler staple -v $INSTALLER_FOLDER/Moonlight.dmg || fail "Notary ticket stapling failed!"
++  xcrun stapler staple -v $INSTALLER_FOLDER/Couchdogs.dmg || fail "Notary ticket stapling failed!"
+ fi
+ 
+-mv $INSTALLER_FOLDER/Moonlight.dmg $INSTALLER_FOLDER/Moonlight-$VERSION.dmg
++mv $INSTALLER_FOLDER/Couchdogs.dmg $INSTALLER_FOLDER/Couchdogs-$VERSION.dmg
+ echo Build successful
+\ No newline at end of file
 diff --git a/scripts/generate-ico.sh b/scripts/generate-ico.sh
 index c09bd6e1..911ab01e 100755
 --- a/scripts/generate-ico.sh

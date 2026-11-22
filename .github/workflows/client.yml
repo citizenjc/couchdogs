@@ -275,10 +275,11 @@ jobs:
         run: echo "COUCHDOGS_CLIENT_VERSION=${GITHUB_REF_NAME#client-v}" >> "$GITHUB_ENV"
       # From here this is moonlight-qt v6.2.0's own build-win-mac.yml recipe:
       # their create-dmg tool, their Qt and aqtinstall pins, their dmg script
-      # (which also fetches their prebuilt macOS deps), unchanged, against the
-      # tree apply.sh produced. CI_VERSION stays unset so generate-dmg.sh takes
-      # its version from version.txt; the About dialog shows
-      # COUCHDOGS_CLIENT_VERSION instead.
+      # (which also fetches their prebuilt macOS deps; patch 0001 renames its
+      # Moonlight.app paths to Couchdogs.app), against the tree apply.sh
+      # produced. CI_VERSION stays unset so generate-dmg.sh takes its version
+      # from version.txt; the About dialog shows COUCHDOGS_CLIENT_VERSION
+      # instead.
       - name: Install create-dmg
         run: |
           brew install node

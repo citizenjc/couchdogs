@@ -1,4 +1,4 @@
-From 2a2e7a919a7f72569070d673b5864fc68e426bed Mon Sep 17 00:00:00 2001
+From cf59107ae71d0d8f51d72ed6d0b9ed330c9f68ef Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Jo=C3=A3o=20Campos?= <0heyjc@gmail.com>
 Date: Sun, 22 Nov 2026 01:47:01 +0000
 Subject: [PATCH] Open Couchdogs servers first and straight into the Couchdogs
@@ -47,7 +47,7 @@ Streaming Project (https://github.com/moonlight-stream/moonlight-qt).
  app/backend/nvcomputer.cpp            |  13 ++
  app/backend/nvcomputer.h              |   3 +
  app/cli/startstream.cpp               |  48 +++++--
- app/couchdogs/autoopen.h              | 110 ++++++++++++++++
+ app/couchdogs/autoopen.h              | 113 ++++++++++++++++
  app/couchdogs/autoopencontroller.cpp  | 155 ++++++++++++++++++++++
  app/couchdogs/autoopencontroller.h    |  58 +++++++++
  app/gui/CouchdogsOpenDialog.qml       | 180 ++++++++++++++++++++++++++
@@ -60,17 +60,17 @@ Streaming Project (https://github.com/moonlight-stream/moonlight-qt).
  app/settings/streamingpreferences.cpp |  17 +++
  app/settings/streamingpreferences.h   |  13 ++
  app/streaming/session.cpp             |  10 ++
- 20 files changed, 733 insertions(+), 18 deletions(-)
+ 20 files changed, 736 insertions(+), 18 deletions(-)
  create mode 100644 app/couchdogs/autoopen.h
  create mode 100644 app/couchdogs/autoopencontroller.cpp
  create mode 100644 app/couchdogs/autoopencontroller.h
  create mode 100644 app/gui/CouchdogsOpenDialog.qml
 
 diff --git a/app/app.pro b/app/app.pro
-index 961690ba..fbde1cb5 100644
+index ef249efb..2daefb62 100644
 --- a/app/app.pro
 +++ b/app/app.pro
-@@ -204,6 +204,7 @@ SOURCES += \
+@@ -206,6 +206,7 @@ SOURCES += \
      gui/sdlgamepadkeynavigation.cpp \
      streaming/video/overlaymanager.cpp \
      backend/systemproperties.cpp \
@@ -78,7 +78,7 @@ index 961690ba..fbde1cb5 100644
      wm.cpp
  
  HEADERS += \
-@@ -241,7 +242,9 @@ HEADERS += \
+@@ -243,7 +244,9 @@ HEADERS += \
      settings/mappingmanager.h \
      gui/sdlgamepadkeynavigation.h \
      streaming/video/overlaymanager.h \
@@ -332,10 +332,10 @@ index 5f79b555..84352252 100644
          for (int i = 0; i < m_Computer->appList.length(); i++) {
 diff --git a/app/couchdogs/autoopen.h b/app/couchdogs/autoopen.h
 new file mode 100644
-index 00000000..a6478d9c
+index 00000000..ba00d18e
 --- /dev/null
 +++ b/app/couchdogs/autoopen.h
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,113 @@
 +// The Couchdogs auto-open decision logic. This header is Qt-free so
 +// it can be unit tested with a plain C++ compiler (tests/autoopen_test,
 +// run by client/moonlight-qt/tests/run.sh) and reused unchanged on any
@@ -361,7 +361,10 @@ index 00000000..a6478d9c
 +        return 0;
 +    }
 +
-+    long value = 0;
++    // long long, not long: long is 32 bits on MSVC, where value * 10 would
++    // overflow before the range check below (signed overflow is undefined
++    // behaviour, and the input is a host's serverinfo).
++    long long value = 0;
 +    for (char c : text) {
 +        if (c < '0' || c > '9') {
 +            return 0;

@@ -1,4 +1,4 @@
-From 33589cca5255e10234f60fd95df27a19c4fbcd32 Mon Sep 17 00:00:00 2001
+From 53fce602b5c896dbe5cb9899417d9e16d8622e5c Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Jo=C3=A3o=20Campos?= <0heyjc@gmail.com>
 Date: Sun, 22 Nov 2026 02:06:50 +0000
 Subject: [PATCH] Give the app its Couchdogs identity
@@ -205,7 +205,7 @@ index edbfd3a9..442057c3 100644
  </resources>
 \ No newline at end of file
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index b20e8bee..61ee3073 100644
+index b20e8bee..55fd47fa 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
 @@ -303,4 +303,9 @@
@@ -216,7 +216,7 @@ index b20e8bee..61ee3073 100644
 +    <!-- Couchdogs identity -->
 +    <string name="category_about">About</string>
 +    <string name="title_about">About Couchdogs</string>
-+    <string name="about_text">Couchdogs client %1$s, based on Moonlight %2$s by the Moonlight Game Streaming Project.\n\n&lt;a href="https://github.com/moonlight-stream/moonlight-android"&gt;Moonlight project&lt;/a&gt;\n&lt;a href="https://github.com/citizenjc/couchdogs"&gt;Couchdogs project&lt;/a&gt;</string>
++    <string name="about_text">Couchdogs client %1$s, based on Moonlight %2$s by the Moonlight Game Streaming Project.&lt;br&gt;&lt;br&gt;&lt;a href="https://github.com/moonlight-stream/moonlight-android"&gt;Moonlight project&lt;/a&gt;&lt;br&gt;&lt;a href="https://github.com/citizenjc/couchdogs"&gt;Couchdogs project&lt;/a&gt;</string>
  </resources>
 diff --git a/app/src/main/res/xml/preferences.xml b/app/src/main/res/xml/preferences.xml
 index 5b09082b..fa5947cf 100644
