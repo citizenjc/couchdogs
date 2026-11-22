@@ -1,0 +1,238 @@
+From 33589cca5255e10234f60fd95df27a19c4fbcd32 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Jo=C3=A3o=20Campos?= <0heyjc@gmail.com>
+Date: Sun, 22 Nov 2026 02:06:50 +0000
+Subject: [PATCH] Give the app its Couchdogs identity
+
+The application id becomes org.couchdogs.client, so the client installs
+beside stock Moonlight (com.limelight) without sharing its identity.
+The launcher label says Couchdogs, and the icons (all densities, the
+adaptive foreground, the TV banner) ship as assets at upstream's own
+paths, applied by apply.sh before this patch; the adaptive icon's
+background colour becomes the brand warm white here.
+
+Only the nonRoot flavor is built: the root flavor's evdev input code
+needs a rooted device, and AGP 9 removed the old variantFilter, so
+beforeVariants disables it. The release version comes from the client-v
+tag (COUCHDOGS_CLIENT_VERSION, "dev" without it), the versionCode from
+CI (CLIENT_VERSION_CODE, upstream's without it). About, which upstream
+does not have, shows both the client and the upstream Moonlight version
+and links both projects; its strings live in the default values/ only,
+translations are not swept.
+
+Signing reads the ANDROID_KEYSTORE_* environment and falls back to the
+debug key when unset, so every build produces an installable APK. The
+namespace stays com.limelight and Moonlight's own ids are untouched, as
+upstream's comment above asks of derived projects.
+
+Couchdogs client, GPLv3, based on moonlight-android by the Moonlight Game
+Streaming Project (https://github.com/moonlight-stream/moonlight-android);
+Couchdogs repository: https://github.com/citizenjc/couchdogs
+---
+ app/build.gradle                              | 65 ++++++++++++++++---
+ .../preferences/AboutPreference.java          | 45 +++++++++++++
+ .../res/values/ic_launcher_background.xml     |  4 +-
+ app/src/main/res/values/strings.xml           |  5 ++
+ app/src/main/res/xml/preferences.xml          |  4 ++
+ 5 files changed, 114 insertions(+), 9 deletions(-)
+ create mode 100644 app/src/main/java/com/limelight/preferences/AboutPreference.java
+
+diff --git a/app/build.gradle b/app/build.gradle
+index c9cc3e47..3887c1f2 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -11,8 +11,17 @@ android {
+         minSdk 21
+         targetSdk 36
+ 
+-        versionName "12.2"
+-        versionCode = 315
++        // Couchdogs: the release version comes from the client-v tag; CI
++        // passes X.Y.Z through COUCHDOGS_CLIENT_VERSION, local and dispatch
++        // builds keep "dev". About shows it next to the upstream Moonlight
++        // version, which must track the release pinned in UPSTREAM.
++        def couchdogsVersion = System.getenv("COUCHDOGS_CLIENT_VERSION") ?: "dev"
++        versionName couchdogsVersion
++        // CI picks a versionCode that rises across releases; without it
++        // (local builds) upstream's is kept.
++        versionCode = Integer.parseInt(System.getenv("CLIENT_VERSION_CODE") ?: "315")
++        buildConfigField "String", "COUCHDOGS_CLIENT_VERSION", "\"${couchdogsVersion}\""
++        buildConfigField "String", "MOONLIGHT_VERSION", "\"12.2\""
+ 
+         // Generate native debug symbols to allow Google Play to symbolicate our native crashes
+         ndk.debugSymbolLevel = 'FULL'
+@@ -49,7 +58,10 @@ android {
+                 }
+             }
+ 
+-            applicationId "com.limelight"
++            // Couchdogs: our own application id, so the client installs
++            // beside stock Moonlight (com.limelight) without sharing its
++            // pairing identity.
++            applicationId "org.couchdogs.client"
+             dimension "root"
+             buildConfigField "boolean", "ROOT_BUILD", "false"
+         }
+@@ -81,11 +93,26 @@ android {
+         }
+     }
+ 
++    signingConfigs {
++        // Couchdogs: release signing from the CI environment only; the key
++        // never lives in this repo. ANDROID_KEYSTORE_FILE and the matching
++        // passwords come from the client-signing environment.
++        couchdogs {
++            def keystoreFile = System.getenv("ANDROID_KEYSTORE_FILE")
++            if (keystoreFile != null) {
++                storeFile file(keystoreFile)
++                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
++                keyAlias System.getenv("ANDROID_KEYSTORE_ALIAS")
++                keyPassword System.getenv("ANDROID_KEYSTORE_KEY_PASSWORD")
++            }
++        }
++    }
++
+     buildTypes {
+         debug {
+             applicationIdSuffix ".debug"
+-            resValue "string", "app_label", "Moonlight (Debug)"
+-            resValue "string", "app_label_root", "Moonlight (Root Debug)"
++            resValue "string", "app_label", "Couchdogs (Debug)"
++            resValue "string", "app_label_root", "Couchdogs (Root Debug)"
+         }
+         release {
+             // To whomever is releasing/using an APK in release mode with
+@@ -118,9 +145,21 @@ android {
+             // is to please change the applicationId before you publish.
+             //
+             // TL;DR: Leave the following line alone!
+-            applicationIdSuffix ".unofficial"
+-            resValue "string", "app_label", "Moonlight"
+-            resValue "string", "app_label_root", "Moonlight (Root)"
++            //
++            // Couchdogs: we did exactly what upstream asks above (our own
++            // applicationId, org.couchdogs.client), so Moonlight's
++            // ".unofficial" suffix on their id has no purpose here and is
++            // removed.
++            //
++            // Releases are signed with the Couchdogs key from the
++            // ANDROID_KEYSTORE_* env; without them (local builds, and CI's
++            // workflow_dispatch check run) the debug key signs the APK so it
++            // still installs.
++            signingConfig System.getenv("ANDROID_KEYSTORE_FILE") != null ?
++                    signingConfigs.couchdogs : signingConfigs.debug
++
++            resValue "string", "app_label", "Couchdogs"
++            resValue "string", "app_label_root", "Couchdogs (Root)"
+ 
+             minifyEnabled true
+             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+@@ -151,3 +190,13 @@ dependencies {
+ 
+     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
+ }
++
++androidComponents {
++    // Couchdogs ships only the nonRoot flavor: the root flavor's evdev input
++    // code needs a rooted device, and the Couchdogs server never requires it.
++    // AGP 9 removed the old variantFilter DSL; beforeVariants is its
++    // replacement.
++    beforeVariants(selector().withFlavor("root", "root")) { variantBuilder ->
++        variantBuilder.enable = false
++    }
++}
+diff --git a/app/src/main/java/com/limelight/preferences/AboutPreference.java b/app/src/main/java/com/limelight/preferences/AboutPreference.java
+new file mode 100644
+index 00000000..7abf2cb5
+--- /dev/null
++++ b/app/src/main/java/com/limelight/preferences/AboutPreference.java
+@@ -0,0 +1,45 @@
++package com.limelight.preferences;
++
++import android.app.AlertDialog;
++import android.content.Context;
++import android.os.Build;
++import android.preference.Preference;
++import android.text.Html;
++import android.text.method.LinkMovementMethod;
++import android.util.AttributeSet;
++import android.widget.TextView;
++
++import com.limelight.BuildConfig;
++import com.limelight.R;
++
++// Couchdogs identity: an About entry in the settings screen that credits
++// Moonlight and links both projects. Upstream has no About, so the text
++// lives only in the default values/strings.xml (translations are not
++// swept, like the desktop ruling).
++public class AboutPreference extends Preference {
++    public AboutPreference(Context context, AttributeSet attrs) {
++        super(context, attrs);
++    }
++
++    @Override
++    public void onClick() {
++        String message = getContext().getString(R.string.about_text,
++                BuildConfig.COUCHDOGS_CLIENT_VERSION, BuildConfig.MOONLIGHT_VERSION);
++
++        TextView textView = new TextView(getContext());
++        int padding = (int) (20 * getContext().getResources().getDisplayMetrics().density);
++        textView.setPadding(padding, padding / 2, padding, 0);
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
++            textView.setText(Html.fromHtml(message, Html.FROM_HTML_MODE_LEGACY));
++        } else {
++            textView.setText(Html.fromHtml(message));
++        }
++        textView.setMovementMethod(LinkMovementMethod.getInstance());
++
++        new AlertDialog.Builder(getContext())
++                .setTitle(R.string.title_about)
++                .setView(textView)
++                .setPositiveButton(android.R.string.ok, null)
++                .show();
++    }
++}
+diff --git a/app/src/main/res/values/ic_launcher_background.xml b/app/src/main/res/values/ic_launcher_background.xml
+index edbfd3a9..442057c3 100644
+--- a/app/src/main/res/values/ic_launcher_background.xml
++++ b/app/src/main/res/values/ic_launcher_background.xml
+@@ -1,4 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-  <color name="ic_launcher_background">#565C64</color>
++  <!-- Couchdogs: the adaptive icon's background is the brand warm white
++       behind the mark (the foreground is couchdogs-mark on transparency). -->
++  <color name="ic_launcher_background">#FAF7F2</color>
+ </resources>
+\ No newline at end of file
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index b20e8bee..61ee3073 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -303,4 +303,9 @@
+     <string name="analogscroll_none">None (both sticks move the mouse)</string>
+     <string name="analogscroll_right">Right analog stick</string>
+     <string name="analogscroll_left">Left analog stick</string>
++
++    <!-- Couchdogs identity -->
++    <string name="category_about">About</string>
++    <string name="title_about">About Couchdogs</string>
++    <string name="about_text">Couchdogs client %1$s, based on Moonlight %2$s by the Moonlight Game Streaming Project.\n\n&lt;a href="https://github.com/moonlight-stream/moonlight-android"&gt;Moonlight project&lt;/a&gt;\n&lt;a href="https://github.com/citizenjc/couchdogs"&gt;Couchdogs project&lt;/a&gt;</string>
+ </resources>
+diff --git a/app/src/main/res/xml/preferences.xml b/app/src/main/res/xml/preferences.xml
+index 5b09082b..fa5947cf 100644
+--- a/app/src/main/res/xml/preferences.xml
++++ b/app/src/main/res/xml/preferences.xml
+@@ -269,6 +269,10 @@
+             android:summary="@string/summary_enable_post_stream_toast"
+             android:defaultValue="false"/>
+     </PreferenceCategory>
++    <PreferenceCategory android:title="@string/category_about">
++        <com.limelight.preferences.AboutPreference
++            android:title="@string/title_about" />
++    </PreferenceCategory>
+     <!--PreferenceCategory android:title="@string/category_help"
+         android:key="category_help">
+         <com.limelight.preferences.WebLauncherPreference
+-- 
+2.39.5
+
