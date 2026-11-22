@@ -1,6 +1,6 @@
-From a16a2e186f7ee36dc48b6193847a25a67174c0a3 Mon Sep 17 00:00:00 2001
+From 09c145e69af968d57cf01b2bf68642a4dd333ced Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Jo=C3=A3o=20Campos?= <0heyjc@gmail.com>
-Date: Sun, 22 Nov 2026 01:31:22 +0000
+Date: Sun, 22 Nov 2026 01:41:35 +0000
 Subject: [PATCH] Open Couchdogs servers first and straight into the Couchdogs
  app
 
@@ -17,10 +17,17 @@ cold start opens that host's "Couchdogs" app through the same
 launcher as the CLI "stream <host> <app>" mode, showing "Opening
 Couchdogs on <host>" with Cancel (B, Esc, Back, click). A host
 that has not answered paired within 10 seconds lands on the host
-list; ending the stream lands on that host's app grid as Moonlight
-always does. The behaviour is once per process, never after a
-stream ends, and a new "Open Couchdogs on start" setting (default
-on) turns it off.
+list, and so does a connect failure during the opening state,
+bounded by the same window; ending the stream lands on that
+host's app grid as Moonlight always does. The behaviour is once
+per process, never after a stream ends, and a new "Open Couchdogs
+on start" setting (default on) turns it off.
+
+The launcher path stays Moonlight's own: ComputerSeeker now also
+acts on a matching host that is already online (a stable host
+emits nothing further, which would otherwise run the seek into
+its timeout) and releases its polling reference when abandoned;
+the CLI launcher looks the app up as soon as the host is found.
 
 The decision logic is Qt-free (app/couchdogs/autoopen.h) so it can
 be tested with a plain C++ compiler (tests/autoopen_test.cpp, run
@@ -31,22 +38,25 @@ Streaming Project (https://github.com/moonlight-stream/moonlight-qt).
 ---
  app/app.pro                           |   5 +-
  app/backend/computermanager.cpp       |   5 +
- app/backend/nvcomputer.cpp            |  13 +++
+ app/backend/computerseeker.cpp        |  28 ++++
+ app/backend/computerseeker.h          |   2 +
+ app/backend/nvcomputer.cpp            |  13 ++
  app/backend/nvcomputer.h              |   3 +
- app/couchdogs/autoopen.h              | 102 ++++++++++++++++++
- app/couchdogs/autoopencontroller.cpp  | 146 ++++++++++++++++++++++++++
- app/couchdogs/autoopencontroller.h    |  58 ++++++++++
- app/gui/CouchdogsOpenDialog.qml       | 142 +++++++++++++++++++++++++
- app/gui/PcView.qml                    |  72 ++++++++++++-
+ app/cli/startstream.cpp               |  48 +++++--
+ app/couchdogs/autoopen.h              | 110 ++++++++++++++++
+ app/couchdogs/autoopencontroller.cpp  | 155 ++++++++++++++++++++++
+ app/couchdogs/autoopencontroller.h    |  58 +++++++++
+ app/gui/CouchdogsOpenDialog.qml       | 180 ++++++++++++++++++++++++++
+ app/gui/PcView.qml                    |  74 ++++++++++-
  app/gui/SettingsView.qml              |  11 ++
- app/gui/computermodel.cpp             |   6 ++
+ app/gui/computermodel.cpp             |   6 +
  app/gui/computermodel.h               |   4 +-
  app/main.cpp                          |   2 +
  app/qml.qrc                           |   1 +
- app/settings/streamingpreferences.cpp |   6 ++
- app/settings/streamingpreferences.h   |   8 ++
- app/streaming/session.cpp             |   8 ++
- 17 files changed, 588 insertions(+), 4 deletions(-)
+ app/settings/streamingpreferences.cpp |  15 +++
+ app/settings/streamingpreferences.h   |  13 ++
+ app/streaming/session.cpp             |  11 ++
+ 20 files changed, 726 insertions(+), 18 deletions(-)
  create mode 100644 app/couchdogs/autoopen.h
  create mode 100644 app/couchdogs/autoopencontroller.cpp
  create mode 100644 app/couchdogs/autoopencontroller.h
@@ -91,6 +101,65 @@ index 96177da7..a960f74d 100644
          return host1->name.toLower() < host2->name.toLower();
      });
      return hosts;
+diff --git a/app/backend/computerseeker.cpp b/app/backend/computerseeker.cpp
+index 574098a6..2fd0c9d2 100644
+--- a/app/backend/computerseeker.cpp
++++ b/app/backend/computerseeker.cpp
+@@ -19,6 +19,16 @@ ComputerSeeker::ComputerSeeker(ComputerManager *manager, QString computerName, Q
+             this, &ComputerSeeker::onComputerUpdated);
+ }
+ 
++ComputerSeeker::~ComputerSeeker()
++{
++    // The timer still running means the seek never completed (found or
++    // timed out), so our startPolling() reference is still held; release
++    // it or host polling never returns to its previous state.
++    if (m_TimeoutTimer->isActive()) {
++        m_ComputerManager->stopPollingAsync();
++    }
++}
++
+ void ComputerSeeker::start(int timeout)
+ {
+     m_TimeoutTimer->start(timeout);
+@@ -33,6 +43,24 @@ void ComputerSeeker::start(int timeout)
+     }
+ 
+     m_ComputerManager->startPolling();
++
++    // A matching host may already be online when we start seeking (the
++    // Couchdogs auto-open opens one), and a host whose state then stays
++    // stable emits nothing further, which would run the seek into its
++    // timeout. Act on the current state too, queued: a connection made
++    // during an ongoing computerStateChanged emission is not invoked for
++    // it.
++    NvComputer* matchingComputer = findMatchingComputer();
++    if (matchingComputer && isOnline(matchingComputer)) {
++        QMetaObject::invokeMethod(this, [this]() {
++            NvComputer* computer = findMatchingComputer();
++            if (m_TimeoutTimer->isActive() && computer && isOnline(computer)) {
++                m_ComputerManager->stopPollingAsync();
++                m_TimeoutTimer->stop();
++                emit computerFound(computer);
++            }
++        }, Qt::QueuedConnection);
++    }
+ }
+ 
+ void ComputerSeeker::onComputerUpdated(NvComputer *computer)
+diff --git a/app/backend/computerseeker.h b/app/backend/computerseeker.h
+index 98adfabd..17e148d5 100644
+--- a/app/backend/computerseeker.h
++++ b/app/backend/computerseeker.h
+@@ -12,6 +12,8 @@ class ComputerSeeker : public QObject
+ public:
+     explicit ComputerSeeker(ComputerManager *manager, QString computerName, QObject *parent = nullptr);
+ 
++    ~ComputerSeeker();
++
+     void start(int timeout);
+ 
+ signals:
 diff --git a/app/backend/nvcomputer.cpp b/app/backend/nvcomputer.cpp
 index 60f06e01..cf5a8e6e 100644
 --- a/app/backend/nvcomputer.cpp
@@ -171,12 +240,92 @@ index 3e9c828e..a90c2d90 100644
      // Remember to update isEqualSerialized() when adding fields here!
  
      // Synchronization
+diff --git a/app/cli/startstream.cpp b/app/cli/startstream.cpp
+index 5f79b555..84352252 100644
+--- a/app/cli/startstream.cpp
++++ b/app/cli/startstream.cpp
+@@ -51,8 +51,6 @@ public:
+     void handleEvent(Event event)
+     {
+         Q_Q(Launcher);
+-        Session* session;
+-        NvApp app;
+ 
+         switch (event.type) {
+         // Occurs when CliStartStreamSegue becomes visible and the UI calls launcher's execute()
+@@ -84,6 +82,14 @@ public:
+                     m_Computer = event.computer;
+                     m_TimeoutTimer->start(APP_SEEK_TIMEOUT);
+                     emit q->searchingApp();
++
++                    // The host may already have been online with its app
++                    // list in place when we started seeking (the Couchdogs
++                    // auto-open opens such a host); a host whose state then
++                    // stays stable emits nothing further, which would run
++                    // the app seek into its timeout. Look the app up now
++                    // too; ComputerUpdated does the same on each change.
++                    tryLaunchApp();
+                 } else {
+                     m_State = StateFailure;
+                     QString msg = QObject::tr("Computer %1 has not been paired. "
+@@ -96,18 +102,7 @@ public:
+         // Occurs when a computer is updated
+         case Event::ComputerUpdated:
+             if (m_State == StateSeekApp) {
+-                int index = getAppIndex();
+-                if (-1 != index) {
+-                    app = m_Computer->appList[index];
+-                    m_TimeoutTimer->stop();
+-                    if (isNotStreaming() || isStreamingApp(app)) {
+-                        m_State = StateStartSession;
+-                        session = new Session(m_Computer, app, m_Preferences);
+-                        emit q->sessionCreated(app.name, session);
+-                    } else {
+-                        emit q->appQuitRequired(getCurrentAppName());
+-                    }
+-                }
++                tryLaunchApp();
+             }
+             break;
+         // Occurs when there was another app running on computer and user accepted quit
+@@ -140,6 +135,31 @@ public:
+         }
+     }
+ 
++    // Completes the app seek when the app is in the host's current app
++    // list: starts the session, or asks to quit another running app.
++    // Called both on ComputerFound and on each ComputerUpdated, because
++    // a host whose state stays stable emits nothing further.
++    void tryLaunchApp()
++    {
++        Q_Q(Launcher);
++
++        int index = getAppIndex();
++        if (-1 == index) {
++            return;
++        }
++
++        m_TimeoutTimer->stop();
++
++        NvApp app = m_Computer->appList[index];
++        if (isNotStreaming() || isStreamingApp(app)) {
++            m_State = StateStartSession;
++            emit q->sessionCreated(app.name, new Session(m_Computer, app, m_Preferences));
++        }
++        else {
++            emit q->appQuitRequired(getCurrentAppName());
++        }
++    }
++
+     int getAppIndex() const
+     {
+         for (int i = 0; i < m_Computer->appList.length(); i++) {
 diff --git a/app/couchdogs/autoopen.h b/app/couchdogs/autoopen.h
 new file mode 100644
-index 00000000..f89c50bf
+index 00000000..a6478d9c
 --- /dev/null
 +++ b/app/couchdogs/autoopen.h
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,110 @@
 +// The Couchdogs auto-open decision logic. This header is Qt-free so
 +// it can be unit tested with a plain C++ compiler (tests/autoopen_test,
 +// run by client/moonlight-qt/tests/run.sh) and reused unchanged on any
@@ -238,10 +387,12 @@ index 00000000..f89c50bf
 +// Off: the setting is disabled, this is not a cold start, an open was
 +//   already attempted in this process, or no Couchdogs host is
 +//   remembered.
++// GiveUp: the 10 second cold-start window has passed (checked first: a
++//   host that answers late must not pop the opening state over
++//   whatever the user is doing), or the remembered host answered but
++//   is unpaired or not a Couchdogs server (pairing or picking it is
++//   the user's call).
 +// Open: the remembered host is online, paired and a Couchdogs server.
-+// GiveUp: the remembered host answered but is unpaired or not a
-+//   Couchdogs server (pairing or picking it is the user's call), or
-+//   the 10 second cold-start window has passed.
 +// Wait: everything else (the remembered host has not answered yet).
 +inline AutoOpen
 +decideAutoOpen(bool enabled, bool coldStart, bool alreadyTried,
@@ -251,6 +402,12 @@ index 00000000..f89c50bf
 +{
 +    if (!enabled || !coldStart || alreadyTried || rememberedUuid.empty()) {
 +        return AutoOpen::Off;
++    }
++
++    // The window comes before everything but the Off checks: past it,
++    // even a ready host opens nothing.
++    if (msSinceStart >= 10000) {
++        return AutoOpen::GiveUp;
 +    }
 +
 +    const HostView* remembered = nullptr;
@@ -264,7 +421,7 @@ index 00000000..f89c50bf
 +    if (remembered == nullptr) {
 +        // The remembered host is not in the list yet; wait out the
 +        // window for it to be discovered or polled.
-+        return msSinceStart >= 10000 ? AutoOpen::GiveUp : AutoOpen::Wait;
++        return AutoOpen::Wait;
 +    }
 +
 +    if (remembered->online && remembered->paired && remembered->couchdogs > 0) {
@@ -272,8 +429,8 @@ index 00000000..f89c50bf
 +    }
 +
 +    // An unpaired or non-Couchdogs host will not become openable by
-+    // waiting, and neither will a host still silent after the window.
-+    if (remembered->online || msSinceStart >= 10000) {
++    // waiting.
++    if (remembered->online) {
 +        return AutoOpen::GiveUp;
 +    }
 +
@@ -281,10 +438,10 @@ index 00000000..f89c50bf
 +}
 diff --git a/app/couchdogs/autoopencontroller.cpp b/app/couchdogs/autoopencontroller.cpp
 new file mode 100644
-index 00000000..e334043c
+index 00000000..f80cdcf3
 --- /dev/null
 +++ b/app/couchdogs/autoopencontroller.cpp
-@@ -0,0 +1,146 @@
+@@ -0,0 +1,155 @@
 +#include "autoopencontroller.h"
 +#include "autoopen.h"
 +
@@ -368,6 +525,15 @@ index 00000000..e334043c
 +
 +void CouchdogsAutoOpen::onDecideTimeout()
 +{
++    // A timer may fire early (Coarse timers by up to 5%); re-arm for
++    // the remaining window instead of deciding on an early tick, or
++    // the loop would never end.
++    const int elapsed = static_cast<int>(m_Elapsed.elapsed());
++    if (elapsed < k_ColdStartWindowMs) {
++        m_DecideTimer->start(k_ColdStartWindowMs - elapsed);
++        return;
++    }
++
 +    decide();
 +}
 +
@@ -497,10 +663,10 @@ index 00000000..27da799e
 +};
 diff --git a/app/gui/CouchdogsOpenDialog.qml b/app/gui/CouchdogsOpenDialog.qml
 new file mode 100644
-index 00000000..990b7e2e
+index 00000000..7ed5999b
 --- /dev/null
 +++ b/app/gui/CouchdogsOpenDialog.qml
-@@ -0,0 +1,142 @@
+@@ -0,0 +1,180 @@
 +import QtQuick 2.0
 +import QtQuick.Controls 2.2
 +
@@ -523,21 +689,50 @@ index 00000000..990b7e2e
 +    property string hostUuid
 +    property var launcher
 +    property bool cancelled: false
++    // "computer" while the launcher still seeks the host, "app" once it
++    // waits for the app list. A failure in the computer stage is a
++    // connect failure and lands on the host list; in the app stage it
++    // means the host has no "Couchdogs" app and lands on its app grid.
++    property string seekStage: "computer"
 +
 +    showSpinner: true
 +    standardButtons: Dialog.Cancel
 +    text: qsTr("Opening Couchdogs on %1").arg(hostName)
 +
++    // A host that stops answering after the open was decided would
++    // otherwise sit out the CLI launcher's 30 s host seek: bound the
++    // computer stage by the same 10 s as the decision itself, landing
++    // on the host list (the grid shows the host as it is).
++    Timer {
++        id: connectTimeoutTimer
++        interval: 10000
++        onTriggered: {
++            if (seekStage === "computer" && couchdogsOpenDialog.visible) {
++                couchdogsOpenDialog.cancelled = true
++                couchdogsOpenDialog.close()
++                launcher.deleteLater()
++            }
++        }
++    }
++
 +    onAboutToShow: {
 +        cancelled = false
++        seekStage = "computer"
 +
 +        // The same launcher the CLI "stream <host> <app>" mode uses.
 +        if (!launcher.isExecuted()) {
++            launcher.searchingComputer.connect(function() { seekStage = "computer" })
++            launcher.searchingApp.connect(function() {
++                seekStage = "app"
++                connectTimeoutTimer.stop()
++            })
 +            launcher.sessionCreated.connect(onSessionCreated)
 +            launcher.failed.connect(onLaunchFailed)
 +            launcher.appQuitRequired.connect(onAppQuitRequired)
 +            launcher.execute(ComputerManager)
 +        }
++
++        connectTimeoutTimer.restart()
 +    }
 +
 +    onRejected: {
@@ -545,6 +740,7 @@ index 00000000..990b7e2e
 +        // launcher is deleted rather than hidden: its host seeker
 +        // holds a polling reference and could still push a session.
 +        cancelled = true
++        connectTimeoutTimer.stop()
 +        launcher.deleteLater()
 +    }
 +
@@ -599,11 +795,18 @@ index 00000000..990b7e2e
 +
 +    function onLaunchFailed(message)
 +    {
-+        // The host has no "Couchdogs" app, or it stopped answering:
-+        // land on Moonlight's normal views and say why. AppView pops
-+        // itself back to the host list if the host is gone.
 +        couchdogsOpenDialog.close()
++        connectTimeoutTimer.stop()
 +
++        if (seekStage === "computer") {
++            // A connect failure lands on the host list, like the 10 s
++            // timeout above; the grid shows the host as it is.
++            return
++        }
++
++        // The host has no "Couchdogs" app: land on its normal app grid
++        // and say why. AppView pops itself back to the host list if
++        // the host is gone.
 +        var appView = createAppView()
 +        if (appView !== null) {
 +            stackView.push(appView)
@@ -637,14 +840,15 @@ index 00000000..990b7e2e
 +
 +        onRejected: {
 +            // Not quitting the running app: cancel the open.
-+            couchdogsOpenDialog.close()
 +            couchdogsOpenDialog.cancelled = true
++            connectTimeoutTimer.stop()
++            couchdogsOpenDialog.close()
 +            launcher.deleteLater()
 +        }
 +    }
 +}
 diff --git a/app/gui/PcView.qml b/app/gui/PcView.qml
-index e80135c1..94c0930b 100644
+index e80135c1..50bfc09b 100644
 --- a/app/gui/PcView.qml
 +++ b/app/gui/PcView.qml
 @@ -5,6 +5,7 @@ import QtQuick.Layouts 1.3
@@ -691,7 +895,7 @@ index e80135c1..94c0930b 100644
      }
  
      // Note: Any initialization done here that is critical for streaming must
-@@ -55,6 +80,22 @@ CenteredGridView {
+@@ -55,6 +80,24 @@ CenteredGridView {
              errorDialog.helpText = ""
              errorDialog.open()
          }
@@ -705,16 +909,18 @@ index e80135c1..94c0930b 100644
 +    function openCouchdogs(name, hostUuid)
 +    {
 +        // Open the host's "Couchdogs" app through the same launcher the
-+        // CLI "stream <host> <app>" mode uses, showing the opening
-+        // state with Cancel while it connects.
++        // CLI "stream <host> <app>" mode uses, matched by UUID so a
++        // name collision cannot open the wrong host. The name is only
++        // for display. Shows the opening state with Cancel while it
++        // connects.
 +        couchdogsOpenDialog.hostName = name
 +        couchdogsOpenDialog.hostUuid = hostUuid
-+        couchdogsOpenDialog.launcher = couchdogsAutoOpen.createCouchdogsLauncher(name)
++        couchdogsOpenDialog.launcher = couchdogsAutoOpen.createCouchdogsLauncher(hostUuid)
 +        couchdogsOpenDialog.open()
      }
  
      function addComplete(success, detectedPortBlocking)
-@@ -136,6 +177,22 @@ CenteredGridView {
+@@ -136,6 +179,22 @@ CenteredGridView {
              }
          }
  
@@ -737,7 +943,7 @@ index e80135c1..94c0930b 100644
          BusyIndicator {
              id: statusUnknownSpinner
              anchors.horizontalCenter: pcIcon.horizontalCenter
-@@ -240,6 +297,9 @@ CenteredGridView {
+@@ -240,6 +299,9 @@ CenteredGridView {
  
                      // Display the pairing dialog
                      pairDialog.pin = pin
@@ -747,7 +953,7 @@ index e80135c1..94c0930b 100644
                      pairDialog.open()
                  }
              } else if (!model.online) {
-@@ -294,8 +354,16 @@ CenteredGridView {
+@@ -294,8 +356,16 @@ CenteredGridView {
  
          // don't allow edits to the rest of the window while open
          property string pin : "0000"
@@ -860,7 +1066,7 @@ index 5c2c369f..de957114 100644
          <file>gui/NavigableMenu.qml</file>
          <file>gui/ErrorMessageDialog.qml</file>
 diff --git a/app/settings/streamingpreferences.cpp b/app/settings/streamingpreferences.cpp
-index 6d143af6..33c9ef88 100644
+index 6d143af6..a42833b8 100644
 --- a/app/settings/streamingpreferences.cpp
 +++ b/app/settings/streamingpreferences.cpp
 @@ -52,6 +52,8 @@
@@ -881,20 +1087,41 @@ index 6d143af6..33c9ef88 100644
  
  
      // Perform default settings updates as required based on last default version
-@@ -362,6 +366,8 @@ void StreamingPreferences::save()
+@@ -362,6 +366,17 @@ void StreamingPreferences::save()
      settings.setValue(SER_SWAPFACEBUTTONS, swapFaceButtons);
      settings.setValue(SER_CAPTURESYSKEYS, captureSysKeysMode);
      settings.setValue(SER_KEEPAWAKE, keepAwake);
 +    settings.setValue(SER_OPENCOUCHDOGS, openCouchdogsOnStart);
 +    settings.setValue(SER_LASTCOUCHDOGSUUID, lastCouchdogsUuid);
++}
++
++void StreamingPreferences::rememberCouchdogsHost(const QString& uuid)
++{
++    // Persists just this key (the same QSettings scope reload() reads):
++    // a full save() would also write the CLI stream overrides parsed
++    // into this singleton, which upstream never saves.
++    QSettings settings;
++    settings.setValue(SER_LASTCOUCHDOGSUUID, uuid);
  }
  
  int StreamingPreferences::getDefaultBitrate(int width, int height, int fps, bool yuv444)
 diff --git a/app/settings/streamingpreferences.h b/app/settings/streamingpreferences.h
-index ad611f6a..3a6f38ca 100644
+index ad611f6a..79f74b86 100644
 --- a/app/settings/streamingpreferences.h
 +++ b/app/settings/streamingpreferences.h
-@@ -157,6 +157,10 @@ public:
+@@ -14,6 +14,11 @@ public:
+     Q_INVOKABLE static int
+     getDefaultBitrate(int width, int height, int fps, bool yuv444);
+ 
++    // Persists the uuid of the last Couchdogs host streamed from, for
++    // the cold-start auto-open (couchdogs/autoopen.h), without a full
++    // save().
++    static void rememberCouchdogsHost(const QString& uuid);
++
+     Q_INVOKABLE void save();
+ 
+     void reload();
+@@ -157,6 +162,10 @@ public:
      Q_PROPERTY(bool keepAwake MEMBER keepAwake NOTIFY keepAwakeChanged)
      Q_PROPERTY(CaptureSysKeysMode captureSysKeysMode MEMBER captureSysKeysMode NOTIFY captureSysKeysModeChanged)
      Q_PROPERTY(Language language MEMBER language NOTIFY languageChanged);
@@ -905,7 +1132,7 @@ index ad611f6a..3a6f38ca 100644
  
      Q_INVOKABLE bool retranslate();
  
-@@ -200,6 +204,8 @@ public:
+@@ -200,6 +209,8 @@ public:
      Language language;
      CaptureSysKeysMode captureSysKeysMode;
      RendererSelection rendererSelection;
@@ -914,7 +1141,7 @@ index ad611f6a..3a6f38ca 100644
  
  signals:
      void displayModeChanged();
-@@ -238,6 +244,8 @@ signals:
+@@ -238,6 +249,8 @@ signals:
      void keepAwakeChanged();
      void languageChanged();
      void rendererSelectionChanged();
@@ -924,20 +1151,23 @@ index ad611f6a..3a6f38ca 100644
  private:
      explicit StreamingPreferences(QQmlEngine *qmlEngine);
 diff --git a/app/streaming/session.cpp b/app/streaming/session.cpp
-index d520d48e..3c40d8a5 100644
+index d520d48e..cb228633 100644
 --- a/app/streaming/session.cpp
 +++ b/app/streaming/session.cpp
-@@ -586,6 +586,14 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
+@@ -586,6 +586,17 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
        m_AudioSampleCount(0),
        m_DropAudioEndTime(0)
  {
 +    // Remember the last Couchdogs host we streamed from, by its unique
 +    // id: the next cold start opens straight into it
-+    // (couchdogs/autoopen.h). Streaming an ordinary host does not
-+    // clear the memory.
++    // (couchdogs/autoopen.h). Streaming an ordinary host does not clear
++    // the memory, and only this one key is written to settings: a full
++    // save() would also persist command-line stream overrides that
++    // upstream never saves.
++    QReadLocker lock(&m_Computer->lock);
 +    if (m_Computer->couchdogs > 0 && m_Preferences->lastCouchdogsUuid != m_Computer->uuid) {
 +        m_Preferences->lastCouchdogsUuid = m_Computer->uuid;
-+        m_Preferences->save();
++        m_Preferences->rememberCouchdogsHost(m_Computer->uuid);
 +    }
  }
  

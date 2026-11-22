@@ -34,6 +34,10 @@ int main()
     assert(decideAutoOpen(true, true, false, "uuid-a", hosts, 0) == AutoOpen::Open);
     assert(decideAutoOpen(true, true, false, "uuid-a", hosts, 9999) == AutoOpen::Open);
 
+    // givesUpAtWindowEvenIfReady: past the 10 s window nothing opens,
+    // not even a remembered host that is online, paired and Couchdogs.
+    assert(decideAutoOpen(true, true, false, "uuid-a", hosts, 10000) == AutoOpen::GiveUp);
+
     // waitsWhileOffline
     hosts = { host("uuid-a", false, true, 1) };
     assert(decideAutoOpen(true, true, false, "uuid-a", hosts, 5000) == AutoOpen::Wait);
