@@ -44,6 +44,13 @@ function node() {
            appendChild(kid) { this.kids.push(kid); },
            replaceChildren(...kids) { this.kids = kids; }, remove() {}, onclick: null };
 }
+// All the words a built element shows, so a test can check text without the
+// tree's shape.
+function textOf(n) {
+  if (n == null) return "";
+  if (typeof n === "string") return n;
+  return (n.textContent || "") + (n.kids || []).map(textOf).join(" ");
+}
 
 const events = [];
 let me = false;
@@ -56,7 +63,10 @@ const history = { replaceState(state, title, url) { events.push(["url", url]); l
 function reply(status, body) { return Promise.resolve({ ok: status === 200, status, json: async () => body }); }
 function fakeFetch(path, opts) {
   if (opts && opts.method === "POST") {
-    events.push(["post", path, JSON.parse(opts.body || "null")]);
+    // The Bluetooth section's scan post is its own poll; it does not belong to
+    // the sign-in stream these tests read.
+    if (path !== "/api/bluetooth") events.push(["post", path, JSON.parse(opts.body || "null")]);
+    if (path === "/api/bluetooth") return Bluetooth.fetch(path, opts);
     if (path === "/api/login") {
       if (!loginOk) return reply(401, { error: "wrong sign-in code" });
       me = true;
@@ -67,9 +77,24 @@ function fakeFetch(path, opts) {
   if (path === "/api/me") return reply(200, { signed_in: me, wizard: false });
   if (path === "/api/pair") return reply(200, { pending: [] });
   if (path === "/api/devices") return reply(200, { devices: [] });
+  if (path === "/api/bluetooth") return Bluetooth.fetch(path, opts);
   if (path === "/api/store") return reply(200, { apps: storeApps });
   return reply(404, {});
 }
+// The Bluetooth section (ADR 0038): a list scripted per test, and every call it
+// makes recorded, so a test can see the 30 s scan and the pair and forget posts.
+const Bluetooth = {
+  devices: [], problem: null, calls: [],
+  fetch(path, opts) {
+    const body = opts && opts.body ? JSON.parse(opts.body) : null;
+    this.calls.push([path, body]);
+    if (body && (body.op === "scan" || body.op === "pair" || body.op === "forget")) {
+      return reply(200, { available: true, problem: null, scanning: false, devices: this.devices });
+    }
+    return reply(200, { available: !this.problem, problem: this.problem, scanning: false,
+                        devices: this.devices });
+  },
+};
 
 const sandbox = {
   console, URLSearchParams, fetch: fakeFetch, location, history,
@@ -143,6 +168,33 @@ const out = {};
   out.store = { same, redrawn: elm("store-play").kids[0] !== first,
                 tiles: elm("store-play").kids.length };
 
+  // The Bluetooth section (ADR 0038): a scan first, then the list. Pair and
+  // Forget send the address as the request's key; the page never shows one.
+  Bluetooth.calls.length = 0;
+  Bluetooth.devices = [
+    { address: "AA:BB:CC:DD:EE:01", name: "Pad", kind: "pad", paired: false, connected: false, state: null },
+    { address: "AA:BB:CC:DD:EE:02", name: "Remote", kind: "remote", paired: true, connected: true, state: null },
+  ];
+  run("btDrawn = ''; btScanned = 0; drawBluetooth()");
+  await tick(); await tick();
+  const listKids = () => elm("bluetooth-list").kids.map(textOf);
+  out.bluetooth = { calls: Bluetooth.calls.slice(), rows: listKids(),
+                    note: elm("bluetooth-note").textContent };
+  Bluetooth.calls.length = 0;
+  run('btPair({ address: "AA:BB:CC:DD:EE:01", name: "Pad" })');
+  await tick(); await tick();
+  run('btForget({ address: "AA:BB:CC:DD:EE:02", name: "Remote" })');
+  await tick(); await tick();
+  out.bluetoothOps = Bluetooth.calls.filter((c) => c[1] && c[1].op)
+    .map((c) => [c[0], c[1]]);
+  // No adapter: the runner's problem line instead of a list.
+  Bluetooth.problem = "no Bluetooth adapter";
+  Bluetooth.devices = [];
+  run("btDrawn = ''; drawBluetooth()");
+  await tick(); await tick();
+  out.bluetoothProblem = { note: elm("bluetooth-note").textContent,
+                           hidden: elm("bluetooth-note").hidden };
+
   process.stdout.write(JSON.stringify(out));
 })();
 """
@@ -212,3 +264,25 @@ def test_a_scan_when_signed_in_still_cleans_the_address(seen):
 def test_the_store_poll_keeps_tiles_that_did_not_change(seen):
     # A rebuilt tile fetches its icon again (no-store) and loses the focus.
     assert seen["store"] == {"same": True, "redrawn": True, "tiles": 1}
+
+
+def test_the_bluetooth_section_scans_then_lists_name_kind_and_state(seen):
+    bt = seen["bluetooth"]
+    # The first look asks for a scan (a minute of looking), then reads the list.
+    assert bt["calls"][0] == ["/api/bluetooth", {"op": "scan"}]
+    assert bt["note"] == ""
+    assert "Pad" in bt["rows"][0] and "Controller" in bt["rows"][0]
+    assert "Remote" in bt["rows"][1] and "connected" in bt["rows"][1]
+    # An address is the request's key, never text on the page.
+    assert all("AA:BB" not in row for row in bt["rows"])
+
+
+def test_bluetooth_pair_and_forget_send_the_address_only_in_the_body(seen):
+    assert seen["bluetoothOps"] == [
+        ["/api/bluetooth", {"op": "pair", "address": "AA:BB:CC:DD:EE:01"}],
+        ["/api/bluetooth", {"op": "forget", "address": "AA:BB:CC:DD:EE:02"}],
+    ]
+
+
+def test_an_unavailable_adapter_shows_the_runners_problem(seen):
+    assert seen["bluetoothProblem"] == {"note": "no Bluetooth adapter", "hidden": False}

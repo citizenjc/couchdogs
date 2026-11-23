@@ -31,6 +31,11 @@ read-only), not a copy.
   GET  /api/household, POST /api/household/wizard             as the runner answers
   GET  /api/typing, POST /api/type {screen, text | key}       as the runner answers:
                                   type into the app in front on a screen (ADR 0038)
+  GET  /api/bluetooth, POST /api/bluetooth {op: scan|pair|forget, address?}
+                                  as the runner answers: the household's Bluetooth
+                                  (ADR 0038), so a phone pairs a remote that
+                                  auto-pair skipped. MAC addresses are request
+                                  keys only, never text
 
 Every POST needs Content-Type: application/json: with SameSite=Strict that
 keeps another site's form from acting. Every request needs a Host that is an
@@ -315,7 +320,8 @@ def make_server(shell: RunnerShell, static: Path, host: str, port: int,
                 routes = {"/api/pair": lambda: {"pending": shell.pair.pending()},
                           "/api/devices": shell.devices,
                           "/api/store": shell.store, "/api/household": shell.household,
-                          "/api/typing": lambda: shell._runner("GET", "/typing", relay_all=True)}
+                          "/api/typing": lambda: shell._runner("GET", "/typing", relay_all=True),
+                          "/api/bluetooth": shell.bluetooth}
                 if path not in routes:
                     return self.reply(404, {"error": "not found"})
                 try:
@@ -349,7 +355,8 @@ def make_server(shell: RunnerShell, static: Path, host: str, port: int,
             open_routes = ("/api/login", "/api/logout")
             signed_routes = ("/api/pair", "/api/store/install", "/api/store/remove", "/api/signout",
                              "/api/household/wizard",
-                             "/api/devices/rename", "/api/devices/forget", "/api/type")
+                             "/api/devices/rename", "/api/devices/forget", "/api/type",
+                             "/api/bluetooth")
             if path not in open_routes + signed_routes:
                 return self.reply(404, {"error": "not found"})
             body = self.body()
@@ -394,6 +401,14 @@ def make_server(shell: RunnerShell, static: Path, host: str, port: int,
                 if not isinstance(fields.get("screen"), str):
                     return self.reply(400, {"error": 'expected {"screen": ..., "text" or "key": ...}'})
                 return self.api(lambda: shell._runner("POST", "/type", fields, relay_all=True))
+            if path == "/api/bluetooth":
+                op, address = body.get("op"), body.get("address")
+                if op not in ("scan", "pair", "forget"):
+                    return self.reply(400, {"error": 'expected {"op": "scan" | "pair" | "forget"}'})
+                fields = {"op": op}
+                if isinstance(address, str) and address:
+                    fields["address"] = address
+                return self.api(lambda: shell.bluetooth_op(fields))
             if path in ("/api/devices/rename", "/api/devices/forget"):
                 # Checked as the shell checks them; the server cleans the name.
                 id, name = body.get("id"), body.get("name")

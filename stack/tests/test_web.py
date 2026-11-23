@@ -65,6 +65,11 @@ def runner():
                 return self.reply(200, {"screens": [{"screen": "tv", "title": "The TV"}]})
             if self.path == "/type":
                 return self.reply(200, {"sent": 1})
+            if self.path == "/bluetooth":
+                return self.reply(200, {"available": True, "problem": None, "scanning": False,
+                                        "devices": [{"address": "AA:BB:CC:DD:EE:01", "name": "Pad",
+                                                     "kind": "pad", "paired": False,
+                                                     "connected": False, "state": None}]})
             self.reply(404, {"error": "unknown"})
 
         def do_GET(self):
@@ -292,10 +297,11 @@ def test_malformed_cookie_is_not_signed_in(lan, cookie):
 
 # --- signed-in routes -----------------------------------------------------------
 
-GETS = ["/api/pair", "/api/store", "/api/household", "/api/typing"]
+GETS = ["/api/pair", "/api/store", "/api/household", "/api/typing", "/api/bluetooth"]
 POSTS = [("/api/pair", {"id": "d1", "pin": "1234"}), ("/api/store/install", {"app_id": "plex"}),
          ("/api/store/remove", {"app_id": "plex"}), ("/api/signout", {}),
-         ("/api/household/wizard", {"apps": []}), ("/api/type", {"screen": "tv", "text": "hi"})]
+         ("/api/household/wizard", {"apps": []}), ("/api/type", {"screen": "tv", "text": "hi"}),
+         ("/api/bluetooth", {"op": "scan"})]
 
 
 @pytest.mark.parametrize("path", GETS)
@@ -414,6 +420,20 @@ def test_typed_text_is_never_logged(lan, runner, capsys):
     lan.json("POST", "/api/type", {"screen": "tv", "text": "hunter2 secret"}, {**JSON, **COOKIE})
     out = capsys.readouterr()
     assert "hunter2" not in out.out + out.err
+
+
+def test_bluetooth_relays_the_runners_answer_and_passes_op_and_address(lan, runner):
+    # ADR 0038 amendment: the LAN page's list, pair and forget are the runner's.
+    status, body, _ = lan.json("GET", "/api/bluetooth", headers=COOKIE)
+    assert status == 200 and body["devices"][0]["name"] == "Pad"
+    assert ("GET", "/bluetooth", None) in runner["calls"]
+    assert lan.json("POST", "/api/bluetooth", {"op": "pair", "address": "AA:BB:CC:DD:EE:01"},
+                    {**JSON, **COOKIE})[0] == 200
+    assert ("POST", "/bluetooth", {"op": "pair", "address": "AA:BB:CC:DD:EE:01"}) in runner["calls"]
+    # A scan needs no address; a junk op never reaches the runner.
+    assert lan.json("POST", "/api/bluetooth", {"op": "scan"}, {**JSON, **COOKIE})[0] == 200
+    assert ("POST", "/bluetooth", {"op": "scan"}) in runner["calls"]
+    assert lan.json("POST", "/api/bluetooth", {"op": "toggle"}, {**JSON, **COOKIE})[0] == 400
 
 
 # --- request hygiene --------------------------------------------------------------
