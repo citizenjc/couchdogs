@@ -1,4 +1,4 @@
-From 3bc0c3f724bd66f4838b90696a9f6faf389a9d6b Mon Sep 17 00:00:00 2001
+From 8c4560fb98d37bb099b5cc4e404690a72676bb06 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Jo=C3=A3o=20Campos?= <0heyjc@gmail.com>
 Date: Sun, 22 Nov 2026 00:59:49 +0000
 Subject: [PATCH 1/5] Give the app its Couchdogs identity, fully
@@ -58,10 +58,10 @@ Couchdogs repository: https://github.com/citizenjc/couchdogs
  app/languages/qml_et.ts                       | 38 +++----
  app/languages/qml_fr.ts                       | 76 +++++++-------
  app/languages/qml_he.ts                       | 38 +++----
- app/languages/qml_hi.ts                       | 46 ++++-----
+ app/languages/qml_hi.ts                       | 44 ++++-----
  app/languages/qml_hu.ts                       | 76 +++++++-------
  app/languages/qml_it.ts                       | 76 +++++++-------
- app/languages/qml_ja.ts                       | 80 +++++++--------
+ app/languages/qml_ja.ts                       | 76 +++++++-------
  app/languages/qml_ko.ts                       | 76 +++++++-------
  app/languages/qml_lt.ts                       | 56 +++++------
  app/languages/qml_nb_NO.ts                    | 76 +++++++-------
@@ -69,8 +69,8 @@ Couchdogs repository: https://github.com/citizenjc/couchdogs
  app/languages/qml_pl.ts                       | 76 +++++++-------
  app/languages/qml_pt.ts                       | 76 +++++++-------
  app/languages/qml_pt_BR.ts                    | 76 +++++++-------
- app/languages/qml_ru.ts                       | 80 +++++++--------
- app/languages/qml_sv.ts                       | 80 +++++++--------
+ app/languages/qml_ru.ts                       | 76 +++++++-------
+ app/languages/qml_sv.ts                       | 76 +++++++-------
  app/languages/qml_ta.ts                       | 76 +++++++-------
  app/languages/qml_th.ts                       | 56 +++++------
  app/languages/qml_tr.ts                       | 76 +++++++-------
@@ -78,7 +78,7 @@ Couchdogs repository: https://github.com/citizenjc/couchdogs
  app/languages/qml_vi.ts                       | 76 +++++++-------
  app/languages/qml_zh_CN.ts                    | 68 ++++++-------
  app/languages/qml_zh_TW.ts                    | 74 +++++++-------
- app/main.cpp                                  | 53 +++++++---
+ app/main.cpp                                  | 92 ++++++++++++++---
  app/res/{moonlight.svg => couchdogs.svg}      |  0
  app/resources.qrc                             |  2 +-
  app/streaming/session.cpp                     |  6 +-
@@ -87,7 +87,7 @@ Couchdogs repository: https://github.com/citizenjc/couchdogs
  scripts/generate-ico.sh                       |  4 +-
  wix/Moonlight/Product.wxs                     | 20 ++--
  wix/MoonlightSetup/Bundle.wxs                 | 16 +--
- 55 files changed, 1260 insertions(+), 1136 deletions(-)
+ 55 files changed, 1290 insertions(+), 1131 deletions(-)
  rename app/{Moonlight.exe.manifest => Couchdogs.exe.manifest} (95%)
  rename app/deploy/linux/{com.moonlight_stream.Moonlight.appdata.xml => com.couchdogs.Couchdogs.appdata.xml} (99%)
  rename app/deploy/linux/{com.moonlight_stream.Moonlight.desktop => com.couchdogs.Couchdogs.desktop} (67%)
@@ -2536,7 +2536,7 @@ index 382c82d3..a7334c40 100644
      </message>
      <message>
 diff --git a/app/languages/qml_hi.ts b/app/languages/qml_hi.ts
-index 730e5a9b..38333740 100644
+index 730e5a9b..bd830af7 100644
 --- a/app/languages/qml_hi.ts
 +++ b/app/languages/qml_hi.ts
 @@ -227,8 +227,8 @@
@@ -2576,15 +2576,6 @@ index 730e5a9b..38333740 100644
          <location filename="../gui/PcView.qml" line="339"/>
 -        <source>Your PC&apos;s current network connection seems to be blocking Moonlight. Streaming over the Internet may not work while connected to this network.</source>
 +        <source>Your PC&apos;s current network connection seems to be blocking Couchdogs. Streaming over the Internet may not work while connected to this network.</source>
-         <translation type="unfinished"></translation>
-     </message>
-     <message>
-@@ -302,7 +302,7 @@
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
          <translation type="unfinished"></translation>
      </message>
      <message>
@@ -3119,7 +3110,7 @@ index e3bf17fc..dafdc716 100644
      <message>
          <location filename="../gui/main.qml" line="453"/>
 diff --git a/app/languages/qml_ja.ts b/app/languages/qml_ja.ts
-index f83da5fd..f2b11cea 100644
+index f83da5fd..0bdb0636 100644
 --- a/app/languages/qml_ja.ts
 +++ b/app/languages/qml_ja.ts
 @@ -227,8 +227,8 @@
@@ -3166,17 +3157,6 @@ index f83da5fd..f2b11cea 100644
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="339"/>
-@@ -302,8 +302,8 @@
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
--        <translation>このPCからMoonlightの接続テスト用サーバーにアクセスできなかったため、ネットワークテストを実行できませんでした。インターネット接続を確認するか、後ほど再試行してください。</translation>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <translation>このPCからCouchdogsの接続テスト用サーバーにアクセスできなかったため、ネットワークテストを実行できませんでした。インターネット接続を確認するか、後ほど再試行してください。</translation>
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="170"/>
 @@ -342,8 +342,8 @@
      </message>
      <message>
@@ -4721,7 +4701,7 @@ index e5c18f01..2ea06442 100644
      <message>
          <location filename="../gui/main.qml" line="453"/>
 diff --git a/app/languages/qml_ru.ts b/app/languages/qml_ru.ts
-index e7e4050e..20ed5368 100644
+index e7e4050e..06c1cdae 100644
 --- a/app/languages/qml_ru.ts
 +++ b/app/languages/qml_ru.ts
 @@ -227,8 +227,8 @@
@@ -4768,17 +4748,6 @@ index e7e4050e..20ed5368 100644
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="339"/>
-@@ -302,8 +302,8 @@
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
--        <translation>Не удалось подключиться к серверам Moonlight для проверки соединения. Проверьте своё подключение к интернету и попробуйте ещё раз.</translation>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <translation>Не удалось подключиться к серверам Couchdogs для проверки соединения. Проверьте своё подключение к интернету и попробуйте ещё раз.</translation>
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="170"/>
 @@ -342,8 +342,8 @@
      </message>
      <message>
@@ -4947,7 +4916,7 @@ index e7e4050e..20ed5368 100644
      <message>
          <location filename="../gui/main.qml" line="453"/>
 diff --git a/app/languages/qml_sv.ts b/app/languages/qml_sv.ts
-index d1d2b376..b530ff26 100644
+index d1d2b376..0e014d1c 100644
 --- a/app/languages/qml_sv.ts
 +++ b/app/languages/qml_sv.ts
 @@ -227,8 +227,8 @@
@@ -4994,17 +4963,6 @@ index d1d2b376..b530ff26 100644
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="339"/>
-@@ -302,8 +302,8 @@
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
--        <translation>Nätverkstestet kunde inte utföras eftersom ingen av Moonlights servrar för anslutningstestning kunde nås från den här datorn. Kontrollera din internetanslutning eller försök igen senare.</translation>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <translation>Nätverkstestet kunde inte utföras eftersom ingen av Couchdogss servrar för anslutningstestning kunde nås från den här datorn. Kontrollera din internetanslutning eller försök igen senare.</translation>
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="170"/>
 @@ -342,8 +342,8 @@
      </message>
      <message>
@@ -6533,7 +6491,7 @@ index e729392b..f02f542c 100644
      <message>
          <location filename="../gui/main.qml" line="453"/>
 diff --git a/app/main.cpp b/app/main.cpp
-index 2b701d71..2a5d30d8 100644
+index 2b701d71..fb256762 100644
 --- a/app/main.cpp
 +++ b/app/main.cpp
 @@ -13,6 +13,7 @@
@@ -6553,55 +6511,94 @@ index 2b701d71..2a5d30d8 100644
                 (PWCHAR)QDir::toNativeSeparators(Path::getLogDir()).utf16(), QDateTime::currentSecsSinceEpoch());
      QString qDmpFileName = QString::fromUtf16((const char16_t*)dmpFileName);
      HANDLE dumpHandle = CreateFileW(dmpFileName, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-@@ -428,9 +429,11 @@ int main(int argc, char *argv[])
+@@ -428,11 +429,14 @@ int main(int argc, char *argv[])
      // Set these here to allow us to use the default QSettings constructor.
      // These also ensure that our cache directory is named correctly. As such,
      // it is critical that these be called before Path::initialize().
 -    QCoreApplication::setOrganizationName("Moonlight Game Streaming Project");
 -    QCoreApplication::setOrganizationDomain("moonlight-stream.com");
 -    QCoreApplication::setApplicationName("Moonlight");
+-
+-    if (QFile(QDir::currentPath() + "/portable.dat").exists()) {
 +    // Couchdogs keeps its own identity so it can be installed and paired
 +    // beside stock Moonlight without sharing its settings.
 +    QCoreApplication::setOrganizationName("Couchdogs");
 +    QCoreApplication::setOrganizationDomain("couchdogs.org");
 +    QCoreApplication::setApplicationName("Couchdogs");
- 
-     if (QFile(QDir::currentPath() + "/portable.dat").exists()) {
++
++    const bool portable = QFile(QDir::currentPath() + "/portable.dat").exists();
++    if (portable) {
          QSettings::setDefaultFormat(QSettings::IniFormat);
-@@ -445,6 +448,32 @@ int main(int argc, char *argv[])
+         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, QDir::currentPath());
+         QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, QDir::currentPath());
+@@ -445,6 +449,66 @@ int main(int argc, char *argv[])
          Path::initialize(false);
      }
  
-+    // One-time migration from v0.1.0 (or stock Moonlight, whose store
-+    // v0.1.0 shared on Windows and Linux): v0.1.0 kept upstream's settings
-+    // identity, so moving to our own store would otherwise lose every
++    // One-time migration from v0.1.0 to our own store. v0.1.0 kept
++    // upstream's settings identity, so moving would otherwise lose every
 +    // paired host, the client certificate and the preferences on update.
-+    // When our store is still empty, copy whatever the old store holds.
-+    // The old store is only read, never written, so stock Moonlight keeps
-+    // working beside Couchdogs.
++    // Under Windows v0.1.0 was a portable build, so its store was a plain
++    // ini beside the exe; under macOS and Linux it was stock Moonlight's
++    // own store. Copy from the first old store that has a pairing, once,
++    // and only read it: stock Moonlight keeps working beside Couchdogs.
 +    {
-+#ifdef Q_OS_DARWIN
-+        // v0.1.0 set the organisation domain, and macOS names plists after
-+        // the domain rather than the organisation name, so the plain
-+        // (organisation, application) constructor cannot resolve that
-+        // store. Name the plist directly instead.
-+        QSettings oldStore(QDir::homePath() + "/Library/Preferences/com.moonlight-stream.Moonlight.plist");
-+#else
-+        QSettings oldStore("Moonlight Game Streaming Project", "Moonlight");
-+#endif
 +        QSettings newStore;
-+        if (!oldStore.allKeys().isEmpty() && newStore.allKeys().isEmpty()) {
-+            const QStringList oldKeys = oldStore.allKeys();
-+            for (const QString& key : oldKeys) {
-+                newStore.setValue(key, oldStore.value(key));
++        // Fallbacks make a fresh store look used: on macOS they reach the
++        // user's global domain (kCFPreferencesAnyApplication), which always
++        // has keys. The pairing keys, not allKeys(), decide "used" below.
++        newStore.setFallbacksEnabled(false);
++        if (!newStore.contains("hosts/size") && !newStore.contains("certificate")) {
++            auto migrateFrom = [&newStore](QSettings& oldStore) {
++                oldStore.setFallbacksEnabled(false);
++                if (!oldStore.contains("hosts/size") &&
++                    !oldStore.contains("certificate")) {
++                    return false;
++                }
++                const QStringList oldKeys = oldStore.allKeys();
++                for (const QString& key : oldKeys) {
++                    newStore.setValue(key, oldStore.value(key));
++                }
++                return true;
++            };
++
++#ifdef Q_OS_DARWIN
++            // v0.1.0 set the organisation domain, and macOS names plists
++            // after the domain. The (organisation, application) constructor
++            // runs a dotted organisation through comify(), so
++            // "moonlight-stream.com" becomes the domain com.moonlight-stream
++            // and this is exactly that store, read through CFPreferences (the
++            // raw plist can be stale under cfprefsd).
++            QSettings oldStore("moonlight-stream.com", "Moonlight");
++            migrateFrom(oldStore);
++#elif defined(Q_OS_WIN32)
++            bool migrated = false;
++            if (portable) {
++                // The Windows zip ships portable.dat (CI_VERSION stays unset),
++                // and so did v0.1.0's, so its pairing lived in an ini beside
++                // the exe rather than the registry.
++                QSettings oldPortable(
++                    QDir::currentPath() + "/Moonlight Game Streaming Project/Moonlight.ini",
++                    QSettings::IniFormat);
++                migrated = migrateFrom(oldPortable);
 +            }
++            if (!migrated) {
++                // This constructor always uses the native format, even though
++                // portable mode has changed the default format to IniFormat.
++                QSettings oldStore("Moonlight Game Streaming Project", "Moonlight");
++                migrateFrom(oldStore);
++            }
++#else
++            QSettings oldStore("Moonlight Game Streaming Project", "Moonlight");
++            migrateFrom(oldStore);
++#endif
 +        }
 +    }
 +
      // Override the default QML cache directory with the one we chose
      if (qEnvironmentVariableIsEmpty("QML_DISK_CACHE_PATH")) {
          qputenv("QML_DISK_CACHE_PATH", Path::getQmlCacheDir().toUtf8());
-@@ -464,7 +493,7 @@ int main(int argc, char *argv[])
+@@ -464,7 +528,7 @@ int main(int argc, char *argv[])
      if (IS_UNSPECIFIED_HANDLE(oldConErr))
  #endif
      {
@@ -6610,7 +6607,7 @@ index 2b701d71..2a5d30d8 100644
          if (s_LoggerFile->open(QIODevice::WriteOnly | QIODevice::Text)) {
              QTextStream(stderr) << "Redirecting log output to " << s_LoggerFile->fileName() << Qt::endl;
              s_LoggerStream.setDevice(s_LoggerFile);
-@@ -497,7 +526,7 @@ int main(int argc, char *argv[])
+@@ -497,7 +561,7 @@ int main(int argc, char *argv[])
  
  #ifdef LOG_TO_FILE
      // Prune the oldest existing logs if there are more than 10
@@ -6619,7 +6616,7 @@ index 2b701d71..2a5d30d8 100644
      for (int i = 10; i < existingLogNames.size(); i++) {
          qInfo() << "Removing old log file:" << existingLogNames.at(i);
          QFile(tempDir.filePath(existingLogNames.at(i))).remove();
-@@ -715,8 +744,8 @@ int main(int argc, char *argv[])
+@@ -715,8 +779,8 @@ int main(int argc, char *argv[])
      // Set our app name for SDL to use with PulseAudio and PipeWire. This matches what we
      // provide as our app name to libsoundio too. On SDL 2.0.18+, SDL_APP_NAME is also used
      // for screensaver inhibitor reporting.
@@ -6630,7 +6627,7 @@ index 2b701d71..2a5d30d8 100644
  
      // SDL will try to lock the mouse cursor on Wayland if it's not visible in order to
      // support applications that assume they can warp the cursor (which isn't possible
-@@ -922,13 +951,13 @@ int main(int argc, char *argv[])
+@@ -922,13 +986,13 @@ int main(int argc, char *argv[])
  #ifndef Q_OS_DARWIN
      // Set the window icon except on macOS where we want to keep the
      // modified macOS 11 style rounded corner icon.

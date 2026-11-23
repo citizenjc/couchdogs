@@ -1,4 +1,4 @@
-From 5af1f373631b42bc5311a940d1115ade7ac84fc7 Mon Sep 17 00:00:00 2001
+From d9301274b0311b0af0d393b9046cae2ef7a75bf3 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Jo=C3=A3o=20Campos?= <0heyjc@gmail.com>
 Date: Sun, 22 Nov 2026 01:47:01 +0000
 Subject: [PATCH 2/5] Open Couchdogs servers first and straight into the
@@ -1047,7 +1047,7 @@ index 815cc9a7..4970491e 100644
  
  public:
 diff --git a/app/main.cpp b/app/main.cpp
-index 2a5d30d8..ab8c3f7b 100644
+index fb256762..bfdbb30c 100644
 --- a/app/main.cpp
 +++ b/app/main.cpp
 @@ -49,6 +49,7 @@
@@ -1058,7 +1058,7 @@ index 2a5d30d8..ab8c3f7b 100644
  #include "backend/autoupdatechecker.h"
  #include "backend/computermanager.h"
  #include "backend/systemproperties.h"
-@@ -962,6 +963,7 @@ int main(int argc, char *argv[])
+@@ -997,6 +998,7 @@ int main(int argc, char *argv[])
      // Register our C++ types for QML
      qmlRegisterType<ComputerModel>("ComputerModel", 1, 0, "ComputerModel");
      qmlRegisterType<AppModel>("AppModel", 1, 0, "AppModel");

@@ -1,4 +1,4 @@
-From 11672dd3d1b2c89131697ad8b60ac62010961a1f Mon Sep 17 00:00:00 2001
+From 21dc83fad642804b5e54fd80ce2425ee7c00e329 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Jo=C3=A3o=20Campos?= <0heyjc@gmail.com>
 Date: Sun, 22 Nov 2026 21:57:58 +0000
 Subject: [PATCH 3/5] Credit Moonlight in the About dialog, ship the licence,
@@ -112,10 +112,10 @@ index 90dcc949..f70bf012 100644
  
          footer: DialogButtonBox {
 diff --git a/app/main.cpp b/app/main.cpp
-index ab8c3f7b..43d128db 100644
+index bfdbb30c..d37c718f 100644
 --- a/app/main.cpp
 +++ b/app/main.cpp
-@@ -581,7 +581,7 @@ int main(int argc, char *argv[])
+@@ -616,7 +616,7 @@ int main(int argc, char *argv[])
  
              if (!QFile("/dev/dri").exists()) {
                  qWarning() << "Unable to find a KMSDRM display device!";
