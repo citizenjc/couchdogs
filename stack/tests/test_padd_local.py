@@ -45,6 +45,23 @@ def test_a_first_count_goes_at_once_then_a_change_and_back():
     assert sent[-1][1] == {"pads": 0, "keys": 1}
 
 
+def test_a_refused_post_is_retried_on_the_next_pass():
+    # Compose starts padd and the runner together: the first post can land
+    # before the runner listens. It is not "sent" until the runner took it, so
+    # the next 1 s pass tries again instead of leaving a USB-only home in the
+    # panel for 30 s.
+    sent = []
+    local, clock = make(sent, reply=[False, True])
+    local.update(0, 0)
+    assert len(sent) == 1
+    clock.now += padd.LOCAL_EVERY
+    local.update(0, 0)
+    assert len(sent) == 2  # the same counts, retried at once
+    clock.now += 29
+    local.update(0, 0)  # the success is what starts the 30 s clock
+    assert len(sent) == 2
+
+
 def test_a_failure_is_logged_once_per_streak(capsys):
     sent = []
     local, clock = make(sent, reply=False)

@@ -812,11 +812,14 @@ class Local:
         if ((pads, keys) == self._sent and self._at is not None
                 and now - self._at < LOCAL_REPEAT):
             return
-        self._sent, self._at = (pads, keys), now
         try:
             ok = self.post(self.url, {"pads": pads, "keys": keys})
         except Exception:  # noqa: BLE001  a post must never end padd
             ok = False
+        if ok:
+            # Only a count the runner took counts as sent: a refused first post
+            # (the runner still starting) is retried on the next 1 s pass.
+            self._sent, self._at = (pads, keys), now
         if not ok and not self._failing:
             log(f"local inputs: {self.url} did not take it")
         self._failing = not ok
