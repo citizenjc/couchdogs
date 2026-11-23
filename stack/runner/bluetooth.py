@@ -14,9 +14,15 @@ keyboard and that are discoverable now (a device in range that is not in
 pairing mode does not answer an inquiry), each device tried once per ten
 minutes, and every pairing shows a toast on the TV.
 
-No pairing agent: BlueZ then pairs as NoInputNoOutput (Just Works), which is
-what pads and remotes use. A keyboard that wants a typed passkey cannot pair
-this way; it says so in the card.
+The runner registers BlueZ's default pairing agent, NoInputNoOutput (Just
+Works, what pads and remotes use). Without any agent a pad came out Paired but
+not Bonded: no link key stored, so bluetoothd refused its HID channel
+("Rejected connection from !bonded device", ClassicBondedOnly) and the pad did
+nothing. The agent says yes only to the device a pair job is pairing (and to
+services of devices already paired), and only to bluetoothd; a keyboard that
+wants a typed passkey is refused and says so in the card. A pairing that still
+ends without a bond is undone, and a classic HID device left paired without a
+bond (before this agent) is forgotten so auto-pair can take it again.
 
 The D-Bus client is jeepney (pure Python, MIT): the bus is a socket and a wire
 format, and nothing here needs more.
@@ -44,6 +50,11 @@ PAIR_TIMEOUT = 60.0
 CONNECT_TIMEOUT = 20.0
 RECONNECT_SECONDS = 30.0
 NAME_MAX = 40
+HID_UUID = "00001124-0000-1000-8000-00805f9b34fb"  # classic HID: needs a bond
+UNBONDED_GRACE_SECONDS = 10.0  # a pairing in flight sets Bonded a moment later
+AGENT_PATH = "/couchdogs/agent"
+AGENT_IFACE = "org.bluez.Agent1"
+REJECTED = "org.bluez.Error.Rejected"
 
 
 def log(msg: str) -> None:
@@ -154,6 +165,9 @@ def parse(objects: dict) -> tuple[str | None, bool, list[dict]]:
             "has_name": bool(clean_name(_value(props, "Name"))),
             "kind": kind_of(props),
             "paired": bool(_value(props, "Paired", False)),
+            # Older BlueZ has no Bonded: take a paired device as bonded there.
+            "bonded": bool(_value(props, "Bonded", _value(props, "Paired", False))),
+            "classic_hid": HID_UUID in {str(u).lower() for u in (_value(props, "UUIDs", []) or [])},
             "connected": bool(_value(props, "Connected", False)),
             "near": isinstance(rssi, int),
             "rssi": rssi if isinstance(rssi, int) else -999,
@@ -163,6 +177,10 @@ def parse(objects: dict) -> tuple[str | None, bool, list[dict]]:
 
 def props_of(objects: dict, path: str) -> dict:
     return objects.get(path, {}).get(ADAPTER, {})
+
+
+def props_of_device(objects: dict, path: str) -> dict:
+    return objects.get(path, {}).get(DEVICE, {})
 
 
 class Bluetooth:
@@ -187,6 +205,7 @@ class Bluetooth:
         self.scan_until = 0.0
         self.jobs: dict[str, str] = {}  # address -> "pairing" or the last failure
         self.tried: dict[str, float] = {}  # auto-pair attempts, by address
+        self.unbonded: dict[str, float] = {}  # paired without a bond, first seen
         self.problem = ""
 
     # --- the loop ------------------------------------------------------------
@@ -207,6 +226,7 @@ class Bluetooth:
                 self.problem = "no Bluetooth adapter"
                 return
             self.problem = ""
+            self._forget_unbonded()
             want = self.clock() < self.scan_until or self._auto_wanted()
             if want and not self.scanning_by_us:
                 self._discovery(True)
@@ -216,6 +236,10 @@ class Bluetooth:
                 self._auto_pair()
 
     def forever(self, stop: threading.Event, every: float = 2.0) -> None:
+        if self.bus_factory is JeepneyBus:
+            agent = Agent(self)
+            threading.Thread(target=agent.forever, args=(stop,), daemon=True,
+                             name="bluetooth-agent").start()
         while not stop.wait(every):
             try:
                 self.tick()
@@ -269,6 +293,42 @@ class Bluetooth:
         # The snapshot was read before this call: the page asks right after.
         self.discovering = on
 
+    def _forget_unbonded(self) -> None:
+        """A classic HID device paired without a bond can never send input
+        (bluetoothd rejects it), and it looks paired, so nothing pairs it
+        again. Forget it, once it has been like that for a few seconds."""
+        now = self.clock()
+        seen = set()
+        for d in self.devices:
+            if not (d["paired"] and not d["bonded"] and d["classic_hid"]):
+                continue
+            if self.jobs.get(d["address"]) == "pairing":
+                continue
+            seen.add(d["address"])
+            first = self.unbonded.setdefault(d["address"], now)
+            if now - first < UNBONDED_GRACE_SECONDS:
+                continue
+            try:
+                self.bus.call(self.adapter, ADAPTER, "RemoveDevice", "o", (d["path"],))
+                log(f"forgot a {d['kind'] or 'device'} paired without a bond: pair it again")
+            except BusError as e:
+                log(f"forget unbonded: {e}")
+            seen.discard(d["address"])
+        self.unbonded = {a: t for a, t in self.unbonded.items() if a in seen}
+
+    def allows(self, path: str, service: bool = False) -> bool:
+        """The agent's question: may this device pair (or, with `service`, use
+        a service)? Only one a pair job is pairing; a service also for a
+        device already paired."""
+        with self.lock:
+            for d in self.devices:
+                if d["path"] != path:
+                    continue
+                if self.jobs.get(d["address"]) == "pairing":
+                    return True
+                return service and d["paired"]
+        return False
+
     def _auto_wanted(self) -> bool:
         if not self.auto:
             return False
@@ -306,6 +366,14 @@ class Bluetooth:
             except BusError as e:
                 if e.name != "org.bluez.Error.AlreadyExists":
                     return self._pair_done(address, name, _pair_words(e))
+            if not self._bonded(bus, device["path"]):
+                # Paired but no key kept: it would never send input. Undo it so
+                # the card and auto-pair see it unpaired, not paired and dead.
+                try:
+                    bus.call(device["path"].rsplit("/", 1)[0], ADAPTER, "RemoveDevice", "o", (device["path"],))
+                except BusError as e:
+                    log(f"undo unbonded pairing: {e}")
+                return self._pair_done(address, name, "it did not keep the pairing")
             # Trusted: it may connect again by itself, from its own button.
             try:
                 bus.set(device["path"], DEVICE, "Trusted", "b", True)
@@ -320,6 +388,17 @@ class Bluetooth:
             self._pair_done(address, name, None)
         finally:
             bus.close()
+
+    @staticmethod
+    def _bonded(bus, path: str) -> bool:
+        try:
+            props = props_of_device(bus.managed(), path)
+        except BusError as e:
+            log(f"bond check: {e}")
+            return True  # unknown: keep it, the tick's check catches a dud
+        if not props:
+            return True
+        return bool(_value(props, "Bonded", _value(props, "Paired", False)))
 
     def _pair_done(self, address: str, name: str, failure: str | None) -> None:
         with self.lock:
@@ -404,3 +483,109 @@ def _pair_words(e: BusError) -> str:
         "org.bluez.Error.InProgress": "it is already pairing",
         "timeout": "it did not answer in time",
     }.get(e.name, "it did not pair")
+
+
+# --- pairing agent -------------------------------------------------------------
+
+def agent_answer(member: str, path: str | None, from_bluez: bool, allows) -> str | None:
+    """What the agent replies to a call from the bus: None for a plain yes,
+    else the D-Bus error name. `allows(path, service=False)` is
+    Bluetooth.allows. Pure, so the rules are tested without a bus."""
+    if not from_bluez:
+        return REJECTED  # only bluetoothd may ask
+    if member in ("Release", "Cancel", "DisplayPasskey", "DisplayPinCode"):
+        return None
+    if member in ("RequestConfirmation", "RequestAuthorization"):
+        return None if path and allows(path) else REJECTED
+    if member == "AuthorizeService":
+        return None if path and allows(path, service=True) else REJECTED
+    if member in ("RequestPinCode", "RequestPasskey"):
+        return REJECTED  # nothing to type it with: a keyboard that wants one fails
+    return "org.freedesktop.DBus.Error.UnknownMethod"
+
+
+class Agent:
+    """BlueZ's default pairing agent, on its own connection and thread: the
+    runner's other connection uses blocking calls that drop any message that
+    is not their reply, so calls to the agent would be lost there."""
+
+    def __init__(self, bluetooth: Bluetooth):
+        self.bluetooth = bluetooth
+        self.owner = None  # bluetoothd's unique bus name
+        self.registered = False
+
+    def forever(self, stop: threading.Event) -> None:
+        while not stop.is_set():
+            try:
+                self._serve(stop)
+            except Exception as e:  # no bus, bus gone: try again later
+                if self.registered:
+                    log(f"agent lost: {e.__class__.__name__}: {e}")
+                self.registered = False
+            stop.wait(RECONNECT_SECONDS)
+
+    def _serve(self, stop: threading.Event) -> None:
+        from jeepney import MatchRule, MessageType, HeaderFields
+        from jeepney.bus_messages import message_bus
+        from jeepney.io.blocking import open_dbus_connection
+        conn = open_dbus_connection(bus="SYSTEM")
+        try:
+            rule = MatchRule(type="signal", sender="org.freedesktop.DBus",
+                             interface="org.freedesktop.DBus", member="NameOwnerChanged")
+            rule.add_arg_condition(0, BLUEZ)
+            conn.send_and_get_reply(message_bus.AddMatch(rule), timeout=5)
+            self._register(conn)
+            while not stop.is_set():
+                try:
+                    msg = conn.receive(timeout=1.0)
+                except TimeoutError:
+                    continue
+                h = msg.header
+                if h.message_type == MessageType.signal:
+                    if h.fields.get(HeaderFields.member) == "NameOwnerChanged":
+                        new_owner = msg.body[2] if len(msg.body) > 2 else ""
+                        self.registered = False
+                        if new_owner:  # bluetoothd came back: it forgot us
+                            self._register(conn)
+                    continue
+                if h.message_type == MessageType.method_call:
+                    self._answer(conn, msg)
+        finally:
+            conn.close()
+
+    def _register(self, conn) -> None:
+        from jeepney import DBusAddress, new_method_call
+        from jeepney.bus_messages import message_bus
+        from jeepney.wrappers import DBusErrorResponse
+        try:
+            self.owner = conn.send_and_get_reply(message_bus.GetNameOwner(BLUEZ), timeout=5).body[0]
+        except Exception:
+            self.owner = None
+            return  # no bluetoothd yet: NameOwnerChanged registers us later
+        manager = DBusAddress("/org/bluez", bus_name=BLUEZ, interface="org.bluez.AgentManager1")
+        for method, sig, body in (("RegisterAgent", "os", (AGENT_PATH, "NoInputNoOutput")),
+                                  ("RequestDefaultAgent", "o", (AGENT_PATH,))):
+            reply = conn.send_and_get_reply(new_method_call(manager, method, sig, body), timeout=5)
+            try:
+                from jeepney.wrappers import unwrap_msg
+                unwrap_msg(reply)
+            except DBusErrorResponse as e:
+                if e.name != "org.bluez.Error.AlreadyExists":
+                    log(f"agent {method}: {e.name}")
+                    return
+        self.registered = True
+        log("pairing agent registered")
+
+    def _answer(self, conn, msg) -> None:
+        from jeepney import HeaderFields, new_error, new_method_return
+        f = msg.header.fields
+        member = f.get(HeaderFields.member, "")
+        if f.get(HeaderFields.path) != AGENT_PATH:
+            conn.send(new_error(msg, "org.freedesktop.DBus.Error.UnknownObject"))
+            return
+        path = msg.body[0] if msg.body and isinstance(msg.body[0], str) else None
+        from_bluez = self.owner is not None and f.get(HeaderFields.sender) == self.owner
+        error = agent_answer(member, path, from_bluez, self.bluetooth.allows)
+        if member in ("RequestConfirmation", "RequestAuthorization", "AuthorizeService"):
+            log(f"agent {member}: {'yes' if error is None else 'no'}")
+        conn.send(new_method_return(msg) if error is None else new_error(msg, error))

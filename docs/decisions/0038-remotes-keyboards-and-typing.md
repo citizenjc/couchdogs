@@ -31,8 +31,25 @@ padd keeps a host node's volume keys from the app and posts `POST /volume {chang
 
 ## Amendment (2026-11-21): how part 2 works
 
-The runner keeps one jeepney connection to the host's system bus (BlueZ ties discovery to the connection that started it). Settings has a Bluetooth row on every home with household rows: the card asks for a scan, lists paired devices and the near, named pads, remotes and keyboards, pairs with A (BlueZ's own Just Works pairing, no agent: a keyboard that wants a code typed is refused with those words) and forgets after a confirm. Auto-pair runs only while nothing that drives a screen is connected, takes the nearest named device whose Icon, Class, Appearance or HID service says pad, remote or keyboard, and tries each address once per 10 min, so a neighbour's laptop or headphones are never taken and a refusal does not loop. Pairs are trusted and connected, so they come back by themselves. `BLUETOOTH_AUTOPAIR=0` turns auto-pair off.
+The runner keeps one jeepney connection to the host's system bus (BlueZ ties discovery to the connection that started it). Settings has a Bluetooth row on every home with household rows: the card asks for a scan, lists paired devices and the near, named pads, remotes and keyboards, pairs with A (Just Works through the runner's own pairing agent, see the amendment below: a keyboard that wants a code typed is refused with those words) and forgets after a confirm. Auto-pair runs only while nothing that drives a screen is connected, takes the nearest named device whose Icon, Class, Appearance or HID service says pad, remote or keyboard, and tries each address once per 10 min, so a neighbour's laptop or headphones are never taken and a refusal does not loop. Pairs are trusted and connected, so they come back by themselves. `BLUETOOTH_AUTOPAIR=0` turns auto-pair off.
 
 ## Amendment (2026-11-21): how part 4 works
 
 padd turns a host node's digits into letters only while an app is in front of the screen it types into (not a home, not the join viewer) and only on a node that never sent a letter key, so a keyboard keeps its digits and a home keeps digits as keys. Phone order with the digit last (`2` is `abc2`, `0` is a space then `0`, `1` is punctuation then `1`): a tap of the same digit moves on, 1 s after the key comes up the shown letter is typed, any other key or digit types it at once, and holding a digit 0.8 s types the digit. The letter goes as a `text` op to the screen's `couchdogs-input`. The pill on the TV shows the letters with the chosen one marked (a `pick` notice, on the TV also while it shows a device, since the remote is in the living room). No prediction and no dictionary.
+
+## Amendment (2026-11-23): a pairing agent, so pairs keep a bond
+
+The owner paired a pad from the Bluetooth card; it showed as paired and did
+nothing. With no agent registered, BlueZ paired it without keeping a link key
+(Paired, not Bonded), and bluetoothd's input plugin refuses HID from a device
+without a bond ("Rejected connection from !bonded device", `ClassicBondedOnly`,
+the default since CVE-2023-45866). The runner now registers BlueZ's default
+agent (NoInputNoOutput) on its own D-Bus connection and thread, and registers
+again when bluetoothd restarts. It says yes only to calls from bluetoothd, only
+for the device a pair job is pairing (and to services of devices already
+paired), and refuses a PIN or passkey request. After Pair, a device that is
+still not bonded is removed and the card says "it did not keep the pairing".
+A classic HID device found paired without a bond for 10 s, outside a pair job,
+is forgotten once, so auto-pair can take it again. A host that turned
+`ClassicBondedOnly` off is not a case this handles differently.
+

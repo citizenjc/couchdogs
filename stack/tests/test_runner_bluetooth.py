@@ -20,10 +20,11 @@ def v(sig, value):
 
 
 def device(address, name=None, icon=None, paired=False, connected=False, rssi=-60,
-           klass=None, appearance=None, uuids=None):
+           klass=None, appearance=None, uuids=None, bonded=None):
     props = {"Address": v("s", address), "Adapter": v("o", ADAPTER),
              "Alias": v("s", name or address.replace(":", "-")),
-             "Paired": v("b", paired), "Connected": v("b", connected)}
+             "Paired": v("b", paired), "Connected": v("b", connected),
+             "Bonded": v("b", paired if bonded is None else bonded)}
     if name:
         props["Name"] = v("s", name)
     if icon:
@@ -48,6 +49,7 @@ class FakeBus:
         self.calls = []
         self.fail = {}  # method -> BusError
         self.closed = 0
+        self.no_bond = False  # Pair leaves Paired but no link key, like no agent
 
     def add(self, address, **kw):
         path = f"{ADAPTER}/dev_{address.replace(':', '_')}"
@@ -70,6 +72,7 @@ class FakeBus:
             adapter["Discovering"] = v("b", False)
         elif method == "Pair":
             self.objects[path][bt.DEVICE]["Paired"] = v("b", True)
+            self.objects[path][bt.DEVICE]["Bonded"] = v("b", not self.no_bond)
         elif method == "Connect":
             self.objects[path][bt.DEVICE]["Connected"] = v("b", True)
         elif method == "RemoveDevice":
@@ -242,6 +245,8 @@ def test_pair_tolerates_already_exists_and_a_failed_connect(bus, clock):
     bus.fail["Connect"] = bt.BusError("x", "org.bluez.Error.Failed")
     blue = make(bus, clock, auto=False)
     blue.tick()
+    # AlreadyExists: it got paired (and bonded) since the list was read.
+    bus.objects[path][bt.DEVICE].update(Paired=v("b", True), Bonded=v("b", True))
     blue.pair(REMOTE)
     run_jobs(blue)
     assert (path, "Set", ("Trusted", True)) in bus.calls
@@ -372,3 +377,79 @@ def test_api_without_bluetooth():
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+HID = ["00001124-0000-1000-8000-00805f9b34fb"]
+
+
+def test_a_pairing_without_a_bond_is_undone(bus, clock):
+    path = bus.add(PAD, name="Pad", icon="input-gaming", uuids=HID)
+    bus.no_bond = True
+    blue = make(bus, clock)
+    blue.tick()
+    run_jobs(blue)
+    assert (ADAPTER, "RemoveDevice", (path,)) in bus.calls
+    assert "Connect" not in bus.methods()
+    assert path not in bus.objects
+    assert blue.jobs[PAD] == "it did not keep the pairing"
+
+
+def test_a_bonded_pairing_connects(bus, clock):
+    path = bus.add(PAD, name="Pad", icon="input-gaming", uuids=HID)
+    blue = make(bus, clock)
+    blue.tick()
+    run_jobs(blue)
+    assert "RemoveDevice" not in bus.methods()
+    assert (path, "Connect", ()) in bus.calls
+
+
+def test_a_paired_unbonded_hid_device_is_forgotten_after_a_grace(bus, clock):
+    path = bus.add(PAD, name="Pad", icon="input-gaming", paired=True, bonded=False, uuids=HID)
+    blue = make(bus, clock, auto=False)
+    blue.tick()
+    assert "RemoveDevice" not in bus.methods()
+    clock.now += bt.UNBONDED_GRACE_SECONDS + 1
+    blue.tick()
+    assert (ADAPTER, "RemoveDevice", (path,)) in bus.calls
+
+
+def test_unbonded_heal_spares_bonded_non_hid_and_pairing_devices(bus, clock):
+    bus.add(PAD, name="Pad", icon="input-gaming", paired=True, uuids=HID)  # bonded
+    bus.add(PHONE, name="Phone", icon="phone", paired=True, bonded=False)  # not HID
+    bus.add(REMOTE, name="Remote", klass=0x00050C, paired=True, bonded=False, uuids=HID)
+    blue = make(bus, clock, auto=False)
+    blue.jobs[REMOTE] = "pairing"
+    blue.tick()
+    clock.now += bt.UNBONDED_GRACE_SECONDS + 1
+    blue.tick()
+    assert "RemoveDevice" not in bus.methods()
+
+
+def test_older_bluez_without_bonded_counts_paired_as_bonded():
+    objects = {ADAPTER: {bt.ADAPTER: {"Powered": v("b", True)}},
+               ADAPTER + "/dev_X": {bt.DEVICE: {k: val for k, val in device(PAD, paired=True).items()
+                                                if k != "Bonded"}}}
+    _, _, devices = bt.parse(objects)
+    assert devices[0]["bonded"] is True
+
+
+def test_agent_says_yes_only_to_bluez_for_the_device_being_paired(bus, clock):
+    pad = bus.add(PAD, name="Pad", icon="input-gaming")
+    other = bus.add(PHONE, name="Phone", icon="phone")
+    paired = bus.add(REMOTE, name="Remote", klass=0x00050C, paired=True)
+    blue = make(bus, clock, auto=False)
+    blue.tick()
+    blue.jobs[PAD] = "pairing"
+    ok = bt.agent_answer
+    assert ok("RequestConfirmation", pad, True, blue.allows) is None
+    assert ok("RequestAuthorization", pad, True, blue.allows) is None
+    assert ok("RequestConfirmation", pad, False, blue.allows) == bt.REJECTED
+    assert ok("RequestConfirmation", other, True, blue.allows) == bt.REJECTED
+    assert ok("RequestAuthorization", paired, True, blue.allows) == bt.REJECTED
+    assert ok("AuthorizeService", paired, True, blue.allows) is None
+    assert ok("AuthorizeService", other, True, blue.allows) == bt.REJECTED
+    assert ok("RequestPinCode", pad, True, blue.allows) == bt.REJECTED
+    assert ok("RequestPasskey", pad, True, blue.allows) == bt.REJECTED
+    assert ok("Release", None, True, blue.allows) is None
+    assert ok("Cancel", None, True, blue.allows) is None
+    assert ok("Bogus", None, True, blue.allows) == "org.freedesktop.DBus.Error.UnknownMethod"
