@@ -2,8 +2,11 @@
 # in client/*/UPSTREAM plus our patch series (client/scripts/apply.sh), and
 # attaches the packages to the tag's release (client-v1.2.3 ->
 # Couchdogs-windows-x64.zip, Couchdogs-macos.dmg,
-# Couchdogs-linux-x86_64.AppImage, Couchdogs-android.apk). workflow_dispatch
-# builds without uploading, as a check; the first real run is the test.
+# Couchdogs-linux-x86_64.AppImage, Couchdogs-android.apk) plus
+# Couchdogs-client-source.tar.gz, the source of that exact build, so a
+# recipient who cannot reach this repository still gets the source the GPLv3
+# requires. workflow_dispatch builds without uploading, as a check; the first
+# real run is the test.
 name: client
 
 on:
@@ -258,7 +261,9 @@ jobs:
           shopt -s nullglob
           zips=(CouchdogsPortable-x64-*.zip)
           [ ${#zips[@]} -eq 1 ] || { echo "expected one portable zip, found ${#zips[@]}"; exit 1; }
-          listing=$(7z l -ba "${zips[0]}")
+          # 7z is a native Windows program, so its listing lines end with
+          # CRLF; strip it or the greps below cannot see the line ends.
+          listing=$(7z l -ba "${zips[0]}" | tr -d '\r')
           for f in Couchdogs.exe LICENSE.txt NOTICE-Couchdogs.txt; do
             printf '%s\n' "$listing" | grep -q " $f\$" ||
               { echo "the portable zip has no $f"; exit 1; }
@@ -425,15 +430,11 @@ jobs:
       # and needs no device. assembleNonRootRelease is what we ship: with no
       # keystore in the environment the identity patch signs it with the debug
       # key, so a dispatch run still produces an installable APK.
-      # GPLv3: the licence text and the modification notice are bundled as
-      # APK assets (the About text says so). Upstream's licence file is
-      # LICENSE.txt; the notice comes from the assets overlay.
-      - name: Bundle the licence
-        run: |
-          set -euo pipefail
-          mkdir -p src/app/src/main/assets
-          cp src/LICENSE.txt src/app/src/main/assets/LICENSE.txt
-          cp src/NOTICE-Couchdogs.txt src/app/src/main/assets/NOTICE-Couchdogs.txt
+      # GPLv3: the licence text and the modification notice are bundled as APK
+      # assets. They come from the tree apply.sh builds (upstream's LICENSE.txt
+      # through the assets overlay, NOTICE-Couchdogs.txt generated from the
+      # pin), so a hand-built APK has them too, not just CI's. The checks below
+      # fail the build if the APK does not carry them.
       - name: Test and build
         working-directory: src
         run: ./gradlew --no-daemon :app:testNonRootDebugUnitTest :app:assembleNonRootRelease
@@ -485,11 +486,52 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  # GPLv3 s6: the source of the exact shipped build must travel with the
+  # binaries, so a recipient who gets an APK or zip by hand (or through the
+  # LAN page) can reach it without access to this repository, which is
+  # private for now. The tarball is this repo's client/ folder (git archive
+  # of the commit CI is building) plus both apply.sh trees with their
+  # submodules as plain directories, so it is the exact source, not a recipe
+  # that depends on upstream's GitHub staying up.
+  source:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Couchdogs
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Apply both patch series
+        run: |
+          bash client/scripts/apply.sh qt src-qt
+          bash client/scripts/apply.sh android src-android
+      - name: Assemble the source tarball
+        run: |
+          set -euo pipefail
+          stage=couchdogs-client-source
+          mkdir "$stage"
+          # This repo's client/ folder at the commit every job above builds.
+          git archive --format=tar "$GITHUB_SHA" client | tar -x -C "$stage"
+          # The patched trees. git archive cannot include submodules, so copy
+          # the working trees wholesale minus their .git dirs.
+          mkdir "$stage/moonlight-qt" "$stage/moonlight-android"
+          tar -C src-qt --exclude=.git -cf - . | tar -C "$stage/moonlight-qt" -xf -
+          tar -C src-android --exclude=.git -cf - . | tar -C "$stage/moonlight-android" -xf -
+          tar -czf Couchdogs-client-source.tar.gz "$stage"
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Couchdogs-client-source.tar.gz
+          path: Couchdogs-client-source.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+
   # One job uploads every package, so parallel builds never race to create
   # the same release. A dispatch run builds everything but uploads nothing.
   release:
     if: github.event_name == 'push'
-    needs: [linux, windows, macos, android]
+    needs: [linux, windows, macos, android, source]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -509,11 +551,12 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          # The four asset names are a promise to the install docs and to
+          # The five asset names are a promise to the install docs and to
           # anyone's download link; a renamed artifact would otherwise only
           # show up as a missing file on a published release.
           for asset in Couchdogs-windows-x64.zip Couchdogs-macos.dmg \
-            Couchdogs-linux-x86_64.AppImage Couchdogs-android.apk; do
+            Couchdogs-linux-x86_64.AppImage Couchdogs-android.apk \
+            Couchdogs-client-source.tar.gz; do
             [ -f "packages/$asset" ] || { echo "release is missing $asset"; exit 1; }
           done
           # The body names the upstreams we fork, so read the pins rather
@@ -527,7 +570,7 @@ jobs:
 
           Based on moonlight-qt ${qt_tag} (Windows, macOS, Linux) and moonlight-android ${android_tag} (Android).
 
-          Corresponding source: the Couchdogs repository, https://github.com/${GITHUB_REPOSITORY}/tree/${GITHUB_REF_NAME}. Our changes are the patch series in client/moonlight-qt/patches and client/moonlight-android/patches, applied onto the upstream release pinned in client/moonlight-qt/UPSTREAM and client/moonlight-android/UPSTREAM (repository, tag and commit). Rebuild with: bash client/scripts/apply.sh <qt|android> <dir>.
+          Corresponding source: Couchdogs-client-source.tar.gz, attached to this release, holds the exact source of these packages (this repository's client/ folder plus both patched upstream trees, submodules included). The repository itself is at https://github.com/${GITHUB_REPOSITORY}/tree/${GITHUB_REF_NAME} while it is reachable for you: our changes are the patch series in client/moonlight-qt/patches and client/moonlight-android/patches, applied onto the upstream release pinned in client/moonlight-qt/UPSTREAM and client/moonlight-android/UPSTREAM (repository, tag and commit). Rebuild with: bash client/scripts/apply.sh <qt|android> <dir>.
 
           The desktop builds are unsigned, so each OS warns once on the first open. Windows SmartScreen: "More info", then "Run anyway". macOS Gatekeeper: open Couchdogs.app once, then System Settings, Privacy & Security, "Open Anyway" (or run xattr -d com.apple.quarantine /Applications/Couchdogs.app once). Linux: chmod +x Couchdogs-linux-x86_64.AppImage first.
 
