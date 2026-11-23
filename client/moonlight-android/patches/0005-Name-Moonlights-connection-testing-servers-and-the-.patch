@@ -1,4 +1,4 @@
-From f0af4d1e15030479e297a6f2dc0b619e7c31c895 Mon Sep 17 00:00:00 2001
+From b7a26f0e9793652d072254db8ebb88fa5f557a42 Mon Sep 17 00:00:00 2001
 From: couchdogs <couchdogs@invalid>
 Date: Mon, 23 Nov 2026 13:14:17 +0000
 Subject: [PATCH 5/5] Name Moonlight's connection testing servers and the
@@ -66,7 +66,7 @@ index 8e2a3537..3dd12e01 100644
  \n
  \nNásledující porty byly zablokovány:
 diff --git a/app/src/main/res/values-de/strings.xml b/app/src/main/res/values-de/strings.xml
-index 9d7bea76..f0d4af7b 100644
+index 9d7bea76..129cdf6a 100644
 --- a/app/src/main/res/values-de/strings.xml
 +++ b/app/src/main/res/values-de/strings.xml
 @@ -26,7 +26,7 @@
@@ -83,7 +83,7 @@ index 9d7bea76..f0d4af7b 100644
      <string name="summary_checkbox_xb1_driver">Aktiviert den eingebauten USB Treiber für Geräte die keine Xbox-Controller Unterstützung haben</string>
      <string name="title_checkbox_usb_bind_all">Android Controller Unterstützung überschreiben</string>
 -    <string name="summary_checkbox_usb_bind_all">Erzwingt die Verwendung von Couchdogss USB Treiber für alle Xbox kompatiblen Controller</string>
-+    <string name="summary_checkbox_usb_bind_all">Erzwingt die Verwendung von Couchdogs' USB-Treiber für alle Xbox kompatiblen Controller</string>
++    <string name="summary_checkbox_usb_bind_all">Erzwingt die Verwendung von Couchdogs\' USB-Treiber für alle Xbox kompatiblen Controller</string>
      <string name="title_checkbox_mouse_emulation">Maus Emulation via Controller</string>
      <string name="summary_checkbox_mouse_emulation">Langes gedrückt halten der Start-Taste wechselt in den Maus Modus</string>
      <string name="title_checkbox_mouse_nav_buttons">Vor- und Zurück-Tasten aktivieren</string>
