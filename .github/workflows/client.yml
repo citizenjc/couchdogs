@@ -511,8 +511,12 @@ jobs:
           set -euo pipefail
           stage=couchdogs-client-source
           mkdir "$stage"
-          # This repo's client/ folder at the commit every job above builds.
-          git archive --format=tar "$GITHUB_SHA" client | tar -x -C "$stage"
+          # This repo's client/ folder at the commit every job above builds,
+          # plus the workflow that drives the build (its pins, version
+          # variables and AppImage steps are part of the corresponding
+          # source the GPLv3 asks for).
+          git archive --format=tar "$GITHUB_SHA" client .github/workflows/client.yml |
+            tar -x -C "$stage"
           # The patched trees. git archive cannot include submodules, so copy
           # the working trees wholesale minus their .git dirs.
           mkdir "$stage/moonlight-qt" "$stage/moonlight-android"
