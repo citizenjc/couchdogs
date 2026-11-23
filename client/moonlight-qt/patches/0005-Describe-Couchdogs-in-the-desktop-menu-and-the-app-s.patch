@@ -1,0 +1,46 @@
+From bfb235ffb1e8183fabf2e1a813a283e51f03de7f Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Jo=C3=A3o=20Campos?= <0heyjc@gmail.com>
+Date: Mon, 23 Nov 2026 10:45:06 +0000
+Subject: [PATCH] Describe Couchdogs in the desktop menu and the app store
+ listing
+
+The desktop entry and AppStream summary still said Moonlight's line,
+streaming from a PC running Sunshine or GeForce Experience, which is what a
+desktop menu shows under the Couchdogs name.
+---
+ app/deploy/linux/com.couchdogs.Couchdogs.appdata.xml | 4 ++--
+ app/deploy/linux/com.couchdogs.Couchdogs.desktop     | 2 +-
+ 2 files changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/app/deploy/linux/com.couchdogs.Couchdogs.appdata.xml b/app/deploy/linux/com.couchdogs.Couchdogs.appdata.xml
+index d3ba2fda..249b94a1 100644
+--- a/app/deploy/linux/com.couchdogs.Couchdogs.appdata.xml
++++ b/app/deploy/linux/com.couchdogs.Couchdogs.appdata.xml
+@@ -4,10 +4,10 @@
+ 	<metadata_license>CC0-1.0</metadata_license>
+ 	<project_license>GPL-3.0+</project_license>
+ 	<name>Couchdogs</name>
+-	<summary>Stream games and other applications from another PC running Sunshine or GeForce Experience</summary>
++	<summary>Play and watch on your Couchdogs from this computer</summary>
+ 
+ 	<description>
+-		<p>Couchdogs can stream games and other applications from another PC with Sunshine or GeForce Experience software installed, and from a Couchdogs server.</p>
++		<p>Couchdogs opens your Couchdogs home on this computer: its apps, its games and whatever the TV is showing. It can also stream from a PC running Sunshine or GeForce Experience.</p>
+ 		<p>Couchdogs is based on Moonlight (moonlight-stream.org) by the Moonlight Game Streaming Project and is licensed under the GPLv3.</p>
+ 		<p>Features include:</p>
+ 		<ul>
+diff --git a/app/deploy/linux/com.couchdogs.Couchdogs.desktop b/app/deploy/linux/com.couchdogs.Couchdogs.desktop
+index 0fb17964..9a63be3e 100644
+--- a/app/deploy/linux/com.couchdogs.Couchdogs.desktop
++++ b/app/deploy/linux/com.couchdogs.Couchdogs.desktop
+@@ -1,6 +1,6 @@
+ [Desktop Entry]
+ Name=Couchdogs
+-Comment=Stream games and other applications from another PC running Sunshine or GeForce Experience
++Comment=Play and watch on your Couchdogs from this computer
+ Exec=moonlight
+ Icon=couchdogs
+ Terminal=false
+-- 
+2.39.5
+
