@@ -53,3 +53,25 @@ A classic HID device found paired without a bond for 10 s, outside a pair job,
 is forgotten once, so auto-pair can take it again. A host that turned
 `ClassicBondedOnly` off is not a case this handles differently.
 
+## Amendment (2026-11-23): a screen with no controller says so
+
+The owner: "how do we pair if no controller is connected?", and the wizard
+should handle it, "same if somehow someone removed all paired devices".
+Auto-pair already looks whenever nothing drives the TV, but nothing on screen
+said so. Now the TV's home carries `controller`: null while the host has any
+input paired over Bluetooth or plugged in by USB; a paired pad that is asleep
+counts, so a normal disconnect never brings the panel back. Otherwise
+`{state: "looking" | "pairing" | "off",
+name}` from the runner's auto-pair ("off": no adapter or auto-pair turned
+off, so the words say to plug one in by USB). The home shows it as a panel,
+not a card: nobody on the couch can press anything, and a device that joined
+the TV still uses the home under it. When it turns null after showing, the
+panel says "Connected" for 2 s and goes. The first-run wizard starts with
+the same panel as a page while `controller` is set, and moves on by itself.
+Only the TV's home: a streamed device always brings its own input (the one
+difference is the HDMI screen having no input of its own). The LAN page gets
+the Settings card's Bluetooth list (look, pair, forget), signed in only, so
+a phone can pair a remote that auto-pair skipped.
+
+Not chosen: a modal card (it would take the joiner's home too), and the panel
+on every home (a device's screen is driven by the device it streams to).
