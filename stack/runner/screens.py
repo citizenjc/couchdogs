@@ -160,6 +160,9 @@ VOLUME_SECONDS = 2.0
 # pactl talks to the TV screen's pipewire-pulse; like pw-cli (TV_NODE) it needs
 # the runtime dir the TV's entry only exports for its own processes.
 TV_PACTL = ["env", f"XDG_RUNTIME_DIR={RUN_DIR}", "pactl"]
+# padd's count of the host's own inputs (POST /local, ADR 0038 amendment). Older
+# than this means padd is down, and then no pad works anyway: zero.
+LOCAL_FRESH = 90.0
 
 
 def clean_name(raw) -> str | None:
@@ -321,15 +324,18 @@ def _thread(fn):
 
 class Screens:
     def __init__(self, env: Mapping[str, str], docker: Docker, padd,
-                 clock=time.time, sleep=time.sleep, spawn=_thread,
+                 clock=time.time, mono=time.monotonic, sleep=time.sleep, spawn=_thread,
                  budget_lock: threading.Lock | None = None, tv: Runner | None = None,
                  settings: Settings | None = None,
-                 installer: Installer | None = None):
+                 installer: Installer | None = None, bluetooth=None):
         self.env = env
         self.settings = settings or Settings(Path(env.get("STATE_DIR") or STATE_DIR) / "settings.json")
         self.docker = docker
         self.padd = padd
         self.clock = clock
+        # Freshness runs on a monotonic clock: a forward NTP step at boot must
+        # not make a fresh padd count look 90 s old.
+        self.mono = mono
         self.sleep = sleep
         # Each idle stop runs on its own thread: its 15 s-per-container grace
         # must not hold up the other screens (or the TV, in api.py).
@@ -344,6 +350,17 @@ class Screens:
             raise RunnerError(f"SCREEN_IDLE_MINUTES: not a number: {minutes!r}") from None
         self._lock = threading.Lock()
         self._volume_lock = threading.Lock()
+        # padd's count of the host's own pads and keyboards (POST /local, ADR
+        # 0038 amendment), and when it said so. Old counts mean padd is down,
+        # and no pad works then: they count as zero. Until a first count comes
+        # (or LOCAL_FRESH passes), nothing is known and the home stays quiet,
+        # so a runner restart never flashes the panel.
+        self._started = self.mono()
+        self._local_at: float | None = None
+        self._local_pads = 0
+        self._local_keys = 0
+        # The household's Bluetooth, for the TV home's "controller" field.
+        self.bluetooth = bluetooth
         self._runners: dict[str, Runner] = {}
         self._opening: dict[str, threading.Lock] = {}
         self._idle_at: dict[str, float] = {}  # device -> stop time
@@ -849,6 +866,35 @@ class Screens:
             own_stream = streams and device not in self._joins
         return joined or own_stream or self._watching() == device
 
+    def set_local(self, pads: int, keys: int) -> dict:
+        """padd's counts of the host's own inputs (POST /local, ADR 0038
+        amendment). A fresh count of any means something can drive the TV."""
+        with self._lock:
+            self._local_at = self.mono()
+            self._local_pads, self._local_keys = pads, keys
+        return {}
+
+    def _local_inputs(self) -> int | None:
+        """pads + keys from a fresh count, 0 from a stale one, or None while no
+        count has arrived yet and the runner is still young."""
+        with self._lock:
+            at = self._local_at
+            if at is None:
+                return None if self.mono() - self._started < LOCAL_FRESH else 0
+            fresh = self.mono() - at <= LOCAL_FRESH
+            return self._local_pads + self._local_keys if fresh else 0
+
+    def _controller(self, local: int | None) -> dict | None:
+        """The TV home's "controller" (ADR 0038 amendment): null while anything
+        on the host can drive it, or while it is too early to know; else what
+        auto-pair is doing about it."""
+        if local is None or local > 0:
+            return None
+        if self.bluetooth is None:
+            return {"state": "off", "name": None}
+        have, state, name = self.bluetooth.controller_state()
+        return None if have else {"state": state, "name": name}
+
     def tv_home(self) -> dict:
         """The TV shell's page: its apps, and the device screens it can show."""
         self._no_tv()
@@ -873,10 +919,13 @@ class Screens:
         # "tv": the page's TV-only Settings rows key on it. "left": the app the
         # TV left in front on the device screen it showed, or null (ADR 0033
         # amendment: every home has the same card, the TV included).
+        # "controller": what to say when nothing can drive the TV (ADR 0038
+        # amendment). Only the TV's home: a device brings its own input.
         return {**state, "join": offered, "joined": self._watching(),
                 "left": left,
                 "watchers": self._watchers("tv"),
                 "joinable": self.settings.joinable("tv"), "tv": True,
+                "controller": self._controller(self._local_inputs()),
                 "picture": self._picture(),
                 "settings": self._household(), "about": self._about()}
 

@@ -115,6 +115,7 @@ async function refresh() {
   try { drawPair((await api("GET", "/api/pair")).pending); } catch (e) { drawPair([]); }
   try { drawDevices((await api("GET", "/api/devices")).devices); } catch (e) { drawDevices([]); }
   try { drawTyping((await api("GET", "/api/typing")).screens); } catch (e) { drawTyping([]); }
+  try { await drawBluetooth(); } catch (e) { say(e.message); }
   try {
     const store = await api("GET", "/api/store");
     drawStore(store.apps, store.store_error);
@@ -169,6 +170,99 @@ $("type-form").onsubmit = async (ev) => {
 
 $("type-keys").replaceChildren(...TYPE_KEYS.map(([key, label]) =>
   button(label, () => typeInto({ key }), "quiet")));
+
+// Bluetooth (ADR 0038 amendment): the same list the TV's Settings card shows,
+// so a phone can pair a remote that auto-pair skipped. The list is read every
+// 2 s; a scan (which lasts a minute) is asked for every 30 s while this page is
+// open. An address is the request's key only: never shown as text.
+const BT_SCAN_MS = 30000;
+const BT_KINDS = { pad: "Controller", remote: "Remote", keyboard: "Keyboard", mouse: "Mouse",
+                   tablet: "Tablet", input: "Input device" };
+let btScanned = 0;
+let btDrawn = "";
+
+function btState(device) {
+  const kind = BT_KINDS[device.kind] || "Device";
+  if (device.state === "pairing") return kind + ", pairing...";
+  if (device.paired) return kind + (device.connected ? ", connected" : ", paired");
+  if (device.state) return "Could not pair: " + device.state + ". Try again";
+  return kind;
+}
+
+// A device's word: its name, or the kind when BlueZ has none. An address is
+// never shown as text (ADR 0038).
+function btName(device) {
+  return device.name || BT_KINDS[device.kind] || "Device";
+}
+
+async function drawBluetooth() {
+  if (!signedIn) return;
+  // A hidden tab must not keep discovery on: a scan lasts a minute, and an
+  // always-open page would keep the TV's adapter inquiring for ever, which
+  // costs a connected pad latency and dropouts. It reads nothing either.
+  if (typeof document !== "undefined" && document.hidden) return;
+  const scan = Date.now() - btScanned >= BT_SCAN_MS;
+  if (scan) btScanned = Date.now();
+  let answer;
+  try {
+    answer = scan ? await api("POST", "/api/bluetooth", { op: "scan" })
+      : await api("GET", "/api/bluetooth");
+  } catch (e) {
+    say(e.message);
+    return;
+  }
+  const problem = answer.available ? "" : (answer.problem || "No Bluetooth on this machine");
+  const note = $("bluetooth-note");
+  note.textContent = problem;
+  note.hidden = !problem;
+  const devices = answer.devices || [];
+  // Rebuild only when the list changed: a button pressed here keeps its focus,
+  // and the 2 s poll does not redraw the list under a thumb.
+  const key = JSON.stringify([problem, devices.map((d) =>
+    [d.name, d.kind, d.paired, d.connected, d.state])]);
+  if (key === btDrawn) return;
+  btDrawn = key;
+  const list = $("bluetooth-list");
+  list.replaceChildren();
+  if (!devices.length) {
+    const li = el("li");
+    li.appendChild(el("span", "Looking for devices...", "who"));
+    list.appendChild(li);
+    return;
+  }
+  for (const device of devices) {
+    const li = el("li");
+    const who = el("span", btName(device), "who");
+    who.appendChild(el("small", btState(device)));
+    const controls = el("div", undefined, "controls");
+    if (device.state !== "pairing") {
+      controls.appendChild(device.paired
+        ? button("Forget", () => btForget(device), "quiet")
+        : button("Pair", () => btPair(device)));
+    }
+    li.append(who, controls);
+    list.appendChild(li);
+  }
+}
+
+async function btPair(device) {
+  try {
+    await api("POST", "/api/bluetooth", { op: "pair", address: device.address });
+    say("Pairing " + btName(device) + "...", true);
+    btDrawn = "";
+    await drawBluetooth();
+  } catch (e) { say(e.message); }
+}
+
+async function btForget(device) {
+  if (!confirm("Forget " + btName(device) + "? It must pair again.")) return;
+  try {
+    await api("POST", "/api/bluetooth", { op: "forget", address: device.address });
+    say("Forgotten.", true);
+    btDrawn = "";
+    await drawBluetooth();
+  } catch (e) { say(e.message); }
+}
 
 // What a device may be (ADR 0029), the same five kinds the TV's PIN card
 // offers: a device named "Phone" beats "Device at 192.0.2.20" on the TV.
@@ -410,4 +504,12 @@ start();
 // which reloads nothing: take the code from there too.
 if (typeof window !== "undefined") {
   window.addEventListener("hashchange", () => { if (location.hash.includes("code=")) start(); });
+}
+
+// Back from a hidden tab: look at once (a scan), instead of waiting for the
+// 30 s clock that ran while nothing should have been looking.
+if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) { btScanned = 0; drawBluetooth(); }
+  });
 }

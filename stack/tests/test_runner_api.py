@@ -142,6 +142,10 @@ class FakeScreens:
         self.tv.go_home()
         return self.tv_home()
 
+    def set_local(self, pads, keys):
+        self.tv.calls.append(("set_local", pads, keys))
+        return {}
+
     # The one launch path the bare /launch uses, so the screen's Controls hint
     # could follow it (ADR 0033); the fake screen has no settings for it.
     def launch(self, screen, app_id, confirm_stop=False, own=False):
@@ -929,6 +933,16 @@ def test_volume_route(internal, fake):
     assert request(internal + "/volume", "POST", {"change": "up"}) == (200, {"volume": 55, "muted": False})
     assert request(internal + "/volume", "POST", {"change": "louder"})[0] == 400
     assert fake.calls[-2:] == [("volume", "up"), ("volume", "louder")]
+
+
+def test_local_route_records_the_counts_and_refuses_junk(internal, fake):
+    # padd's own inputs (ADR 0038 amendment): the TV home reads them.
+    assert request(internal + "/local", "POST", {"pads": 0, "keys": 2}) == (200, {})
+    assert ("set_local", 0, 2) in fake.calls
+    for body in ({"pads": -1, "keys": 0}, {"pads": 0}, {"pads": 1, "keys": "2"},
+                 {"pads": True, "keys": 0}, {"pads": 1.0, "keys": 0}, {"pads": 1, "keys": None}):
+        assert request(internal + "/local", "POST", body)[0] == 400, body
+    assert ("set_local", -1, 0) not in fake.calls
 
 
 def test_notify_draws_a_pill_and_answers_shown(internal, fake):

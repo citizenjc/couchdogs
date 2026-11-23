@@ -19,6 +19,14 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       "settings" ({group_by_kind, clock}) and
                                       "about" ({version, web: {port, address}})
                                       on the TV, for the Settings page (ADR 0029)
+                                      The TV also says "controller": null while
+                                      the host has any input paired over
+                                      Bluetooth or plugged in by USB, else
+                                      {state: "looking" | "pairing" | "off",
+                                      name} (ADR 0038 amendment); null too
+                                      until the runner has read BlueZ and
+                                      heard from padd, so a restart is quiet.
+                                      A device's home never has it
                                       Each app also says "paused": frozen by the
                                       runner because nobody has seen it for
                                       10 s (ADR 0037; the home's badge says
@@ -44,6 +52,11 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       Never an error: a notice is a courtesy
   POST /volume {change}               up, down or mute: the TV's own sound
                                       (ADR 0038), shown in the TV's pill
+  POST /local {pads, keys}            how many of the host's own pads and
+                                      keyboards padd holds (ADR 0038
+                                      amendment): the TV's home says "No
+                                      controller" only while both are zero
+                                      and nothing is paired over Bluetooth
   GET  /bluetooth                     {available, problem, scanning, devices:
                                       [{address, name, kind, paired, connected,
                                       state}]}: the household's Bluetooth
@@ -439,7 +452,7 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
         if state["screens"] is None:
             state["screens"] = Screens(runner.env, runner.docker, runner.padd, clock=runner.clock,
                                        budget_lock=runner._budget_lock, tv=runner,
-                                       installer=runner.installer)
+                                       installer=runner.installer, bluetooth=bluetooth)
         return state["screens"]
 
     class Handler(_Handler):
@@ -546,6 +559,14 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 if body is None:
                     return
                 return self.call(lambda: registry().volume(body.get("change")))
+            if self.path == "/local":
+                body = self.body()
+                if body is None:
+                    return
+                pads, keys = body.get("pads"), body.get("keys")
+                if not (_non_negative_int(pads) and _non_negative_int(keys)):
+                    return self.reply(400, {"error": 'expected {"pads": n, "keys": n}'})
+                return self.call(lambda: registry().set_local(pads, keys))
             if self.path == "/type":
                 body = self.body()
                 if body is None:
@@ -609,6 +630,10 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
 
 def _positive_int(value, most: int) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and 0 < value <= most
+
+
+def _non_negative_int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
 def _app_id(body: dict) -> str | None:
@@ -756,6 +781,9 @@ def main():
     bluetooth = Bluetooth(notify=lambda text: screens.notify(
         "tv", {"op": "toast", "text": text, "seconds": 4}),
         auto=env.get("BLUETOOTH_AUTOPAIR", "1") != "0")
+    # The TV home's "controller" field reads it; built after Screens because its
+    # toasts go through it.
+    screens.bluetooth = bluetooth
     threading.Thread(target=bluetooth.forever, args=(threading.Event(),), daemon=True,
                      name="bluetooth").start()
     port = int(env.get("RUNNER_PORT", "8980"))

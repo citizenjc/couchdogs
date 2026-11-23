@@ -81,6 +81,15 @@ let wizard = null;
 let wizardDecided = false;
 let wizardChecking = false;
 const WIZARD_PAGES = ["welcome", "watch", "play", "phone", "install"];
+
+// The wizard's page list as this screen needs it (ADR 0038 amendment): the TV
+// gets the controller page first while it has no controller, a device never.
+// A page is chosen by name, not number, because the list differs per screen and
+// shrinks when a controller arrives.
+function wizardPages() {
+  return shared.tv && controller && !controllerSkipped ? ["controller", ...WIZARD_PAGES] : WIZARD_PAGES;
+}
+function wizardPage() { return wizard.page; }
 const GAMES_NOTE = "Games come from the games folder set with ./couchdogs setup.";
 // The last tile on every home; it is not an app, it opens the store page.
 const STORE_TILE = { id: "store", store: true, icon: "icons/store.svg", title: "Store",
@@ -115,6 +124,12 @@ let pairedDevices = null; // null until /api/devices answers
 // runner's other answers do not carry it): this screen's setting, whether this
 // is the TV, the names of the screens offered, and the TV's About.
 let shared = { joinable: null, tv: false, names: {}, about: null };
+// What the TV says when nothing can drive it (ADR 0038 amendment): the home's
+// "controller" object, or {state: "connected"} for the 2 s after it turns null.
+// null: nothing to show. The panel is the home's, never an input target.
+let controller = null;
+let controllerTimer = null;
+let controllerSkipped = false; // OK on the wizard's controller page
 
 const $ = (id) => document.getElementById(id);
 document.documentElement.style.setProperty("--cols", COLS);
@@ -185,6 +200,84 @@ function noteShared(home) {
              device: typeof home.device === "string" ? home.device : "", // this device's id
              household: Boolean(home.settings), // a runner from before ADR 0029 has none
              picture: home.tv === true && home.picture ? home.picture : null }; // the TV's (ADR 0034)
+  const next = home.tv === true && home.controller && typeof home.controller === "object"
+    ? home.controller : null;
+  noteController(next);
+}
+
+// Everything a GET /home answer says about joining and the controller, taken
+// on every home poll: the store page keeps this poll alive too, so its panel
+// must still follow a pairing instead of freezing.
+function noteHome(home) {
+  joinList = home.join;
+  watchers = Array.isArray(home.watchers) ? home.watchers : [];
+  noteShared(home);
+}
+
+// The TV's "No controller" panel (ADR 0038 amendment). Turning null after it
+// showed means a controller just paired or was plugged in: say "Connected" for
+// 2 s, then go. A paired pad that went to sleep is no change here (the runner
+// keeps controller null while it has one), so it never comes back on a normal
+// disconnect.
+function noteController(next) {
+  if (next) {
+    if (controllerTimer) { clearTimeout(controllerTimer); controllerTimer = null; }
+    controller = next;
+    // The wizard opened before the first home poll knew the TV had none: start
+    // it at the controller page now, while it is still on its first page.
+    if (wizard && !wizard.controllerSeen && !controllerSkipped && wizardPage() === "welcome") {
+      wizard.controllerSeen = true;
+      wizard.page = "controller";
+      wizard.row = 0;
+    }
+    return;
+  }
+  if (!controller || controller.state === "connected") return;
+  controller = { state: "connected", name: null };
+  if (controllerTimer) clearTimeout(controllerTimer);
+  controllerTimer = setTimeout(() => {
+    controllerTimer = null;
+    controller = null;
+    // A wizard waiting on it moves on by itself (the page is the panel then).
+    if (wizard && wizardPage() === "controller") {
+      controllerSkipped = true; // done once a controller arrived: no going back
+      wizardGo("welcome");
+      return;
+    }
+    render();
+  }, 2000);
+}
+
+const CONTROLLER_WORDS = {
+  looking: { title: "No controller",
+             text: "Put a controller, remote or keyboard in pairing mode. Couchdogs pairs it by itself." },
+  off: { title: "No controller", text: "Plug in a controller or keyboard by USB." },
+};
+
+function controllerWords(state) {
+  if (state.state === "connected") return { title: "Connected", text: "" };
+  if (state.state === "pairing") return { title: "Pairing " + (state.name || "a device") + "...", text: "" };
+  return CONTROLLER_WORDS[state.state] || CONTROLLER_WORDS.looking;
+}
+
+// The panel over the home. It takes no input and never touches the focus: a
+// device that joined the TV still drives the home under it. Not while the
+// wizard is open (its controller page is the same words), not with a card open
+// (the joiner may be using the Settings card to pair a remote, and the panel
+// must never sit over it), and not on a device's home (it brings its input).
+function drawController() {
+  const box = $("controller");
+  if (!box) return;
+  if (!controller || !shared.tv || wizard || card) {
+    box.hidden = true;
+    box.replaceChildren();
+    return;
+  }
+  const words = controllerWords(controller);
+  box.hidden = false;
+  const kids = [el("h2", "ctitle", words.title)];
+  if (words.text) kids.push(el("p", "ctext", words.text));
+  box.replaceChildren(...kids);
 }
 
 // The household values every home carries (ADR 0029): the page groups its apps
@@ -209,6 +302,7 @@ function render() {
   else if (settingsPage) renderSettings();
   else renderHome();
   drawPage();
+  drawController();
   keepInView();
 }
 
@@ -289,7 +383,17 @@ function keepInView() {
       top = head.offsetTop - pad;
     }
   }
-  box.scrollTop = scrollFor(top, focused.offsetTop + focused.offsetHeight + pad, box.scrollTop, box.clientHeight);
+  box.scrollTop = scrollFor(top, focused.offsetTop + focused.offsetHeight + pad + panelRoom(),
+                            box.scrollTop, box.clientHeight);
+}
+
+// How much of the grid's bottom the "No controller" panel covers while it
+// shows (ADR 0038 amendment): a focused tile must not end up under it. Zero
+// when it is hidden or the stub document has no size.
+function panelRoom() {
+  const panel = $("controller");
+  if (!panel || panel.hidden) return 0;
+  return panel.offsetHeight || 0;
 }
 
 // --- Tile groups (the household's grouping) ---------------------------------
@@ -449,6 +553,7 @@ function open(next) {
       }
     }, 160);
     hints();
+    drawController(); // the panel shows again under the home
     return;
   }
   card = next;
@@ -545,6 +650,7 @@ function open(next) {
   void $("overlay").offsetWidth;
   $("overlay").className = "open";
   hints();
+  drawController(); // never over a card
 }
 // Also called when an item's label changes while the menu stays open.
 function drawItems() {
@@ -1247,6 +1353,12 @@ function btNote(device) {
   return kind + ". A to pair";
 }
 
+// A device's word on the card: its name, or the kind when BlueZ has none (an
+// address is never shown as text, ADR 0038).
+function btName(device) {
+  return device.name || BT_KINDS[device.kind] || "Device";
+}
+
 function btDraw(answer) {
   if (!card || !card.bt) return;
   const was = (card.items[card.sel] || {}).address;
@@ -1256,11 +1368,12 @@ function btDraw(answer) {
   } else {
     for (const device of answer.devices || []) {
       items.push({
-        label: device.name, note: btNote(device), address: device.address,
+        label: btName(device),
+        note: btNote(device), address: device.address,
         keep: !device.paired,
         run: device.paired ? () => btForgetCard(device)
           : () => api("/api/bluetooth", { op: "pair", address: device.address })
-            .then(btDraw, (e) => fail("Cannot pair " + device.name, e)),
+            .then(btDraw, (e) => fail("Cannot pair " + btName(device), e)),
       });
     }
     if (!items.length) items.push({ label: "Looking for devices...", run: () => {}, keep: true });
@@ -1287,10 +1400,10 @@ function btPoll() {
 // Forget asks first and starts on Keep, like a paired device's card.
 function btForgetCard(device) {
   open({
-    kind: "menu", title: "Forget " + device.name + "?",
+    kind: "menu", title: "Forget " + btName(device) + "?",
     text: "It must pair again, from its own pairing button.",
     items: [{ label: "Forget", run: () => api("/api/bluetooth", { op: "forget", address: device.address })
-                .then(() => openBluetooth(), (e) => fail("Cannot forget " + device.name, e)) },
+                .then(() => openBluetooth(), (e) => fail("Cannot forget " + btName(device), e)) },
             { label: "Keep", run: () => openBluetooth() }],
     sel: 1,
   });
@@ -1301,10 +1414,17 @@ function btForgetCard(device) {
 // The page's content as data, so what each page says is one thing to read (and
 // to test): title, text, rows (a toggle list), a note, and the hints.
 function wizardView() {
-  const page = WIZARD_PAGES[wizard.page];
+  const page = wizard.page;
   const view = { page, title: "", text: "", rows: [], note: "",
                  hints: [["ok", "Next"]] };
-  if (page === "welcome") {
+  if (page === "controller") {
+    // The same words as the home's panel (ADR 0038 amendment); it moves on by
+    // itself when a controller arrives, and OK skips it for a joiner's pad.
+    const words = controllerWords(controller || { state: "looking" });
+    view.title = words.title;
+    view.text = words.text;
+    view.hints = [["ok", "Skip"]];
+  } else if (page === "welcome") {
     view.title = "Welcome to Couchdogs";
     // The first home may be a device's (a household with no TV).
     view.text = "Pick what Couchdogs is for.";
@@ -1383,8 +1503,12 @@ async function checkWizard() {
     }
     if (store) return;
     if (wizard) return wizardTakeLists(data);
+    controllerSkipped = false;
+    const startController = Boolean(shared.tv && controller);
     wizard = {
-      page: 0, row: 0, picks: new Set(), busy: false,
+      // The TV starts on the controller page while it has none (ADR 0038).
+      page: startController ? "controller" : "welcome",
+      row: 0, picks: new Set(), busy: false, controllerSeen: startController,
       watch: data.watch || [], play: data.play || [],
       webUrl: data.web_url || "",
       // With an empty store the wizard says why (no token, unreachable).
@@ -1420,33 +1544,49 @@ function wizardTakeLists(data) {
 }
 
 function wizardGo(page) {
+  if (wizardPages().indexOf(page) < 0) return;
   wizard.page = page;
   wizard.row = 0;
+  drawn = "";
+  hinted = "";
   render();
 }
 
+// The page `by` steps from the current one, or nothing at the ends. By name:
+// the list differs per screen and loses the controller page once one arrives.
+function wizardStep(by) {
+  const pages = wizardPages();
+  const name = pages[pages.indexOf(wizard.page) + by];
+  if (name) wizardGo(name);
+}
+
 function wizardInput(action) {
-  const page = WIZARD_PAGES[wizard.page];
+  const page = wizard.page;
   if (wizard.busy) return;
   if (action === "back") {
-    if (wizard.page > 0) wizardGo(wizard.page - 1);
+    if (wizard.page !== wizardPages()[0]) wizardStep(-1);
     return;
   }
-  if (page === "welcome") {
-    if (action === "ok") wizardGo(1);
+  if (page === "controller") {
+    if (action === "ok") {
+      controllerSkipped = true; // a joiner's pad: move on
+      wizardGo("welcome");
+    }
+  } else if (page === "welcome") {
+    if (action === "ok") wizardStep(1);
   } else if (page === "watch" || page === "play") {
     const cards = wizard[page];
     if (action === "up" || action === "down") {
       const row = wizard.row + (action === "up" ? -1 : 1);
       if (row >= 0 && row <= cards.length) { wizard.row = row; render(); }
     } else if (action === "ok") {
-      if (wizard.row >= cards.length) return wizardGo(wizard.page + 1);
+      if (wizard.row >= cards.length) return wizardStep(1);
       const id = cards[wizard.row].id;
       if (!wizard.picks.delete(id)) wizard.picks.add(id);
       render();
     }
   } else if (page === "phone") {
-    if (action === "ok") wizardGo(4);
+    if (action === "ok") wizardGo("install");
   } else if (action === "ok") {
     wizardStart();
   }
@@ -1975,9 +2115,7 @@ function update(home) {
   // Only /api/home GET carries the join lists; the runner's other answers keep
   // the tile that is already there.
   if (Array.isArray(home.join)) {
-    joinList = home.join;
-    watchers = Array.isArray(home.watchers) ? home.watchers : [];
-    noteShared(home);
+    noteHome(home);
   }
   noteHousehold(home);
   // The one tile counts both: screens to join and screens watching this one.
@@ -2053,6 +2191,10 @@ async function refresh() {
     // PIN, and someone browsing the store must not make it expire unseen.
     if (store) {
       if (home.pairing) syncPairing(home.pairing);
+      // The store page has no home under it to redraw, but the panel still
+      // follows a pairing: take the facts, and the next store poll draws.
+      if (Array.isArray(home.join)) noteHome(home);
+      drawController();
     } else {
       update(home);
     }
