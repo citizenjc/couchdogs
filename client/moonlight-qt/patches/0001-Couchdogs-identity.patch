@@ -1,7 +1,7 @@
-From 29685c6d82c6b1d43428b60c7095033afba25d1b Mon Sep 17 00:00:00 2001
+From 3bc0c3f724bd66f4838b90696a9f6faf389a9d6b Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Jo=C3=A3o=20Campos?= <0heyjc@gmail.com>
 Date: Sun, 22 Nov 2026 00:59:49 +0000
-Subject: [PATCH 1/2] Give the app its Couchdogs identity, fully
+Subject: [PATCH 1/5] Give the app its Couchdogs identity, fully
 
 The user-visible names, window title, desktop entry, AppImage metadata
 and About dialog say Couchdogs, and the Qt organisation/application
@@ -44,41 +44,41 @@ Couchdogs repository: https://github.com/citizenjc/couchdogs
  app/cli/startstream.cpp                       |  2 +-
  ...ml => com.couchdogs.Couchdogs.appdata.xml} |  6 +-
  ...esktop => com.couchdogs.Couchdogs.desktop} |  6 +-
- app/gui/PcView.qml                            | 12 +--
+ app/gui/PcView.qml                            | 10 +-
  app/gui/SettingsView.qml                      | 12 +--
  app/gui/StreamSegue.qml                       |  2 +-
  app/gui/main.qml                              | 99 ++++++++++++++++++-
- app/languages/qml_bg.ts                       | 80 +++++++--------
- app/languages/qml_ckb.ts                      | 40 ++++----
- app/languages/qml_cs.ts                       | 80 +++++++--------
- app/languages/qml_de.ts                       | 76 +++++++-------
- app/languages/qml_el.ts                       | 74 +++++++-------
- app/languages/qml_eo.ts                       | 40 ++++----
- app/languages/qml_es.ts                       | 80 +++++++--------
- app/languages/qml_et.ts                       | 40 ++++----
- app/languages/qml_fr.ts                       | 80 +++++++--------
- app/languages/qml_he.ts                       | 40 ++++----
- app/languages/qml_hi.ts                       | 40 ++++----
- app/languages/qml_hu.ts                       | 80 +++++++--------
- app/languages/qml_it.ts                       | 80 +++++++--------
+ app/languages/qml_bg.ts                       | 76 +++++++-------
+ app/languages/qml_ckb.ts                      | 38 +++----
+ app/languages/qml_cs.ts                       | 76 +++++++-------
+ app/languages/qml_de.ts                       | 72 +++++++-------
+ app/languages/qml_el.ts                       | 70 ++++++-------
+ app/languages/qml_eo.ts                       | 38 +++----
+ app/languages/qml_es.ts                       | 76 +++++++-------
+ app/languages/qml_et.ts                       | 38 +++----
+ app/languages/qml_fr.ts                       | 76 +++++++-------
+ app/languages/qml_he.ts                       | 38 +++----
+ app/languages/qml_hi.ts                       | 46 ++++-----
+ app/languages/qml_hu.ts                       | 76 +++++++-------
+ app/languages/qml_it.ts                       | 76 +++++++-------
  app/languages/qml_ja.ts                       | 80 +++++++--------
- app/languages/qml_ko.ts                       | 80 +++++++--------
- app/languages/qml_lt.ts                       | 60 +++++------
- app/languages/qml_nb_NO.ts                    | 80 +++++++--------
- app/languages/qml_nl.ts                       | 80 +++++++--------
- app/languages/qml_pl.ts                       | 80 +++++++--------
- app/languages/qml_pt.ts                       | 80 +++++++--------
- app/languages/qml_pt_BR.ts                    | 80 +++++++--------
- app/languages/qml_ru.ts                       | 78 +++++++--------
+ app/languages/qml_ko.ts                       | 76 +++++++-------
+ app/languages/qml_lt.ts                       | 56 +++++------
+ app/languages/qml_nb_NO.ts                    | 76 +++++++-------
+ app/languages/qml_nl.ts                       | 76 +++++++-------
+ app/languages/qml_pl.ts                       | 76 +++++++-------
+ app/languages/qml_pt.ts                       | 76 +++++++-------
+ app/languages/qml_pt_BR.ts                    | 76 +++++++-------
+ app/languages/qml_ru.ts                       | 80 +++++++--------
  app/languages/qml_sv.ts                       | 80 +++++++--------
- app/languages/qml_ta.ts                       | 40 ++++----
- app/languages/qml_th.ts                       | 60 +++++------
- app/languages/qml_tr.ts                       | 80 +++++++--------
- app/languages/qml_uk.ts                       | 72 +++++++-------
- app/languages/qml_vi.ts                       | 80 +++++++--------
- app/languages/qml_zh_CN.ts                    | 72 +++++++-------
- app/languages/qml_zh_TW.ts                    | 78 +++++++--------
- app/main.cpp                                  | 26 ++---
+ app/languages/qml_ta.ts                       | 76 +++++++-------
+ app/languages/qml_th.ts                       | 56 +++++------
+ app/languages/qml_tr.ts                       | 76 +++++++-------
+ app/languages/qml_uk.ts                       | 68 ++++++-------
+ app/languages/qml_vi.ts                       | 76 +++++++-------
+ app/languages/qml_zh_CN.ts                    | 68 ++++++-------
+ app/languages/qml_zh_TW.ts                    | 74 +++++++-------
+ app/main.cpp                                  | 53 +++++++---
  app/res/{moonlight.svg => couchdogs.svg}      |  0
  app/resources.qrc                             |  2 +-
  app/streaming/session.cpp                     |  6 +-
@@ -87,7 +87,7 @@ Couchdogs repository: https://github.com/citizenjc/couchdogs
  scripts/generate-ico.sh                       |  4 +-
  wix/Moonlight/Product.wxs                     | 20 ++--
  wix/MoonlightSetup/Bundle.wxs                 | 16 +--
- 55 files changed, 1258 insertions(+), 1161 deletions(-)
+ 55 files changed, 1260 insertions(+), 1136 deletions(-)
  rename app/{Moonlight.exe.manifest => Couchdogs.exe.manifest} (95%)
  rename app/deploy/linux/{com.moonlight_stream.Moonlight.appdata.xml => com.couchdogs.Couchdogs.appdata.xml} (99%)
  rename app/deploy/linux/{com.moonlight_stream.Moonlight.desktop => com.couchdogs.Couchdogs.desktop} (67%)
@@ -406,7 +406,7 @@ index a824a199..0fb17964 100644
 -Keywords=nvidia;gamestream;stream;sunshine;remote play;
 +Keywords=nvidia;gamestream;stream;sunshine;remote play;couchdogs;
 diff --git a/app/gui/PcView.qml b/app/gui/PcView.qml
-index e80135c1..626bdd7b 100644
+index e80135c1..c4482222 100644
 --- a/app/gui/PcView.qml
 +++ b/app/gui/PcView.qml
 @@ -63,7 +63,7 @@ CenteredGridView {
@@ -427,7 +427,7 @@ index e80135c1..626bdd7b 100644
                      errorDialog.helpText = ""
                      errorDialog.open()
                  }
-@@ -321,22 +321,22 @@ CenteredGridView {
+@@ -321,7 +321,7 @@ CenteredGridView {
          standardButtons: Dialog.Ok
  
          onAboutToShow: {
@@ -436,11 +436,7 @@ index e80135c1..626bdd7b 100644
              showSpinner = true
          }
  
-         function connectionTestComplete(result, blockedPorts)
-         {
-             if (result === -1) {
--                text = qsTr("The network test could not be performed because none of Moonlight's connection testing servers were reachable from this PC. Check your Internet connection or try again later.")
-+                text = qsTr("The network test could not be performed because none of Couchdogs' connection testing servers were reachable from this PC. Check your Internet connection or try again later.")
+@@ -332,11 +332,11 @@ CenteredGridView {
                  imageSrc = "qrc:/res/baseline-warning-24px.svg"
              }
              else if (result === 0) {
@@ -676,7 +672,7 @@ index 84e7d9de..90dcc949 100644
 +    }
  }
 diff --git a/app/languages/qml_bg.ts b/app/languages/qml_bg.ts
-index 1e5cc1c3..622bd853 100644
+index 1e5cc1c3..7e91b335 100644
 --- a/app/languages/qml_bg.ts
 +++ b/app/languages/qml_bg.ts
 @@ -227,8 +227,8 @@
@@ -723,17 +719,6 @@ index 1e5cc1c3..622bd853 100644
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="339"/>
-@@ -302,8 +302,8 @@
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
--        <translation>Тестът на мрежата не може да бъде извършен, тъй като нито един от сървърите за тестване на връзката на Moonlight не е достъпен от този компютър. Проверете връзката си с Интернет или опитайте отново по-късно.</translation>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <translation>Тестът на мрежата не може да бъде извършен, тъй като нито един от сървърите за тестване на връзката на Couchdogs не е достъпен от този компютър. Проверете връзката си с Интернет или опитайте отново по-късно.</translation>
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="170"/>
 @@ -342,8 +342,8 @@
      </message>
      <message>
@@ -888,7 +873,7 @@ index 1e5cc1c3..622bd853 100644
      <message>
          <location filename="../gui/main.qml" line="453"/>
 diff --git a/app/languages/qml_ckb.ts b/app/languages/qml_ckb.ts
-index f4e50f96..dbeb928a 100644
+index f4e50f96..63a71c1c 100644
 --- a/app/languages/qml_ckb.ts
 +++ b/app/languages/qml_ckb.ts
 @@ -227,7 +227,7 @@
@@ -924,15 +909,6 @@ index f4e50f96..dbeb928a 100644
          <location filename="../gui/PcView.qml" line="339"/>
 -        <source>Your PC&apos;s current network connection seems to be blocking Moonlight. Streaming over the Internet may not work while connected to this network.</source>
 +        <source>Your PC&apos;s current network connection seems to be blocking Couchdogs. Streaming over the Internet may not work while connected to this network.</source>
-         <translation type="unfinished"></translation>
-     </message>
-     <message>
-@@ -302,7 +302,7 @@
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
          <translation type="unfinished"></translation>
      </message>
      <message>
@@ -1063,7 +1039,7 @@ index f4e50f96..dbeb928a 100644
      </message>
      <message>
 diff --git a/app/languages/qml_cs.ts b/app/languages/qml_cs.ts
-index 37f0b878..bfe2d80e 100644
+index 37f0b878..f851db73 100644
 --- a/app/languages/qml_cs.ts
 +++ b/app/languages/qml_cs.ts
 @@ -227,8 +227,8 @@
@@ -1110,17 +1086,6 @@ index 37f0b878..bfe2d80e 100644
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="339"/>
-@@ -302,8 +302,8 @@
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
--        <translation>Test sítě se nemohl provést, protože Moonlight se nemůže připojit k žádnému z testovacích serverů. Zkontrolujte, že jste připojeni k internetu a zkuste to znovu.</translation>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <translation>Test sítě se nemohl provést, protože Couchdogs se nemůže připojit k žádnému z testovacích serverů. Zkontrolujte, že jste připojeni k internetu a zkuste to znovu.</translation>
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="170"/>
 @@ -342,8 +342,8 @@
      </message>
      <message>
@@ -1275,7 +1240,7 @@ index 37f0b878..bfe2d80e 100644
      <message>
          <location filename="../gui/main.qml" line="453"/>
 diff --git a/app/languages/qml_de.ts b/app/languages/qml_de.ts
-index 04602289..b2d6e0e8 100644
+index 04602289..aead9e70 100644
 --- a/app/languages/qml_de.ts
 +++ b/app/languages/qml_de.ts
 @@ -227,8 +227,8 @@
@@ -1322,17 +1287,6 @@ index 04602289..b2d6e0e8 100644
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="339"/>
-@@ -302,8 +302,8 @@
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
--        <translation>Der Netzwerktest konnte nicht durchgeführt werden, weil keiner der Verbindungstest-Server von Moonlight von diesem PC aus erreichbar war. Überprüfen Sie Ihre Internetverbindung oder versuchen Sie es später noch einmal.</translation>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <translation>Der Netzwerktest konnte nicht durchgeführt werden, weil keiner der Verbindungstest-Server von Couchdogs von diesem PC aus erreichbar war. Überprüfen Sie Ihre Internetverbindung oder versuchen Sie es später noch einmal.</translation>
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="170"/>
 @@ -342,8 +342,8 @@
      </message>
      <message>
@@ -1483,7 +1437,7 @@ index 04602289..b2d6e0e8 100644
      <message>
          <location filename="../gui/main.qml" line="453"/>
 diff --git a/app/languages/qml_el.ts b/app/languages/qml_el.ts
-index 0e8913f2..6c111ed7 100644
+index 0e8913f2..90bf05bd 100644
 --- a/app/languages/qml_el.ts
 +++ b/app/languages/qml_el.ts
 @@ -227,8 +227,8 @@
@@ -1530,17 +1484,6 @@ index 0e8913f2..6c111ed7 100644
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="339"/>
-@@ -302,8 +302,8 @@
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
--        <translation>Η δοκιμή δικτύου δεν μπορούσε να πραγματοποιηθεί επειδή κανένας από τους διακομιστές δοκιμής σύνδεσης της Moonlight δεν ήταν προσβάσιμος από αυτόν τον υπολογιστή. Ελέγξτε τη σύνδεσή σας στο Internet ή δοκιμάστε ξανά αργότερα.</translation>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <translation>Η δοκιμή δικτύου δεν μπορούσε να πραγματοποιηθεί επειδή κανένας από τους διακομιστές δοκιμής σύνδεσης της Couchdogs δεν ήταν προσβάσιμος από αυτόν τον υπολογιστή. Ελέγξτε τη σύνδεσή σας στο Internet ή δοκιμάστε ξανά αργότερα.</translation>
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="170"/>
 @@ -342,7 +342,7 @@
      </message>
      <message>
@@ -1690,7 +1633,7 @@ index 0e8913f2..6c111ed7 100644
      <message>
          <location filename="../gui/main.qml" line="453"/>
 diff --git a/app/languages/qml_eo.ts b/app/languages/qml_eo.ts
-index 754b3ed8..d285c9b7 100644
+index 754b3ed8..702f3860 100644
 --- a/app/languages/qml_eo.ts
 +++ b/app/languages/qml_eo.ts
 @@ -227,7 +227,7 @@
@@ -1726,15 +1669,6 @@ index 754b3ed8..d285c9b7 100644
          <location filename="../gui/PcView.qml" line="339"/>
 -        <source>Your PC&apos;s current network connection seems to be blocking Moonlight. Streaming over the Internet may not work while connected to this network.</source>
 +        <source>Your PC&apos;s current network connection seems to be blocking Couchdogs. Streaming over the Internet may not work while connected to this network.</source>
-         <translation type="unfinished"></translation>
-     </message>
-     <message>
-@@ -302,7 +302,7 @@
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
          <translation type="unfinished"></translation>
      </message>
      <message>
@@ -1865,7 +1799,7 @@ index 754b3ed8..d285c9b7 100644
      </message>
      <message>
 diff --git a/app/languages/qml_es.ts b/app/languages/qml_es.ts
-index 581917a9..a061d56b 100644
+index 581917a9..cb7f75cd 100644
 --- a/app/languages/qml_es.ts
 +++ b/app/languages/qml_es.ts
 @@ -227,8 +227,8 @@
@@ -1912,17 +1846,6 @@ index 581917a9..a061d56b 100644
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="339"/>
-@@ -302,8 +302,8 @@
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
--        <translation>La prueba de red no pudo realizarse porque ninguno de los servidores de prueba de conexión de Moonlight era accesible desde este PC. Compruebe su conexión a Internet o inténtelo de nuevo más tarde.</translation>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <translation>La prueba de red no pudo realizarse porque ninguno de los servidores de prueba de conexión de Couchdogs era accesible desde este PC. Compruebe su conexión a Internet o inténtelo de nuevo más tarde.</translation>
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="170"/>
 @@ -342,8 +342,8 @@
      </message>
      <message>
@@ -2077,7 +2000,7 @@ index 581917a9..a061d56b 100644
      <message>
          <location filename="../gui/main.qml" line="453"/>
 diff --git a/app/languages/qml_et.ts b/app/languages/qml_et.ts
-index 95c77d6c..a48b39e0 100644
+index 95c77d6c..4b5dd24f 100644
 --- a/app/languages/qml_et.ts
 +++ b/app/languages/qml_et.ts
 @@ -227,7 +227,7 @@
@@ -2113,15 +2036,6 @@ index 95c77d6c..a48b39e0 100644
          <location filename="../gui/PcView.qml" line="339"/>
 -        <source>Your PC&apos;s current network connection seems to be blocking Moonlight. Streaming over the Internet may not work while connected to this network.</source>
 +        <source>Your PC&apos;s current network connection seems to be blocking Couchdogs. Streaming over the Internet may not work while connected to this network.</source>
-         <translation type="unfinished"></translation>
-     </message>
-     <message>
-@@ -302,7 +302,7 @@
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
          <translation type="unfinished"></translation>
      </message>
      <message>
@@ -2252,7 +2166,7 @@ index 95c77d6c..a48b39e0 100644
      </message>
      <message>
 diff --git a/app/languages/qml_fr.ts b/app/languages/qml_fr.ts
-index 1b6171ba..2bd771ae 100644
+index 1b6171ba..85478cd5 100644
 --- a/app/languages/qml_fr.ts
 +++ b/app/languages/qml_fr.ts
 @@ -227,8 +227,8 @@
@@ -2299,17 +2213,6 @@ index 1b6171ba..2bd771ae 100644
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="339"/>
-@@ -302,8 +302,8 @@
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
--        <translation>Le test réseau n&apos;a pas pu être effectué car aucun des serveurs de test de connexion de Moonlight n&apos;était accessible depuis ce PC. Vérifiez votre connexion Internet ou réessayez plus tard.</translation>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <translation>Le test réseau n&apos;a pas pu être effectué car aucun des serveurs de test de connexion de Couchdogs n&apos;était accessible depuis ce PC. Vérifiez votre connexion Internet ou réessayez plus tard.</translation>
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="170"/>
 @@ -342,8 +342,8 @@
      </message>
      <message>
@@ -2467,7 +2370,7 @@ index 1b6171ba..2bd771ae 100644
      <message>
          <location filename="../gui/main.qml" line="453"/>
 diff --git a/app/languages/qml_he.ts b/app/languages/qml_he.ts
-index 382c82d3..3e16f9a4 100644
+index 382c82d3..a7334c40 100644
 --- a/app/languages/qml_he.ts
 +++ b/app/languages/qml_he.ts
 @@ -227,7 +227,7 @@
@@ -2503,15 +2406,6 @@ index 382c82d3..3e16f9a4 100644
          <location filename="../gui/PcView.qml" line="339"/>
 -        <source>Your PC&apos;s current network connection seems to be blocking Moonlight. Streaming over the Internet may not work while connected to this network.</source>
 +        <source>Your PC&apos;s current network connection seems to be blocking Couchdogs. Streaming over the Internet may not work while connected to this network.</source>
-         <translation type="unfinished"></translation>
-     </message>
-     <message>
-@@ -302,7 +302,7 @@
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
          <translation type="unfinished"></translation>
      </message>
      <message>
@@ -2642,18 +2536,20 @@ index 382c82d3..3e16f9a4 100644
      </message>
      <message>
 diff --git a/app/languages/qml_hi.ts b/app/languages/qml_hi.ts
-index 730e5a9b..2cd65ccb 100644
+index 730e5a9b..38333740 100644
 --- a/app/languages/qml_hi.ts
 +++ b/app/languages/qml_hi.ts
-@@ -227,7 +227,7 @@
+@@ -227,8 +227,8 @@
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="66"/>
 -        <source>This PC&apos;s Internet connection is blocking Moonlight. Streaming over the Internet may not work while connected to this network.</source>
+-        <translation>इस PC का इंटरनेट कनेक्शन मूनलाइट को ब्लॉक कर रहा है। हो सकता है कि इस नेटवर्क से कनेक्ट रहने के दौरान इंटरनेट पर स्ट्रीमिंग काम न करे।</translation>
 +        <source>This PC&apos;s Internet connection is blocking Couchdogs. Streaming over the Internet may not work while connected to this network.</source>
-         <translation>इस PC का इंटरनेट कनेक्शन मूनलाइट को ब्लॉक कर रहा है। हो सकता है कि इस नेटवर्क से कनेक्ट रहने के दौरान इंटरनेट पर स्ट्रीमिंग काम न करे।</translation>
++        <translation>इस PC का इंटरनेट कनेक्शन Couchdogs को ब्लॉक कर रहा है। हो सकता है कि इस नेटवर्क से कनेक्ट रहने के दौरान इंटरनेट पर स्ट्रीमिंग काम न करे।</translation>
      </message>
      <message>
+         <location filename="../gui/PcView.qml" line="69"/>
 @@ -272,7 +272,7 @@
      </message>
      <message>
@@ -2663,15 +2559,17 @@ index 730e5a9b..2cd65ccb 100644
          <translation type="unfinished"></translation>
      </message>
      <message>
-@@ -282,7 +282,7 @@
+@@ -282,8 +282,8 @@
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="335"/>
 -        <source>This network does not appear to be blocking Moonlight. If you still have trouble connecting, check your PC&apos;s firewall settings.</source>
+-        <translation>ऐसा लगता है कि यह नेटवर्क मूनलाइट को ब्लॉक नहीं कर रहा है। यदि आपको अभी भी कनेक्ट करने में समस्या हो रही है, तो अपने PC की फ़ायरवॉल सेटिंग्स जांचें।</translation>
 +        <source>This network does not appear to be blocking Couchdogs. If you still have trouble connecting, check your PC&apos;s firewall settings.</source>
-         <translation>ऐसा लगता है कि यह नेटवर्क मूनलाइट को ब्लॉक नहीं कर रहा है। यदि आपको अभी भी कनेक्ट करने में समस्या हो रही है, तो अपने PC की फ़ायरवॉल सेटिंग्स जांचें।</translation>
++        <translation>ऐसा लगता है कि यह नेटवर्क Couchdogs को ब्लॉक नहीं कर रहा है। यदि आपको अभी भी कनेक्ट करने में समस्या हो रही है, तो अपने PC की फ़ायरवॉल सेटिंग्स जांचें।</translation>
      </message>
      <message>
+         <location filename="../gui/PcView.qml" line="335"/>
 @@ -292,7 +292,7 @@
      </message>
      <message>
@@ -2774,15 +2672,17 @@ index 730e5a9b..2cd65ccb 100644
          <translation type="unfinished"></translation>
      </message>
      <message>
-@@ -1218,7 +1218,7 @@
+@@ -1218,8 +1218,8 @@
      </message>
      <message>
          <location filename="../gui/StreamSegue.qml" line="65"/>
 -        <source>This PC&apos;s Internet connection is blocking Moonlight. Streaming over the Internet may not work while connected to this network.</source>
+-        <translation type="unfinished">इस PC का इंटरनेट कनेक्शन मूनलाइट को ब्लॉक कर रहा है। हो सकता है कि इस नेटवर्क से कनेक्ट रहने के दौरान इंटरनेट पर स्ट्रीमिंग काम न करे।</translation>
 +        <source>This PC&apos;s Internet connection is blocking Couchdogs. Streaming over the Internet may not work while connected to this network.</source>
-         <translation type="unfinished">इस PC का इंटरनेट कनेक्शन मूनलाइट को ब्लॉक कर रहा है। हो सकता है कि इस नेटवर्क से कनेक्ट रहने के दौरान इंटरनेट पर स्ट्रीमिंग काम न करे।</translation>
++        <translation type="unfinished">इस PC का इंटरनेट कनेक्शन Couchdogs को ब्लॉक कर रहा है। हो सकता है कि इस नेटवर्क से कनेक्ट रहने के दौरान इंटरनेट पर स्ट्रीमिंग काम न करे।</translation>
      </message>
      <message>
+         <location filename="../gui/StreamSegue.qml" line="168"/>
 @@ -1266,7 +1266,7 @@
      </message>
      <message>
@@ -2817,7 +2717,7 @@ index 730e5a9b..2cd65ccb 100644
      </message>
      <message>
 diff --git a/app/languages/qml_hu.ts b/app/languages/qml_hu.ts
-index 071fa655..73f8d025 100644
+index 071fa655..29317af2 100644
 --- a/app/languages/qml_hu.ts
 +++ b/app/languages/qml_hu.ts
 @@ -227,8 +227,8 @@
@@ -2864,17 +2764,6 @@ index 071fa655..73f8d025 100644
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="339"/>
-@@ -302,8 +302,8 @@
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
--        <translation>A hálózati teszt nem hajtható végre, mert a Moonlight egyik kapcsolat-tesztelő szervere sem érhető el erről a számítógépről. Ellenőrizd az internetkapcsolatot, vagy próbáld meg később újra.</translation>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <translation>A hálózati teszt nem hajtható végre, mert a Couchdogs egyik kapcsolat-tesztelő szervere sem érhető el erről a számítógépről. Ellenőrizd az internetkapcsolatot, vagy próbáld meg később újra.</translation>
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="170"/>
 @@ -342,8 +342,8 @@
      </message>
      <message>
@@ -3029,7 +2918,7 @@ index 071fa655..73f8d025 100644
      <message>
          <location filename="../gui/main.qml" line="453"/>
 diff --git a/app/languages/qml_it.ts b/app/languages/qml_it.ts
-index e3bf17fc..3be2f0e4 100644
+index e3bf17fc..dafdc716 100644
 --- a/app/languages/qml_it.ts
 +++ b/app/languages/qml_it.ts
 @@ -227,8 +227,8 @@
@@ -3076,17 +2965,6 @@ index e3bf17fc..3be2f0e4 100644
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="339"/>
-@@ -302,8 +302,8 @@
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
--        <translation>Il test di rete non può essere effettuato perché nessuno dei server per il test della connessione di Moonlight è raggiungibile da questo PC. Controlla la tua connessione ad Internet o prova di nuovo più tardi.</translation>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <translation>Il test di rete non può essere effettuato perché nessuno dei server per il test della connessione di Couchdogs è raggiungibile da questo PC. Controlla la tua connessione ad Internet o prova di nuovo più tardi.</translation>
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="170"/>
 @@ -342,8 +342,8 @@
      </message>
      <message>
@@ -3241,7 +3119,7 @@ index e3bf17fc..3be2f0e4 100644
      <message>
          <location filename="../gui/main.qml" line="453"/>
 diff --git a/app/languages/qml_ja.ts b/app/languages/qml_ja.ts
-index f83da5fd..4ad1b04d 100644
+index f83da5fd..f2b11cea 100644
 --- a/app/languages/qml_ja.ts
 +++ b/app/languages/qml_ja.ts
 @@ -227,8 +227,8 @@
@@ -3328,7 +3206,7 @@ index f83da5fd..4ad1b04d 100644
 -        <source>Computer %1 has not been paired. Please open Moonlight to pair before retrieving games list.</source>
 -        <translation>コンピュータ %1 はペアされてません。ゲームリストを再取得する前にMoonlightwを開けてください。</translation>
 +        <source>Computer %1 has not been paired. Please open Couchdogs to pair before retrieving games list.</source>
-+        <translation>コンピュータ %1 はペアされてません。ゲームリストを再取得する前にCouchdogswを開けてください。</translation>
++        <translation>コンピュータ %1 はペアされてません。ゲームリストを再取得する前にCouchdogsを開けてください。</translation>
      </message>
  </context>
  <context>
@@ -3453,7 +3331,7 @@ index f83da5fd..4ad1b04d 100644
      <message>
          <location filename="../gui/main.qml" line="453"/>
 diff --git a/app/languages/qml_ko.ts b/app/languages/qml_ko.ts
-index 4e5493cd..4ffb26ee 100644
+index 4e5493cd..2a5a7495 100644
 --- a/app/languages/qml_ko.ts
 +++ b/app/languages/qml_ko.ts
 @@ -227,8 +227,8 @@
@@ -3500,17 +3378,6 @@ index 4e5493cd..4ffb26ee 100644
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="339"/>
-@@ -302,8 +302,8 @@
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
--        <translation>이 PC에서 Moonlight의 연결 테스트 서버에 연결할 수 없기 때문에 네트워크 검사를 수행할 수 없습니다. 인터넷 연결을 확인하거나 나중에 다시 시도하십시오.</translation>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <translation>이 PC에서 Couchdogs의 연결 테스트 서버에 연결할 수 없기 때문에 네트워크 검사를 수행할 수 없습니다. 인터넷 연결을 확인하거나 나중에 다시 시도하십시오.</translation>
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="170"/>
 @@ -342,8 +342,8 @@
      </message>
      <message>
@@ -3665,7 +3532,7 @@ index 4e5493cd..4ffb26ee 100644
      <message>
          <location filename="../gui/main.qml" line="453"/>
 diff --git a/app/languages/qml_lt.ts b/app/languages/qml_lt.ts
-index 31c64ec5..8e3f254a 100644
+index 31c64ec5..ac26e187 100644
 --- a/app/languages/qml_lt.ts
 +++ b/app/languages/qml_lt.ts
 @@ -227,8 +227,8 @@
@@ -3712,17 +3579,6 @@ index 31c64ec5..8e3f254a 100644
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="339"/>
-@@ -302,8 +302,8 @@
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
--        <translation>Tinklo testas neatliktas, nes Moonlight nepavyko prisijungti prie testavimo serverių. Pasitikrinkite savo interneto ryšį arba bandykite vėliau.</translation>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <translation>Tinklo testas neatliktas, nes Couchdogs nepavyko prisijungti prie testavimo serverių. Pasitikrinkite savo interneto ryšį arba bandykite vėliau.</translation>
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="170"/>
 @@ -342,8 +342,8 @@
      </message>
      <message>
@@ -3860,7 +3716,7 @@ index 31c64ec5..8e3f254a 100644
      </message>
      <message>
 diff --git a/app/languages/qml_nb_NO.ts b/app/languages/qml_nb_NO.ts
-index 2f20afea..a1e438bd 100644
+index 2f20afea..fe930deb 100644
 --- a/app/languages/qml_nb_NO.ts
 +++ b/app/languages/qml_nb_NO.ts
 @@ -227,8 +227,8 @@
@@ -3907,17 +3763,6 @@ index 2f20afea..a1e438bd 100644
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="339"/>
-@@ -302,8 +302,8 @@
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
--        <translation>Nettverkstesten kunne ikke utføres fordi ingen av Moonlight sine tilkoblingstest-tjenere kunne nås fra denne PCen. Sjekk din internettilkobling eller prøv igjen senere.</translation>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <translation>Nettverkstesten kunne ikke utføres fordi ingen av Couchdogs sine tilkoblingstest-tjenere kunne nås fra denne PCen. Sjekk din internettilkobling eller prøv igjen senere.</translation>
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="170"/>
 @@ -342,8 +342,8 @@
      </message>
      <message>
@@ -4072,7 +3917,7 @@ index 2f20afea..a1e438bd 100644
      <message>
          <location filename="../gui/main.qml" line="453"/>
 diff --git a/app/languages/qml_nl.ts b/app/languages/qml_nl.ts
-index 0091ffde..d47d4b74 100644
+index 0091ffde..1fcecfa5 100644
 --- a/app/languages/qml_nl.ts
 +++ b/app/languages/qml_nl.ts
 @@ -227,8 +227,8 @@
@@ -4119,17 +3964,6 @@ index 0091ffde..d47d4b74 100644
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="339"/>
-@@ -302,8 +302,8 @@
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
--        <translation>De netwerktest kon niet worden uitgevoerd omdat geen van de verbindingstestservers van Moonlight bereikbaar was vanaf deze PC. Controleer uw internetverbinding of probeer het later opnieuw.</translation>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <translation>De netwerktest kon niet worden uitgevoerd omdat geen van de verbindingstestservers van Couchdogs bereikbaar was vanaf deze PC. Controleer uw internetverbinding of probeer het later opnieuw.</translation>
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="170"/>
 @@ -342,8 +342,8 @@
      </message>
      <message>
@@ -4284,7 +4118,7 @@ index 0091ffde..d47d4b74 100644
      <message>
          <location filename="../gui/main.qml" line="453"/>
 diff --git a/app/languages/qml_pl.ts b/app/languages/qml_pl.ts
-index 2c97980c..2937d3f4 100644
+index 2c97980c..ba55580d 100644
 --- a/app/languages/qml_pl.ts
 +++ b/app/languages/qml_pl.ts
 @@ -227,8 +227,8 @@
@@ -4331,17 +4165,6 @@ index 2c97980c..2937d3f4 100644
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="339"/>
-@@ -302,8 +302,8 @@
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
--        <translation>Test połączenia nie mógł zostać przeprowadzony, ponieważ serwery testowe Moonlight nie są dostępne z tego komputera. Sprawdź swoje połączenie z Internetem lub spróbuj ponownie później.</translation>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <translation>Test połączenia nie mógł zostać przeprowadzony, ponieważ serwery testowe Couchdogs nie są dostępne z tego komputera. Sprawdź swoje połączenie z Internetem lub spróbuj ponownie później.</translation>
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="170"/>
 @@ -342,8 +342,8 @@
      </message>
      <message>
@@ -4496,7 +4319,7 @@ index 2c97980c..2937d3f4 100644
      <message>
          <location filename="../gui/main.qml" line="453"/>
 diff --git a/app/languages/qml_pt.ts b/app/languages/qml_pt.ts
-index 00666a2f..0de16b7e 100644
+index 00666a2f..80ba176b 100644
 --- a/app/languages/qml_pt.ts
 +++ b/app/languages/qml_pt.ts
 @@ -227,8 +227,8 @@
@@ -4543,17 +4366,6 @@ index 00666a2f..0de16b7e 100644
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="339"/>
-@@ -302,8 +302,8 @@
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
--        <translation>O teste de rede não pôde ser executado pois nenhum servidor de teste de conexão do Moonlight foi accesável por este PC. Verifique sua conexão à Internet ou tente novamente mais tarde.</translation>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <translation>O teste de rede não pôde ser executado pois nenhum servidor de teste de conexão do Couchdogs foi accesável por este PC. Verifique sua conexão à Internet ou tente novamente mais tarde.</translation>
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="170"/>
 @@ -342,8 +342,8 @@
      </message>
      <message>
@@ -4708,7 +4520,7 @@ index 00666a2f..0de16b7e 100644
      <message>
          <location filename="../gui/main.qml" line="453"/>
 diff --git a/app/languages/qml_pt_BR.ts b/app/languages/qml_pt_BR.ts
-index e5c18f01..5b86ef89 100644
+index e5c18f01..2ea06442 100644
 --- a/app/languages/qml_pt_BR.ts
 +++ b/app/languages/qml_pt_BR.ts
 @@ -227,8 +227,8 @@
@@ -4755,17 +4567,6 @@ index e5c18f01..5b86ef89 100644
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="339"/>
-@@ -302,8 +302,8 @@
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
--        <translation>O teste de rede não pode ser efetuado porque nenhum dos servidores de teste do Moonlight conseguiram ser alcançados desse PC. Verifique sua conexão com a internet ou tente novamente mais tarde.</translation>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <translation>O teste de rede não pode ser efetuado porque nenhum dos servidores de teste do Couchdogs conseguiram ser alcançados desse PC. Verifique sua conexão com a internet ou tente novamente mais tarde.</translation>
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="170"/>
 @@ -342,8 +342,8 @@
      </message>
      <message>
@@ -4920,7 +4721,7 @@ index e5c18f01..5b86ef89 100644
      <message>
          <location filename="../gui/main.qml" line="453"/>
 diff --git a/app/languages/qml_ru.ts b/app/languages/qml_ru.ts
-index e7e4050e..db26d82d 100644
+index e7e4050e..20ed5368 100644
 --- a/app/languages/qml_ru.ts
 +++ b/app/languages/qml_ru.ts
 @@ -227,8 +227,8 @@
@@ -5116,7 +4917,7 @@ index e7e4050e..db26d82d 100644
      </message>
      <message>
          <location filename="../gui/main.qml" line="413"/>
-@@ -1281,12 +1281,12 @@
+@@ -1281,13 +1281,13 @@
      </message>
      <message>
          <location filename="../gui/main.qml" line="468"/>
@@ -5128,10 +4929,12 @@ index e7e4050e..db26d82d 100644
      <message>
          <location filename="../gui/main.qml" line="477"/>
 -        <source>Moonlight detected gamepads without a mapping:</source>
+-        <translation>Moonilght обнаружил геймпады без раскладки:</translation>
 +        <source>Couchdogs detected gamepads without a mapping:</source>
-         <translation>Moonilght обнаружил геймпады без раскладки:</translation>
++        <translation>Couchdogs обнаружил геймпады без раскладки:</translation>
      </message>
      <message>
+         <location filename="../gui/main.qml" line="390"/>
 @@ -1296,8 +1296,8 @@
      </message>
      <message>
@@ -5144,7 +4947,7 @@ index e7e4050e..db26d82d 100644
      <message>
          <location filename="../gui/main.qml" line="453"/>
 diff --git a/app/languages/qml_sv.ts b/app/languages/qml_sv.ts
-index d1d2b376..c2e6e5f2 100644
+index d1d2b376..b530ff26 100644
 --- a/app/languages/qml_sv.ts
 +++ b/app/languages/qml_sv.ts
 @@ -227,8 +227,8 @@
@@ -5260,7 +5063,7 @@ index d1d2b376..c2e6e5f2 100644
 -        <source>Mutes Moonlight&apos;s audio when you Alt+Tab out of the stream or click on a different window.</source>
 -        <translation>Stänger av Moonlights ljud när du Alt+Tab ut ur strömmen eller klickar på ett annat fönster.</translation>
 +        <source>Mutes Couchdogs&apos; audio when you Alt+Tab out of the stream or click on a different window.</source>
-+        <translation>Stänger av Couchdogss ljud när du Alt+Tab ut ur strömmen eller klickar på ett annat fönster.</translation>
++        <translation>Stänger av Couchdogs ljud när du Alt+Tab ut ur strömmen eller klickar på ett annat fönster.</translation>
      </message>
      <message>
          <location filename="../gui/SettingsView.qml" line="989"/>
@@ -5356,182 +5159,208 @@ index d1d2b376..c2e6e5f2 100644
      <message>
          <location filename="../gui/main.qml" line="453"/>
 diff --git a/app/languages/qml_ta.ts b/app/languages/qml_ta.ts
-index 504c5e86..1cbf7ca1 100644
+index 504c5e86..4a3ca608 100644
 --- a/app/languages/qml_ta.ts
 +++ b/app/languages/qml_ta.ts
-@@ -227,7 +227,7 @@
+@@ -227,8 +227,8 @@
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="66"/>
 -        <source>This PC&apos;s Internet connection is blocking Moonlight. Streaming over the Internet may not work while connected to this network.</source>
+-        <translation>இந்த கணினியின் இணைய இணைப்பு நிலவொளியைத் தடுக்கிறது. இந்த பிணையத்துடன் இணைக்கப்படும்போது இணையத்தில் ச்ட்ரீமிங் வேலை செய்யாது.</translation>
 +        <source>This PC&apos;s Internet connection is blocking Couchdogs. Streaming over the Internet may not work while connected to this network.</source>
-         <translation>இந்த கணினியின் இணைய இணைப்பு நிலவொளியைத் தடுக்கிறது. இந்த பிணையத்துடன் இணைக்கப்படும்போது இணையத்தில் ச்ட்ரீமிங் வேலை செய்யாது.</translation>
++        <translation>இந்த கணினியின் இணைய இணைப்பு Couchdogs-ஐத் தடுக்கிறது. இந்த பிணையத்துடன் இணைக்கப்படும்போது இணையத்தில் ச்ட்ரீமிங் வேலை செய்யாது.</translation>
      </message>
      <message>
-@@ -272,7 +272,7 @@
+         <location filename="../gui/PcView.qml" line="69"/>
+@@ -272,8 +272,8 @@
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="225"/>
 -        <source>The version of GeForce Experience on %1 is not supported by this build of Moonlight. You must update Moonlight to stream from %1.</source>
+-        <translation>%1 இல் உள்ள சியிபோர்ச் அனுபவத்தின் பதிப்பு இந்த நிலவொளியால் ஆதரிக்கப்படவில்லை. %1 இலிருந்து ச்ட்ரீம் செய்ய நீங்கள் நிலவொளியைப் புதுப்பிக்க வேண்டும்.</translation>
 +        <source>The version of GeForce Experience on %1 is not supported by this build of Couchdogs. You must update Couchdogs to stream from %1.</source>
-         <translation>%1 இல் உள்ள சியிபோர்ச் அனுபவத்தின் பதிப்பு இந்த நிலவொளியால் ஆதரிக்கப்படவில்லை. %1 இலிருந்து ச்ட்ரீம் செய்ய நீங்கள் நிலவொளியைப் புதுப்பிக்க வேண்டும்.</translation>
++        <translation>%1 இல் உள்ள சியிபோர்ச் அனுபவத்தின் பதிப்பு இந்த Couchdogs-ஆல் ஆதரிக்கப்படவில்லை. %1 இலிருந்து ச்ட்ரீம் செய்ய நீங்கள் Couchdogs-ஐப் புதுப்பிக்க வேண்டும்.</translation>
      </message>
      <message>
-@@ -282,7 +282,7 @@
+         <location filename="../gui/PcView.qml" line="324"/>
+@@ -282,8 +282,8 @@
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="335"/>
 -        <source>This network does not appear to be blocking Moonlight. If you still have trouble connecting, check your PC&apos;s firewall settings.</source>
+-        <translation>இந்த பிணையம் நிலவொளியைத் தடுப்பதாகத் தெரியவில்லை. இணைப்பதில் உங்களுக்கு இன்னும் சிக்கல் இருந்தால், உங்கள் கணினியின் ஃபயர்வால் அமைப்புகளை சரிபார்க்கவும்.</translation>
 +        <source>This network does not appear to be blocking Couchdogs. If you still have trouble connecting, check your PC&apos;s firewall settings.</source>
-         <translation>இந்த பிணையம் நிலவொளியைத் தடுப்பதாகத் தெரியவில்லை. இணைப்பதில் உங்களுக்கு இன்னும் சிக்கல் இருந்தால், உங்கள் கணினியின் ஃபயர்வால் அமைப்புகளை சரிபார்க்கவும்.</translation>
++        <translation>இந்த பிணையம் Couchdogs-ஐத் தடுப்பதாகத் தெரியவில்லை. இணைப்பதில் உங்களுக்கு இன்னும் சிக்கல் இருந்தால், உங்கள் கணினியின் ஃபயர்வால் அமைப்புகளை சரிபார்க்கவும்.</translation>
      </message>
      <message>
-@@ -292,7 +292,7 @@
+         <location filename="../gui/PcView.qml" line="335"/>
+@@ -292,8 +292,8 @@
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="339"/>
 -        <source>Your PC&apos;s current network connection seems to be blocking Moonlight. Streaming over the Internet may not work while connected to this network.</source>
+-        <translation>உங்கள் கணினியின் தற்போதைய பிணைய இணைப்பு நிலவொளியைத் தடுப்பதாகத் தெரிகிறது. இந்த பிணையத்துடன் இணைக்கப்படும்போது இணையத்தில் ச்ட்ரீமிங் வேலை செய்யாது.</translation>
 +        <source>Your PC&apos;s current network connection seems to be blocking Couchdogs. Streaming over the Internet may not work while connected to this network.</source>
-         <translation>உங்கள் கணினியின் தற்போதைய பிணைய இணைப்பு நிலவொளியைத் தடுப்பதாகத் தெரிகிறது. இந்த பிணையத்துடன் இணைக்கப்படும்போது இணையத்தில் ச்ட்ரீமிங் வேலை செய்யாது.</translation>
++        <translation>உங்கள் கணினியின் தற்போதைய பிணைய இணைப்பு Couchdogs-ஐத் தடுப்பதாகத் தெரிகிறது. இந்த பிணையத்துடன் இணைக்கப்படும்போது இணையத்தில் ச்ட்ரீமிங் வேலை செய்யாது.</translation>
      </message>
      <message>
-@@ -302,7 +302,7 @@
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-         <translation>இந்த கணினியிலிருந்து மூன்லைட்டின் இணைப்பு சோதனை சேவையகங்கள் எதுவும் அடைய முடியாததால் பிணைய சோதனையை செய்ய முடியவில்லை. உங்கள் இணைய இணைப்பைச் சரிபார்க்கவும் அல்லது பின்னர் மீண்டும் முயற்சிக்கவும்.</translation>
-     </message>
-     <message>
-@@ -342,7 +342,7 @@
+         <location filename="../gui/PcView.qml" line="339"/>
+@@ -342,8 +342,8 @@
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="324"/>
 -        <source>Moonlight is testing your network connection to determine if any required ports are blocked.</source>
+-        <translation>தேவையான துறைமுகங்கள் தடுக்கப்பட்டுள்ளதா என்பதை தீர்மானிக்க மூன்லைட் உங்கள் பிணைய இணைப்பை சோதிக்கிறது.</translation>
 +        <source>Couchdogs is testing your network connection to determine if any required ports are blocked.</source>
-         <translation>தேவையான துறைமுகங்கள் தடுக்கப்பட்டுள்ளதா என்பதை தீர்மானிக்க மூன்லைட் உங்கள் பிணைய இணைப்பை சோதிக்கிறது.</translation>
++        <translation>தேவையான துறைமுகங்கள் தடுக்கப்பட்டுள்ளதா என்பதை தீர்மானிக்க Couchdogs உங்கள் பிணைய இணைப்பை சோதிக்கிறது.</translation>
      </message>
      <message>
-@@ -404,7 +404,7 @@
+         <location filename="../gui/PcView.qml" line="351"/>
+@@ -404,8 +404,8 @@
      <message>
          <location filename="../cli/quitstream.cpp" line="88"/>
          <location filename="../cli/startstream.cpp" line="89"/>
 -        <source>Computer %1 has not been paired. Please open Moonlight to pair before streaming.</source>
+-        <translation>கணினி %1 சோடியாக இல்லை. ச்ட்ரீமிங்கிற்கு முன் இணைக்க நிலவொளியைத் திறக்கவும்.</translation>
 +        <source>Computer %1 has not been paired. Please open Couchdogs to pair before streaming.</source>
-         <translation>கணினி %1 சோடியாக இல்லை. ச்ட்ரீமிங்கிற்கு முன் இணைக்க நிலவொளியைத் திறக்கவும்.</translation>
++        <translation>கணினி %1 சோடியாக இல்லை. ச்ட்ரீமிங்கிற்கு முன் இணைக்க Couchdogs-ஐத் திறக்கவும்.</translation>
      </message>
      <message>
-@@ -420,7 +420,7 @@
+         <location filename="../cli/quitstream.cpp" line="102"/>
+@@ -420,8 +420,8 @@
      </message>
      <message>
          <location filename="../cli/listapps.cpp" line="108"/>
 -        <source>Computer %1 has not been paired. Please open Moonlight to pair before retrieving games list.</source>
+-        <translation>கணினி %1 சோடியாக இல்லை. விளையாட்டு பட்டியலை மீட்டெடுப்பதற்கு முன் இணைக்க மூன்லைட்டைத் திறக்கவும்.</translation>
 +        <source>Computer %1 has not been paired. Please open Couchdogs to pair before retrieving games list.</source>
-         <translation>கணினி %1 சோடியாக இல்லை. விளையாட்டு பட்டியலை மீட்டெடுப்பதற்கு முன் இணைக்க மூன்லைட்டைத் திறக்கவும்.</translation>
++        <translation>கணினி %1 சோடியாக இல்லை. விளையாட்டு பட்டியலை மீட்டெடுப்பதற்கு முன் இணைக்க Couchdogs-ஐத் திறக்கவும்.</translation>
      </message>
  </context>
-@@ -509,7 +509,7 @@
+ <context>
+@@ -509,8 +509,8 @@
      </message>
      <message>
          <location filename="../streaming/session.cpp" line="958"/>
 -        <source>The version of GeForce Experience on %1 is not supported by this build of Moonlight. You must update Moonlight to stream from %1.</source>
+-        <translation>%1 இல் உள்ள சியிபோர்ச் அனுபவத்தின் பதிப்பு இந்த நிலவொளியால் ஆதரிக்கப்படவில்லை. %1 இலிருந்து ச்ட்ரீம் செய்ய நீங்கள் நிலவொளியைப் புதுப்பிக்க வேண்டும்.</translation>
 +        <source>The version of GeForce Experience on %1 is not supported by this build of Couchdogs. You must update Couchdogs to stream from %1.</source>
-         <translation>%1 இல் உள்ள சியிபோர்ச் அனுபவத்தின் பதிப்பு இந்த நிலவொளியால் ஆதரிக்கப்படவில்லை. %1 இலிருந்து ச்ட்ரீம் செய்ய நீங்கள் நிலவொளியைப் புதுப்பிக்க வேண்டும்.</translation>
++        <translation>%1 இல் உள்ள சியிபோர்ச் அனுபவத்தின் பதிப்பு இந்த Couchdogs-ஆல் ஆதரிக்கப்படவில்லை. %1 இலிருந்து ச்ட்ரீம் செய்ய நீங்கள் Couchdogs-ஐப் புதுப்பிக்க வேண்டும்.</translation>
      </message>
      <message>
-@@ -840,12 +840,12 @@
+         <location filename="../streaming/session.cpp" line="963"/>
+@@ -840,13 +840,13 @@
      </message>
      <message>
          <location filename="../gui/SettingsView.qml" line="929"/>
 -        <source>Mute audio stream when Moonlight is not the active window</source>
+-        <translation>முடக்கு ஆடியோ ச்ட்ரீம் நிலவொளி செயலில் சாளரமாக இல்லாதபோது</translation>
 +        <source>Mute audio stream when Couchdogs is not the active window</source>
-         <translation>முடக்கு ஆடியோ ச்ட்ரீம் நிலவொளி செயலில் சாளரமாக இல்லாதபோது</translation>
++        <translation>முடக்கு ஆடியோ ச்ட்ரீம் Couchdogs செயலில் சாளரமாக இல்லாதபோது</translation>
      </message>
      <message>
          <location filename="../gui/SettingsView.qml" line="940"/>
 -        <source>Mutes Moonlight&apos;s audio when you Alt+Tab out of the stream or click on a different window.</source>
+-        <translation>நீங்கள் ச்ட்ரீமில் இருந்து+தாவல் அல்லது வேறு சாளரத்தில் சொடுக்கு செய்யும் போது மூன்லைட் ஆடியோவை முடக்குகிறது.</translation>
 +        <source>Mutes Couchdogs&apos; audio when you Alt+Tab out of the stream or click on a different window.</source>
-         <translation>நீங்கள் ச்ட்ரீமில் இருந்து+தாவல் அல்லது வேறு சாளரத்தில் சொடுக்கு செய்யும் போது மூன்லைட் ஆடியோவை முடக்குகிறது.</translation>
++        <translation>நீங்கள் ச்ட்ரீமில் இருந்து+தாவல் அல்லது வேறு சாளரத்தில் சொடுக்கு செய்யும் போது Couchdogs ஆடியோவை முடக்குகிறது.</translation>
      </message>
      <message>
-@@ -865,7 +865,7 @@
+         <location filename="../gui/SettingsView.qml" line="989"/>
+@@ -865,8 +865,8 @@
      </message>
      <message>
          <location filename="../gui/SettingsView.qml" line="1160"/>
 -        <source>You must restart Moonlight for this change to take effect</source>
+-        <translation>இந்த மாற்றம் நடைமுறைக்கு வர நீங்கள் நிலவொளியை மறுதொடக்கம் செய்ய வேண்டும்</translation>
 +        <source>You must restart Couchdogs for this change to take effect</source>
-         <translation>இந்த மாற்றம் நடைமுறைக்கு வர நீங்கள் நிலவொளியை மறுதொடக்கம் செய்ய வேண்டும்</translation>
++        <translation>இந்த மாற்றம் நடைமுறைக்கு வர நீங்கள் Couchdogs-ஐ மறுதொடக்கம் செய்ய வேண்டும்</translation>
      </message>
      <message>
-@@ -945,7 +945,7 @@
+         <location filename="../gui/SettingsView.qml" line="1177"/>
+@@ -945,8 +945,8 @@
      </message>
      <message>
          <location filename="../gui/SettingsView.qml" line="1340"/>
 -        <source>NOTE: Certain keyboard shortcuts like Ctrl+Alt+Del on Windows cannot be intercepted by any application, including Moonlight.</source>
+-        <translation>குறிப்பு: சாளரங்களில் உள்ள Ctrl+Alt+DEL போன்ற சில விசைப்பலகை குறுக்குவழிகளை மூன்லைட் உட்பட எந்தவொரு பயன்பாட்டினாலும் தடுக்க முடியாது.</translation>
 +        <source>NOTE: Certain keyboard shortcuts like Ctrl+Alt+Del on Windows cannot be intercepted by any application, including Couchdogs.</source>
-         <translation>குறிப்பு: சாளரங்களில் உள்ள Ctrl+Alt+DEL போன்ற சில விசைப்பலகை குறுக்குவழிகளை மூன்லைட் உட்பட எந்தவொரு பயன்பாட்டினாலும் தடுக்க முடியாது.</translation>
++        <translation>குறிப்பு: சாளரங்களில் உள்ள Ctrl+Alt+DEL போன்ற சில விசைப்பலகை குறுக்குவழிகளை Couchdogs உட்பட எந்தவொரு பயன்பாட்டினாலும் தடுக்க முடியாது.</translation>
      </message>
      <message>
-@@ -1000,12 +1000,12 @@
+         <location filename="../gui/SettingsView.qml" line="1403"/>
+@@ -1000,13 +1000,13 @@
      </message>
      <message>
          <location filename="../gui/SettingsView.qml" line="1501"/>
 -        <source>Process gamepad input when Moonlight is in the background</source>
+-        <translation>மூன்லைட் பின்னணியில் இருக்கும்போது கேம்பேட் உள்ளீட்டை செயலாக்குங்கள்</translation>
 +        <source>Process gamepad input when Couchdogs is in the background</source>
-         <translation>மூன்லைட் பின்னணியில் இருக்கும்போது கேம்பேட் உள்ளீட்டை செயலாக்குங்கள்</translation>
++        <translation>Couchdogs பின்னணியில் இருக்கும்போது கேம்பேட் உள்ளீட்டை செயலாக்குங்கள்</translation>
      </message>
      <message>
          <location filename="../gui/SettingsView.qml" line="1512"/>
 -        <source>Allows Moonlight to capture gamepad inputs even if it&apos;s not the current window in focus</source>
+-        <translation>கேம்பேட் உள்ளீடுகளை மையமாக இல்லாவிட்டாலும் கூட மூன்லைட் அனுமதிக்கிறது</translation>
 +        <source>Allows Couchdogs to capture gamepad inputs even if it&apos;s not the current window in focus</source>
-         <translation>கேம்பேட் உள்ளீடுகளை மையமாக இல்லாவிட்டாலும் கூட மூன்லைட் அனுமதிக்கிறது</translation>
++        <translation>கேம்பேட் உள்ளீடுகளை மையமாக இல்லாவிட்டாலும் கூட Couchdogs அனுமதிக்கிறது</translation>
      </message>
      <message>
-@@ -1218,7 +1218,7 @@
+         <location filename="../gui/SettingsView.qml" line="949"/>
+@@ -1218,8 +1218,8 @@
      </message>
      <message>
          <location filename="../gui/StreamSegue.qml" line="65"/>
 -        <source>This PC&apos;s Internet connection is blocking Moonlight. Streaming over the Internet may not work while connected to this network.</source>
+-        <translation>இந்த கணினியின் இணைய இணைப்பு நிலவொளியைத் தடுக்கிறது. இந்த பிணையத்துடன் இணைக்கப்படும்போது இணையத்தில் ச்ட்ரீமிங் வேலை செய்யாது.</translation>
 +        <source>This PC&apos;s Internet connection is blocking Couchdogs. Streaming over the Internet may not work while connected to this network.</source>
-         <translation>இந்த கணினியின் இணைய இணைப்பு நிலவொளியைத் தடுக்கிறது. இந்த பிணையத்துடன் இணைக்கப்படும்போது இணையத்தில் ச்ட்ரீமிங் வேலை செய்யாது.</translation>
++        <translation>இந்த கணினியின் இணைய இணைப்பு Couchdogs-ஐத் தடுக்கிறது. இந்த பிணையத்துடன் இணைக்கப்படும்போது இணையத்தில் ச்ட்ரீமிங் வேலை செய்யாது.</translation>
      </message>
      <message>
-@@ -1266,7 +1266,7 @@
+         <location filename="../gui/StreamSegue.qml" line="168"/>
+@@ -1266,8 +1266,8 @@
      </message>
      <message>
          <location filename="../gui/main.qml" line="366"/>
 -        <source>Update available for Moonlight: Version %1</source>
+-        <translation>நிலவொளிக்கு புதுப்பிப்பு கிடைக்கிறது: பதிப்பு %1</translation>
 +        <source>Update available for Couchdogs: Version %1</source>
-         <translation>நிலவொளிக்கு புதுப்பிப்பு கிடைக்கிறது: பதிப்பு %1</translation>
++        <translation>Couchdogs-க்கு புதுப்பிப்பு கிடைக்கிறது: பதிப்பு %1</translation>
      </message>
      <message>
-@@ -1281,12 +1281,12 @@
+         <location filename="../gui/main.qml" line="413"/>
+@@ -1281,13 +1281,13 @@
      </message>
      <message>
          <location filename="../gui/main.qml" line="468"/>
 -        <source>This version of Moonlight isn&apos;t optimized for your PC. Please download the &apos;%1&apos; version of Moonlight for the best streaming performance.</source>
+-        <translation>மூன்லைட்டின் இந்த பதிப்பு உங்கள் கணினிக்கு உகந்ததாக இல்லை. சிறந்த ச்ட்ரீமிங் செயல்திறனுக்காக மூன்லைட்டின் &apos;%1&apos; பதிப்பைப் பதிவிறக்கவும்.</translation>
 +        <source>This version of Couchdogs isn&apos;t optimized for your PC. Please download the &apos;%1&apos; version of Couchdogs for the best streaming performance.</source>
-         <translation>மூன்லைட்டின் இந்த பதிப்பு உங்கள் கணினிக்கு உகந்ததாக இல்லை. சிறந்த ச்ட்ரீமிங் செயல்திறனுக்காக மூன்லைட்டின் &apos;%1&apos; பதிப்பைப் பதிவிறக்கவும்.</translation>
++        <translation>Couchdogs-இன் இந்த பதிப்பு உங்கள் கணினிக்கு உகந்ததாக இல்லை. சிறந்த ச்ட்ரீமிங் செயல்திறனுக்காக Couchdogs-இன் &apos;%1&apos; பதிப்பைப் பதிவிறக்கவும்.</translation>
      </message>
      <message>
          <location filename="../gui/main.qml" line="477"/>
 -        <source>Moonlight detected gamepads without a mapping:</source>
+-        <translation>மேப்பிங் இல்லாமல் மூன்லைட் கேம்பேடுகளைக் கண்டறிந்தது:</translation>
 +        <source>Couchdogs detected gamepads without a mapping:</source>
-         <translation>மேப்பிங் இல்லாமல் மூன்லைட் கேம்பேடுகளைக் கண்டறிந்தது:</translation>
++        <translation>மேப்பிங் இல்லாமல் Couchdogs கேம்பேடுகளைக் கண்டறிந்தது:</translation>
      </message>
      <message>
-@@ -1296,7 +1296,7 @@
+         <location filename="../gui/main.qml" line="390"/>
+@@ -1296,8 +1296,8 @@
      </message>
      <message>
          <location filename="../gui/main.qml" line="451"/>
 -        <source>No functioning hardware accelerated video decoder was detected by Moonlight. Your streaming performance may be severely degraded in this configuration.</source>
+-        <translation>செயல்படும் வன்பொருள் முடுக்கப்பட்ட வீடியோ டிகோடர் மூன்லைட் மூலம் கண்டறியப்படவில்லை. இந்த உள்ளமைவில் உங்கள் ச்ட்ரீமிங் செயல்திறன் கடுமையாக சிதைக்கப்படலாம்.</translation>
 +        <source>No functioning hardware accelerated video decoder was detected by Couchdogs. Your streaming performance may be severely degraded in this configuration.</source>
-         <translation>செயல்படும் வன்பொருள் முடுக்கப்பட்ட வீடியோ டிகோடர் மூன்லைட் மூலம் கண்டறியப்படவில்லை. இந்த உள்ளமைவில் உங்கள் ச்ட்ரீமிங் செயல்திறன் கடுமையாக சிதைக்கப்படலாம்.</translation>
++        <translation>செயல்படும் வன்பொருள் முடுக்கப்பட்ட வீடியோ டிகோடர் Couchdogs மூலம் கண்டறியப்படவில்லை. இந்த உள்ளமைவில் உங்கள் ச்ட்ரீமிங் செயல்திறன் கடுமையாக சிதைக்கப்படலாம்.</translation>
      </message>
      <message>
+         <location filename="../gui/main.qml" line="453"/>
 diff --git a/app/languages/qml_th.ts b/app/languages/qml_th.ts
-index e7b66792..eedb7a13 100644
+index e7b66792..ecb6bbde 100644
 --- a/app/languages/qml_th.ts
 +++ b/app/languages/qml_th.ts
 @@ -227,8 +227,8 @@
@@ -5578,17 +5407,6 @@ index e7b66792..eedb7a13 100644
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="339"/>
-@@ -302,8 +302,8 @@
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
--        <translation>ไม่สามารถทำการทดสอบเครือข่ายได้เพราะว่าไม่สามารถเข้าถึงเซิร์ฟเวอร์ทดสอบการเชื่อมต่อของ Moonlight จากคอมพิวเตอร์นี้ กรุณาตรวจสอบการเชื่อมต่ออินเตอร์เน็ตหรือลองใหม่อีกครั้ง</translation>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <translation>ไม่สามารถทำการทดสอบเครือข่ายได้เพราะว่าไม่สามารถเข้าถึงเซิร์ฟเวอร์ทดสอบการเชื่อมต่อของ Couchdogs จากคอมพิวเตอร์นี้ กรุณาตรวจสอบการเชื่อมต่ออินเตอร์เน็ตหรือลองใหม่อีกครั้ง</translation>
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="170"/>
 @@ -342,8 +342,8 @@
      </message>
      <message>
@@ -5726,7 +5544,7 @@ index e7b66792..eedb7a13 100644
      </message>
      <message>
 diff --git a/app/languages/qml_tr.ts b/app/languages/qml_tr.ts
-index 1ffa4801..2c2842a0 100644
+index 1ffa4801..2ed1107e 100644
 --- a/app/languages/qml_tr.ts
 +++ b/app/languages/qml_tr.ts
 @@ -227,8 +227,8 @@
@@ -5773,17 +5591,6 @@ index 1ffa4801..2c2842a0 100644
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="339"/>
-@@ -302,8 +302,8 @@
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
--        <translation>Moonlight&apos;ın bağlantı testi sunucularından hiçbirine bu bilgisayardan erişilemediği için ağ testi gerçekleştirilemedi. İnternet bağlantınızı kontrol edin veya daha sonra tekrar deneyin.</translation>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <translation>Couchdogs&apos;ın bağlantı testi sunucularından hiçbirine bu bilgisayardan erişilemediği için ağ testi gerçekleştirilemedi. İnternet bağlantınızı kontrol edin veya daha sonra tekrar deneyin.</translation>
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="170"/>
 @@ -342,8 +342,8 @@
      </message>
      <message>
@@ -5938,7 +5745,7 @@ index 1ffa4801..2c2842a0 100644
      <message>
          <location filename="../gui/main.qml" line="453"/>
 diff --git a/app/languages/qml_uk.ts b/app/languages/qml_uk.ts
-index 38f92a16..7d125db3 100644
+index 38f92a16..ae246032 100644
 --- a/app/languages/qml_uk.ts
 +++ b/app/languages/qml_uk.ts
 @@ -227,8 +227,8 @@
@@ -5985,17 +5792,6 @@ index 38f92a16..7d125db3 100644
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="339"/>
-@@ -302,8 +302,8 @@
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
--        <translation>Не вдалося виконати тест мережі, оскільки жоден із серверів тестування під&apos;єднання Moonlight не був знайдений з цього ПК. Перевірте під&apos;єднання до Інтернету або спробуйте пізніше.</translation>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <translation>Не вдалося виконати тест мережі, оскільки жоден із серверів тестування під&apos;єднання Couchdogs не був знайдений з цього ПК. Перевірте під&apos;єднання до Інтернету або спробуйте пізніше.</translation>
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="170"/>
 @@ -342,8 +342,8 @@
      </message>
      <message>
@@ -6144,7 +5940,7 @@ index 38f92a16..7d125db3 100644
      </message>
      <message>
 diff --git a/app/languages/qml_vi.ts b/app/languages/qml_vi.ts
-index 1061e8ad..5d14f4cc 100644
+index 1061e8ad..002442c5 100644
 --- a/app/languages/qml_vi.ts
 +++ b/app/languages/qml_vi.ts
 @@ -227,8 +227,8 @@
@@ -6191,17 +5987,6 @@ index 1061e8ad..5d14f4cc 100644
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="339"/>
-@@ -302,8 +302,8 @@
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
--        <translation>Việc thử nghiệm mạng không thể được thực hiện vì không có máy chủ thử nghiệm kết nối nào của Moonlight có thể được kết nối đến từ PC này. Hãy kiểm tra kết nối Internet của bạn hoặc thử lại sau.</translation>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <translation>Việc thử nghiệm mạng không thể được thực hiện vì không có máy chủ thử nghiệm kết nối nào của Couchdogs có thể được kết nối đến từ PC này. Hãy kiểm tra kết nối Internet của bạn hoặc thử lại sau.</translation>
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="170"/>
 @@ -342,8 +342,8 @@
      </message>
      <message>
@@ -6356,7 +6141,7 @@ index 1061e8ad..5d14f4cc 100644
      <message>
          <location filename="../gui/main.qml" line="453"/>
 diff --git a/app/languages/qml_zh_CN.ts b/app/languages/qml_zh_CN.ts
-index 92d0db44..8309dcae 100644
+index 92d0db44..2b5f1314 100644
 --- a/app/languages/qml_zh_CN.ts
 +++ b/app/languages/qml_zh_CN.ts
 @@ -227,7 +227,7 @@
@@ -6379,7 +6164,7 @@ index 92d0db44..8309dcae 100644
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="297"/>
-@@ -317,18 +317,18 @@
+@@ -317,8 +317,8 @@
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="324"/>
@@ -6390,10 +6175,7 @@ index 92d0db44..8309dcae 100644
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
--        <translation>无法执行网络测试，因为此计算机无法访问 Moonlight 的连接测试服务器。请检查你的互联网连接或稍后再试。</translation>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <translation>无法执行网络测试，因为此计算机无法访问 Couchdogs 的连接测试服务器。请检查你的互联网连接或稍后再试。</translation>
+@@ -327,8 +327,8 @@
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="335"/>
@@ -6552,7 +6334,7 @@ index 92d0db44..8309dcae 100644
      <message>
          <location filename="../gui/main.qml" line="479"/>
 diff --git a/app/languages/qml_zh_TW.ts b/app/languages/qml_zh_TW.ts
-index e729392b..62cf9ad4 100644
+index e729392b..f02f542c 100644
 --- a/app/languages/qml_zh_TW.ts
 +++ b/app/languages/qml_zh_TW.ts
 @@ -227,8 +227,8 @@
@@ -6599,17 +6381,6 @@ index e729392b..62cf9ad4 100644
      </message>
      <message>
          <location filename="../gui/PcView.qml" line="339"/>
-@@ -302,8 +302,8 @@
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="331"/>
--        <source>The network test could not be performed because none of Moonlight&apos;s connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
--        <translation>無法執行網路測試，因為此電腦無法連線 Moonlight 的任何連線測試伺服器。請檢查您的網際網路連線或稍後重試。</translation>
-+        <source>The network test could not be performed because none of Couchdogs&apos; connection testing servers were reachable from this PC. Check your Internet connection or try again later.</source>
-+        <translation>無法執行網路測試，因為此電腦無法連線 Couchdogs 的任何連線測試伺服器。請檢查您的網際網路連線或稍後重試。</translation>
-     </message>
-     <message>
-         <location filename="../gui/PcView.qml" line="170"/>
 @@ -342,8 +342,8 @@
      </message>
      <message>
@@ -6762,10 +6533,18 @@ index e729392b..62cf9ad4 100644
      <message>
          <location filename="../gui/main.qml" line="453"/>
 diff --git a/app/main.cpp b/app/main.cpp
-index 2b701d71..8ca6f2d4 100644
+index 2b701d71..2a5d30d8 100644
 --- a/app/main.cpp
 +++ b/app/main.cpp
-@@ -285,7 +285,7 @@ LONG WINAPI UnhandledExceptionHandler(struct _EXCEPTION_POINTERS *ExceptionInfo)
+@@ -13,6 +13,7 @@
+ #include <QElapsedTimer>
+ #include <QTemporaryFile>
+ #include <QRegularExpression>
++#include <QSettings>
+ 
+ #ifdef Q_OS_UNIX
+ #include <sys/socket.h>
+@@ -285,7 +286,7 @@ LONG WINAPI UnhandledExceptionHandler(struct _EXCEPTION_POINTERS *ExceptionInfo)
      }
  
      WCHAR dmpFileName[MAX_PATH];
@@ -6774,7 +6553,7 @@ index 2b701d71..8ca6f2d4 100644
                 (PWCHAR)QDir::toNativeSeparators(Path::getLogDir()).utf16(), QDateTime::currentSecsSinceEpoch());
      QString qDmpFileName = QString::fromUtf16((const char16_t*)dmpFileName);
      HANDLE dumpHandle = CreateFileW(dmpFileName, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-@@ -428,9 +428,11 @@ int main(int argc, char *argv[])
+@@ -428,9 +429,11 @@ int main(int argc, char *argv[])
      // Set these here to allow us to use the default QSettings constructor.
      // These also ensure that our cache directory is named correctly. As such,
      // it is critical that these be called before Path::initialize().
@@ -6789,7 +6568,40 @@ index 2b701d71..8ca6f2d4 100644
  
      if (QFile(QDir::currentPath() + "/portable.dat").exists()) {
          QSettings::setDefaultFormat(QSettings::IniFormat);
-@@ -464,7 +466,7 @@ int main(int argc, char *argv[])
+@@ -445,6 +448,32 @@ int main(int argc, char *argv[])
+         Path::initialize(false);
+     }
+ 
++    // One-time migration from v0.1.0 (or stock Moonlight, whose store
++    // v0.1.0 shared on Windows and Linux): v0.1.0 kept upstream's settings
++    // identity, so moving to our own store would otherwise lose every
++    // paired host, the client certificate and the preferences on update.
++    // When our store is still empty, copy whatever the old store holds.
++    // The old store is only read, never written, so stock Moonlight keeps
++    // working beside Couchdogs.
++    {
++#ifdef Q_OS_DARWIN
++        // v0.1.0 set the organisation domain, and macOS names plists after
++        // the domain rather than the organisation name, so the plain
++        // (organisation, application) constructor cannot resolve that
++        // store. Name the plist directly instead.
++        QSettings oldStore(QDir::homePath() + "/Library/Preferences/com.moonlight-stream.Moonlight.plist");
++#else
++        QSettings oldStore("Moonlight Game Streaming Project", "Moonlight");
++#endif
++        QSettings newStore;
++        if (!oldStore.allKeys().isEmpty() && newStore.allKeys().isEmpty()) {
++            const QStringList oldKeys = oldStore.allKeys();
++            for (const QString& key : oldKeys) {
++                newStore.setValue(key, oldStore.value(key));
++            }
++        }
++    }
++
+     // Override the default QML cache directory with the one we chose
+     if (qEnvironmentVariableIsEmpty("QML_DISK_CACHE_PATH")) {
+         qputenv("QML_DISK_CACHE_PATH", Path::getQmlCacheDir().toUtf8());
+@@ -464,7 +493,7 @@ int main(int argc, char *argv[])
      if (IS_UNSPECIFIED_HANDLE(oldConErr))
  #endif
      {
@@ -6798,7 +6610,7 @@ index 2b701d71..8ca6f2d4 100644
          if (s_LoggerFile->open(QIODevice::WriteOnly | QIODevice::Text)) {
              QTextStream(stderr) << "Redirecting log output to " << s_LoggerFile->fileName() << Qt::endl;
              s_LoggerStream.setDevice(s_LoggerFile);
-@@ -497,7 +499,7 @@ int main(int argc, char *argv[])
+@@ -497,7 +526,7 @@ int main(int argc, char *argv[])
  
  #ifdef LOG_TO_FILE
      // Prune the oldest existing logs if there are more than 10
@@ -6807,7 +6619,7 @@ index 2b701d71..8ca6f2d4 100644
      for (int i = 10; i < existingLogNames.size(); i++) {
          qInfo() << "Removing old log file:" << existingLogNames.at(i);
          QFile(tempDir.filePath(existingLogNames.at(i))).remove();
-@@ -715,8 +717,8 @@ int main(int argc, char *argv[])
+@@ -715,8 +744,8 @@ int main(int argc, char *argv[])
      // Set our app name for SDL to use with PulseAudio and PipeWire. This matches what we
      // provide as our app name to libsoundio too. On SDL 2.0.18+, SDL_APP_NAME is also used
      // for screensaver inhibitor reporting.
@@ -6818,7 +6630,7 @@ index 2b701d71..8ca6f2d4 100644
  
      // SDL will try to lock the mouse cursor on Wayland if it's not visible in order to
      // support applications that assume they can warp the cursor (which isn't possible
-@@ -922,13 +924,13 @@ int main(int argc, char *argv[])
+@@ -922,13 +951,13 @@ int main(int argc, char *argv[])
  #ifndef Q_OS_DARWIN
      // Set the window icon except on macOS where we want to keep the
      // modified macOS 11 style rounded corner icon.

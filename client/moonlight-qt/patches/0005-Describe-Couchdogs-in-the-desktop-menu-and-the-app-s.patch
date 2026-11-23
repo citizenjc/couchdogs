@@ -1,7 +1,7 @@
-From bfb235ffb1e8183fabf2e1a813a283e51f03de7f Mon Sep 17 00:00:00 2001
+From 836470c84865999c159e84ded59202ee371a9646 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Jo=C3=A3o=20Campos?= <0heyjc@gmail.com>
 Date: Mon, 23 Nov 2026 10:45:06 +0000
-Subject: [PATCH] Describe Couchdogs in the desktop menu and the app store
+Subject: [PATCH 5/5] Describe Couchdogs in the desktop menu and the app store
  listing
 
 The desktop entry and AppStream summary still said Moonlight's line,

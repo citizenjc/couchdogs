@@ -1,22 +1,22 @@
-From a748479b8de552f12ca77235bdd4ccf079ba7564 Mon Sep 17 00:00:00 2001
+From 11672dd3d1b2c89131697ad8b60ac62010961a1f Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Jo=C3=A3o=20Campos?= <0heyjc@gmail.com>
 Date: Sun, 22 Nov 2026 21:57:58 +0000
-Subject: [PATCH 3/4] Credit Moonlight in the About dialog, ship the licence,
+Subject: [PATCH 3/5] Credit Moonlight in the About dialog, ship the licence,
  point appdata and installer at Couchdogs
 
 ---
  app/app.pro                                        |  5 +++--
- app/cli/commandlineparser.cpp                      |  2 +-
+ app/cli/commandlineparser.cpp                      |  7 +++++++
  .../linux/com.couchdogs.Couchdogs.appdata.xml      | 14 +++++++-------
  app/gui/main.qml                                   |  6 ++++++
  app/main.cpp                                       |  2 +-
  app/streaming/video/ffmpeg-renderers/drm.cpp       |  2 +-
  app/streaming/video/ffmpeg-renderers/vaapi.cpp     |  4 ++--
  scripts/build-appimage.sh                          |  4 ++++
- scripts/build-arch.bat                             |  6 ++++++
+ scripts/build-arch.bat                             |  9 +++++++++
  wix/Moonlight/Product.wxs                          |  2 +-
  wix/MoonlightSetup/Bundle.wxs                      |  2 +-
- 11 files changed, 33 insertions(+), 16 deletions(-)
+ 11 files changed, 42 insertions(+), 15 deletions(-)
 
 diff --git a/app/app.pro b/app/app.pro
 index 557d9623..d766a26e 100644
@@ -42,15 +42,21 @@ index 557d9623..d766a26e 100644
  
      APP_BUNDLE_PLIST.files = $$OUT_PWD/Info.plist
 diff --git a/app/cli/commandlineparser.cpp b/app/cli/commandlineparser.cpp
-index 036adf08..0ea922fb 100644
+index 036adf08..d4e1a8d4 100644
 --- a/app/cli/commandlineparser.cpp
 +++ b/app/cli/commandlineparser.cpp
-@@ -162,7 +162,7 @@ GlobalCommandLineParser::ParseResult GlobalCommandLineParser::parse(const QStrin
+@@ -162,7 +162,14 @@ GlobalCommandLineParser::ParseResult GlobalCommandLineParser::parse(const QStrin
          "  stream          Start streaming an app\n"
          "  pair            Pair a new host\n"
          "\n"
--        "See 'moonlight <action> --help' for help of specific action."
++        // The hint must name the binary the user actually runs. app.pro
++        // keeps upstream's binary name on Linux (moonlight), so saying
++        // Couchdogs there would point at a binary that does not exist.
++#if defined(Q_OS_WIN) || defined(Q_OS_DARWIN)
 +        "See 'Couchdogs <action> --help' for help of specific action."
++#else
+         "See 'moonlight <action> --help' for help of specific action."
++#endif
      );
      parser.addPositionalArgument("action", "Action to execute", "<action>");
      parser.parse(args);
@@ -89,7 +95,7 @@ index 5f7279e9..d3ba2fda 100644
  	<provides>
  		<binary>moonlight</binary>
 diff --git a/app/gui/main.qml b/app/gui/main.qml
-index 90dcc949..bd700d73 100644
+index 90dcc949..f70bf012 100644
 --- a/app/gui/main.qml
 +++ b/app/gui/main.qml
 @@ -601,6 +601,12 @@ ApplicationWindow {
@@ -98,7 +104,7 @@ index 90dcc949..bd700d73 100644
              }
 +
 +            Label {
-+                text: qsTr("Modified by the Couchdogs project, November 2026. Licensed under the GPLv3 (the licence text is shipped with this app). Moonlight: moonlight-stream.org. Source: https://github.com/citizenjc/couchdogs")
++                text: qsTr("Modified by the Couchdogs project, November 2026. Licensed under the GPLv3 with no warranty; the licence text is shipped with this app. Moonlight: moonlight-stream.org. Source: https://github.com/citizenjc/couchdogs, and the source of this exact build is attached to its release.")
 +                wrapMode: Text.Wrap
 +                Layout.maximumWidth: 400
 +            }
@@ -106,10 +112,10 @@ index 90dcc949..bd700d73 100644
  
          footer: DialogButtonBox {
 diff --git a/app/main.cpp b/app/main.cpp
-index 5666a120..f3b741c9 100644
+index ab8c3f7b..43d128db 100644
 --- a/app/main.cpp
 +++ b/app/main.cpp
-@@ -554,7 +554,7 @@ int main(int argc, char *argv[])
+@@ -581,7 +581,7 @@ int main(int argc, char *argv[])
  
              if (!QFile("/dev/dri").exists()) {
                  qWarning() << "Unable to find a KMSDRM display device!";
@@ -169,22 +175,25 @@ index 92670e91..04e34a6f 100755
  pushd $INSTALLER_FOLDER
  # Don't bundle libva: the bundled build-environment version (jammy: VA-API 1.20/1.22)
 diff --git a/scripts/build-arch.bat b/scripts/build-arch.bat
-index d613e063..b54b040d 100644
+index d613e063..481d4856 100644
 --- a/scripts/build-arch.bat
 +++ b/scripts/build-arch.bat
-@@ -300,6 +300,12 @@ echo Copying application binary to deployment directory
- copy %BUILD_FOLDER%\app\%BUILD_CONFIG%\Couchdogs.exe %DEPLOY_FOLDER%
- if !ERRORLEVEL! NEQ 0 goto Error
+@@ -292,6 +292,15 @@ if "%ML_SYMBOL_STORE%" NEQ "" (
+     if !ERRORLEVEL! NEQ 0 goto Error
+ )
  
 +echo Adding the licence and the modification notice
++rem This must happen before the MSI below: WiX harvests the whole deployment
++rem directory when it builds, so a licence copied afterwards never lands in
++rem the installer.
 +copy %SOURCE_ROOT%\LICENSE %DEPLOY_FOLDER%\LICENSE.txt
 +if !ERRORLEVEL! NEQ 0 goto Error
 +copy %SOURCE_ROOT%\NOTICE-Couchdogs.txt %DEPLOY_FOLDER%\NOTICE-Couchdogs.txt
 +if !ERRORLEVEL! NEQ 0 goto Error
 +
- echo Building portable package
- rem This must be done after WiX harvesting and signing, since the VCRT dlls are MS signed
- rem and should not be harvested for inclusion in the full installer
+ echo Building MSI
+ cmd /c "set VERSION= && msbuild -Restore %SOURCE_ROOT%\wix\Moonlight\Moonlight.wixproj /p:Configuration=%BUILD_CONFIG% /p:Platform=%ARCH% /p:MSBuildProjectExtensionsPath=%BUILD_FOLDER%\"
+ if !ERRORLEVEL! NEQ 0 goto Error
 diff --git a/wix/Moonlight/Product.wxs b/wix/Moonlight/Product.wxs
 index 1f483725..14fae16d 100644
 --- a/wix/Moonlight/Product.wxs
@@ -211,3 +220,6 @@ index f65f6192..bf9e3703 100644
            UpgradeCode="466fa35d-4be4-40ef-9ce5-afadc3b63bc5"
            HelpUrl="https://github.com/moonlight-stream/moonlight-docs/wiki/Setup-Guide"
            UpdateUrl="https://github.com/citizenjc/couchdogs/releases"
+-- 
+2.39.5
+
