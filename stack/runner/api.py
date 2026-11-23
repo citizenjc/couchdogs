@@ -23,8 +23,10 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       the host has any input paired over
                                       Bluetooth or plugged in by USB, else
                                       {state: "looking" | "pairing" | "off",
-                                      name} (ADR 0038 amendment). A device's
-                                      home never has it
+                                      name} (ADR 0038 amendment); null too
+                                      until the runner has read BlueZ and
+                                      heard from padd, so a restart is quiet.
+                                      A device's home never has it
                                       Each app also says "paused": frozen by the
                                       runner because nobody has seen it for
                                       10 s (ADR 0037; the home's badge says

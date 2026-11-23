@@ -324,7 +324,7 @@ def _thread(fn):
 
 class Screens:
     def __init__(self, env: Mapping[str, str], docker: Docker, padd,
-                 clock=time.time, sleep=time.sleep, spawn=_thread,
+                 clock=time.time, mono=time.monotonic, sleep=time.sleep, spawn=_thread,
                  budget_lock: threading.Lock | None = None, tv: Runner | None = None,
                  settings: Settings | None = None,
                  installer: Installer | None = None, bluetooth=None):
@@ -333,6 +333,9 @@ class Screens:
         self.docker = docker
         self.padd = padd
         self.clock = clock
+        # Freshness runs on a monotonic clock: a forward NTP step at boot must
+        # not make a fresh padd count look 90 s old.
+        self.mono = mono
         self.sleep = sleep
         # Each idle stop runs on its own thread: its 15 s-per-container grace
         # must not hold up the other screens (or the TV, in api.py).
@@ -349,7 +352,10 @@ class Screens:
         self._volume_lock = threading.Lock()
         # padd's count of the host's own pads and keyboards (POST /local, ADR
         # 0038 amendment), and when it said so. Old counts mean padd is down,
-        # and no pad works then: they count as zero.
+        # and no pad works then: they count as zero. Until a first count comes
+        # (or LOCAL_FRESH passes), nothing is known and the home stays quiet,
+        # so a runner restart never flashes the panel.
+        self._started = self.mono()
         self._local_at: float | None = None
         self._local_pads = 0
         self._local_keys = 0
@@ -864,20 +870,25 @@ class Screens:
         """padd's counts of the host's own inputs (POST /local, ADR 0038
         amendment). A fresh count of any means something can drive the TV."""
         with self._lock:
-            self._local_at = self.clock()
+            self._local_at = self.mono()
             self._local_pads, self._local_keys = pads, keys
         return {}
 
-    def _local_inputs(self) -> int:
+    def _local_inputs(self) -> int | None:
+        """pads + keys from a fresh count, 0 from a stale one, or None while no
+        count has arrived yet and the runner is still young."""
         with self._lock:
             at = self._local_at
-            fresh = at is not None and self.clock() - at <= LOCAL_FRESH
+            if at is None:
+                return None if self.mono() - self._started < LOCAL_FRESH else 0
+            fresh = self.mono() - at <= LOCAL_FRESH
             return self._local_pads + self._local_keys if fresh else 0
 
-    def _controller(self, local: int) -> dict | None:
+    def _controller(self, local: int | None) -> dict | None:
         """The TV home's "controller" (ADR 0038 amendment): null while anything
-        on the host can drive it, else what auto-pair is doing about it."""
-        if local > 0:
+        on the host can drive it, or while it is too early to know; else what
+        auto-pair is doing about it."""
+        if local is None or local > 0:
             return None
         if self.bluetooth is None:
             return {"state": "off", "name": None}

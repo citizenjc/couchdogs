@@ -136,7 +136,7 @@ def tv(env, docker, padd, clock):
 def screens(env, docker, padd, clock, tv):
     # Stops run inline here, so a test can assert the result of a reconcile;
     # production runs each idle stop on its own thread (screens.reconcile).
-    return screens_mod.Screens(env, docker, padd, clock=clock, sleep=clock.sleep,
+    return screens_mod.Screens(env, docker, padd, clock=clock, mono=clock, sleep=clock.sleep,
                                spawn=lambda fn: fn(), budget_lock=tv._budget_lock, tv=tv)
 
 
@@ -2867,3 +2867,22 @@ def test_a_paired_input_removes_the_controller_field(screens):
     screens.bluetooth = Bt()
     screens.set_local(0, 0)
     assert screens.tv_home()["controller"] is None
+
+
+def test_tv_home_says_nothing_before_padds_first_count(screens, clock):
+    # A runner restart must not flash the panel while padd's first post is in
+    # flight; padd down for LOCAL_FRESH still ends in "off".
+    assert screens.tv_home()["controller"] is None
+    clock.now += screens_mod.LOCAL_FRESH + 1
+    assert screens.tv_home()["controller"] == {"state": "off", "name": None}
+
+
+def test_freshness_ignores_a_wall_clock_jump(env, docker, padd, clock, tv):
+    # A forward NTP step at boot (a box without a battery clock) must not make
+    # a fresh count look stale: freshness is monotonic.
+    mono = lambda: 100.0  # noqa: E731
+    s = screens_mod.Screens(env, docker, padd, clock=clock, mono=mono, sleep=clock.sleep,
+                            spawn=lambda fn: fn(), tv=tv)
+    s.set_local(1, 0)
+    clock.now += screens_mod.LOCAL_FRESH * 100
+    assert s.tv_home()["controller"] is None

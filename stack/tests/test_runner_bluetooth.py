@@ -223,6 +223,15 @@ def test_view_lists_paired_and_nearby_input_devices_only(bus, clock):
         ("Pad", "pad", True, True), ("Remote", "remote", False, False)]
 
 
+def test_a_device_with_no_name_is_sent_as_null_not_its_address(bus, clock):
+    # BlueZ's Alias falls back to the address (dashes): a page must never show
+    # that as the device's name (ADR 0038).
+    bus.add(PAD, icon="input-gaming", paired=True, connected=True, rssi=None)
+    blue = make(bus, clock, auto=False)
+    blue.tick()
+    assert blue.view()["devices"][0]["name"] is None
+
+
 def test_pair_from_the_page(bus, clock):
     path = bus.add(REMOTE, name="Remote", klass=0x00050C)
     blue = make(bus, clock, auto=False)
@@ -319,6 +328,33 @@ def test_controller_state_looking_when_nothing_is_connected(bus, clock):
     blue = make(bus, clock)
     blue.tick()
     assert blue.controller_state() == (False, "looking", None)
+
+
+def test_controller_state_says_nothing_until_the_first_tick(bus, clock):
+    # A runner restart must not flash "No controller" before BlueZ was read.
+    blue = make(bus, clock)
+    assert blue.controller_state() == (True, "", None)
+    blue.tick()
+    assert blue.controller_state() == (False, "looking", None)
+
+
+def test_controller_state_ends_off_when_the_bus_never_came(clock):
+    def factory():
+        raise bt.BusError("no system bus (FileNotFoundError)")
+
+    blue = bt.Bluetooth(bus_factory=factory, clock=clock, start=lambda fn: None)
+    assert blue.controller_state() == (True, "", None)
+    blue.tick()
+    assert blue.controller_state() == (False, "off", None)
+
+
+def test_the_home_state_never_waits_for_a_tick(bus, clock):
+    # A tick's D-Bus calls can hold self.lock for 10 s; /home must not queue
+    # behind them (the shell gives up after 10 s).
+    blue = make(bus, clock)
+    blue.tick()
+    with blue.lock:
+        assert blue.controller_state() == (False, "looking", None)
 
 
 def test_controller_state_pairing_names_the_device(bus, clock):

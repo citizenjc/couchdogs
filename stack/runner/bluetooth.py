@@ -44,6 +44,9 @@ AUTO_KINDS = ("pad", "remote", "keyboard", "input")
 # What counts as "something to drive the home with" being connected.
 DRIVE_KINDS = ("pad", "remote", "keyboard", "input")
 ADDRESS = re.compile(r"^[0-9A-F]{2}(?::[0-9A-F]{2}){5}$")
+# A name that is only the address (BlueZ's Alias falls back to it, dashes or
+# colons): never shown on a page, where it means nothing.
+ADDRESS_TEXT = re.compile(r"^[0-9A-F]{2}(?:[:\-][0-9A-F]{2}){5}$", re.IGNORECASE)
 SCAN_SECONDS = 60.0  # the page asks again while its card is open
 AUTO_RETRY_SECONDS = 600.0
 PAIR_TIMEOUT = 60.0
@@ -196,6 +199,14 @@ class Bluetooth:
         # takes up to a minute and must not hold the page's list.
         self.start = start or (lambda fn: threading.Thread(target=fn, daemon=True).start())
         self.lock = threading.Lock()
+        # What the TV's home reads: a snapshot of the fields it needs, under a
+        # lock of its own. A tick's D-Bus call can take 10 s and must never hold
+        # up /home (the shell gives up after 10 s and says "Cannot load the
+        # apps"). Until the first tick (or failed connect) nothing is known yet,
+        # and the home must say nothing rather than flash "No controller".
+        self.view_lock = threading.Lock()
+        self.known = False
+        self._home_state: tuple[bool, str, str | None] = (True, "", None)
         self.bus = None
         self.bus_failed_at = None
         self.adapter = None
@@ -215,15 +226,21 @@ class Bluetooth:
         auto-pair. Called every couple of seconds; never raises."""
         with self.lock:
             if not self._connect():
+                self.known = True  # no bus: the home says "off", not nothing
+                self._set_home()
                 return
             try:
                 adapter, discovering, devices = parse(self.bus.managed())
             except BusError as e:
                 self._drop(str(e))
+                self.known = True
+                self._set_home()
                 return
             self.adapter, self.discovering, self.devices = adapter, discovering, devices
+            self.known = True
             if adapter is None:
                 self.problem = "no Bluetooth adapter"
+                self._set_home()
                 return
             self.problem = ""
             self._forget_unbonded()
@@ -234,6 +251,29 @@ class Bluetooth:
                 self._discovery(False)
             if self._auto_wanted():
                 self._auto_pair()
+            self._set_home()
+
+    def _home_now(self) -> tuple[bool, str, str | None]:
+        """(the host has an input paired, state, name), with the caller holding
+        self.lock. The snapshot the TV's home reads."""
+        if not self.known:
+            return True, "", None
+        if any(d["paired"] and d["kind"] in DRIVE_KINDS for d in self.devices):
+            return True, "", None
+        for address, state in self.jobs.items():
+            if state == "pairing":
+                name = next((d["name"] for d in self.devices
+                             if d["address"] == address and d["name"]), None)
+                return False, "pairing", name
+        if not self.auto or self.bus is None or self.adapter is None:
+            return False, "off", None
+        return False, "looking", None
+
+    def _set_home(self) -> None:
+        """Publish what the home reads. The caller holds self.lock."""
+        state = self._home_now()
+        with self.view_lock:
+            self._home_state = state
 
     def forever(self, stop: threading.Event, every: float = 2.0) -> None:
         if self.bus_factory is JeepneyBus:
@@ -331,27 +371,19 @@ class Bluetooth:
 
     def controller_state(self) -> tuple[bool, str, str | None]:
         """(the host has an input paired, state, name) for the TV's home (ADR
-        0038 amendment).
+        0038 amendment), from the last published snapshot.
 
         An input counts when it is paired over Bluetooth, connected or not: a
         paired pad that went to sleep is normal, and pressing it wakes it, so
-        the home must not say "No controller" then. state is "pairing" with
-        the device's name while a pair job runs, "off" when there is no bus or
-        adapter or auto-pair is turned off (the words then say to plug one in
-        by USB), else "looking". With a paired input the state and name mean
-        nothing: the home says nothing at all."""
-        with self.lock:
-            have = any(d["paired"] and d["kind"] in DRIVE_KINDS for d in self.devices)
-            if have:
-                return True, "", None
-            for address, state in self.jobs.items():
-                if state == "pairing":
-                    name = next((d["name"] for d in self.devices
-                                 if d["address"] == address and d["name"]), None)
-                    return False, "pairing", name
-            if not self.auto or self.bus is None or self.adapter is None:
-                return False, "off", None
-            return False, "looking", None
+        the home must not say "No controller" then. Until the first tick has
+        read BlueZ (or a connect has failed) nothing is known, and this says
+        the host has one: the home stays quiet rather than flashing the panel
+        on every runner restart. state is "pairing" with the device's name
+        while a pair job runs, "off" when there is no bus or adapter or
+        auto-pair is turned off (the words then say to plug one in by USB),
+        else "looking"."""
+        with self.view_lock:
+            return self._home_state
 
     def _auto_wanted(self) -> bool:
         if not self.auto:
@@ -376,6 +408,7 @@ class Bluetooth:
 
     def _start_pair(self, device: dict) -> None:
         self.jobs[device["address"]] = "pairing"
+        self._set_home()  # the home says "Pairing <name>..." at once
         self.start(lambda: self._pair_job(device))
 
     def _pair_job(self, device: dict) -> None:
@@ -430,6 +463,7 @@ class Bluetooth:
                 self.jobs.pop(address, None)
             else:
                 self.jobs[address] = failure
+            self._set_home()
         if failure is None:
             log("paired a device")
             self.notify(f"Paired {name}")
@@ -451,7 +485,8 @@ class Bluetooth:
                 "available": available,
                 "problem": self.problem or None,
                 "scanning": self.scanning_by_us and self.discovering,
-                "devices": [{"address": d["address"], "name": d["name"] or d["address"],
+                "devices": [{"address": d["address"],
+                             "name": d["name"] if d["name"] and not ADDRESS_TEXT.match(d["name"]) else None,
                              "kind": d["kind"], "paired": d["paired"], "connected": d["connected"],
                              "state": self.jobs.get(d["address"])} for d in listed],
             }
