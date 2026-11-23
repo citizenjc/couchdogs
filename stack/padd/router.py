@@ -640,6 +640,12 @@ class Router:
         joined screen), "Home" otherwise (ADR 0033)."""
         return "Leave" if screen in self._joins else "Home"
 
+    def _at_own_home(self, screen: str) -> bool:
+        """Whether `screen` shows its own shell and watches no other screen: a
+        Home from there changes nothing, so no pill promises one."""
+        front = self._fronts.get(screen)
+        return screen not in self._joins and front is not None and front.endswith("-shell")
+
     def _notify_hold(self, real: _Real):
         """Shows the hold's progress once it is long enough to be a hold, not a
         tap. Called under the lock; the callback only queues."""
@@ -655,7 +661,7 @@ class Router:
         if real.guide_since is not None and self._gestures.get(real.screen, "short") == "short":
             return
         home = self._home_for(real)
-        if home is None:
+        if home is None or self._at_own_home(home):
             return
         # Remembered, so the cancel reaches the drawer that shows it even if
         # the join map changes before the release.
@@ -673,7 +679,7 @@ class Router:
     def _show_key_hold(self, device: str):
         """Shows a keyboard hold's progress: the pill a lone Back shows, saying
         "Leave" while that device is watching another screen."""
-        if device in self._key_holds:
+        if device in self._key_holds or self._at_own_home(device):
             return
         label = self._hold_label(device)
         self._key_holds[device] = label

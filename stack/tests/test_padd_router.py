@@ -1078,6 +1078,36 @@ def test_a_join_ending_mid_hold_cancels_where_the_progress_started(rig):
     assert holds == [(device, "Leave", True), (device, "Leave", False)]
 
 
+def test_no_progress_on_a_screen_already_at_its_own_home(rig):
+    # Home from the home page changes nothing, so a pill saying "Home" would
+    # promise an action that never shows.
+    r = rig.router
+    holds = []
+    r.on_hold = lambda player, screen, label, down: holds.append((screen, label, down))
+    device = "d0123456789ab"
+    r.real_added(PAD1, screen=device)
+    r.set_front(device, f"couchdogs-{device}-shell", "short")
+    r.update(PAD1, PadState(buttons=BACK))
+    rig.clock.now += 0.2
+    r.tick()
+    r.key_hold(device, "hold_start")
+    assert holds == []
+    r.key_hold(device, "hold_cancel")
+    r.update(PAD1, PadState())
+    assert holds == []
+
+
+def test_a_joined_screen_at_its_own_home_still_shows_leave(rig):
+    r = rig.router
+    holds = []
+    r.on_hold = lambda player, screen, label, down: holds.append((screen, label, down))
+    device = "d0123456789ab"
+    r.set_front(device, f"couchdogs-{device}-shell", "short")
+    r.set_joins({device: "tv"})
+    r.key_hold(device, "hold_start")
+    assert holds == [(device, "Leave", True)]
+
+
 # -- a keyboard's lone Escape (ADR 0033, amended) ---------------------------
 
 def test_a_keyboard_hold_shows_the_pill_a_lone_back_shows(rig):

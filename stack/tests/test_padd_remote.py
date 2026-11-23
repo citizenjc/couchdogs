@@ -604,6 +604,8 @@ def test_a_keyboard_escape_hold_arrives_as_a_hold_without_a_pad(rig):
     remote = Remote(rig.router)
     holds = []
     rig.router.on_hold = lambda player, screen, label, down: holds.append((player, screen, label, down))
+    # An app in front: at its own home a device shows no pill (Home changes nothing).
+    rig.router.set_front(DEVICE, "couchdogs-app-es-de", "short")
 
     remote.remote_message({"op": "hold_start", "device": DEVICE})
     remote.remote_message({"op": "hold_home", "device": DEVICE})

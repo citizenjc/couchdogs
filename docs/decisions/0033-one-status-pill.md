@@ -44,6 +44,8 @@ is one second). A lost cancel never sticks: the overlay drops a progress at its
 end, the stream a second after it. Guide on a "short" front (Home on release
 however early) shows no progress: a bar left half full would say the release
 cancels Home. A lone Back is held back there too, so it keeps its bar.
+A screen already showing its own home and watching no other shows no bar at
+all: Home would change nothing there.
 Animation is opacity and transform only, the
 overlay draws only while the pill moves and unmaps its window when idle, so
 Gamescope is never left drawing.
