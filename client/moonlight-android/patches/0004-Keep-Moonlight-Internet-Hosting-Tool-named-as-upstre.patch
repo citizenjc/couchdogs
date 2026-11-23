@@ -1,7 +1,7 @@
-From 7be28cefc35a8bf288c2793996ec5d107942c46b Mon Sep 17 00:00:00 2001
+From 87ae330b79a7110fbad89303a4b5b9def100a509 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Jo=C3=A3o=20Campos?= <0heyjc@gmail.com>
 Date: Sun, 22 Nov 2026 21:58:55 +0000
-Subject: [PATCH 4/4] Keep Moonlight Internet Hosting Tool named as upstream's
+Subject: [PATCH 4/5] Keep Moonlight Internet Hosting Tool named as upstream's
  tool in four translations
 
 ---
@@ -63,3 +63,6 @@ index 674cae40..0b149156 100644
      <string name="nettest_text_inconclusive">Тестирование подключения не может быть выполнено, потому что сервера тестирования подключения Couchdogs не доступны. Проверьте ваше Интернет-соединение или повторите попытку позже.</string>
      <string name="nettest_text_failure">Похоже, что текущее сетевое подключение вашего устройства блокирует Couchdogs. Трансляция через Интернет может не работать при подключении к этой сети.\n\nСледующие сетевые порты были заблокированы:\n</string>
      <!-- Pair messages -->
+-- 
+2.39.5
+

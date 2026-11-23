@@ -1,13 +1,13 @@
-From ef7d532e583f8123a3df3d5029b78180be3cbb9e Mon Sep 17 00:00:00 2001
+From 4d6b02460ffb169a241aa301496e4229541513f2 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Jo=C3=A3o=20Campos?= <0heyjc@gmail.com>
 Date: Sun, 22 Nov 2026 21:58:27 +0000
-Subject: [PATCH 3/4] Credit Moonlight with the GPLv3 notice in About, name the
+Subject: [PATCH 3/5] Credit Moonlight with the GPLv3 notice in About, name the
  wifi locks Couchdogs
 
 ---
  app/src/main/java/com/limelight/Game.java | 4 ++--
- app/src/main/res/values/strings.xml       | 2 +-
- 2 files changed, 3 insertions(+), 3 deletions(-)
+ app/src/main/res/values/strings.xml       | 4 ++--
+ 2 files changed, 4 insertions(+), 4 deletions(-)
 
 diff --git a/app/src/main/java/com/limelight/Game.java b/app/src/main/java/com/limelight/Game.java
 index 8d369b3e..d5c0ee22 100644
@@ -29,13 +29,25 @@ index 8d369b3e..d5c0ee22 100644
                  lowLatencyWifiLock.acquire();
              }
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 84c167f6..aba826a0 100644
+index 84c167f6..94e1ee7a 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
+@@ -29,7 +29,7 @@
+     <string name="nettest_text_waiting">Couchdogs is testing your network connection to determine if any required ports are blocked.\n\nThis may take a few seconds…</string>
+     <string name="nettest_title_done">Network Test Complete</string>
+     <string name="nettest_text_success">Your network does not appear to be blocking Couchdogs. If you still have trouble connecting, check your PC\'s firewall settings.\n\nIf you are trying to stream over the Internet, install the Moonlight Internet Hosting Tool on your PC and run the included Internet Streaming Tester to check your PC\'s Internet connection.</string>
+-    <string name="nettest_text_inconclusive">The network test could not be performed because none of Couchdogs\' connection testing servers were reachable. Check your Internet connection or try again later.</string>
++    <string name="nettest_text_inconclusive">The network test could not be performed because none of Moonlight\'s connection testing servers were reachable. Check your Internet connection or try again later.</string>
+     <string name="nettest_text_failure">Your device\'s current network connection seems to be blocking Couchdogs. Streaming over the Internet may not work while connected to this network.\n\nThe following network ports were blocked:\n</string>
+     <string name="nettest_text_blocked">Your device\'s current network connection is blocking Couchdogs. Streaming over the Internet may not work while connected to this network.</string>
+ 
 @@ -314,5 +314,5 @@
      <!-- Couchdogs identity -->
      <string name="category_about">About</string>
      <string name="title_about">About Couchdogs</string>
 -    <string name="about_text">Couchdogs client %1$s, based on Moonlight %2$s by the Moonlight Game Streaming Project.&lt;br&gt;&lt;br&gt;&lt;a href="https://github.com/moonlight-stream/moonlight-android"&gt;Moonlight project&lt;/a&gt;&lt;br&gt;&lt;a href="https://github.com/citizenjc/couchdogs"&gt;Couchdogs project&lt;/a&gt;</string>
-+    <string name="about_text">Couchdogs client %1$s, based on Moonlight %2$s by the Moonlight Game Streaming Project (moonlight-stream.org).&lt;br&gt;&lt;br&gt;Modified by the Couchdogs project, November 2026. Licensed under the &lt;a href="https://www.gnu.org/licenses/gpl-3.0.html"&gt;GPLv3&lt;/a&gt;; the licence text is bundled in this app. Source: &lt;a href="https://github.com/citizenjc/couchdogs"&gt;github.com/citizenjc/couchdogs&lt;/a&gt;&lt;br&gt;&lt;br&gt;&lt;a href="https://github.com/moonlight-stream/moonlight-android"&gt;Moonlight project&lt;/a&gt;&lt;br&gt;&lt;a href="https://github.com/citizenjc/couchdogs"&gt;Couchdogs project&lt;/a&gt;</string>
++    <string name="about_text">Couchdogs client %1$s, based on Moonlight %2$s by the Moonlight Game Streaming Project (moonlight-stream.org).&lt;br&gt;&lt;br&gt;Modified by the Couchdogs project, November 2026. Licensed under the &lt;a href="https://www.gnu.org/licenses/gpl-3.0.html"&gt;GPLv3&lt;/a&gt; with no warranty; the licence text is bundled in this app. Source: &lt;a href="https://github.com/citizenjc/couchdogs"&gt;github.com/citizenjc/couchdogs&lt;/a&gt;, and the source of this exact build is attached to its release.&lt;br&gt;&lt;br&gt;&lt;a href="https://github.com/moonlight-stream/moonlight-android"&gt;Moonlight project&lt;/a&gt;&lt;br&gt;&lt;a href="https://github.com/citizenjc/couchdogs"&gt;Couchdogs project&lt;/a&gt;</string>
  </resources>
+-- 
+2.39.5
+

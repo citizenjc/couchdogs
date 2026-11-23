@@ -1,7 +1,7 @@
-From c9992c3dfb7c035e661f7549d58be4cba4675257 Mon Sep 17 00:00:00 2001
+From f5ec3aca47a8cbc0facbb8799cfa3ad39abf57e0 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Jo=C3=A3o=20Campos?= <0heyjc@gmail.com>
 Date: Sun, 22 Nov 2026 10:33:31 +0000
-Subject: [PATCH 2/2] Open Couchdogs servers first and straight into the
+Subject: [PATCH 2/5] Open Couchdogs servers first and straight into the
  Couchdogs app
 
 Couchdogs servers advertise <Couchdogs>protocol version</Couchdogs> in

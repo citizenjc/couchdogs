@@ -1,0 +1,468 @@
+From f0af4d1e15030479e297a6f2dc0b619e7c31c895 Mon Sep 17 00:00:00 2001
+From: couchdogs <couchdogs@invalid>
+Date: Mon, 23 Nov 2026 13:14:17 +0000
+Subject: [PATCH 5/5] Name Moonlight's connection testing servers and the
+ local-script app names correctly
+
+The rename swept the network-test strings into claiming Couchdogs' own
+connection testing servers; those are moonlight-stream.org's, so the
+English source and every translation go back to upstream's wording. The
+Hebrew and Tamil translations that still called the app by a local-script
+Moonlight name now say Couchdogs where they mean the app, and the swept
+genitives are unmechanized: Swedish drops the extra s, German takes an
+apostrophe.
+---
+ app/src/main/res/values-bg/strings.xml     |  2 +-
+ app/src/main/res/values-cs/strings.xml     |  2 +-
+ app/src/main/res/values-de/strings.xml     |  4 ++--
+ app/src/main/res/values-el/strings.xml     |  2 +-
+ app/src/main/res/values-es/strings.xml     |  2 +-
+ app/src/main/res/values-fr/strings.xml     |  2 +-
+ app/src/main/res/values-hu/strings.xml     |  2 +-
+ app/src/main/res/values-in/strings.xml     |  2 +-
+ app/src/main/res/values-it/strings.xml     |  2 +-
+ app/src/main/res/values-iw/strings.xml     | 12 ++++++------
+ app/src/main/res/values-ja/strings.xml     |  2 +-
+ app/src/main/res/values-ko/strings.xml     |  2 +-
+ app/src/main/res/values-nb-rNO/strings.xml |  2 +-
+ app/src/main/res/values-nl/strings.xml     |  2 +-
+ app/src/main/res/values-pl/strings.xml     |  2 +-
+ app/src/main/res/values-pt-rBR/strings.xml |  2 +-
+ app/src/main/res/values-pt/strings.xml     |  2 +-
+ app/src/main/res/values-ru/strings.xml     |  2 +-
+ app/src/main/res/values-sv/strings.xml     |  4 ++--
+ app/src/main/res/values-ta/strings.xml     | 16 ++++++++--------
+ app/src/main/res/values-tr/strings.xml     |  2 +-
+ app/src/main/res/values-uk/strings.xml     |  2 +-
+ app/src/main/res/values-vi/strings.xml     |  2 +-
+ app/src/main/res/values-zh-rCN/strings.xml |  2 +-
+ app/src/main/res/values-zh-rTW/strings.xml |  2 +-
+ 25 files changed, 39 insertions(+), 39 deletions(-)
+
+diff --git a/app/src/main/res/values-bg/strings.xml b/app/src/main/res/values-bg/strings.xml
+index 1130291a..a0d4aec1 100644
+--- a/app/src/main/res/values-bg/strings.xml
++++ b/app/src/main/res/values-bg/strings.xml
+@@ -48,7 +48,7 @@
+     <string name="pcview_menu_unpair_pc">Раздвояване</string>
+     <string name="nettest_text_waiting">Couchdogs тества мрежовата връзка, за да определи дали някой от необходимите портове не е блокиран.\n\nТова може да отнеме няколко секунди…</string>
+     <string name="nettest_text_success">Вашата мрежа изглежда не блокира Couchdogs. Ако все още имате проблеми със свързването, проверете настройките на защитната стена на компютъра си.\n\nАко се опитвате да осъществите достъп през Интернет, инсталирайте „Moonlight Internet Hosting Tool“ на компютъра си и стартирайте включения тестер за достъп през Интернет, за да проверите връзката на компютъра си с Интернет.</string>
+-    <string name="nettest_text_inconclusive">Мрежовият тест не може да бъде извършен, защото нито един от сървърите за проверка на връзката на Couchdogs не е достъпен. Проверете връзката си с Интернет или опитайте отново по-късно.</string>
++    <string name="nettest_text_inconclusive">Мрежовият тест не може да бъде извършен, защото нито един от сървърите за проверка на връзката на Moonlight не е достъпен. Проверете връзката си с Интернет или опитайте отново по-късно.</string>
+     <string name="nettest_text_failure">Текущата мрежова връзка на устройството изглежда блокира Couchdogs. Достъпът през Интернет може да не работи, докато компютърът е свързан към тази мрежа.\n\nСледните мрежови портове са блокирани:\n</string>
+     <string name="nettest_text_blocked">Текущата мрежова връзка на устройството блокира Couchdogs. Достъпът през Интернет може да не работи, докато компютърът е свързан към тази мрежа.</string>
+     <string name="pair_pairing_msg">Моля, въведете следния ПИН на избрания компютър:</string>
+diff --git a/app/src/main/res/values-cs/strings.xml b/app/src/main/res/values-cs/strings.xml
+index 8e2a3537..3dd12e01 100644
+--- a/app/src/main/res/values-cs/strings.xml
++++ b/app/src/main/res/values-cs/strings.xml
+@@ -127,7 +127,7 @@
+     <string name="pcview_menu_test_network">Otestovat připojení k síti</string>
+     <string name="pcview_menu_details">Zobrazit detaily</string>
+     <string name="nettest_title_done">Test sítě dokončen</string>
+-    <string name="nettest_text_inconclusive">Test sítě nemohl být proveden, protože se nezdařilo připoojení k žádným z testovacíh serverů Couchdogs. Zkontrolujte své připojení k Internetu, nebo to zkuste znovu později.</string>
++    <string name="nettest_text_inconclusive">Test sítě nemohl být proveden, protože se nezdařilo připoojení k žádným z testovacíh serverů Moonlight. Zkontrolujte své připojení k Internetu, nebo to zkuste znovu později.</string>
+     <string name="nettest_text_failure">Současná síť vašeho počítače nejspíš blokuje Couchdogs. Streamování přes Internet nemusí během připojení k této síti fungovat.
+ \n
+ \nNásledující porty byly zablokovány:
+diff --git a/app/src/main/res/values-de/strings.xml b/app/src/main/res/values-de/strings.xml
+index 9d7bea76..f0d4af7b 100644
+--- a/app/src/main/res/values-de/strings.xml
++++ b/app/src/main/res/values-de/strings.xml
+@@ -26,7 +26,7 @@
+     <string name="nettest_text_success">Dein Netzwerk scheint Couchdogs nicht zu blockieren. Wenn du weiterhin Probleme mit der Verbindung hast, überprüfe die Firewall-Einstellungen deines Hosts
+ \n
+ \nWenn du versuchst, über das Internet zu streamen, installiere das Moonlight Internet Hosting Tool auf deinem Host und führe den mitgelieferten Internet-Streaming-Tester aus, um die Internetverbindung des Hosts zu überprüfen.</string>
+-    <string name="nettest_text_inconclusive">Der Netzwerktest konnte nicht durchgeführt werden, da keiner der Verbindungstestserver von Couchdogs erreichbar war. Überprüfe deine Internetverbindung oder versuche es später noch einmal.</string>
++    <string name="nettest_text_inconclusive">Der Netzwerktest konnte nicht durchgeführt werden, da keiner der Verbindungstestserver von Moonlight erreichbar war. Überprüfe deine Internetverbindung oder versuche es später noch einmal.</string>
+     <string name="nettest_text_failure">Die aktuelle Netzwerkverbindung deines Geräts scheint Couchdogs zu blockieren. Das Streaming über das Internet funktioniert möglicherweise nicht, während du mit diesem Netzwerk verbunden bist.
+ \n
+ \nFolgende Netzwerkports wurden blockiert:
+@@ -149,7 +149,7 @@
+     <string name="title_checkbox_xb1_driver">Xbox 360/One Controller Treiber</string>
+     <string name="summary_checkbox_xb1_driver">Aktiviert den eingebauten USB Treiber für Geräte die keine Xbox-Controller Unterstützung haben</string>
+     <string name="title_checkbox_usb_bind_all">Android Controller Unterstützung überschreiben</string>
+-    <string name="summary_checkbox_usb_bind_all">Erzwingt die Verwendung von Couchdogss USB Treiber für alle Xbox kompatiblen Controller</string>
++    <string name="summary_checkbox_usb_bind_all">Erzwingt die Verwendung von Couchdogs' USB-Treiber für alle Xbox kompatiblen Controller</string>
+     <string name="title_checkbox_mouse_emulation">Maus Emulation via Controller</string>
+     <string name="summary_checkbox_mouse_emulation">Langes gedrückt halten der Start-Taste wechselt in den Maus Modus</string>
+     <string name="title_checkbox_mouse_nav_buttons">Vor- und Zurück-Tasten aktivieren</string>
+diff --git a/app/src/main/res/values-el/strings.xml b/app/src/main/res/values-el/strings.xml
+index 2f38e59a..ebc90e7a 100644
+--- a/app/src/main/res/values-el/strings.xml
++++ b/app/src/main/res/values-el/strings.xml
+@@ -17,7 +17,7 @@
+     <string name="pcview_menu_send_wol">Αποστολή αιτήματος Wake-On-LAN</string>
+     <string name="nettest_title_waiting">Δοκιμή σύνδεσης δικτύου</string>
+     <string name="nettest_title_done">Ολοκληρώθηκε η δοκιμή δικτύου</string>
+-    <string name="nettest_text_inconclusive">Η δοκιμή δικτύου δεν μπορούσε να πραγματοποιηθεί επειδή κανένας από τους διακομιστές δοκιμής σύνδεσης της Couchdogs δεν ήταν προσβάσιμος. Ελέγξτε τη σύνδεσή σας στο Internet ή δοκιμάστε ξανά αργότερα.</string>
++    <string name="nettest_text_inconclusive">Η δοκιμή δικτύου δεν μπορούσε να πραγματοποιηθεί επειδή κανένας από τους διακομιστές δοκιμής σύνδεσης της Moonlight δεν ήταν προσβάσιμος. Ελέγξτε τη σύνδεσή σας στο Internet ή δοκιμάστε ξανά αργότερα.</string>
+     <string name="nettest_text_blocked">Η τρέχουσα σύνδεση δικτύου της συσκευής σας εμποδίζει το Couchdogs. Η ροή μέσω του Internet ενδέχεται να μην λειτουργεί ενώ είστε συνδεδεμένοι σε αυτό το δίκτυο.</string>
+     <string name="pairing">Σύζευξη…</string>
+     <string name="pair_pc_offline">Ο υπολογιστής είναι εκτός σύνδεσης</string>
+diff --git a/app/src/main/res/values-es/strings.xml b/app/src/main/res/values-es/strings.xml
+index d826c470..ebab26d2 100644
+--- a/app/src/main/res/values-es/strings.xml
++++ b/app/src/main/res/values-es/strings.xml
+@@ -122,7 +122,7 @@
+     <string name="nettest_text_waiting">Couchdogs está probando tu conexión a la red para determinar si algún puerto necesario está bloqueado.
+ \n
+ \nEsto puede tardar unos segundos…</string>
+-    <string name="nettest_text_inconclusive">La prueba de red no pudo ejecutarse debido a que no se pudo alcanzar ningún servidor de prueba de conexión de Couchdogs. Revisa tu conexión a internet o prueba nuevamente mas tarde.</string>
++    <string name="nettest_text_inconclusive">La prueba de red no pudo ejecutarse debido a que no se pudo alcanzar ningún servidor de prueba de conexión de Moonlight. Revisa tu conexión a internet o prueba nuevamente mas tarde.</string>
+     <string name="nettest_text_failure">La actual conexión de red de tu dispositivo parece estar bloqueando Couchdogs. La Transmisión mediante Internet puede no funcionar mientras estes conectado a esta red.
+ \n
+ \nSe han bloqueado los siguientes puertos de red:
+diff --git a/app/src/main/res/values-fr/strings.xml b/app/src/main/res/values-fr/strings.xml
+index dbe2c9a4..504b9952 100644
+--- a/app/src/main/res/values-fr/strings.xml
++++ b/app/src/main/res/values-fr/strings.xml
+@@ -25,7 +25,7 @@
+     <string name="nettest_text_success">Votre réseau ne semble pas bloquer Couchdogs. Si vous avez encore des difficultés à vous connecter, vérifiez les paramètres du pare-feu de votre PC.
+ \n
+ \nSi vous essayez de streamer depuis Internet, installez l\'outil Moonlight Internet Hosting Tool sur votre PC et exécutez le testeur de streaming Internet inclus pour vérifier la connexion Internet de votre PC.</string>
+-    <string name="nettest_text_inconclusive">Le test réseau n\'a pas pu être effectué car aucun des serveurs de test de connexion de Couchdogs n\'était accessible. Vérifiez votre connexion Internet ou réessayez plus tard.</string>
++    <string name="nettest_text_inconclusive">Le test réseau n\'a pas pu être effectué car aucun des serveurs de test de connexion de Moonlight n\'était accessible. Vérifiez votre connexion Internet ou réessayez plus tard.</string>
+     <string name="nettest_text_failure">La connexion réseau actuelle de votre appareil semble bloquer Couchdogs. Le streaming sur Internet peut ne pas fonctionner lorsque vous êtes connecté à ce réseau.
+ \n
+ \nLes ports réseau suivants ont été bloqués :
+diff --git a/app/src/main/res/values-hu/strings.xml b/app/src/main/res/values-hu/strings.xml
+index 82a563f2..ac34d15f 100644
+--- a/app/src/main/res/values-hu/strings.xml
++++ b/app/src/main/res/values-hu/strings.xml
+@@ -164,7 +164,7 @@
+     <string name="pair_pc_offline">A számítógép nem elérhető</string>
+     <string name="nettest_text_blocked">Az eszköz jelenlegi hálózati kapcsolata blokkolja a Couchdogs-ot. Előfordulhat, hogy az interneten keresztüli streamelés nem működik, ha csatlakozik ehhez a hálózathoz.</string>
+     <string name="nettest_text_failure">Úgy tűnik, hogy az eszköz jelenlegi hálózati kapcsolata blokkolja a Couchdogs-ot. Előfordulhat, hogy az interneten keresztüli streamelés nem működik, ha csatlakozik ehhez a hálózathoz.\n\nA következő hálózati portokat blokkolták:\n</string>
+-    <string name="nettest_text_inconclusive">A hálózati tesztet nem sikerült elvégezni, mert a Couchdogs egyik kapcsolat tesztelő szervere sem volt elérhető. Ellenőrizd az internetkapcsolatot, vagy próbáld újra később.</string>
++    <string name="nettest_text_inconclusive">A hálózati tesztet nem sikerült elvégezni, mert a Moonlight egyik kapcsolat tesztelő szervere sem volt elérhető. Ellenőrizd az internetkapcsolatot, vagy próbáld újra később.</string>
+     <string name="nettest_text_success">Úgy tűnik, a hálózatod nem blokkolja a Couchdogsot. Ha továbbra is problémáid vannak a csatlakozással, ellenőrizd a számítógép tűzfalbeállításait.\n\nHa az interneten keresztül szeretnél streamelni, telepítsd a Moonlight Internet Hosting Toolt a számítógépedre, és futtassd a mellékelt Internet Streaming Testert a számítógép internetkapcsolatának ellenőrzéséhez.</string>
+     <string name="nettest_title_done">Hálózati kapcsolat tesztelése befejeződött</string>
+     <string name="nettest_text_waiting">A Couchdogs teszteli a hálózati kapcsolatot, hogy megállapítsa, nem blokkoltak-e szükséges portokat.\n\nEz eltarthat néhány másodpercig…</string>
+diff --git a/app/src/main/res/values-in/strings.xml b/app/src/main/res/values-in/strings.xml
+index a6662d36..6ff1e656 100644
+--- a/app/src/main/res/values-in/strings.xml
++++ b/app/src/main/res/values-in/strings.xml
+@@ -17,7 +17,7 @@
+     <string name="nettest_text_waiting">Couchdogs sedang menguji koneksi jaringan untuk mencari tahu apakah jalur diblokir.
+ \n
+ \nIni mungkin membutuhkan beberapa saat…</string>
+-    <string name="nettest_text_inconclusive">Uji koneksi jaringan tidak dapat dilakukan karena tidak ada server pengujian Couchdogs yang bisa dijangkau. Cek koneksi Internet Anda atau coba lagi nanti.</string>
++    <string name="nettest_text_inconclusive">Uji koneksi jaringan tidak dapat dilakukan karena tidak ada server pengujian Moonlight yang bisa dijangkau. Cek koneksi Internet Anda atau coba lagi nanti.</string>
+     <string name="nettest_text_failure">Koneksi jaringan perangkat anda sepertinya memblokir Couchdogs. Streaming lewat Internet mungkin tidak bekerja ketika terhubung dengan jaringan ini.
+ \n
+ \nPort-port ini telah diblokir:
+diff --git a/app/src/main/res/values-it/strings.xml b/app/src/main/res/values-it/strings.xml
+index 5b9824b4..6adebcd4 100644
+--- a/app/src/main/res/values-it/strings.xml
++++ b/app/src/main/res/values-it/strings.xml
+@@ -166,7 +166,7 @@
+ \n
+ \nPotrebbero volerci alcuni secondi…</string>
+     <string name="nettest_title_done">Test della Rete Completato</string>
+-    <string name="nettest_text_inconclusive">Il test della rete non è stato effettuato perché nessuno dei server per il test della connessione di Couchdogs era raggiungibile. Controlla la tua connessione ad Internet o riprova più tardi.</string>
++    <string name="nettest_text_inconclusive">Il test della rete non è stato effettuato perché nessuno dei server per il test della connessione di Moonlight era raggiungibile. Controlla la tua connessione ad Internet o riprova più tardi.</string>
+     <string name="nettest_text_success">La tua rete non sembra bloccare Couchdogs. Se hai ancora problemi di connessione, controlla le impostazioni del firewall del PC.
+ \n
+ \nSe stai cercando di trasmettere via Internet, installa il Moonlight Internet Hosting Tool sul tuo PC ed avvia il Test per la trasmissione via Internet incluso per controllare la connessione ad Internet del tuo PC.</string>
+diff --git a/app/src/main/res/values-iw/strings.xml b/app/src/main/res/values-iw/strings.xml
+index ec17472f..35b52b63 100644
+--- a/app/src/main/res/values-iw/strings.xml
++++ b/app/src/main/res/values-iw/strings.xml
+@@ -6,7 +6,7 @@
+     <string name="pcview_menu_header_online">פעיל</string>
+     <string name="pcview_menu_unpair_pc">הסר אימות</string>
+     <string name="pcview_menu_details">הראה פרטים</string>
+-    <string name="nettest_text_waiting">מונלייט בודק את הרשת שלך ובודק אם ישנם פורטים הכרחיים חסומים
++    <string name="nettest_text_waiting">Couchdogs בודק את הרשת שלך ובודק אם ישנם פורטים הכרחיים חסומים
+ \n
+ \nהמתן כמה שניות…</string>
+     <string name="wol_no_mac">לא מצליח להעיר את המחשב, אין כתובת MAC</string>
+@@ -25,11 +25,11 @@
+     <string name="nettest_title_waiting">בודק חיבור רשת</string>
+     <string name="nettest_title_done">בדיקת רשת הושלמה</string>
+     <string name="nettest_text_inconclusive">בדיקת הרשת לא התבצעה בגלל שאין קישוריות לשרתי הבדיקה של מונלייט. בבקשה בדוק את החיבור לאינטרנט או נסה שוב מאוחר יותר.</string>
+-    <string name="nettest_text_failure">גישה של מונלייט לרשת חסומה במכשיר הנוכחי. הזרמה על גבי האינטרנט לא יכוה לעבוד כל עוד מונלייט מחובר לרשת הנוכחית.
++    <string name="nettest_text_failure">גישה של Couchdogs לרשת חסומה במכשיר הנוכחי. הזרמה על גבי האינטרנט לא יכוה לעבוד כל עוד Couchdogs מחובר לרשת הנוכחית.
+ \n
+ \nהפורטים הבאים חסומים:
+ \n</string>
+-    <string name="nettest_text_blocked">חיבור הרשת הנוכחי חוסם את מונלייט. הזרמה על גבי האינטרנט אינה אפשרית כל עוד מונלייט מחובר לרשת הנוכחית.</string>
++    <string name="nettest_text_blocked">חיבור הרשת הנוכחי חוסם את Couchdogs. הזרמה על גבי האינטרנט אינה אפשרית כל עוד Couchdogs מחובר לרשת הנוכחית.</string>
+     <string name="pair_pc_offline">מחשב לא פעיל</string>
+     <string name="pair_pairing_title">מחבר</string>
+     <string name="pair_pairing_msg">אנא הזן את הקוד PIN הבא במחשב המארח:</string>
+@@ -72,7 +72,7 @@
+     <string name="title_native_res_dialog">אזהרת רזולוצייה טבעית</string>
+     <string name="title_fps_list">פריימים לשניה</string>
+     <string name="wol_waking_msg">ייקחו כמה שניות להפעיל את המחשב. אם הוא לא, אנא וודא שהוא מוגדר נכון לפונקציית Wake-On-LAN.</string>
+-    <string name="nettest_text_success">הרשת שלך איננה חוסמת את מונלייט, בבקשה בדוק את הגדרות חומת האש במחשב המארח.
++    <string name="nettest_text_success">הרשת שלך איננה חוסמת את Couchdogs, בבקשה בדוק את הגדרות חומת האש במחשב המארח.
+ \n
+ \nאם אתה מנסה להזרים דרך האינטרנט, אנא התקן את הכל Moonlight Internet Hosting Tool על המחשב והפעל את כלי הבדיקה המצורף בכדי לבדוק את חיבור האינטרנט.</string>
+     <string name="pairing">מאמת…</string>
+@@ -83,7 +83,7 @@
+     <string name="title_decoding_reset">הגדרות וידיאו אופסו</string>
+     <string name="error_404">GFE החזיר שגיאת 404. אנא וודא שהמחשב עם כרטיס מסך נתמך. שימוש בתוכנת חיבור מרוחק יכולה לגרום לשגיאה זו. נסה להפעיל מחדש את המחשב או להתקין GFE.</string>
+     <string name="error_usb_prohibited">גישה למכשירי USB נעולה על ידי מנהל המחשב. בדוק הגדרות knox או MDM.</string>
+-    <string name="message_decoding_error">מונלייט קרס עקב אי-תאימות עם המפענח. נסה לשנות את הגדרות ההזרמה אם הקריסות נמשכות.</string>
++    <string name="message_decoding_error">Couchdogs קרס עקב אי-תאימות עם המפענח. נסה לשנות את הגדרות ההזרמה אם הקריסות נמשכות.</string>
+     <string name="message_decoding_reset">המפענח ממשיך לקרוס בהגדרות הנוכחיות. הגדרות ההזרמה אופסו לברירת המחדל.</string>
+     <string name="video_decoder_init_failed">נכשלה טעינת מפענח הוידיאו. המכשיר שלך כנראה אינו תומך ברזולוציה או פריימים לשניה שנבחרו.</string>
+     <string name="no_frame_received_error">חיבור הרשת של אינו מתפקד כראוי. הורד את הגדרות ה-Bitrate או נסה חיבור מהיר יותר.</string>
+@@ -134,7 +134,7 @@
+ \n
+ \nיש לקרוא ולהבין את ההנחיות של NVIDIA לגבי אי יציבות ונזקים אם מגדירים רזולוציה מותאמת אישית דרך פאנל הניהול.
+ \n
+-\nמונלייט אינו אחראי לבעיות או נזקים שנגרמים כתוצאה משימוש ברזולוציה מותאמת אישית.
++\nCouchdogs אינו אחראי לבעיות או נזקים שנגרמים כתוצאה משימוש ברזולוציה מותאמת אישית.
+ \n
+ \nהמכשיר שלך כנראה ואינו תומך ברזולוציה טבעית.</string>
+     <string name="summary_seekbar_bitrate">הגבר לשיפור איכות התמונה. הנמך בכדי לשפר ביצועים על גבי חיבור רשת איטי.</string>
+diff --git a/app/src/main/res/values-ja/strings.xml b/app/src/main/res/values-ja/strings.xml
+index 07f03028..13121786 100644
+--- a/app/src/main/res/values-ja/strings.xml
++++ b/app/src/main/res/values-ja/strings.xml
+@@ -124,7 +124,7 @@
+     <string name="nettest_text_success">ネットワークは Couchdogs をブロックしていません。接続に問題があるようでしたらコンピュータのファイアーウォールの設定を確認してください。
+ \n
+ \nインターネット上でゲームをストリームする場合は Moonlight Internet Hosting Tool をインストールして付属のInternet Streaming Tester をはしらせコンピュータの接続を確認してください。</string>
+-    <string name="nettest_text_inconclusive">Couchdogs のコネクションテスト用のサーバーがアクセスできなかったためネットワークテストができませんでした。インターネットの接続を確認し、再度お試しください。</string>
++    <string name="nettest_text_inconclusive">Moonlight のコネクションテスト用のサーバーがアクセスできなかったためネットワークテストができませんでした。インターネットの接続を確認し、再度お試しください。</string>
+     <string name="help_loading_title">ヘルプ表示</string>
+     <string name="pcview_menu_header_unknown">リロード中</string>
+     <string name="scut_deleted_pc">コンピュータを検知しました</string>
+diff --git a/app/src/main/res/values-ko/strings.xml b/app/src/main/res/values-ko/strings.xml
+index 9c6fb700..0c82bd3e 100644
+--- a/app/src/main/res/values-ko/strings.xml
++++ b/app/src/main/res/values-ko/strings.xml
+@@ -166,7 +166,7 @@
+ \n
+ \n차단된 네트워크 포트:
+ \n</string>
+-    <string name="nettest_text_inconclusive">Couchdogs의 테스트 서버에 연결할 수 없기 때문에 네트워크 테스트를 할 수 없습니다. 인터넷 연결을 확인하거나 나중에 다시 시도하십시오.</string>
++    <string name="nettest_text_inconclusive">Moonlight의 테스트 서버에 연결할 수 없기 때문에 네트워크 테스트를 할 수 없습니다. 인터넷 연결을 확인하거나 나중에 다시 시도하십시오.</string>
+     <string name="nettest_text_success">네트워크가 Couchdogs를 차단하지 않는 것 같습니다. 여전히 연결에 문제가 있으면 PC의 방화벽 설정을 확인하십시오
+ \n
+ \n인터넷을 통해 연결하려는 경우 PC에 Moonlight Internet Hosting Tool을 설치하고 Internet Streaming Tester를 실행하여 PC의 인터넷 연결을 확인하십시오.</string>
+diff --git a/app/src/main/res/values-nb-rNO/strings.xml b/app/src/main/res/values-nb-rNO/strings.xml
+index 8072e542..9f05dc87 100644
+--- a/app/src/main/res/values-nb-rNO/strings.xml
++++ b/app/src/main/res/values-nb-rNO/strings.xml
+@@ -142,7 +142,7 @@
+ \n
+ \nFølgende nettverksporter ble blokkert:
+ \n</string>
+-    <string name="nettest_text_inconclusive">Nettverkstesten kunne ikke utføres fordi ingen av Couchdogs sine tilkoblingstesttjenere kunne nås. Sjekk din tilkobling til Internett og prøv igjen senere.</string>
++    <string name="nettest_text_inconclusive">Nettverkstesten kunne ikke utføres fordi ingen av Moonlight sine tilkoblingstesttjenere kunne nås. Sjekk din tilkobling til Internett og prøv igjen senere.</string>
+     <string name="summary_enable_perf_overlay">Viser ytelsesinfo i sanntid under strømming</string>
+     <string name="title_enable_perf_overlay">Vis ytelsesstatistikk under strømming</string>
+     <string name="summary_enable_hdr">Strøm HDR når spillet og PC-ens skjermkort støtter det. HDR krever GTX 1000-eller nyere.</string>
+diff --git a/app/src/main/res/values-nl/strings.xml b/app/src/main/res/values-nl/strings.xml
+index c61f6927..27d30ea1 100644
+--- a/app/src/main/res/values-nl/strings.xml
++++ b/app/src/main/res/values-nl/strings.xml
+@@ -123,7 +123,7 @@
+     <string name="nettest_text_success">Uw netwerk lijkt Couchdogs niet te blokkeren. Als u nog steeds problemen ondervindt met verbinden, controleer de firewall instellingen van uw PC.
+ \n
+ \nAls u probeert te streamen over het internet, installeer de Moonlight Internet Hosting Tool op uw PC en voer de inbegrepen Internet Streaming Tester uit om uw PC\'s internetverbinding te controleren.</string>
+-    <string name="nettest_text_inconclusive">De netwerktest kon niet worden uitgevoerd omdat geen Couchdogs netwerktesting servers bereikbaar zijn. Controleer uw internetverbinding of probeer later opnieuw.</string>
++    <string name="nettest_text_inconclusive">De netwerktest kon niet worden uitgevoerd omdat geen Moonlight netwerktesting servers bereikbaar zijn. Controleer uw internetverbinding of probeer later opnieuw.</string>
+     <string name="nettest_text_failure">De internetverbinding van dit toestel lijkt Couchdogs te blokkeren. Streamen over het internet werkt mogelijks niet wanneer u verbonden bent met dit netwerk.
+ \n
+ \nDe volgende netwerkpoorten zijn geblokkeerd:
+diff --git a/app/src/main/res/values-pl/strings.xml b/app/src/main/res/values-pl/strings.xml
+index 175736a1..06688d30 100644
+--- a/app/src/main/res/values-pl/strings.xml
++++ b/app/src/main/res/values-pl/strings.xml
+@@ -237,7 +237,7 @@
+ \n
+ \nJeśli próbujesz przesyłać strumieniowo przez Internet, zainstaluj narzędzie Moonlight Internet Hosting Tool na swoim komputerze i uruchom dołączony tester przesyłania strumieniowego przez Internet, aby sprawdzić połączenie internetowe komputera.</string>
+     <string name="pcview_menu_eol">Zakończenie usług NVIDIA GameStream</string>
+-    <string name="nettest_text_inconclusive">Nie można było wykonać testu sieci ponieważ żaden z serwerów testujących połączenie Couchdogs nie był osiągalny. Sprawdź połączenie internetowe lub spróbuj ponownie później.</string>
++    <string name="nettest_text_inconclusive">Nie można było wykonać testu sieci ponieważ żaden z serwerów testujących połączenie Moonlight nie był osiągalny. Sprawdź połączenie internetowe lub spróbuj ponownie później.</string>
+     <string name="nettest_title_waiting">Testowanie połączenia sieciowego</string>
+     <string name="wol_fail">Nie udało się wysłać pakietów Wake-On-LAN</string>
+     <string name="error_manager_not_running">Usługa ComputerManager nie jest uruchomiona. Poczekaj kilka sekund lub uruchom ponownie aplikację.</string>
+diff --git a/app/src/main/res/values-pt-rBR/strings.xml b/app/src/main/res/values-pt-rBR/strings.xml
+index ab14ef5f..a0116ea5 100644
+--- a/app/src/main/res/values-pt-rBR/strings.xml
++++ b/app/src/main/res/values-pt-rBR/strings.xml
+@@ -74,7 +74,7 @@
+     <string name="pcview_menu_pair_pc">Parear com o PC</string>
+     <string name="pcview_menu_send_wol">Enviar Wake-On-LAN</string>
+     <string name="nettest_text_waiting">O Couchdogs está testando a sua conexão de internet para determinar se alguma das portas requeridas estão bloqueadas.\n\nIsso pode levar alguns segundos…</string>
+-    <string name="nettest_text_inconclusive">O teste de rede não pôde ser executado porque nenhum dos servidores de teste de conexão do Couchdogs estava acessível. Verifique sua conexão com a Internet ou tente novamente mais tarde.</string>
++    <string name="nettest_text_inconclusive">O teste de rede não pôde ser executado porque nenhum dos servidores de teste de conexão do Moonlight estava acessível. Verifique sua conexão com a Internet ou tente novamente mais tarde.</string>
+     <string name="nettest_text_failure">A conexão de rede atual do seu dispositivo parece estar bloqueando o Couchdogs. A transmissão pela Internet pode não funcionar enquanto estiver conectado a esta rede.
+ \n
+ \nAs seguintes portas de rede estão bloqueadas:
+diff --git a/app/src/main/res/values-pt/strings.xml b/app/src/main/res/values-pt/strings.xml
+index 9b8d2882..2d185040 100644
+--- a/app/src/main/res/values-pt/strings.xml
++++ b/app/src/main/res/values-pt/strings.xml
+@@ -210,7 +210,7 @@
+     <string name="summary_enable_hdr">Transmita HDR quando o jogo e a GPU do PC suportarem. O HDR requer uma GPU da série GTX 1000 ou posterior.</string>
+     <string name="title_enable_perf_overlay">Mostrar status de performance durante a transmissão</string>
+     <string name="nettest_title_done">Teste completo da rede</string>
+-    <string name="nettest_text_inconclusive">O teste de rede não pôde ser executado porque nenhum dos servidores de teste de conexão do Couchdogs estava acessível. Verifique a sua conexão com a Internet ou tente novamente mais tarde.</string>
++    <string name="nettest_text_inconclusive">O teste de rede não pôde ser executado porque nenhum dos servidores de teste de conexão do Moonlight estava acessível. Verifique a sua conexão com a Internet ou tente novamente mais tarde.</string>
+     <string name="pairing">A parear…</string>
+     <string name="pair_pc_offline">Esse computador está offline</string>
+     <string name="pair_pc_ingame">Esse computador está atualmente num jogo. Deve fechar o jogo antes de parear.</string>
+diff --git a/app/src/main/res/values-ru/strings.xml b/app/src/main/res/values-ru/strings.xml
+index 0b149156..6b7bdb51 100644
+--- a/app/src/main/res/values-ru/strings.xml
++++ b/app/src/main/res/values-ru/strings.xml
+@@ -13,7 +13,7 @@
+ \nЭто может занять некоторое время…</string>
+     <string name="nettest_title_done">Тестирование подключения завершено</string>
+     <string name="nettest_text_success">Ваша сеть не блокирует Couchdogs. Если у вас всё ещё есть проблемы с соединением, проверьте настройки брандмауэра на компьютере.\n\nЕсли вы пытаетесь транслировать через интернет, установите Moonlight Internet Hosting Tool на ваш компьютер и запустите установленный Internet Streaming Tester, чтобы проверить Интернет-соединение на вашем компьютере.</string>
+-    <string name="nettest_text_inconclusive">Тестирование подключения не может быть выполнено, потому что сервера тестирования подключения Couchdogs не доступны. Проверьте ваше Интернет-соединение или повторите попытку позже.</string>
++    <string name="nettest_text_inconclusive">Тестирование подключения не может быть выполнено, потому что сервера тестирования подключения Moonlight не доступны. Проверьте ваше Интернет-соединение или повторите попытку позже.</string>
+     <string name="nettest_text_failure">Похоже, что текущее сетевое подключение вашего устройства блокирует Couchdogs. Трансляция через Интернет может не работать при подключении к этой сети.\n\nСледующие сетевые порты были заблокированы:\n</string>
+     <!-- Pair messages -->
+     <string name="pairing">Создание пары…</string>
+diff --git a/app/src/main/res/values-sv/strings.xml b/app/src/main/res/values-sv/strings.xml
+index 2a8a7eea..e20b6ca1 100644
+--- a/app/src/main/res/values-sv/strings.xml
++++ b/app/src/main/res/values-sv/strings.xml
+@@ -197,7 +197,7 @@
+     <string name="nettest_text_success">Ditt nätverk verkar inte blockera Couchdogs. Om du fortfarande har problem med anslutningen kan du kontrollera datorns brandväggsinställningar.
+ \n
+ \nOm du försöker streama via Internet installerar du Moonlight Internet Hosting Tool på din dator och kör den medföljande Internet Streaming Tester för att kontrollera datorns Internetanslutning.</string>
+-    <string name="nettest_text_inconclusive">Nätverkstestet kunde inte utföras eftersom ingen av Couchdogss servrar för anslutningstestning kunde nås. Kontrollera din internetanslutning eller försök igen senare.</string>
++    <string name="nettest_text_inconclusive">Nätverkstestet kunde inte utföras eftersom ingen av Moonlights servrar för anslutningstestning kunde nås. Kontrollera din internetanslutning eller försök igen senare.</string>
+     <string name="nettest_text_blocked">Enhetens aktuella nätverksanslutning blockerar Couchdogs. Streaming via Internet kanske inte fungerar när du är ansluten till det här nätverket.</string>
+     <string name="pair_pc_offline">Dator är offline</string>
+     <string name="error_manager_not_running">Tjänsten ComputerManager körs inte. Vänta några sekunder eller starta om programmet.</string>
+@@ -229,7 +229,7 @@
+     <string name="summary_audio_config_list">Aktivera 5.1 eller 7.1 surroundljud för hemmabiosystem</string>
+     <string name="summary_checkbox_enable_audiofx">Ljudeffekter kan fungera under streaming, men kan öka ljudfördröjningen</string>
+     <string name="summary_checkbox_multi_controller">Om du avmarkerar det här alternativet tvingas en spelplatta att alltid finnas med</string>
+-    <string name="summary_checkbox_usb_bind_all">Använd Couchdogss USB-drivrutin för alla gamepads som stöds, även om det finns stöd för Xbox-kontroller i original</string>
++    <string name="summary_checkbox_usb_bind_all">Använd Couchdogs USB-drivrutin för alla gamepads som stöds, även om det finns stöd för Xbox-kontroller i original</string>
+     <string name="summary_checkbox_mouse_nav_buttons">Om du lägger till det här alternativet kan högerklickandet gå sönder på vissa felaktiga enheter</string>
+     <string name="title_checkbox_show_onscreen_controls">Visa kontrollerna på skärmen</string>
+     <string name="summary_checkbox_show_onscreen_controls">Visa en virtuell styrenhet på pekskärmen</string>
+diff --git a/app/src/main/res/values-ta/strings.xml b/app/src/main/res/values-ta/strings.xml
+index 63b7d7c1..dac2515a 100644
+--- a/app/src/main/res/values-ta/strings.xml
++++ b/app/src/main/res/values-ta/strings.xml
+@@ -29,11 +29,11 @@
+     <string name="pcview_menu_test_network">பிணைய இணைப்பை சோதிக்கவும்</string>
+     <string name="pcview_menu_eol">என்விடியா கேம்ச்ட்ரீம் சேவையின் இறுதி</string>
+     <string name="nettest_title_waiting">பிணைய இணைப்பை சோதித்தல்</string>
+-    <string name="nettest_text_waiting">தேவையான துறைமுகங்கள் தடுக்கப்பட்டுள்ளதா என்பதை தீர்மானிக்க மூன்லைட் உங்கள் பிணைய இணைப்பை சோதிக்கிறது.\n\n இதற்கு சில வினாடிகள் ஆகலாம்…</string>
+-    <string name="nettest_text_success">உங்கள் பிணையம் நிலவொளியைத் தடுப்பதாகத் தெரியவில்லை. இணைப்பதில் உங்களுக்கு இன்னும் சிக்கல் இருந்தால், உங்கள் கணினியின் ஃபயர்வால் அமைப்புகளை சரிபார்க்கவும்.\n\n நீங்கள் இணையத்தில் ச்ட்ரீம் செய்ய முயற்சிக்கிறீர்கள் என்றால், உங்கள் கணினியில் மூன்லைட் இணைய ஓச்டிங் கருவியை நிறுவி, உங்கள் கணினியின் இணைய இணைப்பை சரிபார்க்க சேர்க்கப்பட்ட இணைய ச்ட்ரீமிங் சோதனையாளரை இயக்கவும்.</string>
++    <string name="nettest_text_waiting">தேவையான துறைமுகங்கள் தடுக்கப்பட்டுள்ளதா என்பதை தீர்மானிக்க Couchdogs உங்கள் பிணைய இணைப்பை சோதிக்கிறது.\n\n இதற்கு சில வினாடிகள் ஆகலாம்…</string>
++    <string name="nettest_text_success">உங்கள் பிணையம் Couchdogs-ஐத் தடுப்பதாகத் தெரியவில்லை. இணைப்பதில் உங்களுக்கு இன்னும் சிக்கல் இருந்தால், உங்கள் கணினியின் ஃபயர்வால் அமைப்புகளை சரிபார்க்கவும்.\n\n நீங்கள் இணையத்தில் ச்ட்ரீம் செய்ய முயற்சிக்கிறீர்கள் என்றால், உங்கள் கணினியில் மூன்லைட் இணைய ஓச்டிங் கருவியை நிறுவி, உங்கள் கணினியின் இணைய இணைப்பை சரிபார்க்க சேர்க்கப்பட்ட இணைய ச்ட்ரீமிங் சோதனையாளரை இயக்கவும்.</string>
+     <string name="nettest_text_inconclusive">பிணையம் சோதனையை செய்ய முடியவில்லை, ஏனெனில் மூன்லைட்டின் இணைப்பு சோதனை சேவையகங்கள் எதுவும் அடையப்படவில்லை. உங்கள் இணைய இணைப்பைச் சரிபார்க்கவும் அல்லது பின்னர் மீண்டும் முயற்சிக்கவும்.</string>
+-    <string name="nettest_text_failure">உங்கள் சாதனத்தின் தற்போதைய பிணைய இணைப்பு நிலவொளியைத் தடுப்பதாகத் தெரிகிறது. இந்த பிணையத்துடன் இணைக்கப்படும்போது இணையத்தில் ச்ட்ரீமிங் வேலை செய்யாது.\n\n பின்வரும் பிணைய துறைமுகங்கள் தடுக்கப்பட்டன:\n</string>
+-    <string name="nettest_text_blocked">உங்கள் சாதனத்தின் தற்போதைய பிணைய இணைப்பு நிலவொளியைத் தடுக்கிறது. இந்த பிணையத்துடன் இணைக்கப்படும்போது இணையத்தில் ச்ட்ரீமிங் வேலை செய்யாது.</string>
++    <string name="nettest_text_failure">உங்கள் சாதனத்தின் தற்போதைய பிணைய இணைப்பு Couchdogs-ஐத் தடுப்பதாகத் தெரிகிறது. இந்த பிணையத்துடன் இணைக்கப்படும்போது இணையத்தில் ச்ட்ரீமிங் வேலை செய்யாது.\n\n பின்வரும் பிணைய துறைமுகங்கள் தடுக்கப்பட்டன:\n</string>
++    <string name="nettest_text_blocked">உங்கள் சாதனத்தின் தற்போதைய பிணைய இணைப்பு Couchdogs-ஐத் தடுக்கிறது. இந்த பிணையத்துடன் இணைக்கப்படும்போது இணையத்தில் ச்ட்ரீமிங் வேலை செய்யாது.</string>
+     <string name="pairing">இணைத்தல்…</string>
+     <string name="pair_pc_offline">கணினி ஆஃப்லைனில் உள்ளது</string>
+     <string name="pair_pc_ingame">கணினி தற்போது ஒரு விளையாட்டில் உள்ளது. இணைப்பதற்கு முன் நீங்கள் விளையாட்டை மூட வேண்டும்.</string>
+@@ -57,7 +57,7 @@
+     <string name="unpair_fail">அவிழ்க்கத் தவறிவிட்டது</string>
+     <string name="unpair_error">சாதனம் இணைக்கப்படவில்லை</string>
+     <string name="error_pc_offline">கணினி ஆஃப்லைனில் உள்ளது</string>
+-    <string name="message_decoding_error">இந்த சாதனத்தின் வீடியோ டிகோடருடன் பொருந்தாத தன்மை காரணமாக மூன்லைட் செயலிழந்துள்ளது. செயலிழப்புகள் தொடர்ந்தால் ச்ட்ரீமிங் அமைப்புகளை சரிசெய்ய முயற்சிக்கவும்.</string>
++    <string name="message_decoding_error">இந்த சாதனத்தின் வீடியோ டிகோடருடன் பொருந்தாத தன்மை காரணமாக Couchdogs செயலிழந்துள்ளது. செயலிழப்புகள் தொடர்ந்தால் ச்ட்ரீமிங் அமைப்புகளை சரிசெய்ய முயற்சிக்கவும்.</string>
+     <string name="title_decoding_reset">வீடியோ அமைப்புகள் மீட்டமைக்கப்படுகின்றன</string>
+     <string name="message_decoding_reset">உங்கள் சாதனத்தின் வீடியோ டிகோடர் நீங்கள் தேர்ந்தெடுத்த ச்ட்ரீமிங் அமைப்புகளில் தொடர்ந்து செயலிழந்து வருகிறது. உங்கள் ச்ட்ரீமிங் அமைப்புகள் இயல்புநிலைக்கு மீட்டமைக்கப்பட்டுள்ளன.</string>
+     <string name="error_usb_prohibited">உங்கள் சாதன நிர்வாகியால் யூ.எச்.பி அணுகல் தடைசெய்யப்பட்டுள்ளது. உங்கள் நாக்ச் அல்லது எம்.டி.எம் அமைப்புகளை சரிபார்க்கவும்.</string>
+@@ -150,12 +150,12 @@
+     <string name="summary_seekbar_vibrate_fallback_strength">உங்கள் சாதனத்தில் அதிர்வு தீவிரத்தை பெருக்கவும் அல்லது குறைக்கவும்</string>
+     <string name="suffix_seekbar_vibrate_fallback_strength">%</string>
+     <string name="title_seekbar_deadzone">அனலாக் ச்டிக் டெட்சோனை சரிசெய்யவும்</string>
+-    <string name="summary_seekbar_deadzone">குறிப்பு: சில விளையாட்டுகள் மூன்லைட் பயன்படுத்த கட்டமைக்கப்பட்டதை விட பெரிய டெட் சோனை செயல்படுத்த முடியும்.</string>
++    <string name="summary_seekbar_deadzone">குறிப்பு: சில விளையாட்டுகள் Couchdogs பயன்படுத்த கட்டமைக்கப்பட்டதை விட பெரிய டெட் சோனை செயல்படுத்த முடியும்.</string>
+     <string name="suffix_seekbar_deadzone">%</string>
+     <string name="title_checkbox_xb1_driver">எக்ச்பாக்ச் 360/ஒரு யூ.எச்.பி கேம்பேட் இயக்கி</string>
+     <string name="summary_checkbox_xb1_driver">சொந்த எக்ச்பாக்ச் கட்டுப்படுத்தி உதவி இல்லாத சாதனங்களுக்கான உள்ளமைக்கப்பட்ட யூ.எச்.பி டிரைவரை இயக்குகிறது</string>
+     <string name="title_checkbox_usb_bind_all">சொந்த எக்ச்பாக்ச் கேம்பேட் ஆதரவை மேலெழுதவும்</string>
+-    <string name="summary_checkbox_usb_bind_all">சொந்த எக்ச்பாக்ச் கட்டுப்படுத்தி உதவி இருந்தாலும், அனைத்து ஆதரிக்கப்பட்ட கேம்பேட்களுக்கும் மூன்லைட்டின் யூ.எச்.பி டிரைவரைப் பயன்படுத்தவும்</string>
++    <string name="summary_checkbox_usb_bind_all">சொந்த எக்ச்பாக்ச் கட்டுப்படுத்தி உதவி இருந்தாலும், அனைத்து ஆதரிக்கப்பட்ட கேம்பேட்களுக்கும் Couchdogs-இன் யூ.எச்.பி டிரைவரைப் பயன்படுத்தவும்</string>
+     <string name="title_checkbox_mouse_emulation">கேம்பேட் வழியாக சுட்டி எமுலேசன்</string>
+     <string name="summary_checkbox_mouse_emulation">தொடக்க பொத்தானை நீண்ட நேரம் அழுத்துவது கேம்பேட்டை சுட்டி பயன்முறையில் மாற்றும்</string>
+     <string name="title_checkbox_flip_face_buttons">முகம் பொத்தான்களை புரட்டவும்</string>
+@@ -193,7 +193,7 @@
+     <string name="title_checkbox_enable_pip">படம்-இன்-பட பார்வையாளர் பயன்முறையை இயக்கவும்</string>
+     <string name="summary_checkbox_enable_pip">பல்பணி செய்யும் போது ச்ட்ரீமை பார்க்க அனுமதிக்கிறது (ஆனால் கட்டுப்படுத்தப்படவில்லை)</string>
+     <string name="title_language_list">மொழி</string>
+-    <string name="summary_language_list">நிலவொளிக்கு பயன்படுத்த மொழி</string>
++    <string name="summary_language_list">Couchdogs-க்கு பயன்படுத்த மொழி</string>
+     <string name="title_checkbox_small_icon_mode">சிறிய பெட்டி கலையைப் பயன்படுத்தவும்</string>
+     <string name="summary_checkbox_small_icon_mode">பயன்பாட்டு கட்டத்தில் உள்ள சிறிய பெட்டி கலை மேலும் பயன்பாடுகள் திரையில் காண அனுமதிக்கிறது</string>
+     <string name="category_host_settings">புரவலன் அமைப்புகள்</string>
+diff --git a/app/src/main/res/values-tr/strings.xml b/app/src/main/res/values-tr/strings.xml
+index 5bfddbee..459ab75c 100644
+--- a/app/src/main/res/values-tr/strings.xml
++++ b/app/src/main/res/values-tr/strings.xml
+@@ -42,7 +42,7 @@
+ \n
+ \nBu bir kaç saniye sürebilir…</string>
+     <string name="nettest_title_done">Ağ Testi Tamamlandı</string>
+-    <string name="nettest_text_inconclusive">Couchdogs\'ın bağlantı testi sunucularından hiçbirine erişilemediği için ağ testi gerçekleştirilemedi. İnternet bağlantınızı kontrol edin veya daha sonra tekrar deneyin.</string>
++    <string name="nettest_text_inconclusive">Moonlight\'ın bağlantı testi sunucularından hiçbirine erişilemediği için ağ testi gerçekleştirilemedi. İnternet bağlantınızı kontrol edin veya daha sonra tekrar deneyin.</string>
+     <string name="nettest_text_failure">Cihazınızın mevcut ağ bağlantısı Couchdogs\'ı engelliyor gibi görünüyor. Bu ağa bağlıyken İnternet üzerinden yayın akışı çalışmayabilir.
+ \n
+ \nAşağıdaki ağ bağlantı noktaları engellenmiş:
+diff --git a/app/src/main/res/values-uk/strings.xml b/app/src/main/res/values-uk/strings.xml
+index 1cabf52d..d714c12f 100644
+--- a/app/src/main/res/values-uk/strings.xml
++++ b/app/src/main/res/values-uk/strings.xml
+@@ -205,7 +205,7 @@
+ \n
+ \nНаступні мережеві порти були заблоковані:
+ \n</string>
+-    <string name="nettest_text_inconclusive">Не вдалося перевірити мережу, тому що усі мережо-перевірочні сервери Couchdogs недосяжні. Перевірте ваше з\'єднання з інтернетом та спробуйте знову.</string>
++    <string name="nettest_text_inconclusive">Не вдалося перевірити мережу, тому що усі мережо-перевірочні сервери Moonlight недосяжні. Перевірте ваше з\'єднання з інтернетом та спробуйте знову.</string>
+     <string name="nettest_title_done">Перевірка мережі завершена</string>
+     <string name="nettest_text_waiting">Couchdogs перевіряє ваше мережеве з’єднання, щоб визначити, чи заблоковані необхідні порти.
+ \n
+diff --git a/app/src/main/res/values-vi/strings.xml b/app/src/main/res/values-vi/strings.xml
+index e9dac2df..e43936f5 100644
+--- a/app/src/main/res/values-vi/strings.xml
++++ b/app/src/main/res/values-vi/strings.xml
+@@ -178,7 +178,7 @@
+ \n
+ \nCác cổng mạng sau bị chặn:
+ \n</string>
+-    <string name="nettest_text_inconclusive">Việc thử nghiệm mạng không thể được thực hiện vì không có máy chủ thử nghiệm kết nối nào của Couchdogs có thể được kết nối đến. Hãy kiểm tra kết nối Internet của bạn hoặc thử lại sau.</string>
++    <string name="nettest_text_inconclusive">Việc thử nghiệm mạng không thể được thực hiện vì không có máy chủ thử nghiệm kết nối nào của Moonlight có thể được kết nối đến. Hãy kiểm tra kết nối Internet của bạn hoặc thử lại sau.</string>
+     <string name="nettest_text_success">Mạng của bạn có vẻ là không chặn Couchdogs. Nếu bạn vẫn gặp rắc rối trong việc kết nối, hãy kiểm tra cài đặt tường lửa của PC.
+ \n
+ \nNếu bạn đang cố stream qua Internet, hãy cài đặt Moonlight Internet Hosting Tool trên PC và chạy Internet Streaming Tester được bao gồm trong đó để kiểm tra kết nối Internet của PC.</string>
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+index a39ebc29..6c103e3b 100644
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -181,7 +181,7 @@
+ \n
+ \n以下网络端口被阻止：
+ \n</string>
+-    <string name="nettest_text_inconclusive">网络测试无法执行，因为无法连接到Couchdogs的连接测试服务器。检查您的互联网连接或稍后再试。</string>
++    <string name="nettest_text_inconclusive">网络测试无法执行，因为无法连接到Moonlight的连接测试服务器。检查您的互联网连接或稍后再试。</string>
+     <string name="nettest_text_success">您的网络似乎没有屏蔽Couchdogs。如果您仍然无法连接，请检查您的电脑的防火墙设置。
+ \n
+ \n如果您想通过互联网进行流媒体传输，请在您的电脑上安装Moonlight互联网主机工具，并运行附带的互联网流媒体测试器来检查您的电脑的互联网连接。</string>
+diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
+index 5253ea44..1ea52989 100644
+--- a/app/src/main/res/values-zh-rTW/strings.xml
++++ b/app/src/main/res/values-zh-rTW/strings.xml
+@@ -201,7 +201,7 @@
+ \n
+ \n以下網路通訊埠被封鎖：
+ \n</string>
+-    <string name="nettest_text_inconclusive">由於沒有 Couchdogs 連線測試伺服器可供訪問，因此無法執行網路測試。請檢查您的 Internet 連線或稍後再試。</string>
++    <string name="nettest_text_inconclusive">由於沒有 Moonlight 連線測試伺服器可供訪問，因此無法執行網路測試。請檢查您的 Internet 連線或稍後再試。</string>
+     <string name="nettest_text_success">您的網路似乎沒有封鎖 Couchdogs。如果仍然無法連線，請檢查您電腦的防火牆設定。
+ \n
+ \n如果您是嘗試透過網際網路串流，請在您的電腦上安裝 Moonlight Internet Hosting Tool，然後執行裡面的 Internet Streaming Tester 來檢查電腦的網際網路連線。</string>
+-- 
+2.39.5
+
