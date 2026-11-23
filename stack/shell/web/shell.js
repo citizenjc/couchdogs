@@ -425,6 +425,9 @@ function hints() {
     });
     const hint = el("span", "hint");
     hint.append(chip, el("span", "", label));
+    // A tap or click on a hint is that key (ADR 0028: touch and mouse users
+    // have no pad); "cancel" is Back's job on the start card.
+    hint.onclick = () => input(k === "cancel" ? "back" : k);
     return hint;
   }));
 }
