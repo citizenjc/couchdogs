@@ -11,9 +11,9 @@ So: one Couchdogs app per platform, built from Moonlight with a small patch, tha
 ## Goals
 
 1. One install per device: Windows, macOS, Linux x86_64 (AppImage, also for Steam Deck class handhelds in Steam), Android phone/tablet, Android TV and ARM Android handhelds (one APK).
-2. First open: Couchdogs servers on the LAN are listed by themselves (address can still be typed); picking one pairs with Moonlight's own PIN flow, the PIN entered on any Couchdogs home or the LAN page, as today.
+2. First open: the app's own page lists only Couchdogs servers found on the LAN, with an Add button for any other server or a typed address; picking one pairs with Moonlight's own PIN flow, the PIN entered on any Couchdogs home or the LAN page, as today.
 3. Every later open: the app starts the "Couchdogs" app of the remembered server with nothing to click.
-4. Leaving the stream lands on Moonlight's own screens (that server's app grid, host list, settings), so other hosts and stream settings work as in Moonlight.
+4. Leaving a Couchdogs stream (Quit, a lost connection, a failed reconnect) comes back to that page, never to Moonlight's server list or app grid. Hosts added by hand and stream settings still work as in Moonlight.
 5. Installs beside stock Moonlight without sharing or clashing with its settings, pairing or app id.
 6. Built in this repo's CI from a pinned upstream release, published on GitHub releases, linked from the LAN page.
 
@@ -56,10 +56,11 @@ Licence: both upstreams are GPLv3, so the patches and the built apps are GPLv3; 
 ### The patch (same behaviour on both platforms)
 
 1. **Recognise Couchdogs servers.** When parsing `/serverinfo`, read `<Couchdogs>` (protocol version, present on our server since `49063d3`) into the computer's details. Moonlight already polls serverinfo for every host, so no new requests.
-2. **Show them first.** In the host list, Couchdogs servers are listed first with the Couchdogs mark; other hosts follow as in Moonlight. Adding by address works as in Moonlight.
+2. **Couchdogs servers only, plus what you added.** Moonlight's host grid becomes the Couchdogs page: it shows Couchdogs servers (with the Couchdogs mark, first), hosts added by hand (Moonlight's Add button stays, any kind of server), and hosts already paired. A non-Couchdogs host found on the LAN and never paired is not shown. With nothing to show, the page says it is looking for Couchdogs on the network and offers Add. (Amended 2026-11-23, owner: "look for couchdogs servers ONLY but would have an add button for people to connect to something else or manually".)
 3. **Pair as Moonlight does.** Selecting an unpaired Couchdogs server runs Moonlight's own pairing (its dialog shows a 4-digit PIN). The patch only changes that dialog's text to "Enter <PIN> on your Couchdogs home or its web page". After pairing succeeds, the app opens Couchdogs (step 4) instead of the app grid.
 4. **Remember and open.** The app remembers the last Couchdogs server it streamed (by the server's unique id, not its address). On a cold start (not on returning from a stream, not on Android activity recreation), when that server answers and is paired, it starts the server's app named "Couchdogs" at once, the same code path as Moonlight's own "stream <host> <app>" (desktop CLI) and home-screen shortcut (Android `ShortcutTrampoline`). A small "Opening Couchdogs on <name>" state with Cancel (B, Esc, Back, click) shows while it connects; Cancel lands on the host list. If the server does not answer within 10 s (Moonlight's own wake/poll), it lands on the host list with the server shown offline.
-5. **After the stream.** Ending or losing the stream lands where Moonlight lands (that server's app grid, Couchdogs tile selected), never auto-reconnects. A setting "Open Couchdogs on start" (default on) turns step 4 off; the Couchdogs servers stay first either way.
+5. **Picking a server.** Selecting a paired Couchdogs server starts its "Couchdogs" app directly (same path as step 4), not its app grid; Moonlight's per-host menu keeps "View all apps" for the rare case. Other hosts open their app grid as in Moonlight.
+6. **After the stream.** Ending or losing a Couchdogs stream, including a failed reconnect and its error dialog, lands on the Couchdogs page with that server selected, never on its app grid, and never auto-reconnects. Streams to other hosts end as in Moonlight. A setting "Open Couchdogs on start" (default on) turns step 4 off; the page and step 5 stay either way.
 
 Everything else (stream settings, input, codecs, quit/sleep behaviour, Wake-on-LAN, other hosts) is upstream Moonlight, unchanged.
 
