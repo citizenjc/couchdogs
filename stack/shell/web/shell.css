@@ -183,6 +183,18 @@ h1 .dogs { color: var(--dogs); }
   *, *::before, *::after { animation-duration: 0s !important; transition-duration: 0s !important; }
 }
 @keyframes pop { from { opacity: 0; transform: scale(.94); } }
+
+/* The TV's "No controller" panel (ADR 0038 amendment): a card-shaped band over
+   the home, not a modal: a device that joined the TV still drives the home
+   under it. No pointer or focus: nobody on the couch can press anything. It
+   has the cards' charcoal and radius and the page's own fade in. */
+#controller { position: fixed; z-index: 1; left: 50%; bottom: calc(var(--bar-h) + 4vh);
+              transform: translateX(-50%); width: 62vh; max-width: 90vw; padding: 3vh 5vh;
+              border-radius: 1.5vh; background: var(--tile); text-align: center;
+              pointer-events: none; animation: fade .18s ease-out; }
+#controller[hidden] { display: none; }
+#controller .ctitle { margin: 0; font: 700 4.4vh/1.15 Quicksand, system-ui, sans-serif; }
+#controller .ctext { margin: 1vh 0 0; color: var(--dim); font-size: 2.6vh; }
 #card .icon { width: 18vh; height: 18vh; object-fit: contain; }
 #card .icon.small { width: 10vh; height: 10vh; }
 #card h2 { margin: 0; font: 700 4.4vh/1.15 Quicksand, system-ui, sans-serif; text-align: center; }

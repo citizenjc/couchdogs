@@ -81,6 +81,15 @@ let wizard = null;
 let wizardDecided = false;
 let wizardChecking = false;
 const WIZARD_PAGES = ["welcome", "watch", "play", "phone", "install"];
+
+// The wizard's page list as this screen needs it (ADR 0038 amendment): the TV
+// gets the controller page first while it has no controller, a device never.
+// A page is chosen by name, not number, because the list differs per screen and
+// shrinks when a controller arrives.
+function wizardPages() {
+  return shared.tv && controller && !controllerSkipped ? ["controller", ...WIZARD_PAGES] : WIZARD_PAGES;
+}
+function wizardPage() { return wizard.page; }
 const GAMES_NOTE = "Games come from the games folder set with ./couchdogs setup.";
 // The last tile on every home; it is not an app, it opens the store page.
 const STORE_TILE = { id: "store", store: true, icon: "icons/store.svg", title: "Store",
@@ -115,6 +124,12 @@ let pairedDevices = null; // null until /api/devices answers
 // runner's other answers do not carry it): this screen's setting, whether this
 // is the TV, the names of the screens offered, and the TV's About.
 let shared = { joinable: null, tv: false, names: {}, about: null };
+// What the TV says when nothing can drive it (ADR 0038 amendment): the home's
+// "controller" object, or {state: "connected"} for the 2 s after it turns null.
+// null: nothing to show. The panel is the home's, never an input target.
+let controller = null;
+let controllerTimer = null;
+let controllerSkipped = false; // OK on the wizard's controller page
 
 const $ = (id) => document.getElementById(id);
 document.documentElement.style.setProperty("--cols", COLS);
@@ -185,6 +200,70 @@ function noteShared(home) {
              device: typeof home.device === "string" ? home.device : "", // this device's id
              household: Boolean(home.settings), // a runner from before ADR 0029 has none
              picture: home.tv === true && home.picture ? home.picture : null }; // the TV's (ADR 0034)
+  const next = home.tv === true && home.controller && typeof home.controller === "object"
+    ? home.controller : null;
+  noteController(next);
+}
+
+// The TV's "No controller" panel (ADR 0038 amendment). Turning null after it
+// showed means a controller just paired or was plugged in: say "Connected" for
+// 2 s, then go. A paired pad that went to sleep is no change here (the runner
+// keeps controller null while it has one), so it never comes back on a normal
+// disconnect.
+function noteController(next) {
+  if (next) {
+    if (controllerTimer) { clearTimeout(controllerTimer); controllerTimer = null; }
+    controller = next;
+    // The wizard opened before the first home poll knew the TV had none: start
+    // it at the controller page now, while it is still on its first page.
+    if (wizard && !wizard.controllerSeen && !controllerSkipped && wizardPage() === "welcome") {
+      wizard.controllerSeen = true;
+      wizard.page = "controller";
+      wizard.row = 0;
+    }
+    return;
+  }
+  if (!controller || controller.state === "connected") return;
+  controller = { state: "connected", name: null };
+  if (controllerTimer) clearTimeout(controllerTimer);
+  controllerTimer = setTimeout(() => {
+    controllerTimer = null;
+    controller = null;
+    // A wizard waiting on it moves on by itself (the page is the panel then).
+    if (wizard && wizardPage() === "controller") { wizardGo("welcome"); return; }
+    render();
+  }, 2000);
+}
+
+const CONTROLLER_WORDS = {
+  looking: { title: "No controller",
+             text: "Put a controller, remote or keyboard in pairing mode. Couchdogs pairs it by itself." },
+  off: { title: "No controller", text: "Plug in a controller or keyboard by USB." },
+};
+
+function controllerWords(state) {
+  if (state.state === "connected") return { title: "Connected", text: "" };
+  if (state.state === "pairing") return { title: "Pairing " + (state.name || "a device") + "...", text: "" };
+  return CONTROLLER_WORDS[state.state] || CONTROLLER_WORDS.looking;
+}
+
+// The panel over the home. It takes no input and never touches the focus: a
+// device that joined the TV still drives the home under it. Not while the
+// wizard is open (its controller page is the same words) and not on a device's
+// home (a device brings its own input).
+function drawController() {
+  const box = $("controller");
+  if (!box) return;
+  if (!controller || !shared.tv || wizard) {
+    box.hidden = true;
+    box.replaceChildren();
+    return;
+  }
+  const words = controllerWords(controller);
+  box.hidden = false;
+  const kids = [el("h2", "ctitle", words.title)];
+  if (words.text) kids.push(el("p", "ctext", words.text));
+  box.replaceChildren(...kids);
 }
 
 // The household values every home carries (ADR 0029): the page groups its apps
@@ -209,6 +288,7 @@ function render() {
   else if (settingsPage) renderSettings();
   else renderHome();
   drawPage();
+  drawController();
   keepInView();
 }
 
@@ -1301,10 +1381,17 @@ function btForgetCard(device) {
 // The page's content as data, so what each page says is one thing to read (and
 // to test): title, text, rows (a toggle list), a note, and the hints.
 function wizardView() {
-  const page = WIZARD_PAGES[wizard.page];
+  const page = wizard.page;
   const view = { page, title: "", text: "", rows: [], note: "",
                  hints: [["ok", "Next"]] };
-  if (page === "welcome") {
+  if (page === "controller") {
+    // The same words as the home's panel (ADR 0038 amendment); it moves on by
+    // itself when a controller arrives, and OK skips it for a joiner's pad.
+    const words = controllerWords(controller || { state: "looking" });
+    view.title = words.title;
+    view.text = words.text;
+    view.hints = [["ok", "Skip"]];
+  } else if (page === "welcome") {
     view.title = "Welcome to Couchdogs";
     // The first home may be a device's (a household with no TV).
     view.text = "Pick what Couchdogs is for.";
@@ -1383,8 +1470,12 @@ async function checkWizard() {
     }
     if (store) return;
     if (wizard) return wizardTakeLists(data);
+    controllerSkipped = false;
+    const startController = Boolean(shared.tv && controller);
     wizard = {
-      page: 0, row: 0, picks: new Set(), busy: false,
+      // The TV starts on the controller page while it has none (ADR 0038).
+      page: startController ? "controller" : "welcome",
+      row: 0, picks: new Set(), busy: false, controllerSeen: startController,
       watch: data.watch || [], play: data.play || [],
       webUrl: data.web_url || "",
       // With an empty store the wizard says why (no token, unreachable).
@@ -1420,33 +1511,49 @@ function wizardTakeLists(data) {
 }
 
 function wizardGo(page) {
+  if (wizardPages().indexOf(page) < 0) return;
   wizard.page = page;
   wizard.row = 0;
+  drawn = "";
+  hinted = "";
   render();
 }
 
+// The page `by` steps from the current one, or nothing at the ends. By name:
+// the list differs per screen and loses the controller page once one arrives.
+function wizardStep(by) {
+  const pages = wizardPages();
+  const name = pages[pages.indexOf(wizard.page) + by];
+  if (name) wizardGo(name);
+}
+
 function wizardInput(action) {
-  const page = WIZARD_PAGES[wizard.page];
+  const page = wizard.page;
   if (wizard.busy) return;
   if (action === "back") {
-    if (wizard.page > 0) wizardGo(wizard.page - 1);
+    if (wizard.page !== wizardPages()[0]) wizardStep(-1);
     return;
   }
-  if (page === "welcome") {
-    if (action === "ok") wizardGo(1);
+  if (page === "controller") {
+    if (action === "ok") {
+      controllerSkipped = true; // a joiner's pad: move on
+      wizardGo("welcome");
+    }
+  } else if (page === "welcome") {
+    if (action === "ok") wizardStep(1);
   } else if (page === "watch" || page === "play") {
     const cards = wizard[page];
     if (action === "up" || action === "down") {
       const row = wizard.row + (action === "up" ? -1 : 1);
       if (row >= 0 && row <= cards.length) { wizard.row = row; render(); }
     } else if (action === "ok") {
-      if (wizard.row >= cards.length) return wizardGo(wizard.page + 1);
+      if (wizard.row >= cards.length) return wizardStep(1);
       const id = cards[wizard.row].id;
       if (!wizard.picks.delete(id)) wizard.picks.add(id);
       render();
     }
   } else if (page === "phone") {
-    if (action === "ok") wizardGo(4);
+    if (action === "ok") wizardGo("install");
   } else if (action === "ok") {
     wizardStart();
   }
