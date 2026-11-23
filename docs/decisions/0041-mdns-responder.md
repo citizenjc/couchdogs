@@ -5,7 +5,9 @@
 
 ## Context
 
-Moonlight on the same LAN (Linux desktop, Android) did not list the server, while a Sunshine host on that LAN showed up, so multicast reached the client. The server announced itself with mdns_cpp (ADR 0039), which answers only the `_nvstream._tcp` PTR question. Moonlight's resolvers (qmdnsengine on desktop, NsdManager on Android) follow the PTR with separate SRV, TXT and A questions, which mdns_cpp never answered, so the client saw the name but never got an address. mdns_cpp also answers multicast only, so one-shot queries from a random port got nothing.
+Moonlight on the same LAN (Linux desktop, Android) did not list the server. The server announced itself with mdns_cpp (ADR 0039), which answers only the `_nvstream._tcp` PTR question. Moonlight's resolvers (qmdnsengine on desktop, NsdManager on Android) follow the PTR with separate SRV, TXT and A questions, which mdns_cpp never answered, so the client saw the name but never got an address. mdns_cpp also answers multicast only, so one-shot queries from a random port got nothing.
+
+Correction 2026-11-23: the Sunshine host that was listed was the client PC itself, so it said nothing about multicast. The owner's listing was still missing after this responder because the router's IGMP snooping dropped mDNS between its ports; with snooping off, Couchdogs listed itself. The PTR-only gap is still real, so the responder stays. If a client on the same LAN does not list the server but typing its address works, check IGMP snooping on the router or switch.
 
 ## Decision
 
