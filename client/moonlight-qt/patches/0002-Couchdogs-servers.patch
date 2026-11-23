@@ -1,4 +1,4 @@
-From 6c9fee9f0ebf6f37c994076fdf5257e3bde64454 Mon Sep 17 00:00:00 2001
+From a69100574c14d7eab1b3e31f04d6d75c2f3a7d42 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Jo=C3=A3o=20Campos?= <0heyjc@gmail.com>
 Date: Sun, 22 Nov 2026 01:47:01 +0000
 Subject: [PATCH 2/5] Open Couchdogs servers first and straight into the
@@ -51,25 +51,25 @@ Streaming Project (https://github.com/moonlight-stream/moonlight-qt).
 ---
  app/app.pro                           |   5 +-
  app/backend/computermanager.cpp       |   5 +
- app/backend/computerseeker.cpp        |  34 +++++
+ app/backend/computerseeker.cpp        |  34 ++++
  app/backend/computerseeker.h          |   2 +
  app/backend/nvcomputer.cpp            |  13 ++
  app/backend/nvcomputer.h              |   3 +
- app/cli/startstream.cpp               |  48 +++++--
- app/couchdogs/autoopen.h              | 125 ++++++++++++++++++
- app/couchdogs/autoopencontroller.cpp  | 155 ++++++++++++++++++++++
- app/couchdogs/autoopencontroller.h    |  58 ++++++++
- app/gui/CouchdogsOpenDialog.qml       | 174 ++++++++++++++++++++++++
- app/gui/PcView.qml                    | 183 ++++++++++++++++++++++----
+ app/cli/startstream.cpp               |  48 ++++--
+ app/couchdogs/autoopen.h              | 125 +++++++++++++++
+ app/couchdogs/autoopencontroller.cpp  | 155 ++++++++++++++++++
+ app/couchdogs/autoopencontroller.h    |  58 +++++++
+ app/gui/CouchdogsOpenDialog.qml       | 174 +++++++++++++++++++++
+ app/gui/PcView.qml                    | 216 +++++++++++++++++++++++---
  app/gui/SettingsView.qml              |  11 ++
- app/gui/computermodel.cpp             |  60 ++++++++-
- app/gui/computermodel.h               |  17 ++-
+ app/gui/computermodel.cpp             |  60 ++++++-
+ app/gui/computermodel.h               |  17 +-
  app/main.cpp                          |   2 +
  app/qml.qrc                           |   1 +
- app/settings/streamingpreferences.cpp |  17 +++
+ app/settings/streamingpreferences.cpp |  17 ++
  app/settings/streamingpreferences.h   |  13 ++
  app/streaming/session.cpp             |  10 ++
- 20 files changed, 894 insertions(+), 42 deletions(-)
+ 20 files changed, 927 insertions(+), 42 deletions(-)
  create mode 100644 app/couchdogs/autoopen.h
  create mode 100644 app/couchdogs/autoopencontroller.cpp
  create mode 100644 app/couchdogs/autoopencontroller.h
@@ -876,7 +876,7 @@ index 00000000..587084a3
 +    }
 +}
 diff --git a/app/gui/PcView.qml b/app/gui/PcView.qml
-index c4482222..6ce807b4 100644
+index c4482222..8dc7561b 100644
 --- a/app/gui/PcView.qml
 +++ b/app/gui/PcView.qml
 @@ -5,6 +5,7 @@ import QtQuick.Layouts 1.3
@@ -887,7 +887,19 @@ index c4482222..6ce807b4 100644
  import StreamingPreferences 1.0
  import SystemProperties 1.0
  import SdlGamepadKeyNavigation 1.0
-@@ -18,13 +19,37 @@ CenteredGridView {
+@@ -12,19 +13,52 @@ import SdlGamepadKeyNavigation 1.0
+ CenteredGridView {
+     property ComputerModel computerModel : createModel()
+ 
++    // The host opened for a stream, by uuid. StackView.onActivated uses it
++    // to put the highlight back on that host when the stream ends. A row
++    // number would not do: the grid can add, drop or re-sort hosts while
++    // the stream runs, so the same index may point at a neighbour.
++    property string openedHostUuid : ""
++
+     id: pcGrid
+     focus: true
+     activeFocusOnTab: true
      topMargin: 20
      bottomMargin: 5
      cellWidth: 310; cellHeight: 330;
@@ -917,6 +929,9 @@ index c4482222..6ce807b4 100644
 +        // ends"; the controller itself also refuses to run twice in
 +        // the same process.
 +        couchdogsAutoOpen.openingCouchdogs.connect(function(hostName, hostUuid, launcher) {
++            // This is the default path for a paired Couchdogs host, so it
++            // must leave the host selected exactly like openCouchdogs().
++            openedHostUuid = hostUuid
 +            couchdogsOpenDialog.hostName = hostName
 +            couchdogsOpenDialog.hostUuid = hostUuid
 +            couchdogsOpenDialog.launcher = launcher
@@ -926,12 +941,24 @@ index c4482222..6ce807b4 100644
      }
  
      // Note: Any initialization done here that is critical for streaming must
-@@ -34,8 +59,12 @@ CenteredGridView {
+@@ -34,8 +68,24 @@ CenteredGridView {
          // Setup signals on CM
          ComputerManager.computerAddCompleted.connect(addComplete)
  
 -        // Highlight the first item if a gamepad is connected
 -        if (currentIndex === -1 && SdlGamepadKeyNavigation.getConnectedGamepads() > 0) {
++        // Put the highlight back on the host whose stream just ended,
++        // wherever its row is now. Clear it either way, so a later
++        // activation does not re-select a host the user has moved away
++        // from.
++        if (openedHostUuid !== "") {
++            var openedRow = computerModel.rowForUuid(openedHostUuid)
++            if (openedRow >= 0) {
++                currentIndex = openedRow
++            }
++            openedHostUuid = ""
++        }
++
 +        if (count === 0) {
 +            // No delegate exists to reach the toolbar: start on Add.
 +            emptyAddButton.forceActiveFocus()
@@ -941,7 +968,7 @@ index c4482222..6ce807b4 100644
              currentIndex = 0
          }
      }
-@@ -55,6 +84,32 @@ CenteredGridView {
+@@ -55,6 +105,35 @@ CenteredGridView {
              errorDialog.helpText = ""
              errorDialog.open()
          }
@@ -964,7 +991,10 @@ index c4482222..6ce807b4 100644
 +        couchdogsOpenDialog.launcher = couchdogsAutoOpen.createCouchdogsLauncher(hostUuid)
 +
 +        // Keep the host selected, so ending the stream lands on the host
-+        // page with the same host highlighted (Item 4 of the design).
++        // page with the same host highlighted (Item 4 of the design). Keep
++        // the uuid too: StackView.onActivated resolves it again in case
++        // the grid changed while the stream ran.
++        openedHostUuid = hostUuid
 +        var row = computerModel.rowForUuid(hostUuid)
 +        if (row >= 0) {
 +            currentIndex = row
@@ -974,7 +1004,7 @@ index c4482222..6ce807b4 100644
      }
  
      function addComplete(success, detectedPortBlocking)
-@@ -82,26 +137,74 @@ CenteredGridView {
+@@ -82,26 +161,83 @@ CenteredGridView {
          return model
      }
  
@@ -1044,6 +1074,12 @@ index c4482222..6ce807b4 100644
 +            onVisibleChanged: {
 +                if (!visible && activeFocus) {
 +                    pcGrid.forceActiveFocus()
++                    // Focus alone shows no highlight, so a pad-only user
++                    // sees nothing until pressing a direction.
++                    if (pcGrid.currentIndex === -1 &&
++                            SdlGamepadKeyNavigation.getConnectedGamepads() > 0) {
++                        pcGrid.currentIndex = 0
++                    }
 +                }
 +            }
 +        }
@@ -1053,15 +1089,18 @@ index c4482222..6ce807b4 100644
 +    // open the Add dialog without a delegate to start from.
 +    Connections {
 +        target: pcGrid
-+        onCountChanged: {
-+            if (pcGrid.count === 0) {
++        function onCountChanged() {
++            // Only while this page is in front: a host leaving the grid
++            // while the user is on another page must not pull focus into
++            // a hidden one.
++            if (pcGrid.count === 0 && pcGrid.StackView.status === StackView.Active) {
 +                emptyAddButton.forceActiveFocus()
 +            }
 +        }
      }
  
      model: computerModel
-@@ -136,6 +239,22 @@ CenteredGridView {
+@@ -136,6 +272,22 @@ CenteredGridView {
              }
          }
  
@@ -1084,7 +1123,7 @@ index c4482222..6ce807b4 100644
          BusyIndicator {
              id: statusUnknownSpinner
              anchors.horizontalCenter: pcIcon.horizontalCenter
-@@ -175,7 +294,7 @@ CenteredGridView {
+@@ -175,7 +327,7 @@ CenteredGridView {
                      text: qsTr("View All Apps")
                      onTriggered: {
                          var component = Qt.createComponent("AppView.qml")
@@ -1093,7 +1132,7 @@ index c4482222..6ce807b4 100644
                          stackView.push(appView)
                      }
                      visible: model.online && model.paired
-@@ -227,10 +346,19 @@ CenteredGridView {
+@@ -227,10 +379,19 @@ CenteredGridView {
                      errorDialog.open()
                  }
                  else if (model.paired) {
@@ -1117,7 +1156,7 @@ index c4482222..6ce807b4 100644
                  }
                  else {
                      var pin = computerModel.generatePinString()
-@@ -240,6 +368,9 @@ CenteredGridView {
+@@ -240,6 +401,9 @@ CenteredGridView {
  
                      // Display the pairing dialog
                      pairDialog.pin = pin
@@ -1127,7 +1166,7 @@ index c4482222..6ce807b4 100644
                      pairDialog.open()
                  }
              } else if (!model.online) {
-@@ -294,8 +425,16 @@ CenteredGridView {
+@@ -294,8 +458,16 @@ CenteredGridView {
  
          // don't allow edits to the rest of the window while open
          property string pin : "0000"
