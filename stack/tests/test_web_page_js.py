@@ -96,11 +96,12 @@ const Bluetooth = {
   },
 };
 
+const doc = {
+  getElementById: elm, createElement: node, querySelectorAll: () => [], hidden: false,
+};
 const sandbox = {
   console, URLSearchParams, fetch: fakeFetch, location, history,
-  document: {
-    getElementById: elm, createElement: node, querySelectorAll: () => [],
-  },
+  document: doc,
   setInterval() { return 0; },
   clearInterval() {},
   setTimeout() { return 0; },
@@ -195,6 +196,14 @@ const out = {};
   out.bluetoothProblem = { note: elm("bluetooth-note").textContent,
                            hidden: elm("bluetooth-note").hidden };
 
+  // A hidden tab asks for nothing: no scan, no GET, so discovery stops.
+  Bluetooth.calls.length = 0;
+  doc.hidden = true;
+  run("btScanned = 0; drawBluetooth()");
+  await tick(); await tick();
+  out.bluetoothHidden = Bluetooth.calls.slice();
+  doc.hidden = false;
+
   process.stdout.write(JSON.stringify(out));
 })();
 """
@@ -286,3 +295,9 @@ def test_bluetooth_pair_and_forget_send_the_address_only_in_the_body(seen):
 
 def test_an_unavailable_adapter_shows_the_runners_problem(seen):
     assert seen["bluetoothProblem"] == {"note": "no Bluetooth adapter", "hidden": False}
+
+
+def test_a_hidden_tab_asks_for_nothing(seen):
+    # A scan lasts a minute: a tab left open would keep the TV's adapter
+    # inquiring for ever, which costs a connected pad latency and dropouts.
+    assert seen["bluetoothHidden"] == []

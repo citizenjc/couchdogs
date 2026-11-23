@@ -189,8 +189,18 @@ function btState(device) {
   return kind;
 }
 
+// A device's word: its name, or the kind when BlueZ has none. An address is
+// never shown as text (ADR 0038).
+function btName(device) {
+  return device.name || BT_KINDS[device.kind] || "Device";
+}
+
 async function drawBluetooth() {
   if (!signedIn) return;
+  // A hidden tab must not keep discovery on: a scan lasts a minute, and an
+  // always-open page would keep the TV's adapter inquiring for ever, which
+  // costs a connected pad latency and dropouts. It reads nothing either.
+  if (typeof document !== "undefined" && document.hidden) return;
   const scan = Date.now() - btScanned >= BT_SCAN_MS;
   if (scan) btScanned = Date.now();
   let answer;
@@ -222,7 +232,7 @@ async function drawBluetooth() {
   }
   for (const device of devices) {
     const li = el("li");
-    const who = el("span", device.name, "who");
+    const who = el("span", btName(device), "who");
     who.appendChild(el("small", btState(device)));
     const controls = el("div", undefined, "controls");
     if (device.state !== "pairing") {
@@ -238,14 +248,14 @@ async function drawBluetooth() {
 async function btPair(device) {
   try {
     await api("POST", "/api/bluetooth", { op: "pair", address: device.address });
-    say("Pairing " + device.name + "...", true);
+    say("Pairing " + btName(device) + "...", true);
     btDrawn = "";
     await drawBluetooth();
   } catch (e) { say(e.message); }
 }
 
 async function btForget(device) {
-  if (!confirm("Forget " + device.name + "? It must pair again.")) return;
+  if (!confirm("Forget " + btName(device) + "? It must pair again.")) return;
   try {
     await api("POST", "/api/bluetooth", { op: "forget", address: device.address });
     say("Forgotten.", true);
@@ -494,4 +504,12 @@ start();
 // which reloads nothing: take the code from there too.
 if (typeof window !== "undefined") {
   window.addEventListener("hashchange", () => { if (location.hash.includes("code=")) start(); });
+}
+
+// Back from a hidden tab: look at once (a scan), instead of waiting for the
+// 30 s clock that ran while nothing should have been looking.
+if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) { btScanned = 0; drawBluetooth(); }
+  });
 }
