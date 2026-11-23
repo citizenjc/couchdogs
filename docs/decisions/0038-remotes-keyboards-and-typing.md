@@ -66,7 +66,10 @@ name}` from the runner's auto-pair ("off": no adapter or auto-pair turned
 off, so the words say to plug one in by USB). The home shows it as a panel,
 not a card: nobody on the couch can press anything, and a device that joined
 the TV still uses the home under it. When it turns null after showing, the
-panel says "Connected" for 2 s and goes. The first-run wizard starts with
+panel says "Connected" for 2 s and goes. Until the runner's first read of BlueZ
+and padd's first count, the home says nothing at all: a runner restart must
+never flash the panel on a household whose only pad is paired and asleep. The
+first-run wizard starts with
 the same panel as a page while `controller` is set, and moves on by itself.
 Only the TV's home: a streamed device always brings its own input (the one
 difference is the HDMI screen having no input of its own). The LAN page gets
