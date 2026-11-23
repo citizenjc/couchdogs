@@ -1,4 +1,4 @@
-From a7c2a4fa522d0c18b02c5e0646c9068cfa3e4a0c Mon Sep 17 00:00:00 2001
+From 8126d65b28935c6175ae042ef9daa1939051a8b8 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Jo=C3=A3o=20Campos?= <0heyjc@gmail.com>
 Date: Sun, 22 Nov 2026 10:33:31 +0000
 Subject: [PATCH 2/5] Open Couchdogs servers first and straight into the
@@ -59,20 +59,20 @@ Streaming Project (https://github.com/moonlight-stream/moonlight-android);
 Couchdogs repository: https://github.com/citizenjc/couchdogs
 ---
  app/build.gradle                              |   5 +
- app/src/main/java/com/limelight/PcView.java   | 578 +++++++++++++++++-
- .../com/limelight/couchdogs/AutoOpen.java     | 209 +++++++
+ app/src/main/java/com/limelight/PcView.java   | 598 +++++++++++++++++-
+ .../com/limelight/couchdogs/AutoOpen.java     | 209 ++++++
  .../com/limelight/grid/PcGridAdapter.java     |  28 +-
  .../nvstream/http/ComputerDetails.java        |   5 +
  .../com/limelight/nvstream/http/NvHTTP.java   |   6 +
  .../preferences/PreferenceConfiguration.java  |   8 +
  .../com/limelight/utils/ServerHelper.java     |   8 +
- .../main/res/layout-land/activity_pc_view.xml |  37 +-
- app/src/main/res/layout/activity_pc_view.xml  |  37 +-
+ .../main/res/layout-land/activity_pc_view.xml |  38 +-
+ app/src/main/res/layout/activity_pc_view.xml  |  38 +-
  app/src/main/res/layout/pc_grid_item.xml      |  10 +
  app/src/main/res/values/strings.xml           |  16 +-
  app/src/main/res/xml/preferences.xml          |   5 +
- .../com/limelight/couchdogs/AutoOpenTest.java | 206 +++++++
- 14 files changed, 1099 insertions(+), 59 deletions(-)
+ .../com/limelight/couchdogs/AutoOpenTest.java | 206 ++++++
+ 14 files changed, 1121 insertions(+), 59 deletions(-)
  create mode 100644 app/src/main/java/com/limelight/couchdogs/AutoOpen.java
  create mode 100644 app/src/test/java/com/limelight/couchdogs/AutoOpenTest.java
 
@@ -93,7 +93,7 @@ index 3887c1f2..a672122c 100644
  
  androidComponents {
 diff --git a/app/src/main/java/com/limelight/PcView.java b/app/src/main/java/com/limelight/PcView.java
-index 4ec6094f..40fffb5e 100644
+index 4ec6094f..bf0bf34e 100644
 --- a/app/src/main/java/com/limelight/PcView.java
 +++ b/app/src/main/java/com/limelight/PcView.java
 @@ -2,12 +2,16 @@ package com.limelight;
@@ -228,7 +228,7 @@ index 4ec6094f..40fffb5e 100644
          if (managerBinder != null) {
              unbindService(serviceConnection);
          }
-@@ -308,6 +354,30 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
+@@ -308,6 +354,36 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
  
          inForeground = true;
          startComputerUpdates();
@@ -236,7 +236,13 @@ index 4ec6094f..40fffb5e 100644
 +        // Coming back from a stream started on this page: select and focus
 +        // the host that was opened. Resolve it by uuid now, not the
 +        // position it had before the stream.
-+        if (couchdogsReturnUuid != null) {
++        //
++        // A configuration change on return rebuilds the views with an async
++        // fragment commit, so the old list may already be detached. Keep the
++        // uuid pending in that case; receiveAbsListView applies it to the
++        // new list instead of it being lost with the old one.
++        if (couchdogsReturnUuid != null && pcListView != null &&
++                pcListView.isAttachedToWindow()) {
 +            String uuid = couchdogsReturnUuid;
 +            couchdogsReturnUuid = null;
 +            selectComputerByUuid(uuid);
@@ -259,7 +265,7 @@ index 4ec6094f..40fffb5e 100644
      }
  
      @Override
-@@ -322,6 +392,13 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
+@@ -322,6 +398,13 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
      protected void onStop() {
          super.onStop();
  
@@ -273,7 +279,7 @@ index 4ec6094f..40fffb5e 100644
          Dialog.closeDialogs();
      }
  
-@@ -335,6 +412,11 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
+@@ -335,6 +418,11 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
          AdapterContextMenuInfo info = (AdapterContextMenuInfo) menuInfo;
          ComputerObject computer = (ComputerObject) pcGridAdapter.getItem(info.position);
  
@@ -285,7 +291,7 @@ index 4ec6094f..40fffb5e 100644
          // Add a header with PC status details
          menu.clearHeader();
          String headerTitle = computer.details.name + " - ";
-@@ -424,10 +506,17 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
+@@ -424,10 +512,17 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
                      else {
                          final String pinStr = PairingManager.generatePinString();
  
@@ -306,7 +312,7 @@ index 4ec6094f..40fffb5e 100644
  
                          PairingManager pm = httpConn.getPairingManager();
  
-@@ -484,8 +573,15 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
+@@ -484,8 +579,15 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
                          }
  
                          if (toastSuccess) {
@@ -324,7 +330,7 @@ index 4ec6094f..40fffb5e 100644
                          }
                          else {
                              // Start polling again if we're still in the foreground
-@@ -602,8 +698,29 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
+@@ -602,8 +704,29 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
  
      @Override
      public boolean onContextItemSelected(MenuItem item) {
@@ -356,7 +362,7 @@ index 4ec6094f..40fffb5e 100644
          switch (item.getItemId()) {
              case PAIR_ID:
                  doPair(computer.details);
-@@ -667,14 +784,6 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
+@@ -667,14 +790,6 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
                  Dialog.displayDialog(PcView.this, getResources().getString(R.string.title_details), computer.details.toString(), false);
                  return true;
  
@@ -371,7 +377,7 @@ index 4ec6094f..40fffb5e 100644
              default:
                  return super.onContextItemSelected(item);
          }
-@@ -702,10 +811,8 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
+@@ -702,10 +817,8 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
                  pcGridAdapter.removeComputer(computer);
                  pcGridAdapter.notifyDataSetChanged();
  
@@ -384,7 +390,7 @@ index 4ec6094f..40fffb5e 100644
  
                  break;
              }
-@@ -725,20 +832,65 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
+@@ -725,20 +838,65 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
              }
          }
  
@@ -457,7 +463,7 @@ index 4ec6094f..40fffb5e 100644
      }
  
      @Override
-@@ -748,6 +900,7 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
+@@ -748,6 +906,7 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
  
      @Override
      public void receiveAbsListView(AbsListView listView) {
@@ -465,7 +471,7 @@ index 4ec6094f..40fffb5e 100644
          listView.setAdapter(pcGridAdapter);
          listView.setOnItemClickListener(new OnItemClickListener() {
              @Override
-@@ -761,6 +914,12 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
+@@ -761,6 +920,12 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
                  } else if (computer.details.pairState != PairState.PAIRED) {
                      // Pair an unpaired machine by default
                      doPair(computer.details);
@@ -478,10 +484,26 @@ index 4ec6094f..40fffb5e 100644
                  } else {
                      doAppList(computer.details, false, false);
                  }
-@@ -770,8 +929,363 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
+@@ -768,10 +933,379 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
+         });
+         UiHelper.applyStatusBarPadding(listView);
          registerForContextMenu(listView);
-     }
- 
++
++        // If a stream just ended and a configuration change rebuilt the
++        // list, onResume could not apply the pending host selection to the
++        // detached old list. Apply it to this new list once it is laid out.
++        if (couchdogsReturnUuid != null) {
++            final String uuid = couchdogsReturnUuid;
++            couchdogsReturnUuid = null;
++            listView.post(new Runnable() {
++                @Override
++                public void run() {
++                    selectComputerByUuid(uuid);
++                }
++            });
++        }
++    }
++
 +    // ===== Couchdogs: recognise, remember and open the last host =====
 +
 +    // A cold start is the launcher opening the app: not the activity being
@@ -830,8 +852,8 @@ index 4ec6094f..40fffb5e 100644
 +    private void endCouchdogsPairWait() {
 +        couchdogsPairUuid = null;
 +        couchdogsHandler.removeCallbacks(couchdogsPairDeadline);
-+    }
-+
+     }
+ 
      public static class ComputerObject {
          public ComputerDetails details;
 +        // The order this entry was last sorted with. The poller updates
@@ -1226,10 +1248,10 @@ index ef5a7902..7cbcec7f 100644
          intent.putExtra(Game.EXTRA_HOST, computer.activeAddress.address);
          intent.putExtra(Game.EXTRA_PORT, computer.activeAddress.port);
 diff --git a/app/src/main/res/layout-land/activity_pc_view.xml b/app/src/main/res/layout-land/activity_pc_view.xml
-index f745fe0a..ec665dc8 100644
+index f745fe0a..d13a827c 100644
 --- a/app/src/main/res/layout-land/activity_pc_view.xml
 +++ b/app/src/main/res/layout-land/activity_pc_view.xml
-@@ -23,22 +23,35 @@
+@@ -23,22 +23,36 @@
              android:layout_height="wrap_content"
              android:layout_centerVertical="true"
              android:layout_centerHorizontal="true">
@@ -1242,6 +1264,7 @@ index f745fe0a..ec665dc8 100644
 +                android:id="@+id/pcs_loading_row"
 +                android:layout_width="wrap_content"
 +                android:layout_height="wrap_content"
++                android:layout_centerHorizontal="true"
 +                android:orientation="horizontal"
 +                android:gravity="center_vertical">
 +                <ProgressBar
@@ -1278,10 +1301,10 @@ index f745fe0a..ec665dc8 100644
  
      </RelativeLayout>
 diff --git a/app/src/main/res/layout/activity_pc_view.xml b/app/src/main/res/layout/activity_pc_view.xml
-index 62b2b400..19fe33fb 100644
+index 62b2b400..6b0d7783 100644
 --- a/app/src/main/res/layout/activity_pc_view.xml
 +++ b/app/src/main/res/layout/activity_pc_view.xml
-@@ -27,22 +27,35 @@
+@@ -27,22 +27,36 @@
              android:layout_centerInParent="true"
              android:layout_centerVertical="true"
              android:layout_centerHorizontal="true">
@@ -1294,6 +1317,7 @@ index 62b2b400..19fe33fb 100644
 +                android:id="@+id/pcs_loading_row"
 +                android:layout_width="wrap_content"
 +                android:layout_height="wrap_content"
++                android:layout_centerHorizontal="true"
 +                android:orientation="horizontal"
 +                android:gravity="center_vertical">
 +                <ProgressBar

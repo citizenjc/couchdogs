@@ -1,4 +1,4 @@
-From a69100574c14d7eab1b3e31f04d6d75c2f3a7d42 Mon Sep 17 00:00:00 2001
+From 08dbc66c8315c7b1a0a4b7b2030db0eea04e6023 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Jo=C3=A3o=20Campos?= <0heyjc@gmail.com>
 Date: Sun, 22 Nov 2026 01:47:01 +0000
 Subject: [PATCH 2/5] Open Couchdogs servers first and straight into the
@@ -59,8 +59,8 @@ Streaming Project (https://github.com/moonlight-stream/moonlight-qt).
  app/couchdogs/autoopen.h              | 125 +++++++++++++++
  app/couchdogs/autoopencontroller.cpp  | 155 ++++++++++++++++++
  app/couchdogs/autoopencontroller.h    |  58 +++++++
- app/gui/CouchdogsOpenDialog.qml       | 174 +++++++++++++++++++++
- app/gui/PcView.qml                    | 216 +++++++++++++++++++++++---
+ app/gui/CouchdogsOpenDialog.qml       | 181 +++++++++++++++++++++
+ app/gui/PcView.qml                    | 221 +++++++++++++++++++++++---
  app/gui/SettingsView.qml              |  11 ++
  app/gui/computermodel.cpp             |  60 ++++++-
  app/gui/computermodel.h               |  17 +-
@@ -69,7 +69,7 @@ Streaming Project (https://github.com/moonlight-stream/moonlight-qt).
  app/settings/streamingpreferences.cpp |  17 ++
  app/settings/streamingpreferences.h   |  13 ++
  app/streaming/session.cpp             |  10 ++
- 20 files changed, 927 insertions(+), 42 deletions(-)
+ 20 files changed, 939 insertions(+), 42 deletions(-)
  create mode 100644 app/couchdogs/autoopen.h
  create mode 100644 app/couchdogs/autoopencontroller.cpp
  create mode 100644 app/couchdogs/autoopencontroller.h
@@ -697,10 +697,10 @@ index 00000000..27da799e
 +};
 diff --git a/app/gui/CouchdogsOpenDialog.qml b/app/gui/CouchdogsOpenDialog.qml
 new file mode 100644
-index 00000000..587084a3
+index 00000000..445dd6cc
 --- /dev/null
 +++ b/app/gui/CouchdogsOpenDialog.qml
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,181 @@
 +import QtQuick 2.0
 +import QtQuick.Controls 2.2
 +
@@ -723,6 +723,12 @@ index 00000000..587084a3
 +    property string hostUuid
 +    property var launcher
 +    property bool cancelled: false
++
++    // Emitted only when a session really was created, so the caller records
++    // the host for the post-stream selection without a cancel or a launch
++    // failure leaving a stale one behind.
++    signal sessionOpened(string openedUuid)
++
 +    // "computer" while the launcher still seeks the host, "app" once it
 +    // waits for the app list. A failure in the computer stage is a
 +    // connect failure and lands on the host list; in the app stage it
@@ -811,6 +817,7 @@ index 00000000..587084a3
 +        // The stream goes straight on top of the host page, not the
 +        // host's app grid: ending it (Quit, a disconnect, an error, a
 +        // failed reconnect) pops back to PcView with this host selected.
++        sessionOpened(hostUuid)
 +        couchdogsOpenDialog.close()
 +        quitAppDialog.close()
 +
@@ -876,7 +883,7 @@ index 00000000..587084a3
 +    }
 +}
 diff --git a/app/gui/PcView.qml b/app/gui/PcView.qml
-index c4482222..8dc7561b 100644
+index c4482222..b907b7e2 100644
 --- a/app/gui/PcView.qml
 +++ b/app/gui/PcView.qml
 @@ -5,6 +5,7 @@ import QtQuick.Layouts 1.3
@@ -887,7 +894,7 @@ index c4482222..8dc7561b 100644
  import StreamingPreferences 1.0
  import SystemProperties 1.0
  import SdlGamepadKeyNavigation 1.0
-@@ -12,19 +13,52 @@ import SdlGamepadKeyNavigation 1.0
+@@ -12,19 +13,57 @@ import SdlGamepadKeyNavigation 1.0
  CenteredGridView {
      property ComputerModel computerModel : createModel()
  
@@ -915,6 +922,11 @@ index c4482222..8dc7561b 100644
 +    // The "Opening Couchdogs on <host>" state with Cancel.
 +    CouchdogsOpenDialog {
 +        id: couchdogsOpenDialog
++
++        // Record the host only once its stream really starts, so a cancel
++        // or a launch failure cannot make a later page activation jump the
++        // highlight back to a host the user has moved away from.
++        onSessionOpened: openedHostUuid = openedUuid
 +    }
  
      Component.onCompleted: {
@@ -929,9 +941,9 @@ index c4482222..8dc7561b 100644
 +        // ends"; the controller itself also refuses to run twice in
 +        // the same process.
 +        couchdogsAutoOpen.openingCouchdogs.connect(function(hostName, hostUuid, launcher) {
-+            // This is the default path for a paired Couchdogs host, so it
-+            // must leave the host selected exactly like openCouchdogs().
-+            openedHostUuid = hostUuid
++            // This is the default path for a paired Couchdogs host. The
++            // dialog records the host for the post-stream selection when
++            // the session starts, exactly like openCouchdogs().
 +            couchdogsOpenDialog.hostName = hostName
 +            couchdogsOpenDialog.hostUuid = hostUuid
 +            couchdogsOpenDialog.launcher = launcher
@@ -941,7 +953,7 @@ index c4482222..8dc7561b 100644
      }
  
      // Note: Any initialization done here that is critical for streaming must
-@@ -34,8 +68,24 @@ CenteredGridView {
+@@ -34,8 +73,24 @@ CenteredGridView {
          // Setup signals on CM
          ComputerManager.computerAddCompleted.connect(addComplete)
  
@@ -968,7 +980,7 @@ index c4482222..8dc7561b 100644
              currentIndex = 0
          }
      }
-@@ -55,6 +105,35 @@ CenteredGridView {
+@@ -55,6 +110,35 @@ CenteredGridView {
              errorDialog.helpText = ""
              errorDialog.open()
          }
@@ -991,10 +1003,10 @@ index c4482222..8dc7561b 100644
 +        couchdogsOpenDialog.launcher = couchdogsAutoOpen.createCouchdogsLauncher(hostUuid)
 +
 +        // Keep the host selected, so ending the stream lands on the host
-+        // page with the same host highlighted (Item 4 of the design). Keep
-+        // the uuid too: StackView.onActivated resolves it again in case
-+        // the grid changed while the stream ran.
-+        openedHostUuid = hostUuid
++        // page with the same host highlighted (Item 4 of the design).
++        // StackView.onActivated resolves the uuid again in case the grid
++        // changed while the stream ran; CouchdogsOpenDialog records it
++        // only when the session actually starts.
 +        var row = computerModel.rowForUuid(hostUuid)
 +        if (row >= 0) {
 +            currentIndex = row
@@ -1004,7 +1016,7 @@ index c4482222..8dc7561b 100644
      }
  
      function addComplete(success, detectedPortBlocking)
-@@ -82,26 +161,83 @@ CenteredGridView {
+@@ -82,26 +166,83 @@ CenteredGridView {
          return model
      }
  
@@ -1100,7 +1112,7 @@ index c4482222..8dc7561b 100644
      }
  
      model: computerModel
-@@ -136,6 +272,22 @@ CenteredGridView {
+@@ -136,6 +277,22 @@ CenteredGridView {
              }
          }
  
@@ -1123,7 +1135,7 @@ index c4482222..8dc7561b 100644
          BusyIndicator {
              id: statusUnknownSpinner
              anchors.horizontalCenter: pcIcon.horizontalCenter
-@@ -175,7 +327,7 @@ CenteredGridView {
+@@ -175,7 +332,7 @@ CenteredGridView {
                      text: qsTr("View All Apps")
                      onTriggered: {
                          var component = Qt.createComponent("AppView.qml")
@@ -1132,7 +1144,7 @@ index c4482222..8dc7561b 100644
                          stackView.push(appView)
                      }
                      visible: model.online && model.paired
-@@ -227,10 +379,19 @@ CenteredGridView {
+@@ -227,10 +384,19 @@ CenteredGridView {
                      errorDialog.open()
                  }
                  else if (model.paired) {
@@ -1156,7 +1168,7 @@ index c4482222..8dc7561b 100644
                  }
                  else {
                      var pin = computerModel.generatePinString()
-@@ -240,6 +401,9 @@ CenteredGridView {
+@@ -240,6 +406,9 @@ CenteredGridView {
  
                      // Display the pairing dialog
                      pairDialog.pin = pin
@@ -1166,7 +1178,7 @@ index c4482222..8dc7561b 100644
                      pairDialog.open()
                  }
              } else if (!model.online) {
-@@ -294,8 +458,16 @@ CenteredGridView {
+@@ -294,8 +463,16 @@ CenteredGridView {
  
          // don't allow edits to the rest of the window while open
          property string pin : "0000"
