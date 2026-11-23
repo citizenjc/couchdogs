@@ -769,6 +769,38 @@ TEST_CASE("the pointer waits for new mouse input after a switch", "[stream][poin
   stream.stop();
 }
 
+TEST_CASE("a relative mouse first puts the screen's pointer where the drawn one is", "[stream][pointer]") {
+  couchdogs::RtpPorts ports(0, 0);
+  fake::Parts parts;
+  auto stream_settings = settings();
+  couchdogs::Stream stream(stream_settings, ports, parts.factory());
+  fake::ClientSocket client;
+
+  stream.start();
+  stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
+  require_first_idr(client);
+
+  // X's pointer starts wherever the screen left it; the drawn one in the middle.
+  auto sync = stream.pointer_sync();
+  REQUIRE(sync);
+  CHECK(sync->first == 0.5);
+  CHECK(sync->second == 0.5);
+  CHECK_FALSE(stream.pointer_sync());
+
+  // After a switch the reckoning starts again in the middle of the other screen.
+  stream.pointer_by(100, 0);
+  CHECK(stream.switch_source("/run/couchdogs-tv/pipewire-0", true, true));
+  sync = stream.pointer_sync();
+  REQUIRE(sync);
+  CHECK(sync->first == 0.5);
+  CHECK(sync->second == 0.5);
+
+  // An absolute move or a finger puts X's pointer itself.
+  stream.pointer_touched(0.2, 0.3);
+  CHECK_FALSE(stream.pointer_sync());
+  stream.stop();
+}
+
 TEST_CASE("the stream asks the factory for the GPU backend in its settings", "[stream][gpu]") {
   couchdogs::RtpPorts ports(0, 0);
   fake::Parts parts;

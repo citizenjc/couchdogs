@@ -230,6 +230,13 @@ public:
   void pointer_by(int dx, int dy);
   void pointer_touched(double x, double y);
   void pointer_used();
+  /// Where the screen's X pointer has to be put before a relative move, so the
+  /// drawn pointer and the real one are the same: a relative move goes on from
+  /// wherever X's pointer is (a fresh screen has it in the bottom-right corner),
+  /// while this stream's reckoning starts in the middle. Once per stream and
+  /// after a switch to another screen; nothing once an absolute move or a
+  /// finger has put X's pointer somewhere this stream knows. Marks it put.
+  std::optional<std::pair<double, double>> pointer_sync();
 
   /// The ping for `channel` arrived from `sender`. The first one decides where
   /// that channel sends; the worker then starts. Called from the ping thread.
@@ -374,6 +381,7 @@ private:
   double pointer_x_ = 0.5;
   double pointer_y_ = 0.5;
   bool pointer_shown_ = false;
+  bool pointer_synced_ = false;
   std::chrono::steady_clock::time_point pointer_at_{};
   int frame_width_ = 1920;
   int frame_height_ = 1080;

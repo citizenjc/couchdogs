@@ -1024,7 +1024,10 @@ TEST_CASE("input follows a join and the screen left behind is released", "[contr
     client.send(mouse_move_rel(2, 2));
     on_tv = receive_json(tv, 100ms);
   }
-  CHECK(on_tv == json::parse(R"({"op":"rel","dx":2,"dy":2,"dev":"dtest"})"));
+  // The first move on another screen puts its pointer where the stream draws
+  // it (the middle) before the move itself.
+  CHECK(on_tv == json::parse(R"({"op":"abs","x":0.5,"y":0.5,"dev":"dtest"})"));
+  CHECK(receive_json(tv, 5s) == json::parse(R"({"op":"rel","dx":2,"dy":2,"dev":"dtest"})"));
 
   // Before the first event on the TV's screen, the screen it left was told to let
   // go: a key held across the join must not stay down in an app there.

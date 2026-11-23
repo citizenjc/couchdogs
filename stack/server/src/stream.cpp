@@ -338,6 +338,7 @@ void Stream::set_shown(bool joined, bool on_tv) {
     // Another screen has its own pointer somewhere this stream never saw: the
     // drawn one waits for the device's next mouse input there.
     pointer_shown_ = false;
+    pointer_synced_ = false;
     pointer_x_ = 0.5;
     pointer_y_ = 0.5;
   }
@@ -354,6 +355,7 @@ void Stream::pointer_to(double x, double y) {
   std::lock_guard lock(marker_mutex_);
   pointer_x_ = std::clamp(x, 0.0, 1.0);
   pointer_y_ = std::clamp(y, 0.0, 1.0);
+  pointer_synced_ = true;
   show_pointer_locked();
 }
 
@@ -376,7 +378,17 @@ void Stream::pointer_touched(double x, double y) {
   // relative move starts there; a finger is its own pointer, so none is drawn.
   pointer_x_ = std::clamp(x, 0.0, 1.0);
   pointer_y_ = std::clamp(y, 0.0, 1.0);
+  pointer_synced_ = true;
   pointer_shown_ = false;
+}
+
+std::optional<std::pair<double, double>> Stream::pointer_sync() {
+  std::lock_guard lock(marker_mutex_);
+  if (pointer_synced_) {
+    return std::nullopt;
+  }
+  pointer_synced_ = true;
+  return std::pair{pointer_x_, pointer_y_};
 }
 
 void Stream::pointer_used() {

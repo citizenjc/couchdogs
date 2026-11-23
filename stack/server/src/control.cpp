@@ -610,6 +610,17 @@ struct Control::Impl {
       auto datagram = op("rel");
       datagram["dx"] = static_cast<std::int64_t>(boost::endian::big_to_native(packet.delta_x));
       datagram["dy"] = static_cast<std::int64_t>(boost::endian::big_to_native(packet.delta_y));
+      // Desktop Moonlight sends only relative moves: without this, X's pointer
+      // stays where it was (a fresh screen's bottom-right corner) and a click
+      // lands far from the pointer this stream draws.
+      std::optional<std::pair<double, double>> sync;
+      on_stream(state, [&](Stream &stream) { sync = stream.pointer_sync(); });
+      if (sync) {
+        auto put = op("abs");
+        put["x"] = sync->first;
+        put["y"] = sync->second;
+        send_input(state, put, InputDelivery::kRetryWhenFull);
+      }
       send_input(state, datagram);
       on_stream(state, [&](Stream &stream) {
         stream.pointer_by(static_cast<int>(datagram["dx"].as_int64()), static_cast<int>(datagram["dy"].as_int64()));
