@@ -68,6 +68,11 @@ const probe = `
     card.items[0].run();
     out.forgetPosts = posts();
 
+    // A device BlueZ has no name for shows the kind, never its address.
+    open({ kind: "menu", bt: { scanned: Date.now() }, title: "Bluetooth", text: "", items: [], sel: 0 });
+    btDraw({ available: true, scanning: true, devices: [Object.assign({}, PAD, { name: null })] });
+    out.nameless = labels();
+
     // No adapter: the runner's words, and Close.
     close();
     open({ kind: "menu", bt: { scanned: Date.now() }, title: "Bluetooth", text: "", items: [], sel: 0 });
@@ -122,6 +127,10 @@ def test_the_card_lists_devices_with_what_a_does(page):
 
 def test_the_selection_stays_on_the_same_device(page):
     assert page["kept"] == "Remote"
+
+
+def test_a_device_without_a_name_shows_its_kind_not_its_address(page):
+    assert page["nameless"] == ["Controller", "Close"]
 
 
 def test_a_pairs_and_the_card_stays(page):

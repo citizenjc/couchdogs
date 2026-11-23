@@ -188,7 +188,7 @@ h1 .dogs { color: var(--dogs); }
    the home, not a modal: a device that joined the TV still drives the home
    under it. No pointer or focus: nobody on the couch can press anything. It
    has the cards' charcoal and radius and the page's own fade in. */
-#controller { position: fixed; z-index: 1; left: 50%; bottom: calc(var(--bar-h) + 4vh);
+#controller { position: fixed; z-index: 0; left: 50%; bottom: calc(var(--bar-h) + 4vh);
               transform: translateX(-50%); width: 62vh; max-width: 90vw; padding: 3vh 5vh;
               border-radius: 1.5vh; background: var(--tile); text-align: center;
               pointer-events: none; animation: fade .18s ease-out; }
