@@ -90,16 +90,19 @@ HEAD_COMMIT=$(git -C "$DEST" rev-parse HEAD)
 [ "$HEAD_COMMIT" = "$COMMIT" ] ||
 	die "$REPO tag $TAG is $HEAD_COMMIT, UPSTREAM pins $COMMIT"
 
+# An empty assets/ folder (the scaffold's default) is no assets at all. The
+# generated notice is written even when there are none, so the commit below
+# always has something to keep.
+if [ -d "$DIR/assets" ] && [ -n "$(ls -A "$DIR/assets")" ]; then
+	cp -a "$DIR/assets/." "$DEST/"
+fi
+
+# The notice is written after the assets so a committed copy can never replace
+# it: the pin's tag and commit must be the ones the package names.
 write_notice "$DEST/NOTICE-Couchdogs.txt"
 if [ "$FLAVOR" = android ]; then
 	mkdir -p "$DEST/app/src/main/assets"
 	write_notice "$DEST/app/src/main/assets/NOTICE-Couchdogs.txt"
-fi
-
-# An empty assets/ folder (the scaffold's default) is no assets at all. The
-# generated notice always gives the commit below something to keep.
-if [ -d "$DIR/assets" ] && [ -n "$(ls -A "$DIR/assets")" ]; then
-	cp -a "$DIR/assets/." "$DEST/"
 fi
 
 # The assets and the generated notice are committed before the series is

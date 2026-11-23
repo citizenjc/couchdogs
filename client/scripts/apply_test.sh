@@ -130,4 +130,13 @@ grep -q "commit $UP_COMMIT" \
 	"$WORK/dest-android/app/src/main/assets/NOTICE-Couchdogs.txt" ||
 	fail "android notice asset does not name the pinned commit"
 
+# 7. The generated notice is written after the assets, so a stale notice
+# committed as an asset can never replace the one naming the actual pin.
+make_client_tree qt
+cp "$WORK/0001-good.patch" "$CLIENT/moonlight-qt/patches/"
+echo stale >"$CLIENT/moonlight-qt/assets/NOTICE-Couchdogs.txt"
+run_apply qt "$WORK/dest-notice-order" || fail "notice order run should apply"
+grep -q "commit $UP_COMMIT" "$WORK/dest-notice-order/NOTICE-Couchdogs.txt" ||
+	fail "an asset notice replaced the one generated from the pin"
+
 echo "apply_test: all cases passed"
