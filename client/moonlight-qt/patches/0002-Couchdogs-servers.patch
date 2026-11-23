@@ -1,41 +1,50 @@
-From d9301274b0311b0af0d393b9046cae2ef7a75bf3 Mon Sep 17 00:00:00 2001
+From 6c9fee9f0ebf6f37c994076fdf5257e3bde64454 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Jo=C3=A3o=20Campos?= <0heyjc@gmail.com>
 Date: Sun, 22 Nov 2026 01:47:01 +0000
 Subject: [PATCH 2/5] Open Couchdogs servers first and straight into the
  Couchdogs app
 
 Couchdogs servers advertise <Couchdogs>protocol version</Couchdogs>
-in serverinfo; hosts carrying it are sorted first in the host list
-and shown with the Couchdogs mark, their pairing dialog says to
-enter the PIN on the Couchdogs home or its web page, and pairing
-succeeding opens the host's "Couchdogs" app instead of the app
-grid.
+in serverinfo. The host grid becomes the Couchdogs page: it shows
+Couchdogs servers (first, with the Couchdogs mark), hosts already
+paired and hosts added by hand, and hides any other host found on
+the LAN. The filter is one pure rule (couchdogs/autoopen.h
+hostShouldShow) applied in ComputerModel, never by hiding a
+delegate, so keyboard and gamepad navigation never lands on a hidden
+host; a hidden host appears as soon as its serverinfo mark arrives.
+With nothing to show, the page says it is looking for Couchdogs on
+the network and to add a server by its address (Moonlight's Add
+button and New shortcut stay), and its title is "Couchdogs".
+
+Picking a paired Couchdogs host opens its "Couchdogs" app through
+the same launcher as the CLI "stream <host> <app>" mode, not the app
+grid; the per-host menu keeps "View All Apps". Pairing an unpaired
+Couchdogs host works as before and opens the app once paired.
 
 The app remembers the last Couchdogs host it streamed (by UUID,
 saved whenever a stream to a Couchdogs host starts) and on a GUI
-cold start opens that host's "Couchdogs" app through the same
-launcher as the CLI "stream <host> <app>" mode, showing "Opening
-Couchdogs on <host>" with Cancel (B, Esc, Back, click). A host
-that has not answered paired within 10 seconds lands on the host
-list, and so does a connect failure during the opening state,
-bounded by the same window; ending the stream lands on that
-host's app grid as Moonlight always does. The behaviour is once
-per process, never after a stream ends, and a new "Open Couchdogs
-on start" setting (default on) turns it off.
+cold start opens that host's "Couchdogs" app, showing "Opening
+Couchdogs on <host>" with Cancel (B, Esc, Back, click). A host that
+has not answered paired within 10 seconds lands on the host page, as
+does a connect failure during the opening state; ending or losing a
+stream, including an error or a failed reconnect, pops back to the
+host page with that host selected, never to the app grid, and never
+auto-reconnects. The behaviour is once per process, never after a
+stream ends, and a new "Open Couchdogs on start" setting (default on)
+turns it off.
 
 The launcher path stays Moonlight's own: ComputerSeeker now also
-acts on a matching host that is already online and paired (a
-stable host emits nothing further, which would otherwise run the
-seek into its timeout; an unpaired host is left to the update
-path so a freshly paired host, whose pairState the next poll
-refreshes, keeps waiting and a genuinely unpaired host keeps
-failing with Moonlight's not-paired error), and releases its
-polling reference when abandoned; the CLI launcher looks the app
-up as soon as the host is found.
+acts on a matching host that is already online and paired (a stable
+host emits nothing further, which would otherwise run the seek into
+its timeout; an unpaired host is left to the update path so a freshly
+paired host, whose pairState the next poll refreshes, keeps waiting
+and a genuinely unpaired host keeps failing with Moonlight's
+not-paired error), and releases its polling reference when abandoned;
+the CLI launcher looks the app up as soon as the host is found.
 
-The decision logic is Qt-free (app/couchdogs/autoopen.h) so it can
-be tested with a plain C++ compiler (tests/autoopen_test.cpp, run
-by client/moonlight-qt/tests/run.sh).
+The decision and host-page logic are Qt-free (app/couchdogs/
+autoopen.h) so they can be tested with a plain C++ compiler
+(tests/autoopen_test.cpp, run by client/moonlight-qt/tests/run.sh).
 
 Couchdogs client, GPLv3, based on moonlight-qt by the Moonlight Game
 Streaming Project (https://github.com/moonlight-stream/moonlight-qt).
@@ -47,20 +56,20 @@ Streaming Project (https://github.com/moonlight-stream/moonlight-qt).
  app/backend/nvcomputer.cpp            |  13 ++
  app/backend/nvcomputer.h              |   3 +
  app/cli/startstream.cpp               |  48 +++++--
- app/couchdogs/autoopen.h              | 113 ++++++++++++++++
+ app/couchdogs/autoopen.h              | 125 ++++++++++++++++++
  app/couchdogs/autoopencontroller.cpp  | 155 ++++++++++++++++++++++
- app/couchdogs/autoopencontroller.h    |  58 +++++++++
- app/gui/CouchdogsOpenDialog.qml       | 180 ++++++++++++++++++++++++++
- app/gui/PcView.qml                    |  74 ++++++++++-
+ app/couchdogs/autoopencontroller.h    |  58 ++++++++
+ app/gui/CouchdogsOpenDialog.qml       | 174 ++++++++++++++++++++++++
+ app/gui/PcView.qml                    | 183 ++++++++++++++++++++++----
  app/gui/SettingsView.qml              |  11 ++
- app/gui/computermodel.cpp             |   6 +
- app/gui/computermodel.h               |   4 +-
+ app/gui/computermodel.cpp             |  60 ++++++++-
+ app/gui/computermodel.h               |  17 ++-
  app/main.cpp                          |   2 +
  app/qml.qrc                           |   1 +
  app/settings/streamingpreferences.cpp |  17 +++
  app/settings/streamingpreferences.h   |  13 ++
  app/streaming/session.cpp             |  10 ++
- 20 files changed, 736 insertions(+), 18 deletions(-)
+ 20 files changed, 894 insertions(+), 42 deletions(-)
  create mode 100644 app/couchdogs/autoopen.h
  create mode 100644 app/couchdogs/autoopencontroller.cpp
  create mode 100644 app/couchdogs/autoopencontroller.h
@@ -332,10 +341,10 @@ index acb36f4c..e4dfd232 100644
          for (int i = 0; i < m_Computer->appList.length(); i++) {
 diff --git a/app/couchdogs/autoopen.h b/app/couchdogs/autoopen.h
 new file mode 100644
-index 00000000..ba00d18e
+index 00000000..a5ec41b2
 --- /dev/null
 +++ b/app/couchdogs/autoopen.h
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,125 @@
 +// The Couchdogs auto-open decision logic. This header is Qt-free so
 +// it can be unit tested with a plain C++ compiler (tests/autoopen_test,
 +// run by client/moonlight-qt/tests/run.sh) and reused unchanged on any
@@ -376,6 +385,18 @@ index 00000000..ba00d18e
 +    }
 +
 +    return static_cast<int>(value);
++}
++
++// Whether a host belongs on the Couchdogs host page: a Couchdogs server,
++// a paired host, or one the user added by hand. A host found on the LAN
++// that is none of those is not shown, so the page cannot fill up with
++// other people's PCs. Hiding is done in the model (never by hiding a
++// delegate), so keyboard and gamepad navigation never selects a host
++// that is not on the page.
++inline bool
++hostShouldShow(int couchdogs, bool paired, bool manualAddress)
++{
++    return couchdogs > 0 || paired || manualAddress;
 +}
 +
 +// The host facts the decision needs, a snapshot of NvComputer state.
@@ -676,10 +697,10 @@ index 00000000..27da799e
 +};
 diff --git a/app/gui/CouchdogsOpenDialog.qml b/app/gui/CouchdogsOpenDialog.qml
 new file mode 100644
-index 00000000..7ed5999b
+index 00000000..587084a3
 --- /dev/null
 +++ b/app/gui/CouchdogsOpenDialog.qml
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,174 @@
 +import QtQuick 2.0
 +import QtQuick.Controls 2.2
 +
@@ -787,23 +808,17 @@ index 00000000..7ed5999b
 +            return
 +        }
 +
-+        // The stream goes on top of the host's own app grid, so ending
-+        // it lands where Moonlight lands.
++        // The stream goes straight on top of the host page, not the
++        // host's app grid: ending it (Quit, a disconnect, an error, a
++        // failed reconnect) pops back to PcView with this host selected.
 +        couchdogsOpenDialog.close()
 +        quitAppDialog.close()
-+
-+        var appView = createAppView()
-+        if (appView === null) {
-+            // The host is gone; the session cannot run without it.
-+            session.deleteLater()
-+            return
-+        }
 +
 +        var streamSegue = Qt.createComponent("StreamSegue.qml").createObject(stackView, {
 +            "appName": appName,
 +            "session": session
 +        })
-+        stackView.push([appView, streamSegue])
++        stackView.push(streamSegue)
 +    }
 +
 +    function onLaunchFailed(message)
@@ -861,7 +876,7 @@ index 00000000..7ed5999b
 +    }
 +}
 diff --git a/app/gui/PcView.qml b/app/gui/PcView.qml
-index c4482222..83e177c8 100644
+index c4482222..6ce807b4 100644
 --- a/app/gui/PcView.qml
 +++ b/app/gui/PcView.qml
 @@ -5,6 +5,7 @@ import QtQuick.Layouts 1.3
@@ -872,10 +887,13 @@ index c4482222..83e177c8 100644
  import StreamingPreferences 1.0
  import SystemProperties 1.0
  import SdlGamepadKeyNavigation 1.0
-@@ -20,11 +21,35 @@ CenteredGridView {
+@@ -18,13 +19,37 @@ CenteredGridView {
+     topMargin: 20
+     bottomMargin: 5
      cellWidth: 310; cellHeight: 330;
-     objectName: qsTr("Computers")
- 
+-    objectName: qsTr("Computers")
++    objectName: qsTr("Couchdogs")
++
 +    // Drives the cold-start auto-open into the remembered Couchdogs
 +    // host and builds the launchers that open a host's "Couchdogs" app.
 +    CouchdogsAutoOpen {
@@ -886,7 +904,7 @@ index c4482222..83e177c8 100644
 +    CouchdogsOpenDialog {
 +        id: couchdogsOpenDialog
 +    }
-+
+ 
      Component.onCompleted: {
          // Don't show any highlighted item until interacting with them.
          // We do this here instead of onActivated to avoid losing the user's
@@ -908,7 +926,22 @@ index c4482222..83e177c8 100644
      }
  
      // Note: Any initialization done here that is critical for streaming must
-@@ -55,6 +80,24 @@ CenteredGridView {
+@@ -34,8 +59,12 @@ CenteredGridView {
+         // Setup signals on CM
+         ComputerManager.computerAddCompleted.connect(addComplete)
+ 
+-        // Highlight the first item if a gamepad is connected
+-        if (currentIndex === -1 && SdlGamepadKeyNavigation.getConnectedGamepads() > 0) {
++        if (count === 0) {
++            // No delegate exists to reach the toolbar: start on Add.
++            emptyAddButton.forceActiveFocus()
++        }
++        else if (currentIndex === -1 && SdlGamepadKeyNavigation.getConnectedGamepads() > 0) {
++            // Highlight the first item if a gamepad is connected
+             currentIndex = 0
+         }
+     }
+@@ -55,6 +84,32 @@ CenteredGridView {
              errorDialog.helpText = ""
              errorDialog.open()
          }
@@ -929,11 +962,106 @@ index c4482222..83e177c8 100644
 +        couchdogsOpenDialog.hostName = name
 +        couchdogsOpenDialog.hostUuid = hostUuid
 +        couchdogsOpenDialog.launcher = couchdogsAutoOpen.createCouchdogsLauncher(hostUuid)
++
++        // Keep the host selected, so ending the stream lands on the host
++        // page with the same host highlighted (Item 4 of the design).
++        var row = computerModel.rowForUuid(hostUuid)
++        if (row >= 0) {
++            currentIndex = row
++        }
++
 +        couchdogsOpenDialog.open()
      }
  
      function addComplete(success, detectedPortBlocking)
-@@ -136,6 +179,22 @@ CenteredGridView {
+@@ -82,26 +137,74 @@ CenteredGridView {
+         return model
+     }
+ 
+-    Row {
++    Column {
+         anchors.centerIn: parent
+-        spacing: 5
++        spacing: 8
+         visible: pcGrid.count === 0
+ 
+-        BusyIndicator {
+-            id: searchSpinner
+-            visible: StreamingPreferences.enableMdns
+-            running: visible
++        Row {
++            anchors.horizontalCenter: parent.horizontalCenter
++            spacing: 5
++
++            BusyIndicator {
++                id: searchSpinner
++                visible: StreamingPreferences.enableMdns
++                running: visible
++            }
++
++            Label {
++                height: searchSpinner.height
++                elide: Label.ElideRight
++                // The host page is the Couchdogs page: it no longer says
++                // "Searching for compatible hosts".
++                text: qsTr("Looking for Couchdogs on your network")
++                font.pointSize: 20
++                verticalAlignment: Text.AlignVCenter
++                wrapMode: Text.Wrap
++            }
+         }
+ 
+         Label {
+-            height: searchSpinner.height
+-            elide: Label.ElideRight
+-            text: StreamingPreferences.enableMdns ? qsTr("Searching for compatible hosts on your local network...")
+-                                                  : qsTr("Automatic PC discovery is disabled. Add your PC manually.")
+-            font.pointSize: 20
+-            verticalAlignment: Text.AlignVCenter
++            anchors.horizontalCenter: parent.horizontalCenter
++            // Moonlight's Add button in the toolbar (and its New
++            // shortcut) is how a server is added by address.
++            text: qsTr("Or add a server by its address")
++            font.pointSize: 16
++            horizontalAlignment: Text.AlignHCenter
+             wrapMode: Text.Wrap
+         }
++
++        // With no host there is no delegate, so Up cannot reach the
++        // toolbar's Add button. Keep an Add action on the page itself so
++        // keyboard and gamepad users can open Moonlight's Add dialog.
++        Button {
++            id: emptyAddButton
++            anchors.horizontalCenter: parent.horizontalCenter
++            text: qsTr("Add a server")
++            focusPolicy: Qt.StrongFocus
++            activeFocusOnTab: true
++
++            onClicked: addPcDialog.open()
++            Keys.onReturnPressed: clicked()
++            Keys.onEnterPressed: clicked()
++
++            onVisibleChanged: {
++                if (!visible && activeFocus) {
++                    pcGrid.forceActiveFocus()
++                }
++            }
++        }
++    }
++
++    // While the page is empty, put focus on Add so a pad-only device can
++    // open the Add dialog without a delegate to start from.
++    Connections {
++        target: pcGrid
++        onCountChanged: {
++            if (pcGrid.count === 0) {
++                emptyAddButton.forceActiveFocus()
++            }
++        }
+     }
+ 
+     model: computerModel
+@@ -136,6 +239,22 @@ CenteredGridView {
              }
          }
  
@@ -956,7 +1084,40 @@ index c4482222..83e177c8 100644
          BusyIndicator {
              id: statusUnknownSpinner
              anchors.horizontalCenter: pcIcon.horizontalCenter
-@@ -240,6 +299,9 @@ CenteredGridView {
+@@ -175,7 +294,7 @@ CenteredGridView {
+                     text: qsTr("View All Apps")
+                     onTriggered: {
+                         var component = Qt.createComponent("AppView.qml")
+-                        var appView = component.createObject(stackView, {"computerIndex": index, "objectName": model.name, "showHiddenGames": true})
++                        var appView = component.createObject(stackView, {"computerIndex": computerModel.managerIndexForRow(index), "objectName": model.name, "showHiddenGames": true})
+                         stackView.push(appView)
+                     }
+                     visible: model.online && model.paired
+@@ -227,10 +346,19 @@ CenteredGridView {
+                     errorDialog.open()
+                 }
+                 else if (model.paired) {
+-                    // go to game view
+-                    var component = Qt.createComponent("AppView.qml")
+-                    var appView = component.createObject(stackView, {"computerIndex": index, "objectName": model.name})
+-                    stackView.push(appView)
++                    if (model.couchdogs) {
++                        // Picking a paired Couchdogs host opens its
++                        // "Couchdogs" app directly, not the app grid. The
++                        // per-host menu keeps "View All Apps" for the
++                        // host's other apps.
++                        openCouchdogs(model.name, model.uuid)
++                    }
++                    else {
++                        // go to game view
++                        var component = Qt.createComponent("AppView.qml")
++                        var appView = component.createObject(stackView, {"computerIndex": computerModel.managerIndexForRow(index), "objectName": model.name})
++                        stackView.push(appView)
++                    }
+                 }
+                 else {
+                     var pin = computerModel.generatePinString()
+@@ -240,6 +368,9 @@ CenteredGridView {
  
                      // Display the pairing dialog
                      pairDialog.pin = pin
@@ -966,7 +1127,7 @@ index c4482222..83e177c8 100644
                      pairDialog.open()
                  }
              } else if (!model.online) {
-@@ -294,8 +356,16 @@ CenteredGridView {
+@@ -294,8 +425,16 @@ CenteredGridView {
  
          // don't allow edits to the rest of the window while open
          property string pin : "0000"
@@ -1008,10 +1169,46 @@ index 8a5fe715..6dc11ac0 100644
                      id: optimizeGameSettingsCheck
                      width: parent.width
 diff --git a/app/gui/computermodel.cpp b/app/gui/computermodel.cpp
-index 4e3aae31..fcd8b9fb 100644
+index 4e3aae31..0fb86ee0 100644
 --- a/app/gui/computermodel.cpp
 +++ b/app/gui/computermodel.cpp
-@@ -42,6 +42,10 @@ QVariant ComputerModel::data(const QModelIndex& index, int role) const
+@@ -1,5 +1,7 @@
+ #include "computermodel.h"
+ 
++#include "couchdogs/autoopen.h"
++
+ #include <QThreadPool>
+ 
+ ComputerModel::ComputerModel(QObject* object)
+@@ -13,7 +15,26 @@ void ComputerModel::initialize(ComputerManager* computerManager)
+     connect(m_ComputerManager, &ComputerManager::pairingCompleted,
+             this, &ComputerModel::handlePairingCompleted);
+ 
+-    m_Computers = m_ComputerManager->getComputers();
++    m_Computers = visibleComputers();
++}
++
++// The host page shows Couchdogs servers, paired hosts and hosts added by
++// hand; a host found on the LAN that is none of those is left out. The
++// list stays in ComputerManager's order (Couchdogs first, then by name).
++QVector<NvComputer*> ComputerModel::visibleComputers() const
++{
++    QVector<NvComputer*> computers;
++
++    for (NvComputer* computer : m_ComputerManager->getComputers()) {
++        QReadLocker lock(&computer->lock);
++        if (hostShouldShow(computer->couchdogs,
++                           computer->pairState == NvComputer::PS_PAIRED,
++                           !computer->manualAddress.isNull())) {
++            computers.append(computer);
++        }
++    }
++
++    return computers;
+ }
+ 
+ QVariant ComputerModel::data(const QModelIndex& index, int role) const
+@@ -42,6 +63,10 @@ QVariant ComputerModel::data(const QModelIndex& index, int role) const
          return computer->state == NvComputer::CS_UNKNOWN;
      case ServerSupportedRole:
          return computer->isSupportedServerVersion;
@@ -1022,7 +1219,7 @@ index 4e3aae31..fcd8b9fb 100644
      case DetailsRole: {
          QString state, pairState;
  
-@@ -110,6 +114,8 @@ QHash<int, QByteArray> ComputerModel::roleNames() const
+@@ -110,6 +135,8 @@ QHash<int, QByteArray> ComputerModel::roleNames() const
      names[StatusUnknownRole] = "statusUnknown";
      names[ServerSupportedRole] = "serverSupported";
      names[DetailsRole] = "details";
@@ -1031,8 +1228,55 @@ index 4e3aae31..fcd8b9fb 100644
  
      return names;
  }
+@@ -227,9 +254,11 @@ void ComputerModel::handlePairingCompleted(NvComputer*, QString error)
+ 
+ void ComputerModel::handleComputerStateChanged(NvComputer* computer)
+ {
+-    QVector<NvComputer*> newComputerList = m_ComputerManager->getComputers();
++    QVector<NvComputer*> newComputerList = visibleComputers();
+ 
+-    // Reset the model if the structural layout of the list has changed
++    // Reset the model if the set of visible hosts has changed. This is
++    // also how a hidden host gets shown once its serverinfo mark arrives,
++    // and how a host that is no longer shown disappears.
+     if (m_Computers != newComputerList) {
+         beginResetModel();
+         m_Computers = newComputerList;
+@@ -238,8 +267,31 @@ void ComputerModel::handleComputerStateChanged(NvComputer* computer)
+     else {
+         // Let the view know that this specific computer changed
+         int index = m_Computers.indexOf(computer);
+-        emit dataChanged(createIndex(index, 0), createIndex(index, 0));
++        if (index >= 0) {
++            emit dataChanged(createIndex(index, 0), createIndex(index, 0));
++        }
+     }
+ }
+ 
++int ComputerModel::managerIndexForRow(int row) const
++{
++    if (row < 0 || row >= m_Computers.count()) {
++        return -1;
++    }
++
++    return m_ComputerManager->getComputers().indexOf(m_Computers[row]);
++}
++
++int ComputerModel::rowForUuid(QString uuid) const
++{
++    for (int i = 0; i < m_Computers.count(); i++) {
++        QReadLocker lock(&m_Computers[i]->lock);
++        if (m_Computers[i]->uuid == uuid) {
++            return i;
++        }
++    }
++
++    return -1;
++}
++
+ #include "computermodel.moc"
 diff --git a/app/gui/computermodel.h b/app/gui/computermodel.h
-index 815cc9a7..4970491e 100644
+index 815cc9a7..322f8cf6 100644
 --- a/app/gui/computermodel.h
 +++ b/app/gui/computermodel.h
 @@ -16,7 +16,9 @@ class ComputerModel : public QAbstractListModel
@@ -1046,6 +1290,33 @@ index 815cc9a7..4970491e 100644
      };
  
  public:
+@@ -33,6 +35,15 @@ public:
+ 
+     Q_INVOKABLE void deleteComputer(int computerIndex);
+ 
++    // The ComputerManager position of a row on the host page. The model
++    // shows only some hosts (couchdogs/autoopen.h hostShouldShow), so a
++    // model row is not a ComputerManager index; AppView still takes the
++    // latter.
++    Q_INVOKABLE int managerIndexForRow(int row) const;
++
++    // The row a host is shown on, or -1 if it is not on the page.
++    Q_INVOKABLE int rowForUuid(QString uuid) const;
++
+     Q_INVOKABLE QString generatePinString();
+ 
+     Q_INVOKABLE void pairComputer(int computerIndex, QString pin);
+@@ -55,6 +66,10 @@ private slots:
+     void handlePairingCompleted(NvComputer* computer, QString error);
+ 
+ private:
++    // Rebuilds the visible host list (couchdogs/autoopen.h
++    // hostShouldShow) from ComputerManager's sorted list.
++    QVector<NvComputer*> visibleComputers() const;
++
+     QVector<NvComputer*> m_Computers;
+     ComputerManager* m_ComputerManager;
+ };
 diff --git a/app/main.cpp b/app/main.cpp
 index fb256762..bfdbb30c 100644
 --- a/app/main.cpp

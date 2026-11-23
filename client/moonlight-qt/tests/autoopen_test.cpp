@@ -26,6 +26,16 @@ int main()
     assert(parseCouchdogsMarker("1") == 1);
     assert(parseCouchdogsMarker("2") == 2);
 
+    // hostShouldShow: the host page shows Couchdogs servers, paired
+    // hosts and hosts added by hand; a LAN host that is none of those
+    // is hidden, and a hidden host appears once it gets the mark.
+    assert(!hostShouldShow(0, false, false));  // found on the LAN only
+    assert(hostShouldShow(1, false, false));   // ... then its mark arrives
+    assert(hostShouldShow(1, true, false));    // Couchdogs, paired
+    assert(hostShouldShow(0, true, false));    // paired ordinary host
+    assert(hostShouldShow(0, false, true));    // added by hand
+    assert(hostShouldShow(0, true, true));
+
     // The default happy case: remembered host online, paired and
     // Couchdogs.
     std::vector<HostView> hosts = { host("uuid-a", true, true, 1) };
