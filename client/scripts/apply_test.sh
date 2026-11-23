@@ -57,22 +57,22 @@ EOF
 
 # The fake client/ tree that apply.sh reads instead of the real one.
 CLIENT=$WORK/client
-make_client_tree() {
+make_client_tree() { # <flavor>
 	rm -rf "$CLIENT"
-	mkdir -p "$CLIENT/moonlight-qt/patches" "$CLIENT/moonlight-qt/assets"
+	mkdir -p "$CLIENT/moonlight-$1/patches" "$CLIENT/moonlight-$1/assets"
 	printf 'REPO=file://%s\nTAG=v1\nCOMMIT=%s\n' "$UP" "$UP_COMMIT" \
-		>"$CLIENT/moonlight-qt/UPSTREAM"
+		>"$CLIENT/moonlight-$1/UPSTREAM"
 }
 
-run_apply() { # <dest>
-	APPLY_ROOT=$CLIENT bash "$APPLY" qt "$1"
+run_apply() { # <flavor> <dest>
+	APPLY_ROOT=$CLIENT bash "$APPLY" "$1" "$2"
 }
 
 # 1. The good patch applies, and assets/ are copied over the tree.
-make_client_tree
+make_client_tree qt
 cp "$WORK/0001-good.patch" "$CLIENT/moonlight-qt/patches/"
 echo extra >"$CLIENT/moonlight-qt/assets/extra.txt"
-run_apply "$WORK/dest-good" || fail "good patch series should apply"
+run_apply qt "$WORK/dest-good" || fail "good patch series should apply"
 grep -q '^world$' "$WORK/dest-good/file.txt" ||
 	fail "good patch did not change file.txt"
 [ -f "$WORK/dest-good/extra.txt" ] || fail "assets/ were not copied"
@@ -84,30 +84,50 @@ git -C "$WORK/renamesrc" mv file.txt renamed.txt
 git -C "$WORK/renamesrc" -c user.name=fixture -c user.email=fixture@invalid \
 	commit -qm "rename the file"
 git -C "$WORK/renamesrc" format-patch -1 --stdout >"$WORK/0001-rename.patch"
-make_client_tree
+make_client_tree qt
 cp "$WORK/0001-rename.patch" "$CLIENT/moonlight-qt/patches/"
 echo asset >"$CLIENT/moonlight-qt/assets/file.txt"
-run_apply "$WORK/dest-rename" || fail "renaming an asset file should apply"
+run_apply qt "$WORK/dest-rename" || fail "renaming an asset file should apply"
 [ ! -e "$WORK/dest-rename/file.txt" ] || fail "file.txt should be gone"
 grep -q '^asset$' "$WORK/dest-rename/renamed.txt" ||
 	fail "renamed.txt should carry the asset's content"
 
 # 3. The bad patch fails the run and is named in the output.
-make_client_tree
+make_client_tree qt
 cp "$WORK/0001-good.patch" "$WORK/0002-bad.patch" \
 	"$CLIENT/moonlight-qt/patches/"
-if run_apply "$WORK/dest-bad" >"$WORK/bad.out" 2>&1; then
+if run_apply qt "$WORK/dest-bad" >"$WORK/bad.out" 2>&1; then
 	fail "bad patch series should fail"
 fi
 grep -q '0002-bad.patch' "$WORK/bad.out" ||
 	fail "failure output does not name 0002-bad.patch: $(cat "$WORK/bad.out")"
 
 # 4. A wrong COMMIT pin is refused.
-make_client_tree
+make_client_tree qt
 printf 'REPO=file://%s\nTAG=v1\nCOMMIT=%s\n' "$UP" \
 	"$(printf '0%.0s' $(seq 40))" >"$CLIENT/moonlight-qt/UPSTREAM"
-if run_apply "$WORK/dest-wrong" >"$WORK/wrong.out" 2>&1; then
+if run_apply qt "$WORK/dest-wrong" >"$WORK/wrong.out" 2>&1; then
 	fail "wrong COMMIT should fail"
 fi
+
+# 5. The modification notice is generated from the pin, so a moved UPSTREAM
+# can never ship a stale tag or commit in the packages.
+make_client_tree qt
+cp "$WORK/0001-good.patch" "$CLIENT/moonlight-qt/patches/"
+run_apply qt "$WORK/dest-notice" || fail "notice run should apply"
+NOTICE=$WORK/dest-notice/NOTICE-Couchdogs.txt
+grep -q 'modified version of moonlight-qt v1$' "$NOTICE" ||
+	fail "notice does not name the pinned flavor and tag"
+grep -q "commit $UP_COMMIT" "$NOTICE" ||
+	fail "notice does not name the pinned commit"
+
+# 6. The android flavor lands the notice where the build packs it as an APK
+# asset, so a hand-built tree bundles it as CI's build does.
+make_client_tree android
+cp "$WORK/0001-good.patch" "$CLIENT/moonlight-android/patches/"
+run_apply android "$WORK/dest-android" || fail "android run should apply"
+grep -q "commit $UP_COMMIT" \
+	"$WORK/dest-android/app/src/main/assets/NOTICE-Couchdogs.txt" ||
+	fail "android notice asset does not name the pinned commit"
 
 echo "apply_test: all cases passed"
