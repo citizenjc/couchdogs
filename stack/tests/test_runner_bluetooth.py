@@ -312,6 +312,48 @@ def test_no_adapter(bus, clock):
                            "scanning": False, "devices": []}
 
 
+# --- what the TV home says about a controller (ADR 0038 amendment) -----------
+
+
+def test_controller_state_looking_when_nothing_is_connected(bus, clock):
+    blue = make(bus, clock)
+    blue.tick()
+    assert blue.controller_state() == (False, "looking", None)
+
+
+def test_controller_state_pairing_names_the_device(bus, clock):
+    bus.add(PAD, name="Pad", icon="input-gaming")
+    blue = make(bus, clock)
+    blue.tick()  # auto-pair starts a job
+    assert blue.jobs.get(PAD) == "pairing"
+    assert blue.controller_state() == (False, "pairing", "Pad")
+
+
+def test_controller_state_off_without_an_adapter(bus, clock):
+    del bus.objects[ADAPTER]
+    blue = make(bus, clock)
+    blue.tick()
+    assert blue.controller_state() == (False, "off", None)
+
+
+def test_controller_state_off_with_auto_pair_turned_off(bus, clock):
+    blue = make(bus, clock, auto=False)
+    blue.tick()
+    assert blue.controller_state() == (False, "off", None)
+
+
+def test_controller_state_says_an_input_is_paired_even_asleep(bus, clock):
+    # A paired pad that went to sleep is normal: pressing it wakes it, so it
+    # must not bring the "No controller" panel back.
+    bus.add(PAD, name="Pad", icon="input-gaming", paired=True, connected=False)
+    blue = make(bus, clock)
+    blue.tick()
+    assert blue.controller_state() == (True, "", None)
+    bus.objects[f"{ADAPTER}/dev_{PAD.replace(':', '_')}"][bt.DEVICE]["Connected"] = v("b", True)
+    blue.tick()
+    assert blue.controller_state() == (True, "", None)
+
+
 def test_a_lost_bus_starts_over(bus, clock):
     bus.add(PAD, name="Pad", icon="input-gaming", paired=True, connected=True)
     blue = make(bus, clock)

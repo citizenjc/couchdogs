@@ -2819,3 +2819,51 @@ def test_typing_into_a_closed_or_test_screen_is_404_and_no_daemon_is_409(server,
     inputs.open("tv")
     assert request(server + "/type", "POST", {"screen": "tv", "key": "up"}) == (200, {"sent": 2})
     assert request(server + "/typing")[1]["screens"][0] == {"screen": "tv", "title": "The TV"}
+
+
+# --- the TV's "controller" field (ADR 0038 amendment) -----------------------
+
+
+def test_tv_home_says_nothing_with_a_fresh_padd_count(screens):
+    # padd holds a pad: something can drive the TV, whatever Bluetooth sees.
+    screens.set_local(1, 0)
+    assert screens.tv_home()["controller"] is None
+    screens.set_local(0, 2)
+    assert screens.tv_home()["controller"] is None
+
+
+def test_tv_home_answers_off_with_zero_counts(screens):
+    screens.set_local(0, 0)
+    assert screens.tv_home()["controller"] == {"state": "off", "name": None}
+
+
+def test_stale_padd_counts_count_as_zero(screens, clock):
+    # padd is down: no pad works anyway, so the count is no longer evidence.
+    screens.set_local(1, 0)
+    clock.now += screens_mod.LOCAL_FRESH + 1
+    assert screens.tv_home()["controller"] == {"state": "off", "name": None}
+
+
+def test_a_device_home_never_has_the_controller_field(screens):
+    screens.open(DEVICE, 1280, 720, 60)
+    assert "controller" not in screens.home(DEVICE)
+
+
+def test_the_tv_home_takes_the_bluetooth_state_when_nothing_is_plugged_in(screens):
+    class Bt:
+        def controller_state(self):
+            return False, "pairing", "Pad"
+
+    screens.bluetooth = Bt()
+    screens.set_local(0, 0)
+    assert screens.tv_home()["controller"] == {"state": "pairing", "name": "Pad"}
+
+
+def test_a_paired_input_removes_the_controller_field(screens):
+    class Bt:
+        def controller_state(self):
+            return True, "", None
+
+    screens.bluetooth = Bt()
+    screens.set_local(0, 0)
+    assert screens.tv_home()["controller"] is None

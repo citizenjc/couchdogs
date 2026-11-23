@@ -329,6 +329,30 @@ class Bluetooth:
                 return service and d["paired"]
         return False
 
+    def controller_state(self) -> tuple[bool, str, str | None]:
+        """(the host has an input paired, state, name) for the TV's home (ADR
+        0038 amendment).
+
+        An input counts when it is paired over Bluetooth, connected or not: a
+        paired pad that went to sleep is normal, and pressing it wakes it, so
+        the home must not say "No controller" then. state is "pairing" with
+        the device's name while a pair job runs, "off" when there is no bus or
+        adapter or auto-pair is turned off (the words then say to plug one in
+        by USB), else "looking". With a paired input the state and name mean
+        nothing: the home says nothing at all."""
+        with self.lock:
+            have = any(d["paired"] and d["kind"] in DRIVE_KINDS for d in self.devices)
+            if have:
+                return True, "", None
+            for address, state in self.jobs.items():
+                if state == "pairing":
+                    name = next((d["name"] for d in self.devices
+                                 if d["address"] == address and d["name"]), None)
+                    return False, "pairing", name
+            if not self.auto or self.bus is None or self.adapter is None:
+                return False, "off", None
+            return False, "looking", None
+
     def _auto_wanted(self) -> bool:
         if not self.auto:
             return False
