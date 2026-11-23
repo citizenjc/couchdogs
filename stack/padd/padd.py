@@ -88,6 +88,8 @@ TRIGGER_MAX = 255                     # inputtino's trigger range (0..255)
 
 SCAN_EVERY = 1.0   # s
 TICK_EVERY = 0.02  # s, router.tick(): Guide holds and taps
+LOCAL_EVERY = 1.0  # s: how often padd tells the runner the host's input counts
+LOCAL_REPEAT = 30.0  # s: the same counts go again, for a restarted runner
 EXEC_TIMEOUT = 5   # s per Docker API call
 RETRY_AFTER = 2.0  # s before a container whose pad plug failed is tried again
 LOG_REPEAT = 5.0   # s: the same error is logged at most this often
@@ -416,6 +418,11 @@ class Pads:
             except OSError:
                 pass
             log(f"pad {path} (player {pad.player}) gone")
+
+    def count(self) -> int:
+        """The physical pads held now (POST /local, ADR 0038 amendment)."""
+        with self._lock:
+            return len(self._pads)
 
     def rumble(self, player: int, low: int, high: int):
         """inputtino's rumble callback for a virtual pad, forwarded to the
@@ -783,6 +790,38 @@ class Notices:
             log(message)
 
 
+class Local:
+    """Posts the host's own input counts to the runner (POST /local, ADR 0038
+    amendment), so the TV's home can say when nothing can drive it.
+
+    A count change goes at once, so the home stops or starts saying "No
+    controller" within a second. The same counts go again every 30 s: a
+    restarted runner keeps none. A failure is logged once per streak and never
+    ends the caller's loop."""
+
+    def __init__(self, runner_url: str, post=post_json, clock=time.monotonic):
+        self.url = runner_url.rstrip("/") + "/local"
+        self.post = post
+        self.clock = clock
+        self._sent: tuple[int, int] | None = None
+        self._at: float | None = None
+        self._failing = False
+
+    def update(self, pads: int, keys: int):
+        now = self.clock()
+        if ((pads, keys) == self._sent and self._at is not None
+                and now - self._at < LOCAL_REPEAT):
+            return
+        self._sent, self._at = (pads, keys), now
+        try:
+            ok = self.post(self.url, {"pads": pads, "keys": keys})
+        except Exception:  # noqa: BLE001  a post must never end padd
+            ok = False
+        if not ok and not self._failing:
+            log(f"local inputs: {self.url} did not take it")
+        self._failing = not ok
+
+
 def socket_dir(env=os.environ) -> str:
     """Where the server's and padd's sockets live (PADD_SOCKET_DIR, the same
     variable on both sides; the tests point it at a temporary directory)."""
@@ -1124,14 +1163,21 @@ def main():
     # TV's input daemon, beside the pads on the same scan.
     volume = Volume(env.get("RUNNER_URL") or "http://runner:8980", post_json)
     keys = Peripherals(router, is_physical=is_physical, tv=pads.tv, volume=volume.change)
+    # Without a controller nothing can drive the TV: the TV's home says so. Its
+    # own thread, because a slow runner must not hold the pad scan.
+    local = Local(env.get("RUNNER_URL") or "http://runner:8980", post_json)
 
     def scan():
         pads.scan()
         keys.scan()
 
+    def local_counts():
+        local.update(pads.count(), keys.count())
+
     signal.signal(signal.SIGTERM, lambda signum, frame: _stop(router))
     scan()
     _every(SCAN_EVERY, "scan", scan)
+    _every(LOCAL_EVERY, "local inputs", local_counts)
     _every(TICK_EVERY, "tick", router.tick)
     port = int(env.get("PADD_PORT", "8990"))
     log(f"api: listening on 0.0.0.0:{port}")

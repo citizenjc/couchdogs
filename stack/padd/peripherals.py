@@ -525,6 +525,11 @@ class Peripherals:
         self._taken: dict[str, tuple] = {}
         self._skip: set[str] = set()
 
+    def count(self) -> int:
+        """The host keyboard, mouse or remote nodes held now (POST /local)."""
+        with self._lock:
+            return len(self._taken)
+
     def _pick(self, letters: str, index: int):
         self.pill.send("tv", {"op": "pick", "letters": letters, "index": index,
                               "seconds": MULTI_TAP_S})
