@@ -693,7 +693,10 @@ def draw_menu(cr, notice, scale, dx, w, h):
         room = chip_w / scale - 2 * CHIP_PAD_X
         words, size = fit_words(cr, text, pill.TEXT_PX, scale, room=room)
         cr.set_source_rgba(*_rgba(pill.WHITE))
-        draw_words(cr, words, size, x + CHIP_PAD_X * scale + dx, y + chip_h / 2)
+        # Centre the fitted words in the chip. CHIP_PAD_X is only the minimum
+        # side margin the fit leaves, not where the words start.
+        words_px = text_width(cr, size, words)
+        draw_words(cr, words, size, x + (chip_w - words_px) / 2 + dx, y + chip_h / 2)
 
 
 def render(notice, now, w, h):

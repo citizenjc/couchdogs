@@ -495,6 +495,22 @@ def test_menu_boxes_scale():
             assert abs(got - want) <= 1
 
 
+def test_draw_menu_chips_are_the_hit_boxes(monkeypatch):
+    # The frame writes menu_boxes and the server taps those; the drawer must
+    # use the same rectangles, or a tap lands on a chip's edge or past it.
+    notice = _menu()
+    rects = []
+    real_rounded = overlay.rounded
+
+    def record(cr, x, y, w, h, r):
+        rects.append((x, y, w, h))
+        real_rounded(cr, x, y, w, h, r)
+
+    monkeypatch.setattr(overlay, "rounded", record)
+    overlay.draw_menu(_Cairo(), notice, 1.0, 0, 1920, 1080)
+    assert rects == [(x, y, w, h) for _id, x, y, w, h in overlay.menu_boxes(notice, 1920, 1080)]
+
+
 def test_frame_v2_roundtrip():
     pixels = bytes(64)
     data = overlay.encode_frame(1920, 1080, 0, 0, 4, 1, 16, pixels,
