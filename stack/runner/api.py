@@ -176,6 +176,12 @@ A remote device's own screen (M6a, screens.py; the server calls these):
                                       as the bare path, for that screen; a
                                       household change also toasts the TV
   POST /screens/<device>/notify       as the bare /notify, for that screen
+  POST /screens/<device>/menu         {} opens the join ring's menu on that
+                                      device (Leave, then Close <App> when the
+                                      joined screen has one in front);
+                                      {"item": "leave"|"close"|"dismiss"}
+                                      does that item or clears the menu, and
+                                      answers that device's home (ADR 0033)
   GET  /screens/<device>/source       {"screen", "pipewire"} the device's
                                       stream shows; the server polls it
   GET  /screens/<device>/store        the household's store, from any screen
@@ -238,7 +244,7 @@ MAX_FPS = 240
 # /screens/<device>/<action>; the bare paths are the TV's. The store's two
 # steps carry a second segment (store/install, store/remove).
 SCREEN_PATH = re.compile(
-    r"^/screens/([^/]+)(?:/(release|home|launch|stop|join|unshare|left|notify|source|settings|store)"
+    r"^/screens/([^/]+)(?:/(release|home|launch|stop|join|unshare|left|notify|menu|source|settings|store)"
     r"(?:/(install|remove))?)?$")
 # A device shell's icon request: its RUNNER_URL ends in /screens/<device>, and
 # the icons are the household's, so the device part only has to be there.
@@ -388,7 +394,7 @@ class _Handler(BaseHTTPRequestHandler):
         return self.call(lambda: {"shown": registry.notify(screen, body)})
 
     def screen_action(self, registry: Screens, device: str, action: str):
-        """POST /screens/<device>/release|home|launch|stop|join|unshare|left|settings."""
+        """POST /screens/<device>/release|home|launch|stop|join|unshare|left|menu|settings."""
         if action == "release":
             return self.call(lambda: registry.release(device))
         if action == "notify":
@@ -407,6 +413,10 @@ class _Handler(BaseHTTPRequestHandler):
             return self.call(lambda: registry.left(device, _app_id(body)))
         if action == "settings":
             return self.call(lambda: registry.set_settings(device, body))
+        if action == "menu":
+            # {} opens it; {"item"} carries one out or dismisses it. A value
+            # that is not a string is a ScreenError, so a junk body is a 400.
+            return self.call(lambda: registry.menu(device, body.get("item")))
         if action in ("join", "unshare"):
             screen = body.get("screen")
             if not isinstance(screen, str):

@@ -150,6 +150,14 @@ TV_HINT_TEXT = "Hold Guide for Home"
 HINT_SECONDS = 6
 # The notice's own bound, as the daemon checks it too.
 NOTICE_SECONDS = 60
+# The join ring's menu on a joined device's own stream (ADR 0033): the same
+# bounds the daemon takes in overlay.message. The runner sends at most two
+# items for now (Leave, Close <App>), but the format leaves room for four.
+MENU_SECONDS = 6
+MENU_IDS = ("leave", "close")
+MAX_MENU_ITEMS = 4
+MAX_MENU_TEXT = 40
+CLOSE_PREFIX = "Close "
 # The TV's own volume (ADR 0038 part 3): a remote's volume keys move the TV
 # screen's default sink, the HDMI sink every TV app and the join viewer play
 # into, by this many percent a press. No higher than 100%: past it PipeWire
@@ -181,6 +189,16 @@ def _title(device: str, labels: dict) -> str:
 def hint_text(screen: str) -> str:
     """The one-time Controls hint for `screen`: only what its pads and keys do."""
     return TV_HINT_TEXT if screen == "tv" else HINT_TEXT
+
+
+def close_text(title: str) -> str:
+    """`Close <title>` with the title cut so the whole text stays within the
+    daemon's 40 characters. The cut ends with an ellipsis, so a shortened name
+    cannot read as a complete one."""
+    room = MAX_MENU_TEXT - len(CLOSE_PREFIX)
+    if len(title) > room:
+        title = title[:room - 1] + "\u2026"
+    return CLOSE_PREFIX + title
 
 
 def _check_target(screen: str):
@@ -264,6 +282,23 @@ def _notice(message) -> dict | None:
             return None
         return {"op": "level", "label": label.strip()[:40],
                 "value": min(1.0, max(0.0, float(value))), "seconds": float(seconds)}
+    if op == "menu":
+        # The same rules overlay.message holds: one to four items, each one of
+        # the two ids, its text one to 40 characters, or the daemon drops it.
+        items = message.get("items")
+        if not isinstance(items, (list, tuple)) or not 0 < len(items) <= MAX_MENU_ITEMS:
+            return None
+        checked = []
+        for item in items:
+            if not isinstance(item, dict):
+                return None
+            item_id, text = item.get("id"), item.get("text")
+            if not isinstance(item_id, str) or item_id not in MENU_IDS:
+                return None
+            if not isinstance(text, str) or not 0 < len(text) <= MAX_MENU_TEXT:
+                return None
+            checked.append({"id": item_id, "text": text})
+        return {"op": "menu", "items": checked, "seconds": float(seconds)}
     return None
 
 
@@ -384,6 +419,10 @@ class Screens:
         # Settings > About, built once: it costs a Docker inspect (ADR 0029).
         self._about_view: dict | None = None
         self._joins: dict[str, str] = {}  # device -> the screen it joined
+        # device -> {"screen", "app_id"}: what was in front when its join ring's
+        # menu opened. Close stops only that app, even if the front changed
+        # while the menu showed. Dropped with the menu, and with the join.
+        self._menus: dict[str, dict] = {}
         # home (a device's own screen id, or "tv") -> the app it left in front
         # on the screen it joined, said once on that home so it can close it or
         # join again (ADR 0033 amendment). One shot: set by a Leave, gone when
@@ -522,8 +561,10 @@ class Screens:
         with self._lock:
             changed = self._joins.get(device) != screen
             self._joins[device] = screen
-            # Joined anything: the card about what it left has nothing to offer.
+            # Joined anything: the card about what it left has nothing to offer,
+            # and a menu opened on the old join is over.
             self._left.pop(device, None)
+            self._menus.pop(device, None)
         log(f"{device}: joined {self._display(screen)}")
         self._send_joins()
         # After the locks are released: the toast is an exec. The joiner never
@@ -604,6 +645,58 @@ class Screens:
             # no hold meter, so without this nothing said it left.
             self.toast(device, f"Left {self._display(screen)}")
         return result
+
+    def menu(self, device: str, item: str | None = None) -> dict:
+        """The join ring's menu on a joined device's own stream (ADR 0033):
+        open it, or carry out the item the server sends back.
+
+        The note of what was in front when it opened is why Close stops only
+        that app: the front may change while the menu shows, and whatever is in
+        front then is never the app a person named. Leave reuses go_home, so
+        the join ends, padd hears it, and the Leave card is recorded exactly as
+        a Guide press would do it.
+        """
+        _check(device)
+        if item is None:
+            with self._lock:
+                screen = self._joins.get(device)
+            if screen is None:
+                raise ScreenError("this device has not joined a screen")
+            app_id, title = None, None
+            runner = self._screen_runner(screen)
+            if runner is not None:
+                try:
+                    app_id, title = runner.front(), runner.front_title()
+                except DockerError as e:
+                    log(f"{device}: cannot say what is in front on {screen}: {e}")
+            if app_id == VIEWER_APP:
+                # Another device's picture is not this screen's app to close.
+                app_id = None
+            items = [{"id": "leave", "text": "Leave"}]
+            if app_id is not None:
+                items.append({"id": "close", "text": close_text(title or app_id)})
+            with self._lock:
+                self._menus[device] = {"screen": screen, "app_id": app_id}
+            self.notify(device, {"op": "menu", "items": items, "seconds": MENU_SECONDS})
+            return self.home(device)
+        if item not in ("leave", "close", "dismiss"):
+            raise ScreenError('item must be "leave", "close" or "dismiss"')
+        with self._lock:
+            note = self._menus.pop(device, None)
+        if note is None:
+            raise ScreenError("no menu is open for this device")
+        self.notify(device, {"op": "clear"})
+        if item == "leave":
+            return self.go_home(device)
+        if item == "close" and note["app_id"] is not None:
+            runner = self._screen_runner(note["screen"])
+            if runner is not None:
+                try:
+                    if note["app_id"] in runner.running():
+                        runner.stop(note["app_id"])
+                except DockerError as e:
+                    log(f"{device}: cannot close {note['app_id']}: {e}")
+        return self.home(device)
 
     def _note_left(self, home: str, screen: str):
         """Remembers an app still in front on the screen `home` is leaving
@@ -997,6 +1090,7 @@ class Screens:
             if left is None or (only is not None and left != only):
                 return None
             del self._joins[device]
+            self._menus.pop(device, None)
         log(f"{device}: left {self._display(left)}")
         self._send_joins()
         return left
@@ -1075,6 +1169,7 @@ class Screens:
             gone = [(d, s) for d, s in gone if self._joins.get(d) == s]
             for device, _ in gone:
                 del self._joins[device]
+                self._menus.pop(device, None)
         for device, target in gone:
             log(f"{device}: {target}'s screen stopped, back home")
         if gone:
@@ -1220,6 +1315,7 @@ class Screens:
                 gone = [d for d, s in self._joins.items() if s == screen]
                 for device in gone:
                     del self._joins[device]
+                    self._menus.pop(device, None)
             for device in gone:
                 log(f"{device}: {self._display(screen)} closed to joins, back home")
             if screen != "tv" and self._watching() == screen:
