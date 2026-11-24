@@ -1,0 +1,260 @@
+From c3f5925e5da743bfe2d8e11bd088c637eee000aa Mon Sep 17 00:00:00 2001
+From: couchdogs <couchdogs@invalid>
+Date: Tue, 24 Nov 2026 01:01:45 +0000
+Subject: [PATCH 6/6] Keep pairing alive while the PIN is typed in another app
+
+The server answers the first pairing step only once the PIN is entered.
+On a phone the PIN is often typed in another app on the same phone (the
+Couchdogs web page in a browser), and with Moonlight off screen Android
+treats it as a cached app: it freezes the process and on newer versions
+cuts its network, so the answer never reaches the pair thread and step
+two is never sent. Full screen it stalled every time; in split screen,
+with Moonlight still visible, it paired at once.
+
+A short foreground service now runs for the length of a pairing, which
+keeps the process allowed to run and use the network. Its notification
+repeats the PIN text, since leaving the app closes the PIN dialog. A
+Couchdogs host that finishes pairing while the page is not visible is
+opened on the next return instead of starting a stream over another app.
+---
+ app/src/main/AndroidManifest.xml              |   5 +
+ app/src/main/java/com/limelight/PcView.java   |  42 +++++--
+ .../limelight/couchdogs/PairingService.java   | 104 ++++++++++++++++++
+ 3 files changed, 142 insertions(+), 9 deletions(-)
+ create mode 100644 app/src/main/java/com/limelight/couchdogs/PairingService.java
+
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index d916899e..301711c8 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -5,6 +5,7 @@
+     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+     <uses-permission android:name="android.permission.VIBRATE" />
+     <uses-permission android:name="android.permission.WAKE_LOCK" />
++    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+     <uses-permission android:name="android.permission.CAPTURE_KEYBOARD" />
+     <uses-permission android:name="com.android.providers.tv.permission.READ_EPG_DATA"/>
+@@ -168,6 +169,10 @@
+                 android:value="true" />
+         </activity>
+ 
++        <service
++            android:name=".couchdogs.PairingService"
++            android:exported="false"
++            android:foregroundServiceType="shortService" />
+         <service
+             android:name=".discovery.DiscoveryService"
+             android:label="mDNS PC Auto-Discovery Service" />
+diff --git a/app/src/main/java/com/limelight/PcView.java b/app/src/main/java/com/limelight/PcView.java
+index bf0bf34e..906d055f 100644
+--- a/app/src/main/java/com/limelight/PcView.java
++++ b/app/src/main/java/com/limelight/PcView.java
+@@ -12,6 +12,7 @@ import com.limelight.binding.crypto.AndroidCryptoProvider;
+ import com.limelight.computers.ComputerManagerListener;
+ import com.limelight.computers.ComputerManagerService;
+ import com.limelight.couchdogs.AutoOpen;
++import com.limelight.couchdogs.PairingService;
+ import com.limelight.grid.PcGridAdapter;
+ import com.limelight.grid.assets.DiskAssetLoader;
+ import com.limelight.nvstream.http.ComputerDetails;
+@@ -104,6 +105,9 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
+     // Pairing a Couchdogs host waits for the next serverinfo poll to report
+     // it paired before opening it, bounded by the same window.
+     private String couchdogsPairUuid;
++    // A Couchdogs host paired while this page was not visible: opened on the
++    // next onResume instead of starting a stream over another app.
++    private String couchdogsPairedAwayUuid;
+     private long couchdogsPairStartMs;
+     private final ServiceConnection serviceConnection = new ServiceConnection() {
+         public void onServiceConnected(ComponentName className, IBinder binder) {
+@@ -355,6 +359,14 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
+         inForeground = true;
+         startComputerUpdates();
+ 
++        if (couchdogsPairedAwayUuid != null) {
++            ComputerDetails paired = findComputer(couchdogsPairedAwayUuid);
++            couchdogsPairedAwayUuid = null;
++            if (paired != null) {
++                openCouchdogsAfterPair(paired);
++            }
++        }
++
+         // Coming back from a stream started on this page: select and focus
+         // the host that was opened. Resolve it by uuid now, not the
+         // position it had before the stream.
+@@ -491,6 +503,18 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
+         }
+ 
+         Toast.makeText(PcView.this, getResources().getString(R.string.pairing), Toast.LENGTH_SHORT).show();
++
++        // The PIN is often typed in another app on this same device. Without
++        // a foreground service Android freezes this app there and the
++        // server's answer to the first pairing step never arrives.
++        final String pinStr = PairingManager.generatePinString();
++        final String pairingMessage = computer.couchdogs > 0 ?
++                getResources().getString(R.string.pair_pairing_msg_couchdogs, pinStr) :
++                getResources().getString(R.string.pair_pairing_msg)+" "+pinStr+"\n\n"+
++                        getResources().getString(R.string.pair_pairing_help);
++        PairingService.start(PcView.this, computer.couchdogs > 0 ? pairingMessage :
++                getResources().getString(R.string.pair_pairing_msg)+" "+pinStr);
++
+         new Thread(new Runnable() {
+             @Override
+             public void run() {
+@@ -510,17 +534,10 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
+                         success = true;
+                     }
+                     else {
+-                        final String pinStr = PairingManager.generatePinString();
+-
+                         // Spin the dialog off in a thread because it blocks.
+                         // A Couchdogs host takes the PIN on the Couchdogs home
+                         // or its web page, so it gets that text instead of
+                         // Moonlight's host PC instructions.
+-                        final String pairingMessage = computer.couchdogs > 0 ?
+-                                getResources().getString(R.string.pair_pairing_msg_couchdogs, pinStr) :
+-                                getResources().getString(R.string.pair_pairing_msg)+" "+pinStr+"\n\n"+
+-                                        getResources().getString(R.string.pair_pairing_help);
+-
+                         Dialog.displayDialog(PcView.this, getResources().getString(R.string.pair_pairing_title),
+                                 pairingMessage, false);
+ 
+@@ -568,6 +585,7 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
+                 }
+ 
+                 Dialog.closeDialogs();
++                PairingService.stop(PcView.this);
+ 
+                 final String toastMessage = message;
+                 final boolean toastSuccess = success;
+@@ -581,8 +599,14 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
+                         if (toastSuccess) {
+                             if (computer.couchdogs > 0) {
+                                 // Pairing a Couchdogs host opens its
+-                                // "Couchdogs" app instead of the app grid.
+-                                openCouchdogsAfterPair(computer);
++                                // "Couchdogs" app instead of the app grid,
++                                // once this page is on screen again.
++                                if (inForeground) {
++                                    openCouchdogsAfterPair(computer);
++                                }
++                                else {
++                                    couchdogsPairedAwayUuid = computer.uuid;
++                                }
+                             }
+                             else {
+                                 // Open the app list after a successful pairing attempt
+diff --git a/app/src/main/java/com/limelight/couchdogs/PairingService.java b/app/src/main/java/com/limelight/couchdogs/PairingService.java
+new file mode 100644
+index 00000000..d3931ba8
+--- /dev/null
++++ b/app/src/main/java/com/limelight/couchdogs/PairingService.java
+@@ -0,0 +1,104 @@
++package com.limelight.couchdogs;
++
++import android.app.Notification;
++import android.app.NotificationChannel;
++import android.app.NotificationManager;
++import android.app.Service;
++import android.content.Context;
++import android.content.Intent;
++import android.content.pm.ServiceInfo;
++import android.os.Build;
++import android.os.IBinder;
++
++import com.limelight.LimeLog;
++import com.limelight.R;
++
++// Keeps the app in the foreground while a pairing waits for its PIN.
++//
++// The server answers the first pairing step only once the PIN is typed,
++// and on a phone that is often typed in another app on the same phone (the
++// Couchdogs web page in a browser). With no visible activity Android
++// treats this app as cached: it freezes the process and, on newer versions,
++// cuts its network, so the answer never reaches the waiting pair thread and
++// the second step is never sent. Seen on a phone: full screen Moonlight
++// never sent step two, split screen (still visible) paired at once.
++//
++// A foreground service keeps the whole process eligible to run and use the
++// network. It does no work itself; the pair thread in PcView does. Its
++// notification repeats the PIN text, because leaving the app also closes
++// the PIN dialog.
++public class PairingService extends Service {
++    private static final String CHANNEL_ID = "couchdogs_pairing";
++    private static final int NOTIFICATION_ID = 0x0c0d;
++    private static final String EXTRA_TEXT = "text";
++
++    // Called on the UI thread while the activity is visible, the only time
++    // Android allows starting a foreground service from it.
++    public static void start(Context context, String text) {
++        Intent intent = new Intent(context, PairingService.class).putExtra(EXTRA_TEXT, text);
++        try {
++            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
++                context.startForegroundService(intent);
++            }
++            else {
++                context.startService(intent);
++            }
++        } catch (RuntimeException e) {
++            // Pairing still works while the app stays on screen.
++            LimeLog.warning("Pairing service not started: " + e);
++        }
++    }
++
++    public static void stop(Context context) {
++        context.stopService(new Intent(context, PairingService.class));
++    }
++
++    @Override
++    public int onStartCommand(Intent intent, int flags, int startId) {
++        String text = intent != null ? intent.getStringExtra(EXTRA_TEXT) : null;
++
++        Notification.Builder builder;
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
++            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
++            nm.createNotificationChannel(new NotificationChannel(CHANNEL_ID,
++                    getString(R.string.pair_pairing_title), NotificationManager.IMPORTANCE_LOW));
++            builder = new Notification.Builder(this, CHANNEL_ID);
++        }
++        else {
++            builder = new Notification.Builder(this);
++        }
++        Notification notification = builder
++                .setSmallIcon(R.drawable.ic_lock)
++                .setContentTitle(getString(R.string.pair_pairing_title))
++                .setContentText(text)
++                .setOngoing(true)
++                .build();
++
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
++            startForeground(NOTIFICATION_ID, notification,
++                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE);
++        }
++        else {
++            startForeground(NOTIFICATION_ID, notification);
++        }
++        return START_NOT_STICKY;
++    }
++
++    // A short service gets about 3 minutes; the server gives up on a PIN
++    // after 2. Stopping here instead of letting Android stop the app.
++    @Override
++    public void onTimeout(int startId) {
++        stopSelf();
++    }
++
++    // Android 15 and later call this one instead.
++    @Override
++    public void onTimeout(int startId, int fgsType) {
++        stopSelf();
++    }
++
++    @Override
++    public IBinder onBind(Intent intent) {
++        return null;
++    }
++}
+-- 
+2.39.5
+
