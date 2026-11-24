@@ -23,6 +23,10 @@ window updates.
     {"op": "pick", "letters": "abc2", "index": 1, "seconds": 1}
                               a remote's multi-tap key: the letters it
                               cycles through, the one it would type marked
+    {"op": "menu", "items": [{"id": "leave", "text": "Leave"}], "seconds": 6}
+                              the join ring's menu: a chip per item, and each
+                              chip's box in the frame file for the server to
+                              hit-test
     {"op": "cancel"}          the progress is over; nothing left to show
     {"op": "clear"}           whatever shows goes
 
@@ -75,14 +79,24 @@ import pill  # noqa: E402
 MAX_SECONDS = 60
 MAX_LETTERS = 12  # a multi-tap key's letters (padd's MULTI_TAP has at most 8)
 MAX_PROGRESS = 10
+# The join ring's menu (ADR 0033): at most four chips, and only these ids. The
+# frame format leaves room for four; the runner sends at most two for now.
+MENU_IDS = ("leave", "close")
+MAX_MENU_ITEMS = 4
+MAX_MENU_TEXT = 40
 SOCKET_NAME = "couchdogs-overlay.sock"
 # A device screen's notices, for the server to blend into that device's own
 # stream (ADR 0036): no window there, so nothing reaches the capture a guest
 # watches. The server reads the same layout (stack/server/src/notice_frame.hpp).
 FRAME_NAME = "couchdogs-overlay.frame"
-FRAME_MAGIC = b"CDNOTE01"
+FRAME_MAGIC = b"CDNOTE01"          # files an older overlay wrote, no items
+FRAME_MAGIC_V2 = b"CDNOTE02"       # the same frame, then the menu's item boxes
 # magic, root width, root height, x, y, width, height, stride, reserved
 FRAME_HEADER = struct.Struct("<8sIIiiIIII")
+# After the pixels of a v2 frame: the item count, then `id` ASCII zero-padded
+# to 16 bytes and its box in root pixels.
+FRAME_COUNT = struct.Struct("<I")
+FRAME_ITEM = struct.Struct("<16siiII")
 FRAME_MAX_SIDE = 8192
 MAX_DATAGRAM = 4096
 # The fallback for `docker exec`, which does not see the XDG_RUNTIME_DIR the
@@ -121,7 +135,8 @@ def _seconds(value, most):
     return seconds if 0 < seconds <= most else None
 
 
-def message(op, text="", seconds=0.0, glyph="ring", label="", value=0.0, letters="", index=0):
+def message(op, text="", seconds=0.0, glyph="ring", label="", value=0.0, letters="", index=0,
+            items=()):
     """One notice as the datagram's dict, already validated. KeyError or
     ValueError when it is not one, so a caller (and the tests) hear it."""
     if op == "toast":
@@ -148,6 +163,22 @@ def message(op, text="", seconds=0.0, glyph="ring", label="", value=0.0, letters
         if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(letters):
             raise ValueError("a pick's index is one of its letters")
         return {"op": "pick", "letters": letters, "index": index, "seconds": float(seconds)}
+    if op == "menu":
+        if _seconds(seconds, MAX_SECONDS) is None:
+            raise ValueError("a menu needs seconds")
+        if not isinstance(items, (list, tuple)) or not 0 < len(items) <= MAX_MENU_ITEMS:
+            raise ValueError(f"a menu needs one to {MAX_MENU_ITEMS} items")
+        checked = []
+        for item in items:
+            if not isinstance(item, dict):
+                raise ValueError("a menu item is an id and text")
+            item_id, words = item.get("id"), item.get("text")
+            if not isinstance(item_id, str) or item_id not in MENU_IDS:
+                raise ValueError(f"a menu id is one of {', '.join(MENU_IDS)}")
+            if not isinstance(words, str) or not 0 < len(words) <= MAX_MENU_TEXT:
+                raise ValueError(f"a menu item's text is 1 to {MAX_MENU_TEXT} characters")
+            checked.append({"id": item_id, "text": words})
+        return {"op": "menu", "items": checked, "seconds": float(seconds)}
     if op in ("cancel", "clear"):
         return {"op": op}
     raise ValueError(f"no notice op {op!r}")
@@ -163,7 +194,7 @@ def parse(data) -> dict:
     return message(parsed.get("op"), text=parsed.get("text", ""), seconds=parsed.get("seconds", 0),
                    glyph=parsed.get("glyph", "ring"), label=parsed.get("label", ""),
                    value=parsed.get("value", 0.0), letters=parsed.get("letters", ""),
-                   index=parsed.get("index", 0))
+                   index=parsed.get("index", 0), items=parsed.get("items", ()))
 
 
 class Notice:
@@ -171,10 +202,11 @@ class Notice:
     fades out just before); a progress notice fills until its start plus its
     duration and then goes, unless the runner cancels it sooner."""
 
-    __slots__ = ("kind", "text", "glyph", "label", "started", "duration", "until", "value", "index")
+    __slots__ = ("kind", "text", "glyph", "label", "started", "duration", "until", "value", "index",
+                 "items")
 
     def __init__(self, kind="none", text="", glyph="ring", label="",
-                 started=0.0, duration=0.0, until=None, value=0.0, index=0):
+                 started=0.0, duration=0.0, until=None, value=0.0, index=0, items=()):
         self.kind = kind
         self.text = text
         self.glyph = glyph
@@ -184,6 +216,7 @@ class Notice:
         self.until = until
         self.value = value
         self.index = index
+        self.items = items
 
     def __eq__(self, other):
         return isinstance(other, Notice) and all(
@@ -221,6 +254,11 @@ def apply(notice: Notice, msg: dict, now: float) -> Notice:
         started = notice.started if notice.kind == "pick" and now < notice.until else now
         return Notice("pick", text=msg["letters"], index=msg["index"], started=started,
                       until=now + msg["seconds"])
+    if op == "menu":
+        # A menu fades out like a toast: the runner opens it for a few seconds
+        # and the server tells it nothing while it is up.
+        return Notice("menu", items=tuple((item["id"], item["text"]) for item in msg["items"]),
+                      started=now, until=now + msg["seconds"])
     return NONE  # cancel and clear
 
 
@@ -338,10 +376,11 @@ def send(msg: dict, path: Path | None = None) -> bool:
 
 # --- The frame file (a device screen's notices) -------------------------------
 
-def encode_frame(root_w, root_h, x, y, width, height, stride, pixels) -> bytes:
+def encode_frame(root_w, root_h, x, y, width, height, stride, pixels, items=()) -> bytes:
     """One notice frame: the header, then `height` rows of `stride` bytes of
     cairo ARGB32 (premultiplied B, G, R, A in memory) for the pill's box at
-    (x, y) on a root `root_w` x `root_h`. Pure, so the layout is tested here."""
+    (x, y) on a root `root_w` x `root_h`, then the item count and boxes (v2).
+    Pure, so the layout is tested here."""
     for name, value in (("root width", root_w), ("root height", root_h),
                         ("width", width), ("height", height)):
         if not 0 < value <= FRAME_MAX_SIDE:
@@ -351,19 +390,37 @@ def encode_frame(root_w, root_h, x, y, width, height, stride, pixels) -> bytes:
     size = stride * height
     if len(pixels) < size:
         raise ValueError(f"{len(pixels)} bytes of pixels, {size} needed")
-    return FRAME_HEADER.pack(FRAME_MAGIC, root_w, root_h, x, y, width, height,
-                             stride, 0) + bytes(pixels[:size])
+    if len(items) > MAX_MENU_ITEMS:
+        raise ValueError(f"{len(items)} items, {MAX_MENU_ITEMS} at most")
+    trailer = FRAME_COUNT.pack(len(items))
+    for item_id, ix, iy, iw, ih in items:
+        raw = item_id.encode("ascii")
+        if not 0 < len(raw) <= 16:
+            raise ValueError(f"item id {item_id!r} is not 1 to 16 ASCII bytes")
+        trailer += FRAME_ITEM.pack(raw, ix, iy, iw, ih)
+    return FRAME_HEADER.pack(FRAME_MAGIC_V2, root_w, root_h, x, y, width, height,
+                             stride, 0) + bytes(pixels[:size]) + trailer
 
 
 def decode_frame(data: bytes) -> dict:
     """encode_frame's inverse (the server has its own; this one is for tests
-    and for a person looking at a frame file)."""
+    and for a person looking at a frame file). A CDNOTE01 file still reads,
+    with no items."""
     magic, root_w, root_h, x, y, width, height, stride, _ = FRAME_HEADER.unpack_from(data)
-    if magic != FRAME_MAGIC:
+    if magic not in (FRAME_MAGIC, FRAME_MAGIC_V2):
         raise ValueError("not a notice frame")
     start = FRAME_HEADER.size
+    end = start + stride * height
+    items = []
+    if magic == FRAME_MAGIC_V2:
+        (count,) = FRAME_COUNT.unpack_from(data, end)
+        pos = end + FRAME_COUNT.size
+        for _ in range(count):
+            raw, ix, iy, iw, ih = FRAME_ITEM.unpack_from(data, pos)
+            pos += FRAME_ITEM.size
+            items.append((raw.split(b"\0", 1)[0].decode("ascii"), ix, iy, iw, ih))
     return {"root": (root_w, root_h), "at": (x, y), "size": (width, height),
-            "stride": stride, "pixels": data[start:start + stride * height]}
+            "stride": stride, "pixels": data[start:end], "items": items}
 
 
 def publish(data: bytes, path: Path | None = None) -> None:
@@ -451,13 +508,13 @@ def fill_pill(cr, box, scale, dx):
     cr.fill()
 
 
-def fit_words(cr, words, px, scale):
-    """`words` and their size in screen px, fitted to the block with this
-    drawer's own font (pill.fit, measured at 1080p)."""
+def fit_words(cr, words, px, scale, room=pill.WORDS_W):
+    """`words` and their size in screen px, fitted to `room` (the block by
+    default) with this drawer's own font (pill.fit, measured at 1080p)."""
     def measure(text, size):
         cr.set_font_size(size * scale)
         return cr.text_extents(text).x_advance / scale
-    words, size = pill.fit(words, px, measure)
+    words, size = pill.fit(words, px, measure, room=room)
     return words, size * scale
 
 
@@ -538,6 +595,9 @@ def draw_pill(cr, w, h, notice, now, scale):
     if notice.kind == "pick":
         draw_pick(cr, notice, scale, dx, text_x)
         return
+    if notice.kind == "menu":
+        draw_menu(cr, notice, scale, dx, w, h)
+        return
     # A toast: the block's shape, its words fitted inside.
     fill_pill(cr, pill.tab_box(), scale, dx)
     glyph = pill.GLYPH * scale
@@ -576,6 +636,67 @@ def draw_pick(cr, notice, scale, dx, text_x):
         else:
             cr.set_source_rgba(*_rgba(pill.WHITE, 0.5))
         cr.show_text(ch)
+
+
+# The menu's chips, at 1080p: from the words' start to the block's right
+# inset, equal widths with a gap, and inset from the block's top and bottom so
+# each chip reads as a tile inside it.
+MENU_GAP = 16
+MENU_INSET = 12
+CHIP_PAD_X = 20
+
+
+def menu_boxes(notice, w, h):
+    """Where each menu item's chip sits, in root pixels: (id, x, y, width,
+    height). Pure arithmetic, no cairo, and draw_menu draws from it, so the
+    server's hit areas cannot drift from what a tap sees. The pill scales
+    with the picture's height, so `w` is unused."""
+    scale = h / pill.ART_HEIGHT
+    box = pill.tab_box()
+    count = len(notice.items)
+    if not count:
+        return []
+    # The words' x rounded up to a whole pixel: no box starts left of it once
+    # scaled, and every edge snaps to the same grid at any screen size.
+    left = math.ceil(pill.TEXT_X)
+    right = box[2] - pill.PAD_RIGHT
+    chip_w = (right - left - MENU_GAP * (count - 1)) / count
+    top = box[1] + MENU_INSET
+    bottom = box[3] - MENU_INSET
+    boxes = []
+    for i, (item_id, _text) in enumerate(notice.items):
+        x0 = left + i * (chip_w + MENU_GAP)
+        x1 = x0 + chip_w
+        boxes.append((item_id,
+                      round(x0 * scale), round(top * scale),
+                      round(x1 * scale) - round(x0 * scale),
+                      round(bottom * scale) - round(top * scale)))
+    return boxes
+
+
+def draw_menu(cr, notice, scale, dx, w, h):
+    """The join ring's menu: the block, the ring in its badge place, and one
+    chip per item with its words fitted inside. The boxes come from
+    menu_boxes, the same arithmetic the frame writes."""
+    box = pill.tab_box()
+    fill_pill(cr, box, scale, dx)
+    size = pill.glyph_px(box) * scale
+    draw_glyph(cr, pill.BADGE_GLYPH, pill.BADGE_CX * scale - size / 2 + dx,
+               pill.BADGE_CY * scale - size / 2, size)
+    for (_item_id, text), (_box_id, x, y, chip_w, chip_h) in zip(notice.items,
+                                                                menu_boxes(notice, w, h)):
+        rounded(cr, x + dx, y, chip_w, chip_h, pill.LOGO_R * scale)
+        # The meter's track, opaque: a see-through chip showed the logo under
+        # it and read as no chip at all.
+        cr.set_source_rgba(*_rgba(pill.TRACK))
+        cr.fill()
+        room = chip_w / scale - 2 * CHIP_PAD_X
+        words, size = fit_words(cr, text, pill.TEXT_PX, scale, room=room)
+        cr.set_source_rgba(*_rgba(pill.WHITE))
+        # Centre the fitted words in the chip. CHIP_PAD_X is only the minimum
+        # side margin the fit leaves, not where the words start.
+        words_px = text_width(cr, size, words)
+        draw_words(cr, words, size, x + (chip_w - words_px) / 2 + dx, y + chip_h / 2)
 
 
 def render(notice, now, w, h):
@@ -623,8 +744,9 @@ def frame_bytes(notice, now, w, h) -> bytes | None:
     if shown is None:
         return None
     x, y, image = shown
+    items = menu_boxes(notice, w, h) if notice.kind == "menu" else ()
     return encode_frame(w, h, x, y, image.get_width(), image.get_height(),
-                        image.get_stride(), image.get_data())
+                        image.get_stride(), image.get_data(), items=items)
 
 
 # --- The daemon --------------------------------------------------------------

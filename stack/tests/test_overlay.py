@@ -249,10 +249,20 @@ def test_only_a_device_screen_writes_frames(monkeypatch):
 def test_a_frame_round_trips_through_its_layout():
     pixels = bytes(range(256)) * 2  # 2 rows of 256 bytes: 60 px wide, stride 256
     data = overlay.encode_frame(1920, 1080, 12, 14, 60, 2, 256, pixels + b"extra")
-    assert data[:8] == b"CDNOTE01" and len(data) == overlay.FRAME_HEADER.size + 512
+    assert data[:8] == b"CDNOTE02"
+    assert len(data) == overlay.FRAME_HEADER.size + 512 + overlay.FRAME_COUNT.size
     frame = overlay.decode_frame(data)
     assert frame == {"root": (1920, 1080), "at": (12, 14), "size": (60, 2),
-                     "stride": 256, "pixels": pixels}
+                     "stride": 256, "pixels": pixels, "items": []}
+
+
+def test_a_v1_frame_still_reads_without_items():
+    # An older overlay wrote CDNOTE01 and no trailer: the server keeps reading
+    # those files, so decode accepts both magics.
+    pixels = bytes(range(256)) * 2
+    data = overlay.FRAME_HEADER.pack(b"CDNOTE01", 1920, 1080, 12, 14, 60, 2, 256, 0) + pixels
+    frame = overlay.decode_frame(data)
+    assert frame["pixels"] == pixels and frame["items"] == []
 
 
 def test_the_frame_header_is_the_one_the_server_reads():
@@ -336,6 +346,9 @@ class _Cairo:
     overlay.message("progress", label="Home", seconds=1),
     overlay.message("level", label="Volume", value=0.3, seconds=2),
     overlay.message("pick", letters=" 0", index=0, seconds=1),
+    overlay.message("menu", seconds=6,
+                    items=[{"id": "leave", "text": "Leave"},
+                           {"id": "close", "text": "Close YouTube"}]),
 ])
 def test_every_state_draws(msg):
     notice = overlay.apply(overlay.NONE, msg, 1.0)
@@ -418,6 +431,129 @@ def test_a_question_is_not_a_notice():
         overlay.message("prompt", text="Stop it?", seconds=4)
     with pytest.raises(ValueError):
         overlay.parse(b'{"op": "prompt", "text": "Stop it?", "seconds": 4}')
+
+
+# --- The join ring's menu ---------------------------------------------------
+
+def test_menu_message_valid():
+    assert overlay.message(
+        "menu", seconds=6, items=[{"id": "leave", "text": "Leave"}])["items"] == [
+            {"id": "leave", "text": "Leave"}]
+
+
+def test_a_menu_datagram_keeps_its_items():
+    data = overlay.encode({"op": "menu", "seconds": 6,
+                           "items": [{"id": "leave", "text": "Leave"}]})
+    assert overlay.parse(data)["items"] == [{"id": "leave", "text": "Leave"}]
+
+
+@pytest.mark.parametrize("items,seconds", [
+    ([], 6),                                             # nothing to tap
+    ([{"id": "leave", "text": "Leave"}] * 5, 6),         # more than the frame allows
+    ([{"id": "stop", "text": "Stop"}], 6),               # not a menu id
+    ([{"id": "leave", "text": ""}], 6),                  # no words
+    ([{"id": "leave", "text": "x" * 41}], 6),            # too long for a chip
+    ([{"id": "leave", "text": "Leave"}], 0),             # a menu has to end
+])
+def test_menu_message_rejects(items, seconds):
+    with pytest.raises(ValueError):
+        overlay.message("menu", seconds=seconds, items=items)
+
+
+MENU_ITEMS = [{"id": "leave", "text": "Leave"},
+              {"id": "close", "text": "Close YouTube"}]
+
+
+def _menu(now=0.0):
+    return overlay.apply(overlay.NONE, overlay.message("menu", seconds=6, items=MENU_ITEMS), now)
+
+
+def test_menu_boxes_inside_block():
+    # The chips are hit areas the server sees only through the frame file, so
+    # they must stay inside the block and start where the words do.
+    pill = overlay.pill
+    notice = _menu()
+    scale = 1080 / pill.ART_HEIGHT
+    boxes = overlay.menu_boxes(notice, 1920, 1080)
+    left, top, right, bottom = (v * scale for v in pill.tab_box()[:4])
+    assert [b[0] for b in boxes] == ["leave", "close"]
+    for _id, x, y, w, h in boxes:
+        assert x >= pill.TEXT_X * scale
+        assert left <= x and x + w <= right
+        assert top <= y and y + h <= bottom
+    (_, ax, _, aw, _), (_, bx, _, _bw, _) = boxes
+    assert ax + aw <= bx  # the chips do not overlap
+
+
+def test_menu_boxes_scale():
+    notice = _menu()
+    small = overlay.menu_boxes(notice, 1920, 1080)
+    big = overlay.menu_boxes(notice, 3840, 2160)
+    for (sid, sx, sy, sw, sh), (bid, bx, by, bw, bh) in zip(small, big):
+        assert sid == bid
+        for got, want in ((bx, 2 * sx), (by, 2 * sy), (bw, 2 * sw), (bh, 2 * sh)):
+            assert abs(got - want) <= 1
+
+
+def test_draw_menu_chips_are_the_hit_boxes(monkeypatch):
+    # The frame writes menu_boxes and the server taps those; the drawer must
+    # use the same rectangles, or a tap lands on a chip's edge or past it.
+    notice = _menu()
+    rects = []
+    real_rounded = overlay.rounded
+
+    def record(cr, x, y, w, h, r):
+        rects.append((x, y, w, h))
+        real_rounded(cr, x, y, w, h, r)
+
+    monkeypatch.setattr(overlay, "rounded", record)
+    overlay.draw_menu(_Cairo(), notice, 1.0, 0, 1920, 1080)
+    assert rects == [(x, y, w, h) for _id, x, y, w, h in overlay.menu_boxes(notice, 1920, 1080)]
+
+
+def test_frame_v2_roundtrip():
+    pixels = bytes(64)
+    data = overlay.encode_frame(1920, 1080, 0, 0, 4, 1, 16, pixels,
+                                items=[("leave", 10, 20, 30, 40)])
+    assert data[:8] == b"CDNOTE02"
+    assert overlay.decode_frame(data)["items"] == [("leave", 10, 20, 30, 40)]
+
+
+class _Image:
+    """The few pixels frame_bytes asks an image for; render() needs cairo."""
+    def get_width(self):
+        return 4
+
+    def get_height(self):
+        return 1
+
+    def get_stride(self):
+        return 16
+
+    def get_data(self):
+        return bytes(16)
+
+
+def test_frame_bytes_menu_has_items(monkeypatch):
+    # The server hit-tests the boxes in the file, so the drawer writes the same
+    # ids and a toast writes none. render() is cairo's; a stub image keeps this
+    # test of the frame's item trailer runnable where pycairo is not installed.
+    monkeypatch.setattr(overlay, "render", lambda notice, now, w, h: (0, 0, _Image()))
+    now = 1.0
+    notice = _menu(now)
+    shown = now + overlay.FADE_IN
+    frame = overlay.decode_frame(overlay.frame_bytes(notice, shown, 1920, 1080))
+    assert [item[0] for item in frame["items"]] == [
+        item[0] for item in overlay.menu_boxes(notice, 1920, 1080)]
+    toast = overlay.apply(overlay.NONE, overlay.message("toast", text="Hi", seconds=4), now)
+    assert overlay.decode_frame(overlay.frame_bytes(toast, shown, 1920, 1080))["items"] == []
+
+
+def test_menu_clear():
+    now = 3.0
+    notice = _menu(now)
+    assert overlay.apply(notice, overlay.parse(overlay.encode({"op": "clear"})),
+                         now + 1) == overlay.NONE
 
 
 class _Boxes(_Cairo):

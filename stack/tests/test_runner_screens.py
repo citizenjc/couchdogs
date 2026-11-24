@@ -2886,3 +2886,184 @@ def test_freshness_ignores_a_wall_clock_jump(env, docker, padd, clock, tv):
     s.set_local(1, 0)
     clock.now += screens_mod.LOCAL_FRESH * 100
     assert s.tv_home()["controller"] is None
+
+
+# --- the join ring's menu (ADR 0033) ----------------------------------------
+#
+# A joined device's own stream shows a ring; a tap opens this menu and a tap
+# on an item does it. The runner builds the menu (it knows the joined screen
+# and its front app) and carries out the item the server sends back.
+
+
+def joined_pair(screens, front=None, app="es-de"):
+    """DEVICE joined to OTHER; OTHER may have `app` in front."""
+    screens.open(DEVICE, 1280, 720, 60, name="Handheld")
+    screens.open(OTHER, 1280, 720, 60, name="Phone")
+    if front is not None:
+        screens.runner(OTHER).launch(front)
+    screens.join(DEVICE, OTHER)
+
+
+def test_menu_open_leave_only(screens, pills):
+    joined_pair(screens)
+    pills.clear()
+    screens.menu(DEVICE)
+    assert pills.wait(DEVICE)[-1] == (
+        DEVICE, {"op": "menu", "items": [{"id": "leave", "text": "Leave"}],
+                 "seconds": screens_mod.MENU_SECONDS})
+    assert screens._menus[DEVICE] == {"screen": OTHER, "app_id": None}
+
+
+def test_menu_open_with_close(env, screens, docker, pills):
+    add_recipe(env, "youtube",
+               "id: youtube\ntitle: YouTube\nimage: couchdogs-tube:local\nmem_limit: 1g\n")
+    docker.images.add("couchdogs-tube:local")
+    joined_pair(screens, "youtube")
+    pills.clear()
+    screens.menu(DEVICE)
+    assert pills.wait(DEVICE)[-1] == (
+        DEVICE, {"op": "menu",
+                 "items": [{"id": "leave", "text": "Leave"},
+                           {"id": "close", "text": "Close YouTube"}],
+                 "seconds": screens_mod.MENU_SECONDS})
+    assert screens._menus[DEVICE] == {"screen": OTHER, "app_id": "youtube"}
+
+
+def test_menu_not_joined(screens, pills):
+    screens.open(DEVICE, 1280, 720, 60)
+    with pytest.raises(screens_mod.ScreenError):
+        screens.menu(DEVICE)
+    assert pills.wait(DEVICE, count=0, timeout=0.1) == []
+
+
+def test_menu_leave(screens, pills):
+    joined_pair(screens)
+    screens.menu(DEVICE)
+    pills.wait(DEVICE)  # the open menu, before the queue is cleared
+    pills.clear()
+    home = screens.menu(DEVICE, "leave")
+    # Exactly go_home's effects: the join ended, padd was told, and the device
+    # hears "Left <screen>" (plus the menu's clear before it).
+    assert home["joined"] is None
+    assert screens.source(DEVICE)["screen"] == DEVICE
+    assert joins_sent(screens.padd)[-1] == {}
+    assert DEVICE not in screens._menus
+    assert pills.wait(DEVICE)[0] == (DEVICE, {"op": "clear"})
+    assert (DEVICE, "Left Phone", 4) in toasts(pills)
+
+
+def test_menu_close(screens, docker, pills):
+    joined_pair(screens, "es-de")
+    screens.menu(DEVICE)
+    pills.clear()
+    home = screens.menu(DEVICE, "close")
+    # The noted app goes, the device stays joined to that screen.
+    assert f"couchdogs-{OTHER}-es-de" not in docker.containers
+    assert home["joined"] == OTHER
+    assert screens.source(DEVICE)["screen"] == OTHER
+    assert DEVICE not in screens._menus
+    assert pills.wait(DEVICE)[-1] == (DEVICE, {"op": "clear"})
+
+
+def test_close_after_app_changed(env, screens, docker):
+    # The front changed after the menu opened: only the app noted then is
+    # stopped, and the app in front now is never the one a person named.
+    docker.images.add("couchdogs-tube:local")
+    joined_pair(screens, "es-de")
+    screens.menu(DEVICE)
+    assert screens._menus[DEVICE]["app_id"] == "es-de"
+    screens.runner(OTHER).launch("tube")  # now in front, es-de runs behind it
+    screens.menu(DEVICE, "close")
+    assert f"couchdogs-{OTHER}-es-de" not in docker.containers
+    assert docker.containers[f"couchdogs-{OTHER}-tube"]["state"] == "running"
+
+
+def test_close_after_the_noted_app_stopped(screens, docker):
+    joined_pair(screens, "es-de")
+    screens.menu(DEVICE)
+    screens.runner(OTHER).stop("es-de")
+    screens.runner(OTHER).launch("plex")  # a different app in front now
+    home = screens.menu(DEVICE, "close")
+    # The noted app is gone: nothing is stopped, and the device stays joined.
+    assert docker.containers[f"couchdogs-{OTHER}-plex"]["state"] == "running"
+    assert home["joined"] == OTHER
+
+
+def test_menu_item_without_open(screens, pills):
+    # No note (a runner restart, or the join ended under the menu): the pill
+    # is still told to clear, and nothing else happens to an unjoined device.
+    screens.open(DEVICE, 1280, 720, 60)
+    for item in ("leave", "close", "dismiss"):
+        pills.clear()
+        home = screens.menu(DEVICE, item)
+        assert home["joined"] is None
+        assert pills.wait(DEVICE)[-1] == (DEVICE, {"op": "clear"})
+    assert DEVICE not in screens._menus
+
+
+def test_menu_leave_without_note_still_leaves(screens, pills):
+    # The runner restarted while the menu showed: Leave still ends the join.
+    joined_pair(screens)
+    home = screens.menu(DEVICE, "leave")
+    assert home["joined"] is None
+    assert screens.source(DEVICE)["screen"] == DEVICE
+
+
+def test_a_join_that_ends_clears_the_open_menu(screens, pills):
+    joined_pair(screens)
+    screens.menu(DEVICE)
+    pills.wait(DEVICE)
+    pills.clear()
+    screens.set_joinable(OTHER, False)  # closed to joins: the join ends here
+    assert (DEVICE, {"op": "clear"}) in pills.wait(DEVICE)
+
+
+def test_menu_dismiss(screens, pills):
+    joined_pair(screens)
+    screens.menu(DEVICE)
+    pills.clear()
+    home = screens.menu(DEVICE, "dismiss")
+    assert home["joined"] == OTHER
+    assert DEVICE not in screens._menus
+    assert pills.wait(DEVICE)[-1] == (DEVICE, {"op": "clear"})
+
+
+def test_a_join_change_drops_the_menu_note(screens):
+    joined_pair(screens)
+    screens.menu(DEVICE)
+    screens.join(DEVICE, "tv")
+    assert DEVICE not in screens._menus
+    # And going Home drops it too.
+    screens.join(DEVICE, OTHER)
+    screens.menu(DEVICE)
+    screens.go_home(DEVICE)
+    assert DEVICE not in screens._menus
+
+
+def test_notice_menu_validation():
+    good = {"op": "menu", "seconds": 6,
+            "items": [{"id": "leave", "text": "Leave"},
+                      {"id": "close", "text": "Close YouTube"}]}
+    assert screens_mod._notice(good) == good
+    assert screens_mod._notice({**good, "items": [{"id": "stop", "text": "Stop"}]}) is None
+    assert screens_mod._notice({**good, "items": [{"id": "leave", "text": "Leave"}] * 5}) is None
+    assert screens_mod._notice({**good, "items": [{"id": "leave", "text": ""}]}) is None
+    assert screens_mod._notice({**good, "items": [{"id": "leave", "text": "x" * 41}]}) is None
+    assert screens_mod._notice({**good, "items": []}) is None
+    assert screens_mod._notice({**good, "items": [{"id": "leave"}]}) is None
+
+
+def test_close_text_keeps_the_chip_within_its_bound():
+    assert screens_mod.close_text("YouTube") == "Close YouTube"
+    long = screens_mod.close_text("x" * 60)
+    assert len(long) == screens_mod.MAX_MENU_TEXT and long.endswith("\u2026")
+
+
+def test_menu_over_http(server, screens):
+    joined_pair(screens)
+    assert request(server + f"/screens/{DEVICE}/menu", "POST", {})[0] == 200
+    # A value the menu does not offer, or one that is not even a string, is a
+    # bad request; the open note stays, so a right value can still follow.
+    assert request(server + f"/screens/{DEVICE}/menu", "POST", {"item": "stop"})[0] == 400
+    assert request(server + f"/screens/{DEVICE}/menu", "POST", {"item": 3})[0] == 400
+    assert DEVICE in screens._menus

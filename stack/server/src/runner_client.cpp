@@ -84,12 +84,25 @@ ScreenInfo HttpRunnerClient::open_screen(const std::string &device, int width, i
     request["name"] = name;
   }
 
-  return parse_screen(post("/screens", boost::json::serialize(request)));
+  return parse_screen(post("/screens", boost::json::serialize(request), timeout_));
 }
 
 void HttpRunnerClient::release_screen(const std::string &device) {
   // The device id is `d` plus hex (device_id), so it needs no escaping in a path.
-  (void)post("/screens/" + device + "/release", "{}");
+  (void)post("/screens/" + device + "/release", "{}", timeout_);
+}
+
+void HttpRunnerClient::menu(const std::string &device, const std::string &item) {
+  // {} opens it; a named item carries it out or dismisses it. Opening only reads
+  // what is in front, so the short timeout keeps a hung runner from parking the
+  // detached menu thread; an item may stop an app (a docker stop inside the
+  // request), which outlasts the short one, so it gets the normal timeout.
+  boost::json::object request;
+  if (!item.empty()) {
+    request["item"] = item;
+  }
+  (void)post("/screens/" + device + "/menu", boost::json::serialize(request),
+             item.empty() ? source_timeout_ : timeout_);
 }
 
 std::optional<ScreenInfo> HttpRunnerClient::source(const std::string &device) {
@@ -126,8 +139,9 @@ HttpRunnerClient::Answer HttpRunnerClient::request(const std::string &method,
   return {response->status_code, response->content.string()};
 }
 
-std::string HttpRunnerClient::post(const std::string &path, const std::string &body) {
-  auto answer = request("POST", path, body, timeout_);
+std::string HttpRunnerClient::post(const std::string &path, const std::string &body,
+                                   std::chrono::milliseconds timeout) {
+  auto answer = request("POST", path, body, timeout);
   if (!answer.status.starts_with("200")) {
     // The status only: the runner's body is its own business and the log this
     // ends up in must not grow a copy of it.

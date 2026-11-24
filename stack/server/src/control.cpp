@@ -115,6 +115,14 @@ struct Peer {
   /// This client's keyboard, for a lone Escape held as Home (ADR 0033, amended):
   /// which keys it holds down, and when its Escape became a hold.
   KeyHold keys;
+  /// A left press the join ring's menu took: its release is dropped and the flag
+  /// cleared. The press and release arrive as separate packets and the stream's
+  /// state may change between them, so the release never asks tap_at again.
+  bool left_eaten = false;
+  /// Touch fingers whose down the menu took: their moves, up and cancel are
+  /// dropped until the finger leaves (a tap that opened the menu, or did an item,
+  /// is not also a click in the app).
+  std::set<std::uint32_t> eaten_touches;
 };
 
 /// Work for the service thread, queued by threads that must not touch ENet: a
@@ -662,6 +670,37 @@ struct Control::Impl {
       auto datagram = op("button");
       datagram["button"] = static_cast<std::int64_t>(packet.button);
       datagram["down"] = input.type == pkts::MOUSE_BUTTON_PRESS;
+      // Only a left press can be a tap on the join ring or its menu (ADR 0033);
+      // right and middle clicks are never eaten and never open anything.
+      if (packet.button == 1) {
+        if (input.type == pkts::MOUSE_BUTTON_PRESS) {
+          // The click lands where the stream draws the pointer (a Moonlight
+          // client may send only relative moves).
+          Tap tap;
+          on_stream(state, [&](Stream &stream) {
+            const auto at = stream.pointer_position();
+            tap = stream.tap_at(at.first, at.second);
+          });
+          if (tap.kind == Tap::Kind::open_menu || tap.kind == Tap::Kind::item) {
+            sessions.menu(state.device, tap.kind == Tap::Kind::item ? tap.item : std::string());
+            // The menu took the press, so its release must not become a click in
+            // the app. The drawn pointer still shows.
+            state.left_eaten = true;
+            on_stream(state, [](Stream &stream) { stream.pointer_used(); });
+            break;
+          }
+          state.left_eaten = false;
+          if (tap.kind == Tap::Kind::dismiss) {
+            sessions.menu(state.device, "dismiss");
+            // The press itself goes on: dismissing the menu is not the app's
+            // click's end.
+          }
+        } else if (state.left_eaten) {
+          state.left_eaten = false;
+          on_stream(state, [](Stream &stream) { stream.pointer_used(); });
+          break;
+        }
+      }
       send_input(state, datagram, InputDelivery::kRetryWhenFull);
       on_stream(state, [](Stream &stream) { stream.pointer_used(); });
       break;
@@ -746,15 +785,49 @@ struct Control::Impl {
       if (event == nullptr) {
         return; // a hover or button-only event is not one of our fingers
       }
+      const auto id = static_cast<std::uint32_t>(boost::endian::little_to_native(packet.pointer_id));
+      const double x = clamp01(utils::from_netfloat(packet.x));
+      const double y = clamp01(utils::from_netfloat(packet.y));
+      const std::string_view kind(event);
+      // Only a finger going down asks the stream (ADR 0033): the menu takes that
+      // whole finger, so its move, up or cancel never becomes a click either.
+      if (packet.event_type == pkts::TOUCH_EVENT_CANCEL_ALL) {
+        // Cancel-all names no finger: forget ours and still send it on. The app
+        // may hold fingers the menu never saw (this one was eaten), and a cancel
+        // it does not get leaves them pressed in the app.
+        state.eaten_touches.clear();
+      } else if (kind == "down") {
+        // Android reuses finger ids 0 and 1. A down for an id this session still
+        // holds as eaten is a new finger whose up was lost, not the old one.
+        state.eaten_touches.erase(id);
+        Tap tap;
+        on_stream(state, [&](Stream &stream) { tap = stream.tap_at(x, y); });
+        if (tap.kind == Tap::Kind::open_menu || tap.kind == Tap::Kind::item) {
+          sessions.menu(state.device, tap.kind == Tap::Kind::item ? tap.item : std::string());
+          state.eaten_touches.insert(id);
+          on_stream(state, [&](Stream &stream) { stream.pointer_touched(x, y); });
+          break;
+        }
+        if (tap.kind == Tap::Kind::dismiss) {
+          sessions.menu(state.device, "dismiss");
+          // The down still reaches the app; the finger's moves and up follow it.
+        }
+      } else if (state.eaten_touches.contains(id)) {
+        if (kind == "up" || kind == "cancel") {
+          state.eaten_touches.erase(id);
+        }
+        on_stream(state, [&](Stream &stream) { stream.pointer_touched(x, y); });
+        break;
+      }
       auto datagram = op("touch");
-      datagram["id"] = static_cast<std::int64_t>(boost::endian::little_to_native(packet.pointer_id));
+      datagram["id"] = static_cast<std::int64_t>(id);
       datagram["event"] = std::string(event);
-      datagram["x"] = clamp01(utils::from_netfloat(packet.x));
-      datagram["y"] = clamp01(utils::from_netfloat(packet.y));
+      datagram["x"] = x;
+      datagram["y"] = y;
       // A finger going down, up or cancelled is state; a move is not.
-      send_input(state, datagram, std::string_view(event) == "move" ? InputDelivery::kDropWhenFull
-                                                                    : InputDelivery::kRetryWhenFull);
-      on_stream(state, [&](Stream &stream) { stream.pointer_touched(datagram["x"].as_double(), datagram["y"].as_double()); });
+      send_input(state, datagram, kind == "move" ? InputDelivery::kDropWhenFull
+                                                  : InputDelivery::kRetryWhenFull);
+      on_stream(state, [&](Stream &stream) { stream.pointer_touched(x, y); });
       break;
     }
     default:

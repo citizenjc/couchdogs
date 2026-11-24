@@ -6,12 +6,15 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <random>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include <notice_frame.hpp>
@@ -36,6 +39,26 @@ std::vector<std::uint8_t> frame_bytes(int root_w, int root_h, int x, int y, int 
     for (int col = 0; col < stride / 4; ++col) {
       out.insert(out.end(), bgra.begin(), bgra.end());
     }
+  }
+  return out;
+}
+
+/// The same frame with the v2 magic and the menu's item trailer: a count, then
+/// each id padded to 16 bytes and its box in root pixels.
+std::vector<std::uint8_t> frame_bytes_v2(
+    int root_w, int root_h, int x, int y, int w, int h, int stride, std::array<std::uint8_t, 4> bgra,
+    const std::vector<std::tuple<std::string, int, int, int, int>> &items) {
+  auto out = frame_bytes(root_w, root_h, x, y, w, h, stride, bgra);
+  std::memcpy(out.data(), couchdogs::kNoticeMagicV2, 8);
+  put32(out, static_cast<std::uint32_t>(items.size()));
+  for (const auto &[id, ix, iy, iw, ih] : items) {
+    std::array<std::uint8_t, 16> raw{};
+    std::memcpy(raw.data(), id.data(), std::min<std::size_t>(id.size(), raw.size()));
+    out.insert(out.end(), raw.begin(), raw.end());
+    put32(out, static_cast<std::uint32_t>(ix));
+    put32(out, static_cast<std::uint32_t>(iy));
+    put32(out, static_cast<std::uint32_t>(iw));
+    put32(out, static_cast<std::uint32_t>(ih));
   }
   return out;
 }
@@ -150,5 +173,79 @@ TEST_CASE("a notice drawn for the screen lands at the same place in a smaller ca
   REQUIRE(image != nullptr);
   CHECK(x == 24);
   CHECK(image->width == 40);
+  std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("a v2 notice frame carries the menu's item boxes", "[notice]") {
+  const auto bytes = frame_bytes_v2(1920, 1080, 10, 20, 4, 2, 16, {0, 0, 255, 255},
+                                    {{"leave", 100, 50, 300, 80}, {"close", 420, 50, 300, 80}});
+  const auto frame = couchdogs::parse_notice_frame(bytes);
+  REQUIRE(frame.has_value());
+  REQUIRE(frame->items.size() == 2);
+  CHECK(frame->items[0].id == "leave");
+  CHECK(frame->items[0].x == 100);
+  CHECK(frame->items[0].y == 50);
+  CHECK(frame->items[0].width == 300);
+  CHECK(frame->items[0].height == 80);
+  CHECK(frame->items[1].id == "close");
+  CHECK(frame->items[1].x == 420);
+  CHECK(frame->items[1].y == 50);
+  CHECK(frame->items[1].width == 300);
+  CHECK(frame->items[1].height == 80);
+}
+
+TEST_CASE("a v1 notice frame has no items", "[notice]") {
+  const auto frame = couchdogs::parse_notice_frame(frame_bytes(64, 64, 0, 0, 2, 2, 8, {0, 0, 0, 255}));
+  REQUIRE(frame.has_value());
+  CHECK(frame->items.empty());
+}
+
+TEST_CASE("a v2 frame with a cut item trailer is no notice", "[notice]") {
+  auto bytes = frame_bytes_v2(64, 64, 0, 0, 2, 2, 8, {0, 0, 0, 255},
+                             {{"leave", 1, 1, 10, 10}, {"close", 20, 1, 10, 10}});
+  // The count says two, but the second item is gone.
+  bytes.resize(bytes.size() - couchdogs::kNoticeItemSize);
+  CHECK_FALSE(couchdogs::parse_notice_frame(bytes).has_value());
+}
+
+TEST_CASE("a v2 frame with more items than the menu allows is no notice", "[notice]") {
+  const auto bytes = frame_bytes_v2(
+      64, 64, 0, 0, 2, 2, 8, {0, 0, 0, 255},
+      {{"leave", 1, 1, 10, 10}, {"close", 20, 1, 10, 10}, {"close", 40, 1, 10, 10},
+       {"close", 60, 1, 10, 10}, {"close", 80, 1, 10, 10}});
+  CHECK_FALSE(couchdogs::parse_notice_frame(bytes).has_value());
+}
+
+TEST_CASE("notice item boxes land where the menu drew them in a smaller capture", "[notice]") {
+  const auto dir = temp_dir();
+  const auto path = dir / couchdogs::kNoticeFileName;
+  write_file(path, frame_bytes_v2(1920, 1080, 0, 0, 2, 2, 8, {0, 0, 255, 255},
+                                  {{"leave", 100, 50, 300, 80}}));
+  couchdogs::NoticeReader reader(path);
+  REQUIRE(reader.poll() != nullptr);
+
+  const auto scaled = reader.items_for(1280, 720);
+  REQUIRE(scaled.size() == 1);
+  CHECK(scaled[0].id == "leave");
+  CHECK(std::abs(scaled[0].x - 67) <= 1);
+  CHECK(std::abs(scaled[0].y - 33) <= 1);
+  CHECK(std::abs(scaled[0].width - 200) <= 1);
+  CHECK(std::abs(scaled[0].height - 53) <= 1);
+
+  // At the screen's own size: the box as drawn.
+  const auto same = reader.items_for(1920, 1080);
+  REQUIRE(same.size() == 1);
+  CHECK(same[0].x == 100);
+  CHECK(same[0].y == 50);
+  CHECK(same[0].width == 300);
+  CHECK(same[0].height == 80);
+  std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("a missing notice frame file means no menu items", "[notice]") {
+  const auto dir = temp_dir();
+  couchdogs::NoticeReader reader(dir / couchdogs::kNoticeFileName);
+  CHECK(reader.poll() == nullptr);
+  CHECK(reader.items_for(1920, 1080).empty());
   std::filesystem::remove_all(dir);
 }

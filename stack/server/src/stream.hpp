@@ -27,6 +27,7 @@
 #include <span>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <boost/asio/ip/udp.hpp>
@@ -148,6 +149,15 @@ struct StreamFactory {
 /// The factory a served stream uses: PipeWire capture and libavcodec encoders.
 StreamFactory real_stream_factory();
 
+/// What a tap or left click on the stream did with the join ring's menu (ADR
+/// 0033): it passed through to the app, opened the menu, did one of its items,
+/// or dismissed the shown menu (which also passes to the app).
+struct Tap {
+  enum class Kind { pass, open_menu, item, dismiss } kind = Kind::pass;
+  /// The item id for Kind::item ("leave" or "close").
+  std::string item;
+};
+
 /// One device's stream: it waits for the client's pings, then turns the screen's
 /// frames into RTP packets at the negotiated rate, and the screen's audio into
 /// Opus packets.
@@ -210,6 +220,19 @@ public:
   /// Whether this stream shows the TV, and so marks its frames. For a test, and
   /// for the log line a join writes.
   bool on_tv() const;
+
+  /// A tap or left click at `fx`, `fy`, fractions of the frame: what it does
+  /// with the join ring's menu (ADR 0033). A shown menu's item box makes `item`;
+  /// a tap elsewhere while it shows dismisses the menu and still reaches the
+  /// app; the ring itself opens the menu; anything else passes. The menu boxes
+  /// and the ring's box come from the snapshot the video worker publishes after
+  /// each frame, so the control thread never touches the single-threaded
+  /// NoticeReader or Marker.
+  Tap tap_at(double fx, double fy);
+
+  /// Where the device's pointer is, as fractions of the frame, so a left click
+  /// can ask tap_at about its own position. Called from the control thread.
+  std::pair<double, double> pointer_position() const;
 
   /// A hold started or ended on the device whose screen this stream shows
   /// (`down`): the pill grows into "Leave" and its meter fills over `duration`,
@@ -416,6 +439,16 @@ private:
   /// alone. Always the stream's own screen, also while it shows another one.
   /// Empty when the stream has no screen socket (tests). Video worker only.
   std::optional<NoticeReader> notice_;
+  /// What tap_at needs, published by the video worker after each poll() because
+  /// NoticeReader and Marker are single-threaded: the menu's item boxes (and the
+  /// frame size they were scaled to) and the ring's drawn box. Under
+  /// marker_mutex_, which the control thread reads without touching either.
+  std::vector<NoticeItem> menu_items_;
+  int menu_width_ = 0;
+  int menu_height_ = 0;
+  bool ring_shown_ = false;
+  int ring_width_ = 0;
+  int ring_height_ = 0;
 };
 
 } // namespace couchdogs

@@ -15,6 +15,15 @@
 //   w, h, stride    u32   the box's size and bytes per row
 //   reserved        u32
 //   pixels          h * stride bytes of cairo ARGB32: B, G, R, A, premultiplied
+//
+// v2 ("CDNOTE02") is the same bytes, then the menu's item boxes, so a tap can
+// be matched to what the pill drew without the server drawing anything:
+//
+//   count           u32   0..4
+//   each item       32 bytes: id 16 bytes ASCII letters zero-padded, then
+//                           x, y i32 and w, h u32 in root pixels
+//
+// A v1 file still reads, with no items.
 
 #pragma once
 
@@ -22,20 +31,37 @@
 #include <filesystem>
 #include <optional>
 #include <span>
+#include <string>
 #include <utility>
+#include <vector>
 
 #include <marker.hpp>
 
 namespace couchdogs {
 
 inline constexpr char kNoticeMagic[] = "CDNOTE01";
+inline constexpr char kNoticeMagicV2[] = "CDNOTE02";
 inline constexpr std::size_t kNoticeHeaderSize = 40;
+inline constexpr std::size_t kNoticeMaxItems = 4;
+inline constexpr std::size_t kNoticeItemSize = 32;
+/// The count and the most item boxes a v2 trailer can hold.
+inline constexpr std::size_t kNoticeMaxTrailer = 4 + kNoticeMaxItems * kNoticeItemSize;
 /// The largest side a root or a pill may have; a pill is far smaller, a bigger
 /// number is a broken file.
 inline constexpr int kNoticeMaxSide = 8192;
 /// The largest pixel block read: a prompt at 4K is about 2 MB.
 inline constexpr std::size_t kNoticeMaxPixels = 32u << 20;
 inline constexpr const char *kNoticeFileName = "couchdogs-overlay.frame";
+
+/// One menu item's box on the root the pill was drawn for, as overlay.py
+/// reported it: the server only matches taps, it draws no menu.
+struct NoticeItem {
+  std::string id;
+  int x = 0;
+  int y = 0;
+  int width = 0;
+  int height = 0;
+};
 
 /// One notice frame: where it goes on the root it was drawn for, and its
 /// pixels as straight-alpha BGRA (the marker's layout).
@@ -45,6 +71,7 @@ struct NoticeFrame {
   int x = 0;
   int y = 0;
   MarkerImage image;
+  std::vector<NoticeItem> items;
 };
 
 /// The frame in `data`, or nothing when it is not a whole, sane frame. Never
@@ -56,6 +83,10 @@ std::optional<NoticeFrame> parse_notice_frame(std::span<const std::uint8_t> data
 class NoticeReader {
 public:
   explicit NoticeReader(std::filesystem::path path) : path_(std::move(path)) {}
+
+  /// The file this reader follows: the control thread stats it to tell a shown
+  /// menu from one whose file is already gone (tap_at).
+  const std::filesystem::path &path() const { return path_; }
 
   /// The notice to show now, or nullptr. Reads the file again only when its
   /// inode, time or size changed, so a still notice costs one stat a tick.
@@ -69,6 +100,14 @@ public:
   /// capture can be smaller than the root), with its position in that frame.
   /// Valid until the next call. nullptr when there is no notice.
   const MarkerImage *scaled_for(int width, int height, int &x, int &y);
+
+  /// The menu's item boxes from the last poll(), scaled from their root to a
+  /// frame of `width` x `height` exactly like scaled_for() scales the image.
+  /// Empty when there is no notice (or a v1 one). Same thread as poll() (the
+  /// stream's video worker); another thread reads a copy the video worker
+  /// publishes after each poll(). Ids are letters only (overlay.py's menu op):
+  /// any other id rejects the whole frame.
+  std::vector<NoticeItem> items_for(int width, int height) const;
 
 private:
   std::filesystem::path path_;

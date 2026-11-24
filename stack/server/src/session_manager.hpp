@@ -138,6 +138,13 @@ public:
   void set_hold(const std::string &device, bool down,
                 std::chrono::milliseconds duration = std::chrono::milliseconds{1000});
 
+  /// The join ring's menu on a joined device's stream (ADR 0033): an empty `item`
+  /// opens it, "leave", "close" or "dismiss" carries one out. Returns at once:
+  /// the runner call runs on its own short-lived thread, because a launch or a
+  /// screen update can hold the runner for up to 30 s and the control channel
+  /// must keep serving every other device's input.
+  void menu(const std::string &device, std::string item);
+
   /// The control channel's client is gone: ENet disconnected it, or it timed out,
   /// or it sent Moonlight's termination packet. A Moonlight client ends a session
   /// with a plain disconnect, so this is the usual way a stream ends.
