@@ -55,10 +55,11 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       than /inputs (no inputs listed)
   GET  /bluetooth                     {available, problem, scanning, devices:
                                       [{address, name, kind, paired, connected,
-                                      state}]}: the household's Bluetooth
+                                      battery, state}]}: the household's Bluetooth
                                       through the host's BlueZ (ADR 0038)
-  POST /bluetooth {op, address?}      scan (look for a minute), pair or forget
-                                      a listed device; the list after it.
+  POST /bluetooth {op, address?}      scan (look for a minute), pair,
+                                      disconnect or forget a listed device;
+                                      the list after it.
                                       Also under /screens/<device>/bluetooth
   POST /settings {joinable}           true | false: "Others can join this screen"
                                       (ADR 0027); off ends the joins there.
@@ -209,7 +210,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from dockerapi import Docker, DockerError
 from focus import Screen
 import storeindex
-from bluetooth import Bluetooth
+from bluetooth import ADDRESS as BT_ADDRESS, Bluetooth
 from install import DEFAULT_STATE_DIR, InstallError, Installer
 from runner import (APPS_DIR, HouseholdConflict, PaddClient, Runner, RunnerBusy, RunnerError, StoreBusy,
                     WrongCode, log, tv_on)
@@ -498,7 +499,9 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 return self.bluetooth_call(lambda: bluetooth.pair(address))
             if op == "forget":
                 return self.bluetooth_call(lambda: bluetooth.forget(address))
-            self.reply(400, {"error": 'expected {"op": "scan" | "pair" | "forget"}'})
+            if op == "disconnect":
+                return self.bluetooth_call(lambda: bluetooth.disconnect(address))
+            self.reply(400, {"error": 'expected {"op": "scan" | "pair" | "disconnect" | "forget"}'})
 
         def store_icon(self, raw: str):
             """An icon the verified index lists: the id, never a path."""
@@ -648,8 +651,16 @@ def _inputs(screens) -> dict[str, list[dict]] | None:
                 return None
             if battery is not None and not (_non_negative_int(battery) and battery <= 100):
                 return None
-            clean.append({"kind": item["kind"], "player": player, "battery": battery,
-                          "charging": item.get("charging") is True})
+            entry = {"kind": item["kind"], "player": player, "battery": battery,
+                     "charging": item.get("charging") is True}
+            # A host pad's Bluetooth address, for the BlueZ battery; the
+            # registry drops it before any home is built.
+            address = item.get("address")
+            if address is not None:
+                if not (isinstance(address, str) and BT_ADDRESS.match(address)):
+                    return None
+                entry["address"] = address
+            clean.append(entry)
         out[screen] = clean
     return out
 

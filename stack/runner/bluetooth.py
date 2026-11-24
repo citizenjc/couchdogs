@@ -34,6 +34,7 @@ import time
 
 ADAPTER = "org.bluez.Adapter1"
 DEVICE = "org.bluez.Device1"
+BATTERY = "org.bluez.Battery1"
 BLUEZ = "org.bluez"
 # HID over classic Bluetooth and HID over GATT (BLE).
 INPUT_UUIDS = {"00001124-0000-1000-8000-00805f9b34fb", "00001812-0000-1000-8000-00805f9b34fb"}
@@ -162,6 +163,7 @@ def parse(objects: dict) -> tuple[str | None, bool, list[dict]]:
         if not ADDRESS.match(address):
             continue
         rssi = _value(props, "RSSI")
+        percent = _value(ifaces.get(BATTERY, {}), "Percentage")
         devices.append({
             "path": dev_path, "address": address,
             "name": clean_name(_value(props, "Alias")) or clean_name(_value(props, "Name")),
@@ -174,6 +176,10 @@ def parse(objects: dict) -> tuple[str | None, bool, list[dict]]:
             "connected": bool(_value(props, "Connected", False)),
             "near": isinstance(rssi, int),
             "rssi": rssi if isinstance(rssi, int) else -999,
+            # BlueZ's battery plugin (GATT battery service, or HFP/AVRCP
+            # reports): a second source for a pad whose kernel driver gives
+            # Linux none (home polish 4).
+            "battery": min(max(percent, 0), 100) if isinstance(percent, int) else None,
         })
     return path, bool(_value(props_of(objects, path), "Discovering", False)), devices
 
@@ -207,6 +213,7 @@ class Bluetooth:
         self.view_lock = threading.Lock()
         self.known = False
         self._home_state: tuple[bool, str, str | None] = (True, "", None)
+        self._batteries: dict[str, int] = {}  # connected address -> percent
         self.bus = None
         self.bus_failed_at = None
         self.adapter = None
@@ -273,8 +280,17 @@ class Bluetooth:
     def _set_home(self) -> None:
         """Publish what the home reads. The caller holds self.lock."""
         state = self._home_now()
+        batteries = {d["address"]: d["battery"] for d in self.devices
+                     if d["connected"] and d["battery"] is not None}
         with self.view_lock:
             self._home_state = state
+            self._batteries = batteries
+
+    def batteries(self) -> dict[str, int]:
+        """{address: percent} for connected devices BlueZ has a battery for.
+        Read by every home's input indicator: never waits for a tick."""
+        with self.view_lock:
+            return dict(self._batteries)
 
     def forever(self, stop: threading.Event, every: float = 2.0) -> None:
         if self.bus_factory is JeepneyBus:
@@ -515,6 +531,7 @@ class Bluetooth:
                 "devices": [{"address": d["address"],
                              "name": d["name"] if d["name"] and not ADDRESS_TEXT.match(d["name"]) else None,
                              "kind": d["kind"], "paired": d["paired"], "connected": d["connected"],
+                             "battery": d["battery"] if d["connected"] else None,
                              "state": self.jobs.get(d["address"])} for d in listed],
             }
 
@@ -546,6 +563,22 @@ class Bluetooth:
             self.jobs.pop(device["address"], None)
             # Forgotten on purpose: auto-pair must not take it straight back.
             self.tried[device["address"]] = self.clock()
+        self.tick()
+        return self.view()
+
+    def disconnect(self, address) -> dict:
+        """Drop a paired device's link, keeping the pairing (it reconnects on
+        its next press)."""
+        with self.lock:
+            device = self._known(address)
+            if not device["connected"]:
+                raise ValueError("not connected")
+            if self.bus is None:
+                raise LookupError("Bluetooth is not reachable")
+            try:
+                self.bus.call(device["path"], DEVICE, "Disconnect", timeout=CONNECT_TIMEOUT)
+            except BusError as e:
+                raise LookupError(f"could not disconnect it ({e.name or e})") from None
         self.tick()
         return self.view()
 

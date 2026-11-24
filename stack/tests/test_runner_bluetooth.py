@@ -75,6 +75,8 @@ class FakeBus:
             self.objects[path][bt.DEVICE]["Bonded"] = v("b", not self.no_bond)
         elif method == "Connect":
             self.objects[path][bt.DEVICE]["Connected"] = v("b", True)
+        elif method == "Disconnect":
+            self.objects[path][bt.DEVICE]["Connected"] = v("b", False)
         elif method == "RemoveDevice":
             del self.objects[body[0]]
         return ()
@@ -286,6 +288,36 @@ def test_forget_removes_and_is_not_auto_paired_back(bus, clock):
     assert blue.jobs_run == []
 
 
+def test_battery_from_bluez_for_connected_devices(bus, clock):
+    path = bus.add(PAD, name="Pad", icon="input-gaming", paired=True, connected=True, rssi=None)
+    bus.objects[path][bt.BATTERY] = {"Percentage": v("y", 64)}
+    asleep = bus.add(MOUSE, name="Mouse", icon="input-mouse", paired=True, rssi=None)
+    bus.objects[asleep][bt.BATTERY] = {"Percentage": v("y", 30)}
+    bus.add(REMOTE, name="Remote", icon="input-gaming", paired=True, connected=True, rssi=None)
+    blue = make(bus, clock, auto=False)
+    assert blue.batteries() == {}  # nothing known before the first tick
+    blue.tick()
+    assert blue.batteries() == {PAD: 64}
+    batteries = {d["name"]: d["battery"] for d in blue.view()["devices"]}
+    assert batteries == {"Pad": 64, "Remote": None, "Mouse": None}
+
+
+def test_disconnect_keeps_the_pairing(bus, clock):
+    path = bus.add(PAD, name="Pad", icon="input-gaming", paired=True, connected=True, rssi=None)
+    blue = make(bus, clock, auto=False)
+    blue.tick()
+    view = blue.disconnect(PAD)
+    assert (path, "Disconnect", ()) in bus.calls
+    assert [(d["paired"], d["connected"]) for d in view["devices"]] == [(True, False)]
+    with pytest.raises(ValueError):
+        blue.disconnect(PAD)  # not connected any more
+    bus.objects[path][bt.DEVICE]["Connected"] = v("b", True)
+    blue.tick()
+    bus.fail["Disconnect"] = bt.BusError("x", "org.bluez.Error.Failed")
+    with pytest.raises(LookupError):
+        blue.disconnect(PAD)
+
+
 def test_forget_refused_by_bluez(bus, clock):
     bus.add(PAD, name="Pad", icon="input-gaming", paired=True)
     bus.fail["RemoveDevice"] = bt.BusError("x", "org.bluez.Error.DoesNotExist")
@@ -430,8 +462,17 @@ def test_api_lists_scans_pairs_and_forgets(api_url, bus):
     assert code == 200 and body["devices"][0]["state"] == "pairing"
     run_jobs(blue)
     blue.tick()
+    assert body_of(request(url + "/bluetooth"))["devices"][0]["connected"] is True
+    code, body = request(url + "/bluetooth", "POST", {"op": "disconnect", "address": REMOTE})
+    assert code == 200 and body["devices"][0]["connected"] is False
     code, body = request(url + "/bluetooth", "POST", {"op": "forget", "address": REMOTE})
     assert code == 200 and body["devices"] == []
+
+
+def body_of(reply):
+    code, body = reply
+    assert code == 200
+    return body
 
 
 def test_api_errors(api_url, bus):

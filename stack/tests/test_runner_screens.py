@@ -2725,6 +2725,21 @@ def test_every_home_lists_the_inputs_playing_on_it(screens, clock):
     assert screens.tv_home()["inputs"] == [] and screens.home(DEVICE)["inputs"] == []
 
 
+def test_a_pad_without_a_kernel_battery_takes_bluezs_and_no_page_sees_its_address(screens):
+    class Bt:
+        def batteries(self):
+            return {"AA:BB:CC:DD:EE:01": 64, "AA:BB:CC:DD:EE:02": 20}
+
+    screens.bluetooth = Bt()
+    pad = {"kind": "pad", "player": 1, "battery": None, "charging": False}
+    screens.set_inputs(2, 0, {"tv": [
+        dict(pad, address="AA:BB:CC:DD:EE:01"),
+        dict(pad, player=2, battery=90, address="AA:BB:CC:DD:EE:02"),  # the kernel's first
+        dict(pad, player=3, address="AA:BB:CC:DD:EE:03")]})  # BlueZ has none
+    assert screens.tv_home()["inputs"] == [dict(pad, battery=64), dict(pad, player=2, battery=90),
+                                           dict(pad, player=3)]
+
+
 def test_a_device_home_never_has_the_controller_field(screens):
     screens.open(DEVICE, 1280, 720, 60)
     assert "controller" not in screens.home(DEVICE)

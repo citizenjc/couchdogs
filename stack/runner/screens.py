@@ -977,12 +977,25 @@ class Screens:
 
     def _screen_inputs(self, screen: str) -> list[dict]:
         """The inputs playing on `screen`, or none when padd's last post is
-        stale (padd down: no pad works then)."""
+        stale (padd down: no pad works then). A pad whose kernel driver gives
+        no battery takes BlueZ's (Battery1) by its address; the address never
+        reaches a page (home polish 4)."""
         with self._lock:
             at = self._local_at
             if at is None or self.mono() - at > LOCAL_FRESH:
                 return []
-            return list(self._inputs.get(screen, []))
+            items = list(self._inputs.get(screen, []))
+        batteries = {}
+        if self.bluetooth is not None and any("address" in item for item in items):
+            batteries = self.bluetooth.batteries()
+        out = []
+        for item in items:
+            item = dict(item)
+            address = item.pop("address", None)
+            if item.get("battery") is None and address in batteries:
+                item["battery"] = batteries[address]
+            out.append(item)
+        return out
 
     def _local_inputs(self) -> int | None:
         """pads + keys from a fresh count, 0 from a stale one, or None while no
