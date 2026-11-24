@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke="#FAF7F2" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
-  <!-- Couchdogs' own: an eye, for who watches this screen (light: it sits on the charcoal page beside the logo block). -->
+  <!-- Couchdogs' own: an eye, for who watches this screen (cream: it sits on the charcoal page, dimmed to the clock's grey by the header CSS). -->
   <path d="M4 32c7-12 17-18 28-18s21 6 28 18c-7 12-17 18-28 18S11 44 4 32z"/>
   <circle cx="32" cy="32" r="8"/>
 </svg>

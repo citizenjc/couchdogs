@@ -42,22 +42,26 @@ header { display: flex; align-items: center; gap: 3vw; height: var(--top-h); pad
 #page { margin: 0; display: flex; align-items: center; gap: 1.4vh; padding-left: 2.4vh;
         border-left: .3vh solid rgba(19, 32, 61, .25); font: 700 3.4vh Quicksand, system-ui, sans-serif; }
 #page img { height: 4.4vh; }
-/* Who watches this screen: an eye and the count; a click opens the Join page
-   on its "Watching your screen" row. The clock stays on the right. */
-#with { margin: 0 auto 0 0; display: flex; align-items: center; gap: .8vh;
-        font: 700 2.6vh Quicksand, system-ui, sans-serif; color: var(--dim); }
+/* The right-hand group, in the clock's look (grey, its size, round ends):
+   who watches this screen (an eye and the count; a click opens the Join page
+   on its "Watching your screen" row), then the inputs, then the clock. The
+   glyphs are cream line drawings shared with the cards; .62 over --bg gives
+   the clock's grey, since Servo draws an SVG <img> without currentColor. */
+#with { margin: 0 0 0 auto; display: flex; align-items: center; gap: .8vh;
+        font: 700 3.4vh Quicksand, system-ui, sans-serif; color: var(--dim); }
 #with.watched { cursor: pointer; }
+#with .glyph, #inputs .glyph, #inputs .bolt { opacity: .62; }
 #with .glyph { height: 3.6vh; }
 /* The inputs playing on this screen (ADR 0038 amendment), left of the clock:
    a glyph per input, a pad's player number, its battery as 4 bars (amber at
    one, a bolt while charging). With nothing on the TV: a dim pad and what
    auto-pair is doing. */
 #inputs { margin: 0; display: flex; align-items: center; gap: 2.2vh;
-          font: 700 2.4vh Quicksand, system-ui, sans-serif; color: var(--dim); }
+          font: 700 3.4vh Quicksand, system-ui, sans-serif; color: var(--dim); }
 #inputs .input { display: flex; align-items: center; gap: .6vh; }
 #inputs .glyph { height: 3.6vh; }
-#inputs .none .glyph { opacity: .45; }
-#inputs .words { margin-left: .6vh; }
+#inputs .none .glyph { opacity: .3; }
+#inputs .words { margin-left: .6vh; font-size: 2.6vh; }
 /* The battery's 4 bars, also on the Bluetooth card's rows. */
 .battery { display: flex; align-items: flex-end; gap: .25vh; height: 2.2vh; margin-left: .4vh; }
 .battery .cell { width: .55vh; background: rgba(250, 247, 242, .25); border-radius: .15vh; }
@@ -65,7 +69,12 @@ header { display: flex; align-items: center; gap: 3vw; height: var(--top-h); pad
 .battery .cell:nth-child(3) { height: 80%; } .battery .cell:nth-child(4) { height: 100%; }
 .battery .cell.on { background: var(--text); }
 .battery.low .cell.on { background: #F5B83D; }
-#inputs .bolt { height: 2.2vh; }
+/* In the header: the clock's grey, round like its strokes. */
+#inputs .battery { height: 2.6vh; gap: .3vh; }
+#inputs .battery .cell { width: .7vh; border-radius: .35vh; background: rgba(163, 166, 176, .3); }
+#inputs .battery .cell.on { background: var(--dim); }
+#inputs .battery.low .cell.on { background: #F5B83D; }
+#inputs .bolt { height: 2.4vh; }
 #clock { margin: 0; font: 700 3.4vh Quicksand, system-ui, sans-serif; color: var(--dim); }
 
 /* min-height 0 lets the grid shrink below its content in the flex column;
