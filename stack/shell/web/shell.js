@@ -328,6 +328,7 @@ function drawInputs() {
     kids.push(item);
   }
   box.replaceChildren(...kids);
+  box.hidden = !kids.length; // an empty slot would still take the header's gap
 }
 
 // The household values every home carries (ADR 0029): the page groups its apps
@@ -366,6 +367,7 @@ function drawWatchers() {
   if (!slot) return;
   if (!watchers.length || wizard) {
     slot.replaceChildren();
+    slot.hidden = true; // as drawInputs: no gap for an empty slot
     slot.className = "";
     slot.onclick = null;
     return;
@@ -375,6 +377,7 @@ function drawWatchers() {
   eye.alt = "watching";
   slot.replaceChildren(eye, el("span", "count", String(watchers.length)));
   slot.className = "watched";
+  slot.hidden = false;
   slot.onclick = openWatchers;
 }
 
