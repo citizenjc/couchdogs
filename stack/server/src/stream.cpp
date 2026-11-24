@@ -341,6 +341,7 @@ Tap Stream::tap_at(double fx, double fy) {
   bool ring = false;
   int ring_width = 0;
   int ring_height = 0;
+  bool joined = false;
   {
     std::lock_guard lock(marker_mutex_);
     items = menu_items_;
@@ -349,6 +350,7 @@ Tap Stream::tap_at(double fx, double fy) {
     ring = ring_shown_;
     ring_width = ring_width_;
     ring_height = ring_height_;
+    joined = joined_;
   }
   // A shown menu's file can be gone before the next frame notices: poll() runs
   // only per captured frame, and a still screen repeats the same one. The stat is
@@ -377,7 +379,7 @@ Tap Stream::tap_at(double fx, double fy) {
       tap.kind = Tap::Kind::dismiss;
       return tap;
     }
-    if (ring && x >= 0 && y >= 0 && x < ring_width && y < ring_height) {
+    if (ring && joined && x >= 0 && y >= 0 && x < ring_width && y < ring_height) {
       Tap tap;
       tap.kind = Tap::Kind::open_menu;
       return tap;

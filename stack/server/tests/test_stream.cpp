@@ -976,3 +976,33 @@ TEST_CASE("expired_menu_passes: a menu whose file is gone passes the tap in the 
   stream.stop();
   std::filesystem::remove_all(run);
 }
+
+TEST_CASE("a ring snapshot after a leave passes a top-left tap in the stream", "[stream][tap]") {
+  couchdogs::RtpPorts ports(0, 0);
+  fake::Parts parts;
+  parts.frame_width = 640;
+  parts.frame_height = 360;
+  auto stream_settings = settings();
+  stream_settings.marker_words = 0ms;
+  // Slow enough that the snapshot from before the leave is still what tap_at
+  // reads when the tap arrives.
+  stream_settings.config.fps = 2;
+  couchdogs::Stream stream(stream_settings, ports, parts.factory());
+  fake::ClientSocket client;
+
+  stream.start();
+  stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
+  require_first_idr(client);
+  REQUIRE(stream.switch_source("/run/couchdogs-tv/pipewire-0", true, true));
+  const auto before = parts.video->calls();
+  REQUIRE(parts.video->wait_for_calls(before + 2, 5s));
+  // The live snapshot still says the ring is there.
+  REQUIRE(stream.tap_at(0.01, 0.01).kind == couchdogs::Tap::Kind::open_menu);
+
+  // The device leaves: joined_ is false at once, but the ring's box stays in the
+  // snapshot until the next frame. A top-left tap must pass, not open a menu on
+  // a screen the device no longer shows.
+  REQUIRE(stream.switch_source("/run/couchdogs-screens/dtest/run/pipewire-0", false));
+  CHECK(stream.tap_at(0.01, 0.01).kind == couchdogs::Tap::Kind::pass);
+  stream.stop();
+}

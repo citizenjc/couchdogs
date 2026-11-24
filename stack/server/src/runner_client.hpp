@@ -94,7 +94,8 @@ private:
 
   /// One POST with a JSON body, answering the response body. Throws
   /// std::runtime_error as request() does, and on a status that is not 200.
-  std::string post(const std::string &path, const std::string &body);
+  std::string post(const std::string &path, const std::string &body,
+                   std::chrono::milliseconds timeout);
 
   /// The runner's base url without a trailing slash.
   std::string url_;

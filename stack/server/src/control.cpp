@@ -792,14 +792,14 @@ struct Control::Impl {
       // Only a finger going down asks the stream (ADR 0033): the menu takes that
       // whole finger, so its move, up or cancel never becomes a click either.
       if (packet.event_type == pkts::TOUCH_EVENT_CANCEL_ALL) {
-        if (!state.eaten_touches.empty()) {
-          // Every finger is cancelled, including the menu's: the app never knew
-          // that one, so there is nothing for it to cancel.
-          state.eaten_touches.clear();
-          on_stream(state, [&](Stream &stream) { stream.pointer_touched(x, y); });
-          break;
-        }
+        // Cancel-all names no finger: forget ours and still send it on. The app
+        // may hold fingers the menu never saw (this one was eaten), and a cancel
+        // it does not get leaves them pressed in the app.
+        state.eaten_touches.clear();
       } else if (kind == "down") {
+        // Android reuses finger ids 0 and 1. A down for an id this session still
+        // holds as eaten is a new finger whose up was lost, not the old one.
+        state.eaten_touches.erase(id);
         Tap tap;
         on_stream(state, [&](Stream &stream) { tap = stream.tap_at(x, y); });
         if (tap.kind == Tap::Kind::open_menu || tap.kind == Tap::Kind::item) {

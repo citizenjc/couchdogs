@@ -1331,3 +1331,72 @@ TEST_CASE("a right click on the join ring passes on the control channel", "[cont
   CHECK(press->as_object().at("down").as_bool());
   CHECK(fixture.runner.menus().empty());
 }
+
+TEST_CASE("a cancel-all still reaches the app when the menu holds a finger on the control channel",
+          "[control][input]") {
+  Fixture fixture;
+  FakePadd padd_socket(fixture.dir.path);
+  const auto target = fixture.launch();
+  write_notice(fixture.screen_socket("dtest").parent_path(),
+               menu_frame(64, 64, {{"close", 20, 20, 20, 20}}));
+  const auto stream = start_stream(fixture, target);
+  FakeInput device(fixture.screen_socket("dtest"));
+  FakeClient client(fixture.control.port(), target.connect_data, launch_request().aes_key);
+  REQUIRE(client.wait_connected(5s));
+
+  // Finger 0 lands on an item and is the menu's: the app never hears its down.
+  client.send(touch(pkts::TOUCH_EVENT_DOWN, 0, 30.0f / 64.0f, 30.0f / 64.0f));
+  REQUIRE(wait_until([&] { return !fixture.runner.menus().empty(); }));
+  CHECK_FALSE(receive_json(device, 300ms).has_value());
+
+  // Finger 1 lands away from the item: that down is the app's own.
+  client.send(touch(pkts::TOUCH_EVENT_DOWN, 1, 0.9f, 0.9f));
+  const auto app_down = receive_json(device, 5s);
+  REQUIRE(app_down.has_value());
+  CHECK(app_down->as_object().at("id").as_int64() == 1);
+
+  // Cancelling every finger must still reach the app, or its finger 1 stays
+  // pressed there. The menu's own finger 0 is forgotten.
+  client.send(touch(pkts::TOUCH_EVENT_CANCEL_ALL, 0, 0.0f, 0.0f));
+  const auto cancel = receive_json(device, 5s);
+  REQUIRE(cancel.has_value());
+  CHECK(cancel->as_object().at("op") == "touch");
+  CHECK(cancel->as_object().at("event") == "cancel");
+}
+
+TEST_CASE("a reused finger id is not stuck eaten on the control channel", "[control][input]") {
+  Fixture fixture;
+  FakePadd padd_socket(fixture.dir.path);
+  const auto target = fixture.launch();
+  const auto run = fixture.screen_socket("dtest").parent_path();
+  write_notice(run, menu_frame(64, 64, {{"close", 20, 20, 20, 20}}));
+  const auto stream = start_stream(fixture, target);
+  FakeInput device(fixture.screen_socket("dtest"));
+  FakeClient client(fixture.control.port(), target.connect_data, launch_request().aes_key);
+  REQUIRE(client.wait_connected(5s));
+
+  // Android reuses finger ids 0 and 1. Finger 0 opens an item and its up is lost
+  // (the menu's file goes before it arrives).
+  client.send(touch(pkts::TOUCH_EVENT_DOWN, 0, 30.0f / 64.0f, 30.0f / 64.0f));
+  REQUIRE(wait_until([&] { return !fixture.runner.menus().empty(); }));
+  CHECK_FALSE(receive_json(device, 300ms).has_value());
+  std::filesystem::remove(run / couchdogs::kNoticeFileName);
+
+  // A new finger reusing id 0 now passes: its down, move and up all reach the
+  // app instead of being dropped as the old eaten finger.
+  client.send(touch(pkts::TOUCH_EVENT_DOWN, 0, 0.5f, 0.5f));
+  const auto down = receive_json(device, 5s);
+  REQUIRE(down.has_value());
+  CHECK(down->as_object().at("event") == "down");
+  CHECK(down->as_object().at("id").as_int64() == 0);
+
+  client.send(touch(pkts::TOUCH_EVENT_MOVE, 0, 0.6f, 0.6f));
+  const auto move = receive_json(device, 5s);
+  REQUIRE(move.has_value());
+  CHECK(move->as_object().at("event") == "move");
+
+  client.send(touch(pkts::TOUCH_EVENT_UP, 0, 0.6f, 0.6f));
+  const auto up = receive_json(device, 5s);
+  REQUIRE(up.has_value());
+  CHECK(up->as_object().at("event") == "up");
+}
