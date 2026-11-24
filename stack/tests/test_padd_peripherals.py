@@ -418,3 +418,9 @@ def test_router_typing_on():
     assert not r.typing_on("tv")
     r.set_front("tv", "couchdogs-tv-vacuumtube", "short")
     assert r.typing_on("tv")
+
+
+def test_input_kind():
+    assert p.input_kind(KEYBOARD, True, False) == "keyboard"
+    assert p.input_kind({p.EV_KEY: [103, 108, 28, 1]}, True, False) == "remote"  # arrows, OK, Back
+    assert p.input_kind(MOUSE, False, True) == "mouse"

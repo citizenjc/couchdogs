@@ -146,6 +146,10 @@ class FakeScreens:
         self.tv.calls.append(("set_local", pads, keys))
         return {}
 
+    def set_inputs(self, pads, keys, screens):
+        self.tv.calls.append(("set_inputs", pads, keys, screens))
+        return {}
+
     # The one launch path the bare /launch uses, so the screen's Controls hint
     # could follow it (ADR 0033); the fake screen has no settings for it.
     def launch(self, screen, app_id, confirm_stop=False, own=False):
@@ -943,6 +947,21 @@ def test_local_route_records_the_counts_and_refuses_junk(internal, fake):
                  {"pads": True, "keys": 0}, {"pads": 1.0, "keys": 0}, {"pads": 1, "keys": None}):
         assert request(internal + "/local", "POST", body)[0] == 400, body
     assert ("set_local", -1, 0) not in fake.calls
+
+
+def test_inputs_route_records_each_screen_and_refuses_junk(internal, fake):
+    # padd's POST /inputs: the counts and each screen's controller indicator.
+    pad = {"kind": "pad", "player": 1, "battery": 40, "charging": True}
+    body = {"pads": 1, "keys": 0, "screens": {"tv": [pad, {"kind": "keyboard", "player": None}]}}
+    assert request(internal + "/inputs", "POST", body) == (200, {})
+    assert ("set_inputs", 1, 0, {"tv": [pad, {"kind": "keyboard", "player": None,
+                                              "battery": None, "charging": False}]}) in fake.calls
+    for junk in ({"pads": 1, "keys": 0}, {"pads": 1, "keys": 0, "screens": []},
+                 {"pads": 1, "keys": 0, "screens": {"tv": [{"kind": "joystick"}]}},
+                 {"pads": 1, "keys": 0, "screens": {"tv": [dict(pad, battery=101)]}},
+                 {"pads": 1, "keys": 0, "screens": {"tv": [dict(pad, player="1")]}},
+                 {"pads": -1, "keys": 0, "screens": {}}):
+        assert request(internal + "/inputs", "POST", junk)[0] == 400, junk
 
 
 def test_notify_draws_a_pill_and_answers_shown(internal, fake):

@@ -78,3 +78,22 @@ a phone can pair a remote that auto-pair skipped.
 
 Not chosen: a modal card (it would take the joiner's home too), and the panel
 on every home (a device's screen is driven by the device it streams to).
+
+## Amendment (2026-11-24): the header shows every input, the panel goes
+
+The owner asked for "an indicator of how many controllers we have, possibly
+batteries, like some consoles do", and called the "No controller" box "another
+brand new plain box". The panel is gone. The header, left of the clock, shows
+one glyph per input that plays on that screen now (pad, remote, keyboard,
+mouse), pads with their player number, and 4 battery bars where the input
+reports one (amber at one bar, a bolt while charging; no toast). Every home
+shows its own, a device's included; a device's own keyboard and mouse are the
+device and are not listed. With nothing on the TV the same spot shows a dim
+pad and the auto-pair words ("Pair a controller", "Pairing <name>…", "Plug in
+a controller"). padd's `POST /local` counts became `POST /inputs`
+(`{pads, keys, screens: {screen: [{kind, player, battery, charging}]}}`, on
+change and every 30 s); host pads read the kernel's `power_supply`, a device's
+pads Moonlight's `CONTROLLER_BATTERY`, which the server forwards to padd as op
+`battery`. Auto-pair logs why it skips a near unpaired input, once per change
+of reason, to find why a pair took long. Not chosen: BlueZ `Battery1` (no link
+to a player number) and drawing it into the stream (the shell owns the header).

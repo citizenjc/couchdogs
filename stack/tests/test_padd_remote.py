@@ -617,3 +617,22 @@ def test_a_keyboard_escape_hold_arrives_as_a_hold_without_a_pad(rig):
     remote.remote_message({"op": "hold_start"})
     assert len(remote._logged) == 1
     assert rig.home == [DEVICE]
+
+
+def test_a_remote_battery_is_kept_per_pad_until_it_leaves(rig):
+    remote = Remote(rig.router)
+    remote.remote_message(arrive())
+    key = f"remote:{DEVICE}:0"
+    assert remote.battery(key) == (None, False)
+    remote.remote_message({"op": "battery", "device": DEVICE, "pad": 0, "percent": 55,
+                           "charging": True})
+    assert remote.battery(key) == (55, True)
+    remote.remote_message({"op": "battery", "device": DEVICE, "pad": 0, "percent": None,
+                           "charging": False})
+    assert remote.battery(key) == (None, False)
+    remote.remote_message({"op": "battery", "device": DEVICE, "pad": 0, "percent": 900,
+                           "charging": "yes"})
+    assert remote.battery(key) == (100, False)  # clamped, only true is charging
+    remote.remote_message({"op": "leave", "device": DEVICE, "pad": 0})
+    assert remote.battery(key) == (None, False)
+    assert key not in remote._battery

@@ -1,4 +1,4 @@
-"""stack/shell/web/shell.js: the TV's "No controller" panel and wizard page.
+"""stack/shell/web/shell.js: the header's inputs indicator and the wizard's controller page.
 
 Same method as test_wizard_shell_js.py: the page runs in Node with a stub
 document, its own functions are asked directly, and `fetch` is scripted.
@@ -76,9 +76,22 @@ const run = (code) => vm.runInContext(code, sandbox);
 const tick = () => new Promise((r) => setImmediate(r));
 const out = {};
 
-function panel() {
-  const box = elm("controller");
-  return { hidden: box.hidden, words: textOf(box).replace(/\s+/g, " ").trim() };
+// The header's inputs, one entry per drawn input.
+function indicator() {
+  return elm("inputs").kids.map((item) => {
+    const find = (cls) => item.kids.find((k) => (k.className || "").split(" ").includes(cls));
+    const battery = find("battery");
+    const words = find("words");
+    const player = find("player");
+    return {
+      cls: item.className, glyph: find("glyph").src,
+      player: player ? player.textContent : null,
+      bars: battery ? battery.kids.filter((k) => k.className === "bar on").length : null,
+      low: battery ? battery.className.includes("low") : null,
+      bolt: Boolean(find("bolt")),
+      words: words ? words.textContent : null,
+    };
+  });
 }
 function view() { return JSON.parse(run("JSON.stringify(wizardView())")); }
 function home(controller, tv) {
@@ -87,43 +100,53 @@ function home(controller, tv) {
 }
 
 (async () => {
-  // The TV's home with no controller: looking, then pairing, then off.
-  run(home({ state: "looking", name: null })); out.looking = panel();
-  run(home({ state: "pairing", name: "Pad" })); out.pairing = panel();
-  run(home({ state: "off", name: null })); out.off = panel();
+  // The TV's home with no controller: a dim pad and what auto-pair does.
+  run(home({ state: "looking", name: null })); out.looking = indicator();
+  run(home({ state: "pairing", name: "Pad" })); out.pairing = indicator();
+  run(home({ state: "off", name: null })); out.off = indicator();
 
-  // A controller arrives: the panel says Connected for 2 s, then goes. No
-  // timer is left for a device home to draw it. (A paired pad asleep never
-  // reaches here: the runner keeps controller null for it.)
-  run(home(null)); out.connected = panel();
+  // A controller arrives: the dim pad loses its words for the 2 s, then goes.
+  run(home(null)); out.connected = indicator();
   timeouts.splice(0).forEach((fn) => fn());
-  out.gone = panel();
-  // A device's home has no field, and a stray one is ignored.
-  run(`update({ apps: [], join: [], tv: false, controller: { state: "looking", name: null } })`);
-  out.deviceHome = panel();
+  out.gone = indicator();
 
-  // A card is never covered: a joiner may use the Settings Bluetooth card to
-  // pair a remote, and the panel must stay out of its way.
+  // The inputs playing here: glyphs, player numbers, batteries.
+  run(`update({ apps: [], join: [], watchers: [], tv: true, controller: null, inputs: [
+        { kind: "pad", player: 1, battery: 80, charging: false },
+        { kind: "pad", player: 2, battery: 10, charging: true },
+        { kind: "pad", player: 3, battery: null, charging: false },
+        { kind: "remote", player: null, battery: 0, charging: false },
+        { kind: "keyboard", player: null, battery: null, charging: false },
+        { kind: "toaster", player: null, battery: null, charging: false },
+        null ] })`);
+  out.inputs = indicator();
+
+  // A device's home shows its own inputs and never the TV's dim pad.
+  run(`update({ apps: [], join: [], tv: false, controller: { state: "looking", name: null } })`);
+  out.deviceEmpty = indicator();
+  run(`update({ apps: [], join: [], tv: false, inputs: [{ kind: "pad", player: 1 }] })`);
+  out.devicePad = indicator();
+
+  // An open card leaves the header alone.
   run(home({ state: "looking", name: null }));
   run('open({ kind: "menu", title: "A card", items: [{ label: "Close", run: () => {} }], sel: 0 })');
-  out.withCard = panel();
+  out.withCard = indicator();
   run("close()");
-  out.afterCard = panel();
 
-  // The Store page keeps the home poll alive: its panel still follows a
-  // pairing instead of freezing on the words it had when the page opened.
+  // The Store page keeps the home poll alive: the header still follows a
+  // pairing instead of freezing on what it showed when the page opened.
   run("polling = false; store = { apps: [], row: 0, col: 0, storeError: '' }");
   run(home({ state: "looking", name: null }));
-  homeReply = { status: 200, body: { apps: [], join: [], watchers: [], tv: true, controller: null } };
+  homeReply = { status: 200, body: { apps: [], join: [], watchers: [], tv: true, controller: null,
+                                     inputs: [{ kind: "pad", player: 1, battery: null, charging: false }] } };
   timeouts.length = 0;
   run("refresh()"); await tick(); await tick();
-  out.storeConnected = panel();
+  out.storePad = indicator();
   // The poll the refresh queued must not run later with the old answer and
   // overwrite the next scenario's state.
   homeReply = null;
   timeouts.splice(0).forEach((fn) => fn());
-  out.storeGone = panel();
-  run("store = null");
+  run("store = null; inputs = []");
 
   // The wizard starts at the controller page when the TV had none before it
   // opened, shows the same words, and OK on it skips it.
@@ -147,7 +170,6 @@ function home(controller, tv) {
   run(home({ state: "looking", name: null }));
   out.lateAfter = view();
   run(home(null));
-  out.autoConnected = panel(); // hidden: the wizard's page is the panel
   out.autoConnectedPage = view();
   timeouts.splice(0).forEach((fn) => fn());
   out.autoAdvanced = view();
@@ -174,36 +196,49 @@ def seen():
     return json.loads(run.stdout)
 
 
-LOOKING = ("No controller Put a controller, remote or keyboard in pairing mode. "
-           "Couchdogs pairs it by itself.")
-OFF = "No controller Plug in a controller or keyboard by USB."
+def dim(words):
+    return [{"cls": "input pad none", "glyph": "icons/input-pad.svg", "player": None, "bars": None,
+             "low": None, "bolt": False, "words": words}]
 
 
-def test_the_panel_says_the_words_for_each_state(seen):
-    assert seen["looking"] == {"hidden": False, "words": LOOKING}
-    assert seen["pairing"] == {"hidden": False, "words": "Pairing Pad..."}
-    assert seen["off"] == {"hidden": False, "words": OFF}
+def item(kind, player=None, bars=None, low=None, bolt=False):
+    return {"cls": "input " + kind, "glyph": f"icons/input-{kind}.svg", "player": player,
+            "bars": bars, "low": low, "bolt": bolt, "words": None}
 
 
-def test_a_controller_arriving_says_connected_for_two_seconds_then_goes(seen):
-    assert seen["connected"] == {"hidden": False, "words": "Connected"}
-    assert seen["gone"] == {"hidden": True, "words": ""}
+def test_the_tv_with_nothing_shows_a_dim_pad_and_what_auto_pair_does(seen):
+    assert seen["looking"] == dim("Pair a controller")
+    assert seen["pairing"] == dim("Pairing Pad\u2026")
+    assert seen["off"] == dim("Plug in a controller")
 
 
-def test_a_device_home_never_shows_the_panel(seen):
-    assert seen["deviceHome"] == {"hidden": True, "words": ""}
+def test_a_controller_arriving_drops_the_words_then_the_dim_pad(seen):
+    assert seen["connected"] == dim(None)
+    assert seen["gone"] == []
 
 
-def test_an_open_card_is_never_covered_by_the_panel(seen):
-    # A joiner uses the Settings Bluetooth card to pair a remote: the panel must
-    # not sit over its list.
-    assert seen["withCard"] == {"hidden": True, "words": ""}
-    assert seen["afterCard"] == {"hidden": False, "words": LOOKING}
+def test_each_input_gets_its_glyph_player_and_battery(seen):
+    assert seen["inputs"] == [
+        item("pad", "1", bars=4, low=False),
+        item("pad", "2", bars=1, low=True, bolt=True),
+        item("pad", "3"),
+        item("remote", bars=1, low=True),  # an empty battery still shows one bar
+        item("keyboard"),
+        item("pad"),  # an unknown kind draws as a pad
+    ]
 
 
-def test_the_store_page_still_follows_the_controller(seen):
-    assert seen["storeConnected"] == {"hidden": False, "words": "Connected"}
-    assert seen["storeGone"] == {"hidden": True, "words": ""}
+def test_a_device_home_shows_its_own_inputs_never_the_dim_pad(seen):
+    assert seen["deviceEmpty"] == []
+    assert seen["devicePad"] == [item("pad", "1")]
+
+
+def test_an_open_card_leaves_the_header_alone(seen):
+    assert seen["withCard"] == dim("Pair a controller")
+
+
+def test_the_store_page_still_follows_the_inputs(seen):
+    assert seen["storePad"] == [item("pad", "1")]
 
 
 def test_the_wizard_starts_at_controller_when_needed_and_ok_skips_it(seen):
@@ -222,7 +257,6 @@ def test_a_late_home_moves_the_wizard_to_the_controller_page(seen):
 
 
 def test_the_wizard_page_advances_by_itself_once_a_controller_arrives(seen):
-    assert seen["autoConnected"]["hidden"] is True  # the page is the panel now
     assert seen["autoConnectedPage"]["page"] == "controller"
     assert seen["autoConnectedPage"]["title"] == "Connected"
     assert seen["autoAdvanced"]["page"] == "welcome"

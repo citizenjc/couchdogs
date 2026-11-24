@@ -88,8 +88,8 @@ TRIGGER_MAX = 255                     # inputtino's trigger range (0..255)
 
 SCAN_EVERY = 1.0   # s
 TICK_EVERY = 0.02  # s, router.tick(): Guide holds and taps
-LOCAL_EVERY = 1.0  # s: how often padd tells the runner the host's input counts
-LOCAL_REPEAT = 30.0  # s: the same counts go again, for a restarted runner
+INPUTS_EVERY = 1.0  # s: how often padd tells the runner which inputs play where
+INPUTS_REPEAT = 30.0  # s: the same inputs go again, for a restarted runner
 EXEC_TIMEOUT = 5   # s per Docker API call
 RETRY_AFTER = 2.0  # s before a container whose pad plug failed is tried again
 LOG_REPEAT = 5.0   # s: the same error is logged at most this often
@@ -420,9 +420,29 @@ class Pads:
             log(f"pad {path} (player {pad.player}) gone")
 
     def count(self) -> int:
-        """The physical pads held now (POST /local, ADR 0038 amendment)."""
+        """The physical pads held now (POST /inputs, ADR 0038 amendment)."""
         with self._lock:
             return len(self._pads)
+
+    def battery(self, path: str) -> tuple[int | None, bool]:
+        """(percent, charging) from the kernel's power_supply under the pad's
+        HID device, (None, False) when the pad's driver reports none. Read on
+        each pass: it is a few small sysfs files."""
+        node = os.path.basename(path)
+        for supply in sorted(glob.glob(os.path.join(
+                self.sysfs, "class/input", node, "device/device/power_supply/*"))):
+            try:
+                with open(os.path.join(supply, "capacity")) as f:
+                    percent = int(f.read().strip())
+            except (OSError, ValueError):
+                continue
+            try:
+                with open(os.path.join(supply, "status")) as f:
+                    charging = f.read().strip() == "Charging"
+            except OSError:
+                charging = False
+            return min(max(percent, 0), 100), charging
+        return None, False
 
     def rumble(self, player: int, low: int, high: int):
         """inputtino's rumble callback for a virtual pad, forwarded to the
@@ -681,6 +701,11 @@ class Remote:
         self.router = router
         self.send = send or (lambda message: False)
         self._logged: set[str] = set()
+        self._battery: dict[str, tuple[int | None, bool]] = {}  # real -> (percent, charging)
+
+    def battery(self, key: str) -> tuple[int | None, bool]:
+        """The last battery a device's Moonlight reported for this pad."""
+        return self._battery.get(key, (None, False))
 
     def remote_message(self, msg: dict):
         op, device, pad = msg.get("op"), msg.get("device"), msg.get("pad")
@@ -704,7 +729,18 @@ class Remote:
             self.router.real_added(key, screen=device, player=pad + 1)
             self.router.update(key, _remote_state(msg))
         elif op == "leave":
+            self._battery.pop(key, None)
             self.router.real_removed(key)
+        elif op == "battery":
+            # Moonlight's CONTROLLER_BATTERY, for the controller indicator. The
+            # server sends it only for a pad that arrived; percent None when
+            # the client does not know it.
+            percent = msg.get("percent")
+            if not isinstance(percent, int) or isinstance(percent, bool):
+                percent = None
+            else:
+                percent = min(max(percent, 0), 100)
+            self._battery[key] = (percent, msg.get("charging") is True)
         else:
             self._ignore(f"dropping a remote pad message with an unknown op {op!r}")
 
@@ -790,38 +826,57 @@ class Notices:
             log(message)
 
 
-class Local:
-    """Posts the host's own input counts to the runner (POST /local, ADR 0038
-    amendment), so the TV's home can say when nothing can drive it.
+def screen_inputs(router, pad_battery: Callable[[str], tuple[int | None, bool]],
+                  host_kinds: list[str]) -> dict[str, list[dict]]:
+    """Each screen's inputs now, for its controller indicator: every pad where
+    it plays (a joined device's pad on the screen it joined, as the player it
+    plays as) and the host's keyboards, remotes and mice on the screen they
+    type into (the TV's, or the one it joined)."""
+    screens: dict[str, list[dict]] = {}
+    for path, screen, player in sorted(router.players(), key=lambda p: (p[1], p[2], p[0])):
+        percent, charging = pad_battery(path)
+        screens.setdefault(screen, []).append(
+            {"kind": "pad", "player": player, "battery": percent, "charging": charging})
+    if host_kinds:
+        target = router.input_screen("tv")
+        for kind in host_kinds:
+            screens.setdefault(target, []).append(
+                {"kind": kind, "player": None, "battery": None, "charging": False})
+    return screens
 
-    A count change goes at once, so the home stops or starts saying "No
-    controller" within a second. The same counts go again every 30 s: a
-    restarted runner keeps none. A failure is logged once per streak and never
-    ends the caller's loop."""
+
+class Inputs:
+    """Posts which inputs play where to the runner (POST /inputs): the host's
+    own counts, so the TV's home can say when nothing can drive it (ADR 0038
+    amendment), and each screen's inputs for its controller indicator.
+
+    A change goes at once, so a home shows a pad within a second. The same
+    body goes again every 30 s: a restarted runner keeps none. A failure is
+    logged once per streak and never ends the caller's loop."""
 
     def __init__(self, runner_url: str, post=post_json, clock=time.monotonic):
-        self.url = runner_url.rstrip("/") + "/local"
+        self.url = runner_url.rstrip("/") + "/inputs"
         self.post = post
         self.clock = clock
-        self._sent: tuple[int, int] | None = None
+        self._sent: dict | None = None
         self._at: float | None = None
         self._failing = False
 
-    def update(self, pads: int, keys: int):
+    def update(self, pads: int, keys: int, screens: dict[str, list[dict]] | None = None):
         now = self.clock()
-        if ((pads, keys) == self._sent and self._at is not None
-                and now - self._at < LOCAL_REPEAT):
+        body = {"pads": pads, "keys": keys, "screens": screens or {}}
+        if body == self._sent and self._at is not None and now - self._at < INPUTS_REPEAT:
             return
         try:
-            ok = self.post(self.url, {"pads": pads, "keys": keys})
+            ok = self.post(self.url, body)
         except Exception:  # noqa: BLE001  a post must never end padd
             ok = False
         if ok:
-            # Only a count the runner took counts as sent: a refused first post
+            # Only a body the runner took counts as sent: a refused first post
             # (the runner still starting) is retried on the next 1 s pass.
-            self._sent, self._at = (pads, keys), now
+            self._sent, self._at = body, now
         if not ok and not self._failing:
-            log(f"local inputs: {self.url} did not take it")
+            log(f"inputs: {self.url} did not take it")
         self._failing = not ok
 
 
@@ -1166,21 +1221,27 @@ def main():
     # TV's input daemon, beside the pads on the same scan.
     volume = Volume(env.get("RUNNER_URL") or "http://runner:8980", post_json)
     keys = Peripherals(router, is_physical=is_physical, tv=pads.tv, volume=volume.change)
-    # Without a controller nothing can drive the TV: the TV's home says so. Its
-    # own thread, because a slow runner must not hold the pad scan.
-    local = Local(env.get("RUNNER_URL") or "http://runner:8980", post_json)
+    # Every home shows its inputs; without a controller nothing can drive the
+    # TV, and its home says so. Its own thread, because a slow runner must not
+    # hold the pad scan.
+    inputs = Inputs(env.get("RUNNER_URL") or "http://runner:8980", post_json)
+
+    def pad_battery(path: str) -> tuple[int | None, bool]:
+        if path.startswith("remote:"):
+            return link.remote.battery(path) if link is not None else (None, False)
+        return pads.battery(path)
 
     def scan():
         pads.scan()
         keys.scan()
 
-    def local_counts():
-        local.update(pads.count(), keys.count())
+    def post_inputs():
+        inputs.update(pads.count(), keys.count(), screen_inputs(router, pad_battery, keys.kinds()))
 
     signal.signal(signal.SIGTERM, lambda signum, frame: _stop(router))
     scan()
     _every(SCAN_EVERY, "scan", scan)
-    _every(LOCAL_EVERY, "local inputs", local_counts)
+    _every(INPUTS_EVERY, "inputs", post_inputs)
     _every(TICK_EVERY, "tick", router.tick)
     port = int(env.get("PADD_PORT", "8990"))
     log(f"api: listening on 0.0.0.0:{port}")

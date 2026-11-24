@@ -52,11 +52,16 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       Never an error: a notice is a courtesy
   POST /volume {change}               up, down or mute: the TV's own sound
                                       (ADR 0038), shown in the TV's pill
-  POST /local {pads, keys}            how many of the host's own pads and
-                                      keyboards padd holds (ADR 0038
-                                      amendment): the TV's home says "No
-                                      controller" only while both are zero
-                                      and nothing is paired over Bluetooth
+  POST /inputs {pads, keys, screens}  how many of the host's own pads and
+                                      keyboards padd holds, and the inputs
+                                      playing on each screen ({screen:
+                                      [{kind, player, battery, charging}]},
+                                      ADR 0038 amendment): every home shows
+                                      its own, and the TV's dim pad shows
+                                      only while both counts are zero and
+                                      nothing is paired over Bluetooth
+  POST /local {pads, keys}            the counts alone, from a padd older
+                                      than /inputs (no inputs listed)
   GET  /bluetooth                     {available, problem, scanning, devices:
                                       [{address, name, kind, paired, connected,
                                       state}]}: the household's Bluetooth
@@ -577,6 +582,15 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 if not (_non_negative_int(pads) and _non_negative_int(keys)):
                     return self.reply(400, {"error": 'expected {"pads": n, "keys": n}'})
                 return self.call(lambda: registry().set_local(pads, keys))
+            if self.path == "/inputs":
+                body = self.body()
+                if body is None:
+                    return
+                pads, keys = body.get("pads"), body.get("keys")
+                screens = _inputs(body.get("screens"))
+                if not (_non_negative_int(pads) and _non_negative_int(keys)) or screens is None:
+                    return self.reply(400, {"error": 'expected {"pads": n, "keys": n, "screens": {...}}'})
+                return self.call(lambda: registry().set_inputs(pads, keys, screens))
             if self.path == "/type":
                 body = self.body()
                 if body is None:
@@ -644,6 +658,33 @@ def _positive_int(value, most: int) -> bool:
 
 def _non_negative_int(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+INPUT_KINDS = ("pad", "remote", "keyboard", "mouse")
+
+
+def _inputs(screens) -> dict[str, list[dict]] | None:
+    """padd's per-screen inputs, checked and rebuilt field by field (the
+    shell draws them), or None when the shape is wrong."""
+    if not isinstance(screens, dict) or len(screens) > 64:
+        return None
+    out: dict[str, list[dict]] = {}
+    for screen, items in screens.items():
+        if not isinstance(screen, str) or not isinstance(items, list) or len(items) > 32:
+            return None
+        clean = []
+        for item in items:
+            if not isinstance(item, dict) or item.get("kind") not in INPUT_KINDS:
+                return None
+            player, battery = item.get("player"), item.get("battery")
+            if player is not None and not (_non_negative_int(player) and player <= 16):
+                return None
+            if battery is not None and not (_non_negative_int(battery) and battery <= 100):
+                return None
+            clean.append({"kind": item["kind"], "player": player, "battery": battery,
+                          "charging": item.get("charging") is True})
+        out[screen] = clean
+    return out
 
 
 def _app_id(body: dict) -> str | None:

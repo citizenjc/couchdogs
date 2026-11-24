@@ -595,6 +595,23 @@ struct Control::Impl {
       padd.state(state.device, pad, multi);
       break;
     }
+    case pkts::CONTROLLER_BATTERY: {
+      if (plaintext.size() < sizeof(pkts::CONTROLLER_BATTERY_PACKET)) {
+        return;
+      }
+      pkts::CONTROLLER_BATTERY_PACKET battery{};
+      std::memcpy(&battery, plaintext.data(), sizeof(battery));
+      const int pad = battery.controller_number;
+      // Only for a pad padd knows: a battery alone must not make a pad there.
+      if (pad > kMaxPad || (state.known & (1u << pad)) == 0) {
+        return;
+      }
+      const int percent = battery.battery_percentage == pkts::BATTERY_PERCENTAGE_UNKNOWN
+                              ? -1
+                              : static_cast<int>(battery.battery_percentage);
+      padd.battery(state.device, pad, percent, battery.battery_state == pkts::BATTERY_CHARGING);
+      break;
+    }
     default:
       // Everything a pad is not: the screen's mouse, keys and touch (below), or an
       // input this console does nothing with.
@@ -900,7 +917,7 @@ struct Control::Impl {
     }
   }
 
-  /// Input this console does nothing with (pen, controller touch/motion/battery,
+  /// Input this console does nothing with (pen, controller touch/motion,
   /// haptics): one log line per kind per session, never the payload.
   void drop_inert(Peer &state, int type) {
     if (state.reported_types.insert(type).second) {

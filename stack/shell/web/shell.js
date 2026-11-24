@@ -126,10 +126,14 @@ let pairedDevices = null; // null until /api/devices answers
 let shared = { joinable: null, tv: false, names: {}, about: null };
 // What the TV says when nothing can drive it (ADR 0038 amendment): the home's
 // "controller" object, or {state: "connected"} for the 2 s after it turns null.
-// null: nothing to show. The panel is the home's, never an input target.
+// null: nothing to show. It feeds the wizard's controller page and the
+// header's dim pad (drawInputs).
 let controller = null;
 let controllerTimer = null;
 let controllerSkipped = false; // OK on the wizard's controller page
+// The inputs playing on this screen now, from the home's "inputs" (padd via
+// the runner): [{kind, player, battery, charging}]. Drawn by drawInputs.
+let inputs = [];
 
 const $ = (id) => document.getElementById(id);
 document.documentElement.style.setProperty("--cols", COLS);
@@ -202,6 +206,7 @@ function noteShared(home) {
              picture: home.tv === true && home.picture ? home.picture : null }; // the TV's (ADR 0034)
   const next = home.tv === true && home.controller && typeof home.controller === "object"
     ? home.controller : null;
+  inputs = Array.isArray(home.inputs) ? home.inputs.filter((i) => i && typeof i === "object") : [];
   noteController(next);
 }
 
@@ -214,9 +219,9 @@ function noteHome(home) {
   noteShared(home);
 }
 
-// The TV's "No controller" panel (ADR 0038 amendment). Turning null after it
-// showed means a controller just paired or was plugged in: say "Connected" for
-// 2 s, then go. A paired pad that went to sleep is no change here (the runner
+// The TV's "No controller" state (ADR 0038 amendment). Turning null after it
+// showed means a controller just paired or was plugged in: the wizard's page
+// says "Connected" for 2 s, then moves on. A paired pad that went to sleep is no change here (the runner
 // keeps controller null while it has one), so it never comes back on a normal
 // disconnect.
 function noteController(next) {
@@ -260,23 +265,63 @@ function controllerWords(state) {
   return CONTROLLER_WORDS[state.state] || CONTROLLER_WORDS.looking;
 }
 
-// The panel over the home. It takes no input and never touches the focus: a
-// device that joined the TV still drives the home under it. Not while the
-// wizard is open (its controller page is the same words), not with a card open
-// (the joiner may be using the Settings card to pair a remote, and the panel
-// must never sit over it), and not on a device's home (it brings its input).
-function drawController() {
-  const box = $("controller");
+// The header's words beside the dim pad while the TV has nothing to drive it.
+function inputsWords(state) {
+  if (state.state === "pairing") return "Pairing " + (state.name || "a device") + "\u2026";
+  if (state.state === "off") return "Plug in a controller";
+  if (state.state === "connected") return "";
+  return "Pair a controller";
+}
+
+const INPUT_KINDS = ["pad", "remote", "keyboard", "mouse"];
+
+// 0 to 100 as 1 to 4 bars: an empty battery still shows one (amber) bar.
+function batteryBars(percent) {
+  return Math.min(4, Math.max(1, Math.ceil(percent / 25)));
+}
+
+// The inputs playing on this screen now, top right beside the clock: one glyph
+// per input, a pad with its player number and, where it reports one, its
+// battery as 4 bars (amber at one, a bolt while charging). The TV with nothing
+// to drive it shows a dim pad and what auto-pair is doing instead (ADR 0038
+// amendment). It is part of the header: never an input target, never over a
+// card, and the same on every page.
+function drawInputs() {
+  const box = $("inputs");
   if (!box) return;
-  if (!controller || !shared.tv || wizard || card) {
-    box.hidden = true;
-    box.replaceChildren();
-    return;
+  const kids = [];
+  for (const i of inputs) {
+    const kind = INPUT_KINDS.includes(i.kind) ? i.kind : "pad";
+    const item = el("span", "input " + kind);
+    const glyph = el("img", "glyph");
+    glyph.src = "icons/input-" + kind + ".svg";
+    glyph.alt = kind;
+    item.append(glyph);
+    if (Number.isInteger(i.player)) item.append(el("span", "player", String(i.player)));
+    if (Number.isInteger(i.battery)) {
+      const bars = batteryBars(i.battery);
+      const battery = el("span", "battery" + (bars === 1 ? " low" : ""));
+      for (let b = 1; b <= 4; b++) battery.append(el("span", b <= bars ? "bar on" : "bar"));
+      item.append(battery);
+      if (i.charging === true) {
+        const bolt = el("img", "bolt");
+        bolt.src = "icons/input-bolt.svg";
+        bolt.alt = "charging";
+        item.append(bolt);
+      }
+    }
+    kids.push(item);
   }
-  const words = controllerWords(controller);
-  box.hidden = false;
-  const kids = [el("h2", "ctitle", words.title)];
-  if (words.text) kids.push(el("p", "ctext", words.text));
+  if (!kids.length && controller && shared.tv) {
+    const item = el("span", "input pad none");
+    const glyph = el("img", "glyph");
+    glyph.src = "icons/input-pad.svg";
+    glyph.alt = "pad";
+    item.append(glyph);
+    const words = inputsWords(controller);
+    if (words) item.append(el("span", "words", words));
+    kids.push(item);
+  }
   box.replaceChildren(...kids);
 }
 
@@ -302,7 +347,7 @@ function render() {
   else if (settingsPage) renderSettings();
   else renderHome();
   drawPage();
-  drawController();
+  drawInputs();
   keepInView();
 }
 
@@ -383,17 +428,8 @@ function keepInView() {
       top = head.offsetTop - pad;
     }
   }
-  box.scrollTop = scrollFor(top, focused.offsetTop + focused.offsetHeight + pad + panelRoom(),
+  box.scrollTop = scrollFor(top, focused.offsetTop + focused.offsetHeight + pad,
                             box.scrollTop, box.clientHeight);
-}
-
-// How much of the grid's bottom the "No controller" panel covers while it
-// shows (ADR 0038 amendment): a focused tile must not end up under it. Zero
-// when it is hidden or the stub document has no size.
-function panelRoom() {
-  const panel = $("controller");
-  if (!panel || panel.hidden) return 0;
-  return panel.offsetHeight || 0;
 }
 
 // --- Tile groups (the household's grouping) ---------------------------------
@@ -553,7 +589,6 @@ function open(next) {
       }
     }, 160);
     hints();
-    drawController(); // the panel shows again under the home
     return;
   }
   card = next;
@@ -650,7 +685,6 @@ function open(next) {
   void $("overlay").offsetWidth;
   $("overlay").className = "open";
   hints();
-  drawController(); // never over a card
 }
 // Also called when an item's label changes while the menu stays open.
 function drawItems() {
@@ -2194,7 +2228,7 @@ async function refresh() {
       // The store page has no home under it to redraw, but the panel still
       // follows a pairing: take the facts, and the next store poll draws.
       if (Array.isArray(home.join)) noteHome(home);
-      drawController();
+      drawInputs();
     } else {
       update(home);
     }

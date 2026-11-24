@@ -390,6 +390,12 @@ class Router:
         self._spawn_all(jobs)
         return own
 
+    def players(self) -> list[tuple[str, str, int]]:
+        """(real, screen, player) for every real pad: where each plays now and
+        as whom, for the controller indicator (padd's POST /inputs)."""
+        with self._lock:
+            return [(path, real.screen, real.player) for path, real in self._reals.items()]
+
     def real_removed(self, path: str):
         with self._lock:
             real = self._reals.pop(path, None)

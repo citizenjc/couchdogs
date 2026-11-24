@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke="#FAF7F2" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Couchdogs' own: a keyboard, for the header's inputs. -->
+  <rect x="4" y="16" width="56" height="32" rx="5"/>
+  <path d="M14 26h0M22 26h0M30 26h0M38 26h0M46 26h0M50 34h0M14 34h0M20 40h24"/>
+</svg>

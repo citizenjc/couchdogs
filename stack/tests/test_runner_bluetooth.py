@@ -531,3 +531,25 @@ def test_agent_says_yes_only_to_bluez_for_the_device_being_paired(bus, clock):
     assert ok("Release", None, True, blue.allows) is None
     assert ok("Cancel", None, True, blue.allows) is None
     assert ok("Bogus", None, True, blue.allows) == "org.freedesktop.DBus.Error.UnknownMethod"
+
+
+def test_auto_pair_says_why_it_skips_once_per_reason(bus, clock, capsys):
+    # Owner: auto-pair "took ages". The log says why, with no name or address.
+    path = bus.add(PAD, icon="input-gaming")  # no Name yet
+    blue = make(bus, clock)
+    blue.tick()
+    blue.tick()
+    err = capsys.readouterr().out
+    assert err.count("auto-pair skipping a pad: no name yet") == 1
+    assert PAD not in err
+    bus.objects[path] = {bt.DEVICE: device(PAD, name="Pad", icon="input-gaming")}
+    bus.fail["Pair"] = bt.BusError("x", "org.bluez.Error.AuthenticationFailed")
+    blue.tick()
+    run_jobs(blue)
+    clock.now += 60
+    blue.tick()
+    clock.now += 60
+    blue.tick()  # the minutes counted down: the same reason, no new line
+    err = capsys.readouterr().out
+    assert err.count("auto-pair skipping a pad: tried before, next try in 9 min") == 1
+    assert "next try in 8 min" not in err and "Pad" not in err.split("auto-pair skipping")[-1]

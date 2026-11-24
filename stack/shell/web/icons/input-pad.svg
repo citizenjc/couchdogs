@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke="#FAF7F2" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Couchdogs' own: a game pad, for the header's inputs (light: it sits on the charcoal page). -->
+  <path d="M20 18h24c8 0 13 6 14 14l2 12c1 6-5 9-9 5l-7-7H20l-7 7c-4 4-10 1-9-5l2-12c1-8 6-14 14-14z"/>
+  <path d="M20 26v10M15 31h10"/>
+  <circle cx="42" cy="28" r="1.5"/><circle cx="48" cy="34" r="1.5"/>
+</svg>

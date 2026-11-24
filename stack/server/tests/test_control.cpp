@@ -227,6 +227,18 @@ std::string controller_arrival(int pad) {
   return {reinterpret_cast<const char *>(&packet), sizeof(packet)};
 }
 
+std::string controller_battery(int pad, std::uint8_t state, std::uint8_t percent) {
+  pkts::CONTROLLER_BATTERY_PACKET packet{};
+  packet.packet_type = 0x0206;
+  packet.packet_len = sizeof(packet);
+  packet.data_size = sizeof(packet) - sizeof(pkts::INPUT_PKT);
+  packet.type = pkts::CONTROLLER_BATTERY;
+  packet.controller_number = static_cast<std::uint8_t>(pad);
+  packet.battery_state = static_cast<pkts::BATTERY_STATE>(state);
+  packet.battery_percentage = percent;
+  return {reinterpret_cast<const char *>(&packet), sizeof(packet)};
+}
+
 std::string control_packet(pkts::PACKET_TYPE type) {
   ControlPacket packet{.type = type, .length = 2};
   std::string bytes{reinterpret_cast<const char *>(&packet), sizeof(packet)};
@@ -744,6 +756,34 @@ TEST_CASE("a controller multi becomes a padd state datagram", "[control]") {
   CHECK(object.at("ly").as_int64() == -200);
   CHECK(object.at("rx").as_int64() == 3000);
   CHECK(object.at("ry").as_int64() == -4000);
+}
+
+TEST_CASE("a controller battery reaches padd for a pad it knows", "[control]") {
+  Fixture fixture;
+  FakePadd padd_socket(fixture.dir.path);
+  const auto target = fixture.launch();
+
+  FakeClient client(fixture.control.port(), target.connect_data, launch_request().aes_key);
+  REQUIRE(client.wait_connected(5s));
+  // Before the pad arrived: nothing (padd would make a pad of it otherwise).
+  client.send(controller_battery(1, pkts::BATTERY_DISCHARGHING, 40));
+  client.send(controller_arrival(1));
+  const auto arrival = padd_socket.receive(5s);
+  REQUIRE(arrival.has_value());
+  CHECK(json::parse(*arrival).as_object().at("op") == "arrive");
+
+  client.send(controller_battery(1, pkts::BATTERY_CHARGING, 55));
+  const auto battery = padd_socket.receive(5s);
+  REQUIRE(battery.has_value());
+  CHECK(json::parse(*battery) ==
+        json::parse(R"({"op":"battery","device":"dtest","pad":1,"percent":55,"charging":true})"));
+
+  // Unknown percentage: padd gets null and keeps the glyph without bars.
+  client.send(controller_battery(1, pkts::BATTERY_DISCHARGHING, pkts::BATTERY_PERCENTAGE_UNKNOWN));
+  const auto unknown = padd_socket.receive(5s);
+  REQUIRE(unknown.has_value());
+  CHECK(json::parse(*unknown) ==
+        json::parse(R"({"op":"battery","device":"dtest","pad":1,"percent":null,"charging":false})"));
 }
 
 TEST_CASE("the first multi of a pad padd has not seen announces it", "[control]") {

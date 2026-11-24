@@ -77,6 +77,16 @@ couchdogs::Frame frame(int width, int height, std::uint8_t first, std::uint8_t l
 
 bool alive(int pid) { return ::kill(pid, 0) == 0; }
 
+/// An aborting helper may still be writing its core dump when the encoder stops
+/// waiting and leaves it to a reaper thread, so allow a few seconds.
+bool gone_soon(int pid) {
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (alive(pid) && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  return !alive(pid);
+}
+
 } // namespace
 
 namespace fake {
@@ -129,7 +139,7 @@ TEST_CASE("a helper that aborts costs the encoder, not the server", "[encode_pro
   REQUIRE(encoder.encode(frame(64, 64, 1, 2), true).size() == 4);
   CHECK_THROWS_AS(encoder.encode(frame(64, 64, 1, 2), false), couchdogs::EncoderLost);
   // Spent and reaped: no zombie left behind, and later calls keep failing.
-  CHECK_FALSE(alive(pid));
+  CHECK(gone_soon(pid));
   CHECK_THROWS_AS(encoder.encode(frame(64, 64, 1, 2), false), couchdogs::EncoderLost);
 
   // A new one works: what the stream does next.
