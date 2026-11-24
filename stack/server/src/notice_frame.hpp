@@ -99,9 +99,10 @@ public:
 
   /// The menu's item boxes from the last poll(), scaled from their root to a
   /// frame of `width` x `height` exactly like scaled_for() scales the image.
-  /// Empty when there is no notice (or a v1 one). The reader is not locked, so
-  /// like poll() and scaled_for() this must be called under the stream's
-  /// marker_mutex_.
+  /// Empty when there is no notice (or a v1 one). Same thread as poll() (the
+  /// stream's video worker); another thread reads a copy the video worker
+  /// publishes after each poll(). Ids are letters only (overlay.py's menu op):
+  /// any other id rejects the whole frame.
   std::vector<NoticeItem> items_for(int width, int height) const;
 
 private:
