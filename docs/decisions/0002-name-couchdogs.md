@@ -9,4 +9,4 @@ Wanted: a nod to Wolf without implying an official Games on Whales project, easy
 
 ## Decision
 
-**Couchdogs.** Couch: a TV box first. Dogs: a pack of apps and screens, in Games on Whales' animal naming without copying it. On 2026-11-12 couchdogs.com/.dev/.app and the GitHub handle were free and a web search found no trademark. USPTO/EUIPO not yet checked (see roadmap, "Before going public").
+**Couchdogs.** Couch: a TV box first. Dogs: a pack of apps and screens, in Games on Whales' animal naming without copying it. On 2026-11-12 couchdogs.com/.dev/.app and the GitHub handle were free and a web search found no trademark. USPTO/EUIPO not yet checked (see roadmap, "Before going public"). couchdogs.com was registered on 2026-11-24.

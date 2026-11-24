@@ -88,7 +88,7 @@ Built (ADR 0040, [design](superpowers/specs/2026-11-22-m8b-couchdogs-client-desi
 
 ## Before going public
 
-- Register couchdogs.com (and possibly .dev/.app); check the name in USPTO and EUIPO (ADR 0002).
+- couchdogs.com registered (2026-11-24). Still to do: check the name in USPTO and EUIPO (ADR 0002).
 - Pick a license (open question 5).
 - Grep tracked files and history for host details (see AGENTS.md rule 5).
 
