@@ -42,8 +42,12 @@ header { display: flex; align-items: center; gap: 3vw; height: var(--top-h); pad
 #page { margin: 0; display: flex; align-items: center; gap: 1.4vh; padding-left: 2.4vh;
         border-left: .3vh solid rgba(19, 32, 61, .25); font: 700 3.4vh Quicksand, system-ui, sans-serif; }
 #page img { height: 4.4vh; }
-/* Who joined the TV; the clock stays on the right. */
-#with { margin: 0 auto 0 0; font: 700 2.6vh Quicksand, system-ui, sans-serif; color: var(--dim); }
+/* Who watches this screen: an eye and the count; a click opens the Join page
+   on its "Watching your screen" row. The clock stays on the right. */
+#with { margin: 0 auto 0 0; display: flex; align-items: center; gap: .8vh;
+        font: 700 2.6vh Quicksand, system-ui, sans-serif; color: var(--dim); }
+#with.watched { cursor: pointer; }
+#with .glyph { height: 3.6vh; }
 /* The inputs playing on this screen (ADR 0038 amendment), left of the clock:
    a glyph per input, a pad's player number, its battery as 4 bars (amber at
    one, a bolt while charging). With nothing on the TV: a dim pad and what
@@ -54,12 +58,13 @@ header { display: flex; align-items: center; gap: 3vw; height: var(--top-h); pad
 #inputs .glyph { height: 3.6vh; }
 #inputs .none .glyph { opacity: .45; }
 #inputs .words { margin-left: .6vh; }
-#inputs .battery { display: flex; align-items: flex-end; gap: .25vh; height: 2.2vh; margin-left: .4vh; }
-#inputs .bar { width: .55vh; background: rgba(250, 247, 242, .25); border-radius: .15vh; }
-#inputs .bar:nth-child(1) { height: 40%; } #inputs .bar:nth-child(2) { height: 60%; }
-#inputs .bar:nth-child(3) { height: 80%; } #inputs .bar:nth-child(4) { height: 100%; }
-#inputs .bar.on { background: var(--text); }
-#inputs .low .bar.on { background: #F5B83D; }
+/* The battery's 4 bars, also on the Bluetooth card's rows. */
+.battery { display: flex; align-items: flex-end; gap: .25vh; height: 2.2vh; margin-left: .4vh; }
+.battery .cell { width: .55vh; background: rgba(250, 247, 242, .25); border-radius: .15vh; }
+.battery .cell:nth-child(1) { height: 40%; } .battery .cell:nth-child(2) { height: 60%; }
+.battery .cell:nth-child(3) { height: 80%; } .battery .cell:nth-child(4) { height: 100%; }
+.battery .cell.on { background: var(--text); }
+.battery.low .cell.on { background: #F5B83D; }
 #inputs .bolt { height: 2.2vh; }
 #clock { margin: 0; font: 700 3.4vh Quicksand, system-ui, sans-serif; color: var(--dim); }
 
@@ -231,6 +236,18 @@ h1 .dogs { color: var(--dogs); }
 /* White text on orange: navy on orange read poorly on the TV. */
 #card .item.sel { background: var(--focus); color: var(--text); }
 #card .item.sel small { color: var(--text); opacity: .85; }
+/* A section's name on a list card (Bluetooth's Connected / Paired / Nearby):
+   small, dim, no background, never focused. */
+#card .item.head { padding: 1vh 3vh 0; background: none; font-size: 2.2vh; color: var(--dim); }
+/* A row with a glyph (a Bluetooth device): glyph, name over its note, battery. */
+#card .item.glyphed { display: flex; align-items: center; gap: 2vh; text-align: left; }
+#card .item.glyphed .glyph { height: 4.2vh; }
+#card .item.glyphed .words { flex: 1; }
+#card .item.glyphed .battery { height: 2.8vh; }
+#card .item.glyphed .battery .cell { width: .7vh; }
+#card .item.sel .battery .cell { background: rgba(250, 247, 242, .4); }
+#card .item.sel .battery .cell.on { background: var(--text); }
+#card .item .battery.low .cell.on { background: #F5B83D; }
 /* The start card's bar: a segment sliding along a track, not a real
    progress figure (the runner cannot know how far an app is). The sign-in
    code's bar above overrides the span: a track that empties instead. */

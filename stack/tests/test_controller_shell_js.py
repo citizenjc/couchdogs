@@ -86,7 +86,7 @@ function indicator() {
     return {
       cls: item.className, glyph: find("glyph").src,
       player: player ? player.textContent : null,
-      bars: battery ? battery.kids.filter((k) => k.className === "bar on").length : null,
+      bars: battery ? battery.kids.filter((k) => k.className === "cell on").length : null,
       low: battery ? battery.className.includes("low") : null,
       bolt: Boolean(find("bolt")),
       words: words ? words.textContent : null,

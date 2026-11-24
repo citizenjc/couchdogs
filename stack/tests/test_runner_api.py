@@ -960,8 +960,13 @@ def test_inputs_route_records_each_screen_and_refuses_junk(internal, fake):
                  {"pads": 1, "keys": 0, "screens": {"tv": [{"kind": "joystick"}]}},
                  {"pads": 1, "keys": 0, "screens": {"tv": [dict(pad, battery=101)]}},
                  {"pads": 1, "keys": 0, "screens": {"tv": [dict(pad, player="1")]}},
+                 {"pads": 1, "keys": 0, "screens": {"tv": [dict(pad, address="aa:bb")]}},
                  {"pads": -1, "keys": 0, "screens": {}}):
         assert request(internal + "/inputs", "POST", junk)[0] == 400, junk
+    # A Bluetooth pad's address goes through to the registry (which drops it).
+    body["screens"]["tv"] = [dict(pad, address="AA:BB:CC:DD:EE:01")]
+    assert request(internal + "/inputs", "POST", body) == (200, {})
+    assert fake.calls[-1][3]["tv"][0]["address"] == "AA:BB:CC:DD:EE:01"
 
 
 def test_notify_draws_a_pill_and_answers_shown(internal, fake):

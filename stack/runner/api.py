@@ -9,10 +9,7 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       plus "join": the screens the TV can show
                                       [{screen, title, front_title,
                                       away_minutes}], "joined": the device
-                                      the TV shows, or null; "left": the app
-                                      the TV left in front on the device screen
-                                      it showed, or null (ADR 0033 amendment);
-                                      "watchers": the
+                                      the TV shows, or null; "watchers": the
                                       devices joined to the TV, [{screen,
                                       title}]; "joinable": whether others may
                                       join the TV; "tv": true;
@@ -32,14 +29,8 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       10 s (ADR 0037; the home's badge says
                                       "Paused")
   POST /home                          shell in front (Guide, from padd); ends
-                                      showing a device, and notes the app it
-                                      left in front there (ADR 0033 amendment)
-  POST /left {app_id?}                answered the TV's card about that app: no
-                                      app_id dismisses it, one stops that app
-                                      on the device screen named (a frozen one
-                                      is thawed first, ADR 0037). Only the app
-                                      the TV's own note names; answers the
-                                      TV's home
+                                      showing a device, and toasts what is
+                                      still running there (ADR 0033 amendment)
   POST /join {screen}                 the TV shows that device's screen and
                                       its pads play there (M6c step 2)
   POST /unshare {screen}              that device stops watching the TV: the
@@ -64,10 +55,11 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       than /inputs (no inputs listed)
   GET  /bluetooth                     {available, problem, scanning, devices:
                                       [{address, name, kind, paired, connected,
-                                      state}]}: the household's Bluetooth
+                                      battery, state}]}: the household's Bluetooth
                                       through the host's BlueZ (ADR 0038)
-  POST /bluetooth {op, address?}      scan (look for a minute), pair or forget
-                                      a listed device; the list after it.
+  POST /bluetooth {op, address?}      scan (look for a minute), pair,
+                                      disconnect or forget a listed device;
+                                      the list after it.
                                       Also under /screens/<device>/bluetooth
   POST /settings {joinable}           true | false: "Others can join this screen"
                                       (ADR 0027); off ends the joins there.
@@ -152,21 +144,10 @@ A remote device's own screen (M6a, screens.py; the server calls these):
   GET  /screens/<device>/home         that screen's apps, with "settings",
                                       "about", "watchers" (the screens watching
                                       it) and "name" (this device's, for its
-                                      Settings page, ADR 0029); "left": the app
-                                      it left in front on the screen it joined
-                                      (ADR 0033 amendment) or null
+                                      Settings page, ADR 0029)
   POST /screens/<device>/home|launch|stop
                                       as above, on that screen; home also
                                       ends the device's join
-  POST /screens/<device>/left {app_id?}
-                                      answered the card about the app a home
-                                      left in front ("left" above; the bare
-                                      path is the TV's, the same card): no
-                                      app_id dismisses it, one stops that app
-                                      on that screen (a frozen one is thawed
-                                      first, ADR 0037). Only the app that
-                                      home's own note names; answers that
-                                      home (ADR 0033 amendment)
   POST /screens/<device>/join {screen}
                                       the device sees and plays on that screen:
                                       "tv" or another device's (M6c step 1,
@@ -229,7 +210,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from dockerapi import Docker, DockerError
 from focus import Screen
 import storeindex
-from bluetooth import Bluetooth
+from bluetooth import ADDRESS as BT_ADDRESS, Bluetooth
 from install import DEFAULT_STATE_DIR, InstallError, Installer
 from runner import (APPS_DIR, HouseholdConflict, PaddClient, Runner, RunnerBusy, RunnerError, StoreBusy,
                     WrongCode, log, tv_on)
@@ -249,7 +230,7 @@ MAX_FPS = 240
 # /screens/<device>/<action>; the bare paths are the TV's. The store's two
 # steps carry a second segment (store/install, store/remove).
 SCREEN_PATH = re.compile(
-    r"^/screens/([^/]+)(?:/(release|home|launch|stop|join|unshare|left|notify|menu|source|settings|store)"
+    r"^/screens/([^/]+)(?:/(release|home|launch|stop|join|unshare|notify|menu|source|settings|store)"
     r"(?:/(install|remove))?)?$")
 # A device shell's icon request: its RUNNER_URL ends in /screens/<device>, and
 # the icons are the household's, so the device part only has to be there.
@@ -399,7 +380,7 @@ class _Handler(BaseHTTPRequestHandler):
         return self.call(lambda: {"shown": registry.notify(screen, body)})
 
     def screen_action(self, registry: Screens, device: str, action: str):
-        """POST /screens/<device>/release|home|launch|stop|join|unshare|left|menu|settings."""
+        """POST /screens/<device>/release|home|launch|stop|join|unshare|menu|settings."""
         if action == "release":
             return self.call(lambda: registry.release(device))
         if action == "notify":
@@ -409,13 +390,6 @@ class _Handler(BaseHTTPRequestHandler):
         body = self.body()
         if body is None:
             return
-        if action == "left":
-            # The card about the app this device left: no app_id dismisses it,
-            # the one it names is the one to close (ADR 0033 amendment). A
-            # junk id is a bad request, never a dismissal.
-            if "app_id" in body and _app_id(body) is None:
-                return self.reply(400, {"error": 'expected {"app_id": ...}'})
-            return self.call(lambda: registry.left(device, _app_id(body)))
         if action == "settings":
             return self.call(lambda: registry.set_settings(device, body))
         if action == "menu":
@@ -525,7 +499,9 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 return self.bluetooth_call(lambda: bluetooth.pair(address))
             if op == "forget":
                 return self.bluetooth_call(lambda: bluetooth.forget(address))
-            self.reply(400, {"error": 'expected {"op": "scan" | "pair" | "forget"}'})
+            if op == "disconnect":
+                return self.bluetooth_call(lambda: bluetooth.disconnect(address))
+            self.reply(400, {"error": 'expected {"op": "scan" | "pair" | "disconnect" | "forget"}'})
 
         def store_icon(self, raw: str):
             """An icon the verified index lists: the id, never a path."""
@@ -599,18 +575,12 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 if not isinstance(screen, str):
                     return self.reply(400, {"error": 'expected {"screen": ...}'})
                 return self.call(lambda: registry().type_into(screen, body))
-            if self.path not in ("/launch", "/stop", "/join", "/unshare", "/left", "/settings",
+            if self.path not in ("/launch", "/stop", "/join", "/unshare", "/settings",
                                  "/store/install", "/store/remove"):
                 return self.reply(404, {"error": "not found"})
             body = self.body()
             if body is None:
                 return
-            if self.path == "/left":
-                # The TV's card, the same one every home has: no app_id
-                # dismisses it, the one it names is the one to close.
-                if "app_id" in body and _app_id(body) is None:
-                    return self.reply(400, {"error": 'expected {"app_id": ...}'})
-                return self.call(lambda: registry().left("tv", _app_id(body)))
             if self.path == "/settings":  # the TV's own screen, and the household
                 return self.call(lambda: registry().set_settings("tv", body))
             if self.path == "/join":
@@ -681,8 +651,16 @@ def _inputs(screens) -> dict[str, list[dict]] | None:
                 return None
             if battery is not None and not (_non_negative_int(battery) and battery <= 100):
                 return None
-            clean.append({"kind": item["kind"], "player": player, "battery": battery,
-                          "charging": item.get("charging") is True})
+            entry = {"kind": item["kind"], "player": player, "battery": battery,
+                     "charging": item.get("charging") is True}
+            # A host pad's Bluetooth address, for the BlueZ battery; the
+            # registry drops it before any home is built.
+            address = item.get("address")
+            if address is not None:
+                if not (isinstance(address, str) and BT_ADDRESS.match(address)):
+                    return None
+                entry["address"] = address
+            clean.append(entry)
         out[screen] = clean
     return out
 

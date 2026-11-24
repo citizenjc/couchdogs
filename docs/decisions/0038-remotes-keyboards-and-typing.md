@@ -97,3 +97,25 @@ pads Moonlight's `CONTROLLER_BATTERY`, which the server forwards to padd as op
 `battery`. Auto-pair logs why it skips a near unpaired input, once per change
 of reason, to find why a pair took long. Not chosen: BlueZ `Battery1` (no link
 to a player number) and drawing it into the stream (the shell owns the header).
+
+## Amendment (2026-11-24): BlueZ battery as a second source
+
+The owner's pad gives Linux no battery through its kernel driver, so the
+header showed none. padd now adds a host pad's Bluetooth address (its HID
+`uniq`, when that is a MAC) to its `POST /inputs` entry. The runner fills a
+missing `battery` from BlueZ `Battery1` `Percentage` of the connected device
+with that address, then drops the address before any home is built. The
+kernel's `power_supply` stays first. This links BlueZ to a player number,
+which is why it was not chosen above. A pad that reports to neither still
+shows no bars.
+
+## Amendment (2026-11-24): the Bluetooth card is the TV's
+
+Only the TV's home has the Settings row: a device screen has no Bluetooth of
+its own. The card lists devices in sections, Connected, Paired (paired but
+not connected, such as a sleeping pad) and Nearby; the section heads take no
+focus. Each row has the kind glyph from the header, the name, and BlueZ's
+battery as the header's 4 bars. The card line says "Searching…" while a scan
+runs. A on a nearby device pairs it; on a paired one it opens Disconnect
+(only while connected; the runner calls Device1 `Disconnect`, the pairing
+stays), Forget (asks first, Keep focused) and Close.

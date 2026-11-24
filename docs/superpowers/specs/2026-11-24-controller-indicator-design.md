@@ -45,9 +45,10 @@ Battery:
   controller extras, featureFlags 3). The server forwards it to padd as op
   `battery` (device, pad, percent or null, charging) instead of dropping it.
 
-Rejected: the runner reading BlueZ `Battery1` (no link from a BlueZ device to
-a player number; kernel `power_supply` covers the same pads), and drawing
-the indicator in the server's stream (the shell already owns the header).
+Rejected: drawing the indicator in the server's stream (the shell already
+owns the header). BlueZ `Battery1` was rejected here at first, then added as
+a second source (2026-11-24, `2026-11-24-home-polish-design.md`): padd passes
+the pad's HID `uniq` address, which links a BlueZ device to the input.
 
 ## Also in this change
 

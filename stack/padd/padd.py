@@ -41,6 +41,7 @@ import glob
 import json
 import os
 import queue
+import re
 import shutil
 import signal
 import socket
@@ -89,6 +90,7 @@ TRIGGER_MAX = 255                     # inputtino's trigger range (0..255)
 SCAN_EVERY = 1.0   # s
 TICK_EVERY = 0.02  # s, router.tick(): Guide holds and taps
 INPUTS_EVERY = 1.0  # s: how often padd tells the runner which inputs play where
+MAC = re.compile(r"^[0-9A-F]{2}(?::[0-9A-F]{2}){5}$")  # a Bluetooth pad's HID uniq
 INPUTS_REPEAT = 30.0  # s: the same inputs go again, for a restarted runner
 EXEC_TIMEOUT = 5   # s per Docker API call
 RETRY_AFTER = 2.0  # s before a container whose pad plug failed is tried again
@@ -443,6 +445,18 @@ class Pads:
                 charging = False
             return min(max(percent, 0), 100), charging
         return None, False
+
+    def address(self, path: str) -> str | None:
+        """The pad's Bluetooth address (its HID uniq, AA:BB:CC:DD:EE:FF) or
+        None for a wired or unknown pad. The runner matches it to BlueZ's
+        battery when the kernel has none (home polish 4)."""
+        node = os.path.basename(path)
+        try:
+            with open(os.path.join(self.sysfs, "class/input", node, "device/uniq")) as f:
+                uniq = f.read().strip().upper()
+        except OSError:
+            return None
+        return uniq if MAC.match(uniq) else None
 
     def rumble(self, player: int, low: int, high: int):
         """inputtino's rumble callback for a virtual pad, forwarded to the
@@ -827,16 +841,23 @@ class Notices:
 
 
 def screen_inputs(router, pad_battery: Callable[[str], tuple[int | None, bool]],
-                  host_kinds: list[str]) -> dict[str, list[dict]]:
+                  host_kinds: list[str],
+                  pad_address: Callable[[str], str | None] = lambda path: None,
+                  ) -> dict[str, list[dict]]:
     """Each screen's inputs now, for its controller indicator: every pad where
     it plays (a joined device's pad on the screen it joined, as the player it
     plays as) and the host's keyboards, remotes and mice on the screen they
-    type into (the TV's, or the one it joined)."""
+    type into (the TV's, or the one it joined). A host pad's Bluetooth
+    address goes along when known, for the runner's BlueZ battery; the runner
+    drops it before any page sees it."""
     screens: dict[str, list[dict]] = {}
     for path, screen, player in sorted(router.players(), key=lambda p: (p[1], p[2], p[0])):
         percent, charging = pad_battery(path)
-        screens.setdefault(screen, []).append(
-            {"kind": "pad", "player": player, "battery": percent, "charging": charging})
+        entry = {"kind": "pad", "player": player, "battery": percent, "charging": charging}
+        address = pad_address(path)
+        if address:
+            entry["address"] = address
+        screens.setdefault(screen, []).append(entry)
     if host_kinds:
         target = router.input_screen("tv")
         for kind in host_kinds:
@@ -1231,12 +1252,16 @@ def main():
             return link.remote.battery(path) if link is not None else (None, False)
         return pads.battery(path)
 
+    def pad_address(path: str) -> str | None:
+        return None if path.startswith("remote:") else pads.address(path)
+
     def scan():
         pads.scan()
         keys.scan()
 
     def post_inputs():
-        inputs.update(pads.count(), keys.count(), screen_inputs(router, pad_battery, keys.kinds()))
+        inputs.update(pads.count(), keys.count(), screen_inputs(router, pad_battery, keys.kinds(),
+                                                                 pad_address))
 
     signal.signal(signal.SIGTERM, lambda signum, frame: _stop(router))
     scan()

@@ -113,6 +113,16 @@ def test_screen_inputs_groups_pads_by_the_screen_they_play_on():
     }
 
 
+def test_a_host_pad_s_bluetooth_address_goes_along_when_known():
+    router = FakeRouter([("/dev/input/event20", "tv", 1), ("/dev/input/event21", "tv", 2)])
+    addresses = {"/dev/input/event20": "AA:BB:CC:DD:EE:01"}
+    got = padd.screen_inputs(router, lambda path: (None, False), [], addresses.get)
+    assert got == {"tv": [
+        {"kind": "pad", "player": 1, "battery": None, "charging": False,
+         "address": "AA:BB:CC:DD:EE:01"},
+        {"kind": "pad", "player": 2, "battery": None, "charging": False}]}
+
+
 def test_host_keyboards_and_remotes_go_where_the_tv_types():
     router = FakeRouter([], target="dabc")  # a TV pad joined the device dabc
     got = padd.screen_inputs(router, lambda path: (None, False), ["keyboard", "remote"])
@@ -161,3 +171,17 @@ def test_host_pad_battery_comes_from_the_kernel(tmp_path):
     assert pads.battery("/dev/input/event8") == (100, False)
     _supply(tmp_path, "event9", "hid-cc-battery")  # no capacity file: unknown
     assert pads.battery("/dev/input/event9") == (None, False)
+
+
+def test_host_pad_address_is_its_hid_uniq_when_that_is_a_mac(tmp_path):
+    pads = padd.Pads(Router(lambda c, p: _Pad(), lambda c, p: None, lambda c, p: None,
+                            lambda s: None, spawn=lambda job: job()),
+                     sysfs=str(tmp_path), list_nodes=lambda: [])
+    assert pads.address("/dev/input/event7") is None  # no uniq file
+    for node, uniq in (("event7", "aa:bb:cc:dd:ee:01\n"), ("event8", "\n"), ("event9", "SN-1234")):
+        folder = tmp_path / "class/input" / node / "device"
+        folder.mkdir(parents=True)
+        (folder / "uniq").write_text(uniq)
+    assert pads.address("/dev/input/event7") == "AA:BB:CC:DD:EE:01"
+    assert pads.address("/dev/input/event8") is None  # a wired pad: empty
+    assert pads.address("/dev/input/event9") is None  # a serial, not an address

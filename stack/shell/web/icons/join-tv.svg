@@ -1,6 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <!-- Couchdogs' own: the TV showing the shared picture, for the Join page (M6c). -->
-  <rect x="6" y="10" width="52" height="34" rx="4" fill="#FAF7F2"/>
-  <rect x="11" y="15" width="42" height="24" rx="1.5" fill="#FC7749"/>
-  <rect x="24" y="48" width="16" height="4" rx="2" fill="#FAF7F2"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" stroke="#FAF7F2">
+  <!-- Couchdogs' own: the TV, for the Join page (M6c). Line style: a feature, not an app. -->
+  <rect x="6" y="10" width="52" height="34" rx="4"/>
+  <path d="M24 52h16"/>
 </svg>

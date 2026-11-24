@@ -21,3 +21,7 @@ An average home server has 4 to 8 cores, 16 to 32 GB of RAM shared with other se
 One copy per app keeps the box inside its limits: the busiest case is one app per screen, never the same app twice. Saves and settings stay per household (`DATA_DIR/apps/<id>`), one writer at a time, so they follow a person between devices. Every recipe keeps `copies: one`, which the runner already enforces.
 
 Kept for "multi everything" later, so nothing is destructive: `copies` stays a recipe field and `copies: many` keeps working in the runner (an app moved to it after a two-copy test on the host would offer "Open here" beside Join); the runner's per-screen launch, budget and join code stay unchanged; settings.py ignores the old `shared_control` key instead of failing; the commit before the cut is tagged `pre-0027` so the removed options can come back by revert.
+
+## Amendment (2026-11-24): the tile says where
+
+A home tile whose app runs on another screen carries a badge, "On the TV" or "On <name>" (the runner's `on` field in the home state), so the household sees where it runs before pressing it. A on it opens the same busy card (Join / Close).
