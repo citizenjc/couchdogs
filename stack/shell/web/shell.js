@@ -352,8 +352,42 @@ function render() {
   else if (settingsPage) renderSettings();
   else renderHome();
   drawPage();
+  drawWatchers();
   drawInputs();
   keepInView();
+}
+
+// Who watches this screen, in the header (home polish): an eye and the count.
+// A click or tap opens the Join page on its "Watching your screen" row, where
+// Stop sharing is. Never a pad target: a pad gets there through the Join tile,
+// so the header stays out of the pad's focus.
+function drawWatchers() {
+  const slot = $("with");
+  if (!slot) return;
+  if (!watchers.length || wizard) {
+    slot.replaceChildren();
+    slot.className = "";
+    slot.onclick = null;
+    return;
+  }
+  const eye = el("img", "glyph");
+  eye.src = "icons/header-eye.svg";
+  eye.alt = "watching";
+  slot.replaceChildren(eye, el("span", "count", String(watchers.length)));
+  slot.className = "watched";
+  slot.onclick = openWatchers;
+}
+
+function openWatchers() {
+  if (wizard || card || !watchers.length) return; // a card is modal
+  closeStore();
+  closeSettings();
+  openJoin();
+  const row = joinGroups().findIndex((g) => g.kind === "watchers");
+  if (row < 0) return;
+  joinPage.row = row;
+  joinPage.col = 0;
+  render();
 }
 
 // The page we are on, inside the logo's white block: its icon (navy header
@@ -2261,6 +2295,7 @@ async function refresh() {
       // The store page has no home under it to redraw, but the panel still
       // follows a pairing: take the facts, and the next store poll draws.
       if (Array.isArray(home.join)) noteHome(home);
+      drawWatchers();
       drawInputs();
     } else {
       update(home);

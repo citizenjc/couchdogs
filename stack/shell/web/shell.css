@@ -42,8 +42,12 @@ header { display: flex; align-items: center; gap: 3vw; height: var(--top-h); pad
 #page { margin: 0; display: flex; align-items: center; gap: 1.4vh; padding-left: 2.4vh;
         border-left: .3vh solid rgba(19, 32, 61, .25); font: 700 3.4vh Quicksand, system-ui, sans-serif; }
 #page img { height: 4.4vh; }
-/* Who joined the TV; the clock stays on the right. */
-#with { margin: 0 auto 0 0; font: 700 2.6vh Quicksand, system-ui, sans-serif; color: var(--dim); }
+/* Who watches this screen: an eye and the count; a click opens the Join page
+   on its "Watching your screen" row. The clock stays on the right. */
+#with { margin: 0 auto 0 0; display: flex; align-items: center; gap: .8vh;
+        font: 700 2.6vh Quicksand, system-ui, sans-serif; color: var(--dim); }
+#with.watched { cursor: pointer; }
+#with .glyph { height: 3.6vh; }
 /* The inputs playing on this screen (ADR 0038 amendment), left of the clock:
    a glyph per input, a pad's player number, its battery as 4 bars (amber at
    one, a bolt while charging). With nothing on the TV: a dim pad and what
