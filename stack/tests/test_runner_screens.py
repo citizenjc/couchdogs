@@ -861,7 +861,7 @@ def test_a_leave_from_the_tv_names_the_tvs_app(screens, tv, pills):
     tv.launch("es-de")
     screens.join(DEVICE, "tv")
     screens.go_home(DEVICE)
-    assert leaver_toasts(pills, DEVICE) == ["EmulationStation is still running on The TV"]
+    assert leaver_toasts(pills, DEVICE) == ["EmulationStation is still running on the TV"]
 
 
 def test_a_leave_does_not_name_the_tvs_viewer(screens, tv, pills):
@@ -872,7 +872,7 @@ def test_a_leave_does_not_name_the_tvs_viewer(screens, tv, pills):
     screens.join(DEVICE, "tv")
     pills.clear()
     screens.go_home(DEVICE)
-    assert leaver_toasts(pills, DEVICE) == ["Left The TV"]
+    assert leaver_toasts(pills, DEVICE) == ["Left the TV"]
 
 
 def test_the_tvs_home_toasts_the_app_it_left_on_a_device(screens, tv, pills):
@@ -1455,7 +1455,7 @@ def test_a_join_and_a_leave_each_toast_the_shared_screen(screens, docker, pills)
     screens.join(DEVICE, "tv")
     assert toasts(pills) == [("tv", "Handheld joined", 4)]
     screens.go_home(DEVICE)
-    assert sorted(toasts(pills)[1:]) == [(DEVICE, "Left The TV", 4),
+    assert sorted(toasts(pills)[1:]) == [(DEVICE, "Left the TV", 4),
                                          ("tv", "Handheld left", 4)]
 
 

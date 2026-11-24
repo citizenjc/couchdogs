@@ -773,10 +773,12 @@ def test_bluetooth_list_and_ops_reach_the_runner(shell_url, runner_api):
     assert post(shell_url + "/api/bluetooth", {"op": "scan", "address": "ignored"}) == (200, listing)
     assert post(shell_url + "/api/bluetooth", {"op": "pair", "address": "AA:BB:CC:DD:EE:01"}) == (200, listing)
     assert post(shell_url + "/api/bluetooth", {"op": "forget", "address": "AA:BB:CC:DD:EE:01"}) == (200, listing)
+    assert post(shell_url + "/api/bluetooth", {"op": "disconnect", "address": "AA:BB:CC:DD:EE:01"}) == (200, listing)
     assert runner_api["posts"] == [
         ("/bluetooth", {"op": "scan"}),
         ("/bluetooth", {"op": "pair", "address": "AA:BB:CC:DD:EE:01"}),
         ("/bluetooth", {"op": "forget", "address": "AA:BB:CC:DD:EE:01"}),
+        ("/bluetooth", {"op": "disconnect", "address": "AA:BB:CC:DD:EE:01"}),
     ]
 
 

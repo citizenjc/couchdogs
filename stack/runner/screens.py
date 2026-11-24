@@ -712,7 +712,8 @@ class Screens:
         screen showing its shell has nothing running, and a TV showing another
         device's picture is not an app. Never raises: a Home must not fail for
         its notice."""
-        name = self._display(screen)
+        # Mid-sentence the TV is "the TV" ("Left the TV"), not its title.
+        name = "the TV" if screen == "tv" else self._display(screen)
         try:
             runner = self._screen_runner(screen)
             if runner is None:

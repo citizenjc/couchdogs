@@ -52,6 +52,9 @@ SCAN_SECONDS = 60.0  # the page asks again while its card is open
 AUTO_RETRY_SECONDS = 600.0
 PAIR_TIMEOUT = 60.0
 CONNECT_TIMEOUT = 20.0
+# Dropping a link is quick; a long wait would hold the lock (and every
+# other Bluetooth call) for nothing.
+DISCONNECT_TIMEOUT = 5.0
 RECONNECT_SECONDS = 30.0
 NAME_MAX = 40
 HID_UUID = "00001124-0000-1000-8000-00805f9b34fb"  # classic HID: needs a bond
@@ -576,7 +579,7 @@ class Bluetooth:
             if self.bus is None:
                 raise LookupError("Bluetooth is not reachable")
             try:
-                self.bus.call(device["path"], DEVICE, "Disconnect", timeout=CONNECT_TIMEOUT)
+                self.bus.call(device["path"], DEVICE, "Disconnect", timeout=DISCONNECT_TIMEOUT)
             except BusError as e:
                 raise LookupError(f"could not disconnect it ({e.name or e})") from None
         self.tick()

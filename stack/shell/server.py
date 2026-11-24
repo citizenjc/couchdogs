@@ -473,9 +473,9 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
             if self.path == "/api/bluetooth":
                 op = body.get("op") if isinstance(body, dict) else None
                 address = body.get("address") if isinstance(body, dict) else None
-                if op not in ("scan", "pair", "forget") or (
+                if op not in ("scan", "pair", "forget", "disconnect") or (
                         op != "scan" and not isinstance(address, str)):
-                    return self.reply(400, {"error": 'expected {"op": "scan" | "pair" | "forget", "address"}'})
+                    return self.reply(400, {"error": 'expected {"op": "scan" | "pair" | "forget" | "disconnect", "address"}'})
                 wanted = {"op": op} if op == "scan" else {"op": op, "address": address}
                 return self.api(lambda: shell.bluetooth_op(wanted))
             if self.path == "/api/household/code":

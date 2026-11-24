@@ -1,3 +1,4 @@
+import copy
 import json
 import shutil
 import threading
@@ -376,6 +377,19 @@ def test_state_says_which_other_screen_runs_an_app(r, env):
     mine = {a["id"]: a for a in dev.state()["apps"]}
     assert mine["plex"]["on"] is None and mine["plex"]["running"] is True
 
+
+def test_state_keeps_this_screens_copy_over_a_stray_one(r, env):
+    # A stray second copy on another screen (left from before ADR 0027, or a
+    # race) must not hide this screen's own: running here, not "on" there.
+    device = "d0123456789ab"
+    r.launch("plex")
+    stray = copy.deepcopy(r.docker.containers["couchdogs-tv-plex"])
+    for key in ("labels", "Labels"):
+        if key in stray:
+            stray[key]["couchdogs.screen"] = device
+    r.docker.containers[f"couchdogs-{device}-plex"] = stray
+    apps = {a["id"]: a for a in r.state()["apps"]}
+    assert apps["plex"]["running"] is True and apps["plex"]["on"] is None
 
 def test_state_lists_installed_apps_only(r):
     # Installed is the image being here: a recipe whose image is not is a

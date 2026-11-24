@@ -1532,7 +1532,12 @@ function btDeviceCard(device) {
   const items = [];
   if (device.connected) {
     items.push({ label: "Disconnect", run: () => api("/api/bluetooth", { op: "disconnect", address: device.address })
-      .then(() => openBluetooth(), (e) => fail("Cannot disconnect " + btName(device), e)) });
+      .then(() => openBluetooth(), (e) => {
+        // The card can be stale: the device already left, or was forgotten.
+        // The list then says the truth; only a real failure gets a card.
+        if (/not connected|no such device/.test(e.message || "")) openBluetooth();
+        else fail("Cannot disconnect " + btName(device), e);
+      }) });
   }
   items.push({ label: "Forget", run: () => btForgetCard(device) });
   items.push({ label: "Close", run: () => openBluetooth() });
