@@ -31,6 +31,16 @@ const probe = `
     apps[1].paused = true;
     renderHome();
     out.afterWake = document.getElementById("apps").kids.map(badge);
+    // An app running on another screen says where (ADR 0027), by that
+    // screen's name, and is redrawn when the name arrives.
+    apps = [{ id: "tube", title: "YouTube", running: false, on: "tv" },
+            { id: "plex", title: "Plex", running: false, on: "d0123456789ab" }];
+    shared.names = {};
+    renderHome();
+    out.onBefore = document.getElementById("apps").kids.map(badge);
+    shared.names = { tv: "the TV", d0123456789ab: "Laptop" };
+    renderHome();
+    out.onAfter = document.getElementById("apps").kids.map(badge);
     return out;
   })()
 `;
@@ -55,3 +65,8 @@ def test_a_frozen_app_says_paused_and_a_running_one_running(page):
 
 def test_the_tile_is_redrawn_when_the_app_freezes(page):
     assert page["afterWake"] == ["Paused", "Paused", None]
+
+
+def test_an_app_on_another_screen_says_where(page):
+    assert page["onBefore"] == ["On the TV", "On another screen"]
+    assert page["onAfter"] == ["On the TV", "On Laptop"]

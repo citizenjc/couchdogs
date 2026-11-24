@@ -502,10 +502,16 @@ class Runner:
             if present:
                 installed[recipe.id] = recipe
         try:
-            running = self._running(self._apps())
+            everywhere = self._running(self._apps(), all_screens=True)
         except DockerError as e:
-            running = {}
+            everywhere = {}
             errors.append(str(e))
+        # One copy per app (ADR 0027): an app running on another screen is not
+        # running here; its tile says where ("on"), and A offers Join / Close.
+        running = {app_id: c for app_id, c in everywhere.items()
+                   if c["Labels"]["couchdogs.screen"] == self.screen_id}
+        elsewhere = {app_id: c["Labels"]["couchdogs.screen"] for app_id, c in everywhere.items()
+                     if app_id not in running}
         paused = {app_id for app_id, c in running.items() if is_paused(c)}
         with self._lock:
             front = self._front
@@ -520,7 +526,8 @@ class Runner:
                   "kind": r.store.kind if r.store is not None else None,
                   "running": r.id in running, "paused": r.id in paused,
                   "front": r.id == front,
-                  "shown": on_screen and r.id == front}
+                  "shown": on_screen and r.id == front,
+                  "on": elsewhere.get(r.id)}
                  for r in installed.values()]
         return {"apps": tiles, "errors": errors}
 

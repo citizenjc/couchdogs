@@ -493,7 +493,7 @@ function groupKids(groups, tileOf) {
 }
 
 function renderHome() {
-  const key = JSON.stringify([apps, focus, [...stopping], iconRetryKey(), prefs.groupByKind]);
+  const key = JSON.stringify([apps, focus, [...stopping], iconRetryKey(), prefs.groupByKind, shared.names]);
   if (key !== drawn) {
     drawn = key;
     $("apps").className = prefs.groupByKind ? "grouped" : "";
@@ -514,6 +514,10 @@ function homeTile(app, i) {
     // A frozen app (nobody watching its screen, ADR 0037) is still running: it
     // opens where it was, after a resumed start.
     tile.append(el("span", "badge", app.paused ? "Paused" : "Running"));
+  } else if (app.on) {
+    // One copy per app (ADR 0027): it runs on another screen, and A offers
+    // Join / Close there.
+    tile.append(el("span", "badge", "On " + screenName(app.on)));
   } else if (app.badge) {
     tile.append(el("span", "badge", String(app.badge))); // screens to join
   }

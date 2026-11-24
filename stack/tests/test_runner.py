@@ -354,11 +354,27 @@ def test_state_has_no_side_effects(r):
     apps = {a["id"]: a for a in first["apps"]}
     assert apps["es-de"] == {"id": "es-de", "title": "EmulationStation",
                              "icon": "/api/store/icon/es-de", "kind": "play",
-                             "running": True, "paused": False, "front": True, "shown": False}
+                             "running": True, "paused": False, "front": True, "shown": False,
+                             "on": None}
     assert apps["plex"]["running"] is False and apps["plex"]["front"] is False
     assert "broken" not in apps
     # A broken recipe from the index is named by its app id, not a file.
     assert any(e.startswith("broken:") for e in first["errors"])
+
+
+def test_state_says_which_other_screen_runs_an_app(r, env):
+    # One copy per app (ADR 0027): a tile whose app runs elsewhere says where,
+    # so the home can badge it "On <screen>" before A opens the busy card.
+    device = "d0123456789ab"
+    dev = runner_mod.Runner(env, r.docker, r.screen, r.padd, clock=r.clock, screen_id=device)
+    dev.installer = r.installer
+    dev.launch("plex")
+    apps = {a["id"]: a for a in r.state()["apps"]}
+    assert apps["plex"]["on"] == device and apps["plex"]["running"] is False
+    assert apps["es-de"]["on"] is None
+    # On its own screen it is running there, not "on" another one.
+    mine = {a["id"]: a for a in dev.state()["apps"]}
+    assert mine["plex"]["on"] is None and mine["plex"]["running"] is True
 
 
 def test_state_lists_installed_apps_only(r):
