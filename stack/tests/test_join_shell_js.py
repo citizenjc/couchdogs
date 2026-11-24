@@ -198,45 +198,6 @@ const probe = `
     out.room = card.text;
     close();
 
-    // ADR 0033 amendment: a Leave that ended a join to a screen with an app in
-    // front leaves a note, and this home opens one card about it. fresh is a
-    // page arriving at that note; without it, the same note is only a poll.
-    const note = { screen: "tv", app_id: "plex", title: "Plex", screen_name: "The TV" };
-    const fresh = (left) => { card = null; leftShown = null; update({ ...home(all), left }); };
-    const leftPosts = (path) => calls.filter(([p]) => p === path).map(([, b]) => b);
-    const items = () => card && card.items.map((i) => i.label);
-    fresh(note);
-    out.left = { title: card.title, text: card.text, items: items() };
-    // A poll carrying the same note must not reopen the card it just closed.
-    close();
-    update({ ...home(all), left: note });
-    out.leftAgain = card;
-    // B only dismisses: the runner is told, and nothing moves on that screen.
-    calls.length = 0;
-    fresh(note);
-    cardInput("back");
-    out.leftDismissed = { card, posts: leftPosts("/api/left") };
-    // Close it: that app, on that screen, and only as the note names it.
-    calls.length = 0;
-    fresh(note);
-    card.sel = 0;
-    pick();
-    out.leftClose = leftPosts("/api/left");
-    // Join again: the same join the Join page makes.
-    calls.length = 0;
-    fresh(note);
-    joining = false;                // the harness's fetch never settles
-    card.sel = 1;
-    pick();
-    out.leftJoin = leftPosts("/api/join");
-    // Answered (or the app stopped): the home has no note and no card.
-    fresh(null);
-    out.leftGone = card;
-    // The TV's own home carries the same card (every home is equal); its
-    // screen is a device, so the sentence uses that device's name.
-    fresh({ screen: "d00000000beef", app_id: "tube", title: "YouTube", screen_name: "Laptop" });
-    out.leftTv = card.title;
-    close();
     return out;
   })()
 `;
@@ -377,40 +338,3 @@ def test_an_app_running_elsewhere_offers_join_and_close_only(page):
 def test_the_room_card_says_where_each_app_runs(page):
     assert page["room"] == ("EmulationStation and plex on the TV have to close first. "
                             "Unsaved progress there is lost.")
-
-
-def test_leaving_an_app_behind_opens_one_card(page):
-    # ADR 0033 amendment: the owner's "what if I'm on another screen and want
-    # to leave an app?" is answered by the one centred card, not a new page.
-    assert page["left"] == {"title": "Plex is still running on the TV",
-                            "text": "Close it there, or join it again.",
-                            "items": ["Close it", "Join again"]}
-
-
-def test_a_poll_does_not_reopen_the_card(page):
-    assert page["leftAgain"] is None
-
-
-def test_b_dismisses_the_card_and_tells_the_runner(page):
-    # B leaves the other screen alone: only the runner's note is answered.
-    assert page["leftDismissed"]["card"] is None
-    assert page["leftDismissed"]["posts"] == [{}]
-
-
-def test_close_it_asks_the_runner_for_that_app(page):
-    # The runner stops it, and only an app its own note names (screens.left).
-    assert page["leftClose"] == [{"app_id": "plex"}]
-
-
-def test_join_again_joins_that_screen(page):
-    assert page["leftJoin"] == [{"screen": "tv"}]
-
-
-def test_a_home_with_no_note_leaves_no_card(page):
-    assert page["leftGone"] is None
-
-
-def test_the_tvs_card_names_the_device_it_left(page):
-    # Every home is equal: the TV's Home off a device screen gets the same card,
-    # and the sentence names that device ("on Laptop", not "on <id>").
-    assert page["leftTv"] == "YouTube is still running on Laptop"

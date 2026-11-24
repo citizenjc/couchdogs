@@ -234,7 +234,7 @@ close the app. A tap or left click on the ring of a device that is joined opens 
 fourth pill state, `menu`: the logo block with the ring glyph and one chip per
 item, **Leave** and, when the joined screen has an app in front, **Close <App>**.
 A tap or click on a chip does it (Leave = the same Home as Back held, so the
-"Left <screen>" toast and the leave card follow; Close stops that app). Anywhere
+leave toast follows; Close stops that app). Anywhere
 else closes the menu and still reaches the app. It closes by itself after 6 s.
 
 The device's own overlay draws it (`overlay.py`, op `menu`, the same block, font,
@@ -243,3 +243,13 @@ file (ADR 0036, frame v2); the server only matches a tap to a box and tells the
 runner (`POST /screens/<device>/menu`), it draws nothing. A tap that opens or
 picks is eaten with its release; with no menu up nothing is eaten. Pads and the
 TV keep Back held: no pointer there.
+
+## Amendment (2026-11-24): the leave card becomes a toast
+
+The owner, reviewing the home: the card asked a question the Join page already
+answers. Leaving a joined screen now only toasts the leaver's home: "<App> is
+still running on <screen>" while an app (not the TV's viewer) is in front there,
+else "Left <screen>". The runner's note, `/left` and the page's card are gone.
+What the card offered stays one step away: the Join page row joins again, and
+the home tile's "On <screen>" badge opens the busy card (Join / Close). This
+supersedes the 2026-11-21 card above.
