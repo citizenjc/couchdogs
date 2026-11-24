@@ -479,17 +479,25 @@ void Pairing::begin(const Request &request, std::function<void(Result)> reply) {
 
   std::vector<Pending> expired;
   std::vector<Pending> superseded;
-  std::optional<Result> refused;
   {
     std::lock_guard lock(mutex_);
     expired = take_expired();
 
-    if (cache_.contains(request.cache_key)) {
-      // Wolf's out-of-order check: a client already past phase 1 that asks for
-      // the server certificate again is not retrying, it is confused.
-      cache_.erase(request.cache_key);
-      refused = Result{Status::bad_request, fail_pair("Out of order pair request (phase 1)")};
-    } else {
+    if (auto stale = cache_.find(request.cache_key); stale != cache_.end()) {
+      // Wolf refused this as out of order, but a client asking for the server
+      // certificate again is retrying: its earlier attempt died after the PIN
+      // (Moonlight Android loses that connection when the person switches apps
+      // to type the PIN, and it does not unpair then). Refusing left every
+      // later tap on Pair a 400 for as long as the entry lived. The half-done
+      // attempt is dropped and this one waits for a new PIN like any other;
+      // nothing of the old attempt is reused, so a retry gains no access.
+      logs::log(logs::info,
+                "pairing: the device at {} never finished its last attempt (stopped after step {}); starting over",
+                request.client_ip,
+                stale->second.last_phase);
+      cache_.erase(stale);
+    }
+    {
       // A device that asks to pair again replaces its dangling request instead of
       // leaving it waiting for a PIN that is now meant for someone else.
       for (auto it = pending_.begin(); it != pending_.end();) {
@@ -511,13 +519,6 @@ void Pairing::begin(const Request &request, std::function<void(Result)> reply) {
   answer_expired(expired);
   for (auto &old : superseded) {
     old.reply({Status::bad_request, fail_pair("Superseded by a newer pair request")});
-  }
-  if (refused) {
-    // In this branch `reply` was not moved into pending_.
-    if (reply) {
-      reply(*refused);
-    }
-    return;
   }
   logs::log(logs::info, "pairing: waiting for the PIN for a device at {}", request.client_ip);
 }
@@ -667,6 +668,9 @@ std::size_t Pairing::drop_waiting(const std::string &address) {
       dropped.push_back(std::move(*it));
       it = pending_.erase(it);
     }
+    // An attempt past the PIN that the device gave up on goes too: Moonlight
+    // unpairs after a failed step, and its next try starts from phase 1.
+    std::erase_if(cache_, [&address](const auto &entry) { return entry.second.client_ip == address; });
   }
 
   // Answer outside the lock: the device has gone, so the write is best effort, but
@@ -712,6 +716,9 @@ Pairing::Result Pairing::finish_phase1(const Request &request, const std::string
       }
     }
     cache_[request.cache_key] = std::move(entry);
+    // The step an owner looks for when pairing stalls: the PIN was accepted and
+    // the device now has to answer. Nothing secret: no PIN, salt or key.
+    logs::log(logs::info, "pairing: PIN in, waiting for the device at {} to answer", request.client_ip);
     return {Status::ok, xml};
   } catch (const std::runtime_error &) {
     // Nothing secret goes in the message: no salt, certificate or key.

@@ -846,8 +846,8 @@ TEST_CASE("pairing phases", "[HTTP]") {
     REQUIRE(pairing.phase4(cache_key, kClientPairingSecret).status == Status::bad_request);
     REQUIRE(couchdogs::load_state(dir.path).clients.empty());
 
-    // A retry works; a second phase 1 for the same client is then refused and
-    // drops the pairing, so nothing half-paired is left behind.
+    // A retry works; a second phase 1 for the same client drops the half-done
+    // attempt and waits for a new PIN, so nothing half-paired is left behind.
     REQUIRE(begin_and_enter_pin(pairing, cache_key, kClientCertHex, kSalt).status == Status::ok);
     std::optional<couchdogs::Pairing::Result> second;
     pairing.begin({.cache_key = cache_key,
@@ -856,11 +856,27 @@ TEST_CASE("pairing phases", "[HTTP]") {
                    .client_cert = kClientCertHex,
                    .salt = kSalt},
                   [&second](couchdogs::Pairing::Result result) { second = std::move(result); });
-    REQUIRE(second.has_value()); // refused at once, no PIN to wait for
-    REQUIRE(second->status == Status::bad_request);
-    REQUIRE(pairing.waiting() == 0);
+    REQUIRE_FALSE(second.has_value()); // waiting for its PIN, not refused
+    REQUIRE(pairing.waiting() == 1);
     REQUIRE(pairing.phase2(cache_key, kClientChallenge).status == Status::bad_request);
     REQUIRE(couchdogs::load_state(dir.path).clients.empty());
+  }
+
+  SECTION("a device that lost its connection after the PIN can pair again") {
+    // The phone case: the PIN went in, the device's phase-1 connection was gone
+    // (Moonlight Android in the background while the PIN was typed), so phase 2
+    // never came. The next tap on Pair must wait for a PIN, not answer 400.
+    StderrCapture capture;
+    REQUIRE(begin_and_enter_pin(pairing, cache_key, kClientCertHex, kSalt).status == Status::ok);
+    auto retry = begin_and_enter_pin(pairing, cache_key, kClientCertHex, kSalt);
+    REQUIRE(retry.status == Status::ok);
+    complete_pairing(pairing, cache_key, kClientCertHex, {}, kSalt, kClientPairingSecret);
+    REQUIRE(couchdogs::load_state(dir.path).clients.size() == 1);
+    const auto line = capture.text();
+    INFO(line);
+    CHECK_THAT(line, ContainsSubstring("PIN in, waiting for the device at 10.0.0.2"));
+    CHECK_THAT(line, ContainsSubstring("never finished its last attempt (stopped after step 1); starting over"));
+    CHECK_THAT(line, !ContainsSubstring(kPin));
   }
 
   SECTION("Malformed challenges are rejected") {
@@ -1359,6 +1375,40 @@ TEST_CASE("/unpair drops only the waiting request from that address", "[HTTP]") 
   // and nothing is dropped.
   REQUIRE(http_get(port, "/unpair").status == 400);
   REQUIRE(pairing.waiting() == 1);
+}
+
+TEST_CASE("/unpair also drops an attempt that got past the PIN", "[HTTP]") {
+  TestServer server;
+  server.start();
+  const auto port = server.http->http_port();
+  auto &pairing = server.http->pairing();
+
+  // Phase 1 answered from the loopback, then the device gave up.
+  std::optional<couchdogs::Pairing::Result> answer;
+  pairing.begin({.cache_key = "1111@127.0.0.1",
+                 .name = "1111",
+                 .client_ip = "127.0.0.1",
+                 .client_cert = kClientCertHex,
+                 .salt = kSalt},
+                [&answer](couchdogs::Pairing::Result result) { answer = std::move(result); });
+  REQUIRE(pairing.enter_pin(waiting_id(pairing, "127.0.0.1"), kPin, {}) == couchdogs::PinResult::ok);
+  REQUIRE(answer.has_value());
+  REQUIRE(answer->status == Status::ok);
+
+  REQUIRE(http_get(port, "/unpair?uniqueid=0123456789ABCDEF").status == 200);
+  // The half-done attempt is gone: the next try is a plain new one, not a
+  // restart of something left behind.
+  StderrCapture capture;
+  pairing.begin({.cache_key = "1111@127.0.0.1",
+                 .name = "1111",
+                 .client_ip = "127.0.0.1",
+                 .client_cert = kClientCertHex,
+                 .salt = kSalt},
+                [](couchdogs::Pairing::Result) {});
+  REQUIRE(pairing.waiting() == 1);
+  const auto line = capture.text();
+  INFO(line);
+  CHECK_THAT(line, !ContainsSubstring("starting over"));
 }
 
 TEST_CASE("/unpair never removes a paired client", "[HTTP]") {
