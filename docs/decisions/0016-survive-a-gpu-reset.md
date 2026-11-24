@@ -1,6 +1,6 @@
 # 0016: A GPU reset costs a few seconds, not the session
 
-- Status: Proposed (my call, after the owner's "the gpu crash shouldn't have crashed entire session", 2026-11-15)
+- Status: Accepted (owner, 2026-11-24, after a forced GPU reset on the host: the live device stream rebuilt its encoder and reconnected its capture, both Gamescope screens restarted, the TV home was back within 15 s). Proposed (my call, after the owner's "the gpu crash shouldn't have crashed entire session", 2026-11-15)
 - Date: 2026-11-15
 
 ## Context
