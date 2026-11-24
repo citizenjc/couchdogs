@@ -87,12 +87,15 @@ say "2. VA-API encode"
 NODE=$(ls /dev/dri/card* /dev/dri/renderD* 2>/dev/null | head -1)
 echo "dri node: ${NODE:-none}"
 timeout 20 vainfo --display drm --device "${NODE:-/dev/dri/card0}" 2>&1 | grep -E "Driver version|EncSlice|rror" | head -12
+# Same options as the server (encoder.cpp): no B-frames, one frame in flight,
+# VBR. ffmpeg 6.1 with its default B-frames hit an assert in hevc_vaapi here.
 for c in hevc h264; do
   A=$(date +%s.%N)
   T=$(timeout 60 ffmpeg -hide_banner -loglevel error \
        -init_hw_device "vaapi=va:${NODE:-/dev/dri/card0}" -filter_hw_device va \
        -f lavfi -i testsrc2=size=1920x1080:rate=60 -frames:v 600 \
-       -vf format=nv12,hwupload -c:v ${c}_vaapi -b:v 20M -f null - 2>&1); RC=$?
+       -vf format=nv12,hwupload -c:v ${c}_vaapi -bf 0 -async_depth 1 -rc_mode VBR \
+       -g 32767 -b:v 20M -maxrate 20M -bufsize 333k -f null - 2>&1); RC=$?
   S=$(awk -v a="$A" -v b="$(date +%s.%N)" "BEGIN{print b-a}")
   if [ "$RC" = 0 ]; then
     echo "$c encode 1080p: $(awk -v s="$S" "BEGIN{printf \"%.1f fps\", 600/s}") (includes CPU test pattern + upload)"
