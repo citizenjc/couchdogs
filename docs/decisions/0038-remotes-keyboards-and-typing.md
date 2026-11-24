@@ -108,3 +108,14 @@ with that address, then drops the address before any home is built. The
 kernel's `power_supply` stays first. This links BlueZ to a player number,
 which is why it was not chosen above. A pad that reports to neither still
 shows no bars.
+
+## Amendment (2026-11-24): the Bluetooth card is the TV's
+
+Only the TV's home has the Settings row: a device screen has no Bluetooth of
+its own. The card lists devices in sections, Connected, Paired (paired but
+not connected, such as a sleeping pad) and Nearby; the section heads take no
+focus. Each row has the kind glyph from the header, the name, and BlueZ's
+battery as the header's 4 bars. The card line says "Searching…" while a scan
+runs. A on a nearby device pairs it; on a paired one it opens Disconnect
+(only while connected; the runner calls Device1 `Disconnect`, the pairing
+stays), Forget (asks first, Keep focused) and Close.

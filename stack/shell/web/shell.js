@@ -275,6 +275,14 @@ function inputsWords(state) {
 
 const INPUT_KINDS = ["pad", "remote", "keyboard", "mouse"];
 
+// A battery as 4 bars, amber at one: the header's inputs and the Bluetooth card.
+function batteryEl(percent) {
+  const bars = batteryBars(percent);
+  const battery = el("span", "battery" + (bars === 1 ? " low" : ""));
+  for (let b = 1; b <= 4; b++) battery.append(el("span", b <= bars ? "cell on" : "cell"));
+  return battery;
+}
+
 // 0 to 100 as 1 to 4 bars: an empty battery still shows one (amber) bar.
 function batteryBars(percent) {
   return Math.min(4, Math.max(1, Math.ceil(percent / 25)));
@@ -299,10 +307,7 @@ function drawInputs() {
     item.append(glyph);
     if (Number.isInteger(i.player)) item.append(el("span", "player", String(i.player)));
     if (Number.isInteger(i.battery)) {
-      const bars = batteryBars(i.battery);
-      const battery = el("span", "battery" + (bars === 1 ? " low" : ""));
-      for (let b = 1; b <= 4; b++) battery.append(el("span", b <= bars ? "bar on" : "bar"));
-      item.append(battery);
+      item.append(batteryEl(i.battery));
       if (i.charging === true) {
         const bolt = el("img", "bolt");
         bolt.src = "icons/input-bolt.svg";
@@ -603,6 +608,12 @@ function open(next) {
   if (card.what) parts.push(el("p", "what", card.what));
   parts.push(el("h2", "", card.title));
   if (card.text) parts.push(el("p", "text", card.text));
+  if (card.bt) {
+    // "Searching…" while the runner scans; btDraw keeps it current.
+    const line = el("p", "meta", "");
+    line.id = "btline";
+    parts.push(line);
+  }
   if (card.meta) parts.push(el("p", "meta", card.meta));
   // What the app can reach, read from the recipe (ADR 0030). Beside the rest,
   // not under it: Plex's and Jellyfin's five lines (two of them about the
@@ -691,13 +702,40 @@ function open(next) {
   hints();
 }
 // Also called when an item's label changes while the menu stays open.
+// A head (a section's name, like the Bluetooth card's Connected) is a row that
+// takes no focus; a row with a glyph draws it before its label, and a battery
+// after it as the header's bars.
+function itemClass(item, i) {
+  if (item.head) return "item head";
+  return "item" + (item.glyph ? " glyphed" : "") + (i === card.sel ? " sel" : "");
+}
 function drawItems() {
   $("items").replaceChildren(...card.items.map((item, i) => {
-    const row = el("div", "item" + (i === card.sel ? " sel" : ""), item.label);
-    if (item.note) row.append(el("small", "", item.note));
+    if (item.head) return el("div", itemClass(item, i), item.label);
+    if (!item.glyph) {
+      const row = el("div", itemClass(item, i), item.label);
+      if (item.note) row.append(el("small", "", item.note));
+      row.onclick = () => { card.sel = i; pick(); };
+      return row;
+    }
+    const row = el("div", itemClass(item, i));
+    const glyph = el("img", "glyph");
+    glyph.src = item.glyph;
+    glyph.alt = "";
+    const words = el("span", "words", item.label);
+    if (item.note) words.append(el("small", "", item.note));
+    row.append(glyph, words);
+    if (Number.isInteger(item.battery)) row.append(batteryEl(item.battery));
     row.onclick = () => { card.sel = i; pick(); };
     return row;
   }));
+}
+// The next row up or down that takes focus, or -1 past either end.
+function nextItem(from, step) {
+  for (let i = from + step; i >= 0 && i < card.items.length; i += step) {
+    if (!card.items[i].head) return i;
+  }
+  return -1;
 }
 function close() { open(null); }
 
@@ -720,11 +758,11 @@ function cardInput(action) {
   if (card.kind === "pair") return pairInput(action);
   if (card.kind === "code") return codeInput(action);
   if (action === "up" || action === "down") {
-    const sel = card.sel + (action === "up" ? -1 : 1);
-    if (sel >= 0 && sel < card.items.length) {
+    const sel = nextItem(card.sel, action === "up" ? -1 : 1);
+    if (sel >= 0) {
       card.sel = sel;
       // In place: redrawing the card would replay its opening animation.
-      document.querySelectorAll("#card .item").forEach((row, i) => { row.className = "item" + (i === sel ? " sel" : ""); });
+      document.querySelectorAll("#card .item").forEach((row, i) => { row.className = itemClass(card.items[i], i); });
     }
   } else if (action === "ok") {
     pick();
@@ -1144,8 +1182,9 @@ function settingsRows() {
   // on every screen (ADR 0033). It only explains, so it has no value that
   // would read like something to switch.
   rows.push({ key: "controls", label: "Controls", value: "", more: true });
-  // The household's Bluetooth (ADR 0038): the host's adapter, from any home.
-  if (shared.household) rows.push({ key: "bluetooth", label: "Bluetooth", value: "", more: true });
+  // The host's Bluetooth (ADR 0038): only on the TV's home, the one screen
+  // with the adapter beside it; a device screen has no Bluetooth of its own.
+  if (shared.tv) rows.push({ key: "bluetooth", label: "Bluetooth", value: "", more: true });
   if (shared.household) rows.push({ key: "code", label: "Sign-in code", value: "", more: true });
   if (shared.household) {
     rows.push({ key: "group", label: "Group apps by kind", value: onOff(prefs.groupByKind) });
@@ -1361,37 +1400,53 @@ function forgetDevice(device) {
 
 // --- Bluetooth (ADR 0038) ------------------------------------------------------
 
-// The card lists paired devices and the pads, remotes and keyboards in pairing
-// mode nearby. It asks the runner to look while it is open (a scan lasts a
-// minute, so it asks again every 30 s) and reads the list every 2 s, keeping
-// the selection on the same device as rows come and go.
+// The card, on the TV's home only, lists what is connected, what is paired but
+// asleep, and the pads, remotes and keyboards in pairing mode nearby: each as
+// its glyph, its name and (when BlueZ has one) its battery. It asks the runner
+// to look while it is open (a scan lasts a minute, so it asks again every
+// 30 s) and reads the list every 2 s, keeping the selection on the same device
+// as rows come and go. A on a nearby device pairs it; A on a paired one opens
+// Disconnect / Forget / Close.
 const BT_POLL_MS = 2000;
 const BT_SCAN_MS = 30000;
 const BT_KINDS = { pad: "Controller", remote: "Remote", keyboard: "Keyboard", mouse: "Mouse",
                    tablet: "Tablet", input: "Input device" };
+// The header's input glyphs; a tablet points like a mouse, anything else reads
+// as a controller.
+const BT_GLYPHS = { pad: "pad", remote: "remote", keyboard: "keyboard", mouse: "mouse", tablet: "mouse" };
 
 function openBluetooth() {
   api("/api/bluetooth", { op: "scan" }).then((answer) => {
     if (!settingsPage || card) return; // B left while the request was out
     open({ kind: "menu", bt: { scanned: Date.now() }, title: "Bluetooth",
-           text: "Put a controller, remote or keyboard in pairing mode: it shows here.",
+           text: "Hold your controller's pair button until its light blinks.",
            items: [], sel: 0 });
     btDraw(answer);
   }, (e) => { if (settingsPage && !card) message("Cannot reach Bluetooth", e.message); });
 }
 
 function btNote(device) {
-  const kind = BT_KINDS[device.kind] || "Device";
-  if (device.state === "pairing") return kind + ", pairing...";
-  if (device.paired) return kind + (device.connected ? ", connected" : ", paired") + ". A to forget";
-  if (device.state) return "Could not pair: " + device.state + ". A to try again";
-  return kind + ". A to pair";
+  if (device.state === "pairing") return "Pairing…";
+  if (!device.paired && device.state) return "Could not pair: " + device.state + ". A to try again";
+  return BT_KINDS[device.kind] || "Device";
 }
 
 // A device's word on the card: its name, or the kind when BlueZ has none (an
 // address is never shown as text, ADR 0038).
 function btName(device) {
   return device.name || BT_KINDS[device.kind] || "Device";
+}
+
+function btRow(device) {
+  return {
+    label: btName(device), note: btNote(device), address: device.address,
+    glyph: "icons/input-" + (BT_GLYPHS[device.kind] || "pad") + ".svg",
+    battery: Number.isInteger(device.battery) ? device.battery : null,
+    keep: !device.paired,
+    run: device.paired ? () => btDeviceCard(device)
+      : () => api("/api/bluetooth", { op: "pair", address: device.address })
+        .then(btDraw, (e) => fail("Cannot pair " + btName(device), e)),
+  };
 }
 
 function btDraw(answer) {
@@ -1401,22 +1456,27 @@ function btDraw(answer) {
   if (!answer.available) {
     items.push({ label: answer.problem || "No Bluetooth on this machine", run: () => {} });
   } else {
-    for (const device of answer.devices || []) {
-      items.push({
-        label: btName(device),
-        note: btNote(device), address: device.address,
-        keep: !device.paired,
-        run: device.paired ? () => btForgetCard(device)
-          : () => api("/api/bluetooth", { op: "pair", address: device.address })
-            .then(btDraw, (e) => fail("Cannot pair " + btName(device), e)),
-      });
+    const devices = answer.devices || [];
+    const sections = [["Connected", devices.filter((d) => d.paired && d.connected)],
+                      ["Paired", devices.filter((d) => d.paired && !d.connected)],
+                      ["Nearby", devices.filter((d) => !d.paired)]];
+    for (const [head, list] of sections) {
+      if (!list.length) continue;
+      items.push({ label: head, head: true });
+      for (const device of list) items.push(btRow(device));
     }
-    if (!items.length) items.push({ label: "Looking for devices...", run: () => {}, keep: true });
+    if (!devices.length) items.push({ label: "Looking for devices…", run: () => {}, keep: true });
   }
   items.push({ label: "Close", run: () => {} });
   card.items = items;
   const again = items.findIndex((item) => was && item.address === was);
-  card.sel = again >= 0 ? again : Math.min(card.sel, items.length - 1);
+  if (again >= 0) card.sel = again;
+  else {
+    card.sel = Math.min(card.sel, items.length - 1);
+    if (items[card.sel].head) card.sel = nextItem(card.sel, 1);
+  }
+  const line = $("btline");
+  if (line) line.textContent = answer.available && answer.scanning ? "Searching…" : "";
   drawItems();
   clearTimeout(card.timer);
   card.timer = setTimeout(btPoll, BT_POLL_MS);
@@ -1432,15 +1492,28 @@ function btPoll() {
     () => { if (card === mine) mine.timer = setTimeout(btPoll, BT_POLL_MS); });
 }
 
-// Forget asks first and starts on Keep, like a paired device's card.
+// A paired device: Disconnect (only while connected; the pairing stays and it
+// comes back from its own button), Forget (asks first), Close (back to the list).
+function btDeviceCard(device) {
+  const items = [];
+  if (device.connected) {
+    items.push({ label: "Disconnect", run: () => api("/api/bluetooth", { op: "disconnect", address: device.address })
+      .then(() => openBluetooth(), (e) => fail("Cannot disconnect " + btName(device), e)) });
+  }
+  items.push({ label: "Forget", run: () => btForgetCard(device) });
+  items.push({ label: "Close", run: () => openBluetooth() });
+  open({ kind: "menu", title: btName(device), text: BT_KINDS[device.kind] || "Device", items, sel: 0 });
+}
+
+// Forget asks first, with Keep first and focused.
 function btForgetCard(device) {
   open({
     kind: "menu", title: "Forget " + btName(device) + "?",
     text: "It must pair again, from its own pairing button.",
-    items: [{ label: "Forget", run: () => api("/api/bluetooth", { op: "forget", address: device.address })
-                .then(() => openBluetooth(), (e) => fail("Cannot forget " + btName(device), e)) },
-            { label: "Keep", run: () => openBluetooth() }],
-    sel: 1,
+    items: [{ label: "Keep", run: () => openBluetooth() },
+            { label: "Forget", run: () => api("/api/bluetooth", { op: "forget", address: device.address })
+                .then(() => openBluetooth(), (e) => fail("Cannot forget " + btName(device), e)) }],
+    sel: 0,
   });
 }
 
