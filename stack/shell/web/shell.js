@@ -577,7 +577,7 @@ function homeTile(app, i) {
 const KEYS = { ok: ["A", "OK"], back: ["B", "Back"], menu: ["menu"], cancel: ["Guide", "Back"], alt: ["X"] };
 function hints() {
   let list = [];
-  if (card && card.kind === "menu") list = [["ok", "Select"], ["back", "Close"]];
+  if (card && card.kind === "menu") list = [["ok", "Select"], ["back", card.back ? "Back" : "Close"]];
   else if (card && card.kind === "start") list = [["cancel", "Cancel"]];
   else if (card && (card.kind === "message" || card.kind === "controls")) list = [["ok", "OK"]];
   else if (card && card.kind === "pair") list = [["ok", "Send"], ["back", "Close"]];
@@ -804,7 +804,11 @@ function cardInput(action) {
   } else if (action === "ok") {
     pick();
   } else if (action === "back" || action === "menu") {
+    // A card opened from another card (a Bluetooth device from the list) goes
+    // back to it, like its own Close; the others just close.
+    const back = card.back;
     close();
+    if (back) back();
   }
 }
 
@@ -1544,7 +1548,8 @@ function btDeviceCard(device) {
   }
   items.push({ label: "Forget", run: () => btForgetCard(device) });
   items.push({ label: "Close", run: () => openBluetooth() });
-  open({ kind: "menu", title: btName(device), text: BT_KINDS[device.kind] || "Device", items, sel: 0 });
+  open({ kind: "menu", title: btName(device), text: BT_KINDS[device.kind] || "Device", items, sel: 0,
+         back: openBluetooth });
 }
 
 // Forget asks first, with Keep first and focused.
@@ -1555,7 +1560,7 @@ function btForgetCard(device) {
     items: [{ label: "Keep", run: () => openBluetooth() },
             { label: "Forget", run: () => api("/api/bluetooth", { op: "forget", address: device.address })
                 .then(() => openBluetooth(), (e) => fail("Cannot forget " + btName(device), e)) }],
-    sel: 0,
+    sel: 0, back: openBluetooth,
   });
 }
 

@@ -102,6 +102,23 @@ const probe = `
     card.items[1].run();
     out.forgetPosts = posts();
 
+    // B on a device card, or on its Forget question, goes back to the list
+    // (it asks the runner again), never out of Bluetooth.
+    btDeviceCard(PAD);
+    hinted = ""; hints(); out.deviceHint = JSON.parse(hinted);
+    calls.length = 0;
+    cardInput("back");
+    out.backDevice = { card: card, posts: posts(), settings: !!settingsPage };
+    btForgetCard(PAD);
+    calls.length = 0;
+    cardInput("back");
+    out.backForget = { card: card, posts: posts() };
+    // The list itself still closes on B.
+    fresh();
+    hinted = ""; hints(); out.listHint = JSON.parse(hinted);
+    cardInput("back");
+    out.backList = card;
+
     // A paired device that is not connected has nothing to disconnect.
     btDeviceCard(ASLEEP);
     out.asleep = labels();
@@ -217,3 +234,11 @@ def test_a_device_without_a_name_shows_its_kind_not_its_address(page):
 
 def test_no_adapter_says_so(page):
     assert page["none"] == ["no Bluetooth on this machine", "Close"]
+
+
+def test_b_on_a_device_card_goes_back_to_the_list(page):
+    assert page["backDevice"] == {"card": None, "posts": [{"op": "scan"}], "settings": True}
+    assert page["backForget"] == {"card": None, "posts": [{"op": "scan"}]}
+    assert page["deviceHint"] == [["ok", "Select"], ["back", "Back"]]
+    assert page["backList"] is None
+    assert page["listHint"] == [["ok", "Select"], ["back", "Close"]]
