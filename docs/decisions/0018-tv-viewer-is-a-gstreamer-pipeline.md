@@ -1,6 +1,6 @@
 # 0018: The TV's viewer of a device screen is a GStreamer pipeline
 
-Status: Proposed (my call, 2026-11-16)
+Status: Accepted (owner, 2026-11-24). Proposed (my call, 2026-11-16)
 
 ## Context
 

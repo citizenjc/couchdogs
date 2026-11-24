@@ -1,6 +1,6 @@
 # 0024: An install folder, two data roots, prebuilt images
 
-Status: Proposed (my call, 2026-11-16)
+Status: Accepted (owner, 2026-11-24). Proposed (my call, 2026-11-16)
 
 ## Context
 

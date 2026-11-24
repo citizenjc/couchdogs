@@ -1,6 +1,6 @@
 # 0026: One shared pad for Chromium apps
 
-Status: Proposed (2026-11-17, after the handheld's pad was dead in YouTube)
+Status: Accepted (owner, 2026-11-24). Proposed (2026-11-17, after the handheld's pad was dead in YouTube)
 
 ## Context
 

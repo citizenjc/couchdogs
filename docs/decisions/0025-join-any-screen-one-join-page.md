@@ -1,6 +1,6 @@
 # 0025: Any screen joins any other, from one Join page
 
-Status: Proposed (owner's direction, 2026-11-16); the Join card's "Home on" and "Quit on" items are superseded by ADR 0027
+Status: Accepted (owner, 2026-11-24). Proposed (owner's direction, 2026-11-16); the Join card's "Home on" and "Quit on" items are superseded by ADR 0027
 
 ## Context
 
@@ -10,7 +10,7 @@ M6c let a device join the TV and the TV show a device, each as its own tile on t
 
 A join targets a screen (where apps run), not what a person sees. The only screen that shows another is the TV while it shows a device (the viewer). So: the TV shows a device through the viewer (as before), a device sees the TV or another device through the server's source switch (the runner's `/screens/<device>/source` answers the other device's PipeWire socket). Refused: joining yourself, a device joining the TV while the TV shows it, the TV showing a device that joined the TV. Two devices may join each other (they swap pictures, no loop). padd follows a second hop only through the TV.
 
-Every home gets one "Join" tile beside the Store tile, shown when there is something to join; A opens a Join page in the Store's tiles, each screen with what runs there and "Left N min ago" for a device that disconnected. A on a screen opens its card: Join, Home on it, Quit its app, Close. Screens opened with `"test": true` (label `couchdogs.test`) never appear.
+Every home gets one "Join" tile beside the Store tile, shown when there is something to join; A opens a Join page in the Store's tiles, each screen with what runs there and "Left N min ago" for a device that disconnected. A on a screen opens its card: Join and Close (ADR 0027 removed the first version's "Home on it" and "Quit its app"). Screens opened with `"test": true` (label `couchdogs.test`) never appear.
 
 ## Consequences
 

@@ -1,6 +1,6 @@
 # 0040: The Couchdogs client is a thin fork of Moonlight on every platform
 
-Status: Proposed (2026-11-22). Supersedes the launcher part of ADR 0039; 0039's server parts (mDNS announce, `<Couchdogs>` in serverinfo) stay.
+Status: Accepted (owner, 2026-11-24). Proposed (2026-11-22). Supersedes the launcher part of ADR 0039; 0039's server parts (mDNS announce, `<Couchdogs>` in serverinfo) stay.
 
 ## Context
 

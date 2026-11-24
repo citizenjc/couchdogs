@@ -1,6 +1,6 @@
-# 0020: The store builds app images with the buildx CLI and a capped builder
+# 0020: The store builds unpublished apps with the host's own Docker builder
 
-Status: Proposed (my call, 2026-11-16); partly superseded by ADR 0030 (apps come from a signed store repo; this builder stays for apps that may not be published); the capped builder and the OCI layout are superseded by the amendment of 2026-11-21 below
+Status: Accepted (owner, 2026-11-24), as amended on 2026-11-21 (the host's own builder, no cap; the title once said "the buildx CLI and a capped builder"). Proposed (my call, 2026-11-16); partly superseded by ADR 0030 (apps come from a signed store repo; this builder stays for apps that may not be published); the capped builder and the OCI layout are superseded by the amendment of 2026-11-21 below
 
 ## Context
 

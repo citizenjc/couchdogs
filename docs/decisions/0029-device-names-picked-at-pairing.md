@@ -1,6 +1,6 @@
 # 0029: Device names are picked at pairing, renamed in Settings
 
-Status: Proposed (2026-11-17, owner asked for names; "identify it from device metadata")
+Status: Accepted (owner, 2026-11-24). Proposed (2026-11-17, owner asked for names; "identify it from device metadata")
 
 ## Context
 

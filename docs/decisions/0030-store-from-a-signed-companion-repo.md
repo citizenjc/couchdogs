@@ -1,6 +1,6 @@
 # 0030: The store comes from a signed companion repo
 
-Status: Proposed (2026-11-17, owner picked "PRs reviewed and merged, CI builds, Couchdogs pulls", approved moving the existing apps there, "keep it private for now")
+Status: Accepted (owner, 2026-11-24). Proposed (2026-11-17, owner picked "PRs reviewed and merged, CI builds, Couchdogs pulls", approved moving the existing apps there, "keep it private for now")
 
 ## Context
 

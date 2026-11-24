@@ -1,6 +1,6 @@
 # 0017: Video is VBR peaking at the negotiated bitrate, not CBR
 
-- Status: Proposed (my call, after the owner saw ES-DE's text stay blocky on the handheld after an N64 game, 2026-11-15)
+- Status: Accepted (owner, 2026-11-24). Proposed (my call, after the owner saw ES-DE's text stay blocky on the handheld after an N64 game, 2026-11-15)
 - Date: 2026-11-15
 
 ## Context

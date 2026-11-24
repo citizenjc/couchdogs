@@ -1,6 +1,6 @@
 # 0037: An app nobody can see is frozen, not left running
 
-- Status: Proposed (owner's ruling, 2026-11-21: "I don't mind freezing pausing downloads, better than having to keep track of which ones freeze")
+- Status: Accepted (owner, 2026-11-24). Proposed (owner's ruling, 2026-11-21: "I don't mind freezing pausing downloads, better than having to keep track of which ones freeze")
 - Date: 2026-11-21
 
 ## Context

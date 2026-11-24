@@ -1,6 +1,6 @@
-# 0035: Gamescope rebuilt with one crash patch
+# 0035: Gamescope rebuilt with our own patches
 
-Status: Proposed (2026-11-20, after a device's Gamescope crashed when a capture left)
+Status: Accepted (owner, 2026-11-24). Proposed (2026-11-20, after a device's Gamescope crashed when a capture left)
 
 ## Context
 
@@ -8,7 +8,7 @@ ADR 0011 prefers parts consumed unmodified. Gamescope 3.16.29 (Fedora 45's packa
 
 ## Decision
 
-The screen image builds Gamescope from Fedora's own 3.16.29-1.fc45 source package plus one patch (`stack/images/screen/gamescope/pipewire-dequeue-lock.patch`: hold the loop lock around the dequeue and around `dispatch_nudge`). The RPM release becomes `.fc45.couchdogs1`. The patch goes upstream as a draft (`docs/upstream-drafts/gamescope-pipewire-dequeue-race.md`) once the owner OKs it.
+The screen image builds Gamescope from Fedora's own 3.16.29-1.fc45 source package plus our patches, three today (the other two are under Consequences). The first (`stack/images/screen/gamescope/pipewire-dequeue-lock.patch`: hold the loop lock around the dequeue and around `dispatch_nudge`). The RPM release becomes `.fc45.couchdogs1`. The patch goes upstream as a draft (`docs/upstream-drafts/gamescope-pipewire-dequeue-race.md`) once the owner OKs it.
 
 Not chosen: a newer Gamescope (the version is the behaviour we tested on the TV), restarting crashed screens (the device still loses its app and stream).
 

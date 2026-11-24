@@ -92,6 +92,12 @@ Built (ADR 0040, [design](superpowers/specs/2026-11-22-m8b-couchdogs-client-desi
 - Pick a license (open question 5).
 - Grep tracked files and history for host details (see AGENTS.md rule 5).
 
+## Needs a tester (not blocking)
+
+- ADR 0023, NVIDIA: built, never run on an NVIDIA card. Run `stack/server/test.sh` and a stream on an NVIDIA host.
+- ADR 0032, install without a TV: built, never installed on a host without a TV.
+- ADR 0038, remotes: built, untested with a real remote until the owner has one.
+
 ## Open questions
 
 1. Does wolf-den already do part of the store (adding apps to Wolf's config)? Reuse before building.

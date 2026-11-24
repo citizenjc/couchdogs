@@ -1,6 +1,6 @@
 # 0021: Steam runs in its own nested Gamescope
 
-Status: Proposed (my call, 2026-11-16)
+Status: Accepted (owner, 2026-11-24). Proposed (my call, 2026-11-16)
 
 ## Context
 

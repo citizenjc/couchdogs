@@ -1,6 +1,6 @@
 # 0027: One copy of each app, join it where it runs
 
-Status: Proposed (owner's direction, 2026-11-17)
+Status: Accepted (owner, 2026-11-24). Proposed (owner's direction, 2026-11-17)
 
 ## Context
 

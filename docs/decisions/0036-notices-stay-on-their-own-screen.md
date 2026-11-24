@@ -1,6 +1,6 @@
 # 0036: A screen's notices stay on its own output
 
-Status: Proposed (2026-11-21, owner's ruling after "Laptop joined" showed on the laptop)
+Status: Accepted (owner, 2026-11-24). Proposed (2026-11-21, owner's ruling after "Laptop joined" showed on the laptop)
 
 ## Context
 

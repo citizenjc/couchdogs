@@ -1,6 +1,6 @@
 # 0033: One status pill for every notice
 
-Status: Proposed (my call, 2026-11-18, from the owner's "we should have a single
+Status: Accepted (owner, 2026-11-24). Proposed (my call, 2026-11-18, from the owner's "we should have a single
 strategy to 'notify and indicate'": the overlay's toasts, the "On the TV" marker
 and the shell's own notes were three answers to one question)
 

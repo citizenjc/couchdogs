@@ -1,6 +1,6 @@
 # 0014: padd reads pads with SDL_GameControllerDB's layouts
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-11-24). Proposed
 - Date: 2026-11-14
 
 ## Context

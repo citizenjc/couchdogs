@@ -1,6 +1,6 @@
 # 0028: Touch, mouse and keyboard from Moonlight through XTest
 
-Status: Proposed (2026-11-17, owner asked for touch; spike on a test device screen)
+Status: Accepted (owner, 2026-11-24). Proposed (2026-11-17, owner asked for touch; spike on a test device screen)
 
 ## Context
 

@@ -1,6 +1,6 @@
 # 0034: The TV's picture size: measured at setup, changed in Settings
 
-Status: Proposed (owner's ask, 2026-11-18: "setup measures the encoder at 4K and suggests 4K or 1080p; a Picture size row in Settings changes it later")
+Status: Accepted (owner, 2026-11-24). Proposed (owner's ask, 2026-11-18: "setup measures the encoder at 4K and suggests 4K or 1080p; a Picture size row in Settings changes it later")
 
 ## Context
 
