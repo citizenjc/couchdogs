@@ -225,3 +225,21 @@ or the app stops, and a poll never reopens the card.
 Not chosen: a menu drawn over the joined picture (a screen's notices stay out of
 the picture it shares, ADR 0036, and the people there did not ask), and a new
 page for it.
+
+## Amendment (2026-11-24): the join ring is a menu
+
+The owner: the joined "icon" could be a menu to leave a session, "Don't reinvent
+the wheel... expand on the notification pill at least lookswise", and a joiner may
+close the app. A tap or left click on the ring of a device that is joined opens a
+fourth pill state, `menu`: the logo block with the ring glyph and one chip per
+item, **Leave** and, when the joined screen has an app in front, **Close <App>**.
+A tap or click on a chip does it (Leave = the same Home as Back held, so the
+"Left <screen>" toast and the leave card follow; Close stops that app). Anywhere
+else closes the menu and still reaches the app. It closes by itself after 6 s.
+
+The device's own overlay draws it (`overlay.py`, op `menu`, the same block, font,
+radius and track as every other state) and writes the chips' boxes into its frame
+file (ADR 0036, frame v2); the server only matches a tap to a box and tells the
+runner (`POST /screens/<device>/menu`), it draws nothing. A tap that opens or
+picks is eaten with its release; with no menu up nothing is eaten. Pads and the
+TV keep Back held: no pointer there.
