@@ -32,6 +32,9 @@ uname -r
 grep -m1 PRETTY_NAME /etc/os-release
 [ -e /dev/dxg ] && echo "dxg: present" || echo "dxg: MISSING (not WSL2 with GPU support?)"
 for f in /usr/lib/wsl/lib/*d3d12* /usr/lib/wsl/lib/*dxcore*; do [ -e "$f" ] && printf '%s ' "${f##*/}"; done; echo
+# WSL's d3d12 VA-API driver opens /dev/dri/card0, which the WSL kernel makes
+# with its vgem module; some installs do not load it at boot.
+[ -d /dev/dri ] || sudo modprobe vgem 2>&1 | tail -1
 ls -l /dev/dri 2>/dev/null || echo "no /dev/dri"
 systemctl is-system-running 2>/dev/null || echo "(systemd state above; 'offline' means no systemd)"
 
@@ -41,8 +44,14 @@ sudo modprobe uinput 2>&1 | tail -1
 
 say "docker"
 if ! command -v docker >/dev/null; then
-  sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io >/dev/null
+  # A fresh Ubuntu runs unattended-upgrades first and holds the dpkg lock;
+  # wait for it instead of failing.
+  echo "installing docker.io (waits for Ubuntu's own updates to finish)"
+  sudo apt-get -o DPkg::Lock::Timeout=900 update -qq &&
+    sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=900 \
+      install -y -qq docker.io >/dev/null
 fi
+command -v docker >/dev/null || { echo "docker install: FAIL (rerun once 'sudo apt-get install docker.io' works)"; exit 1; }
 sudo systemctl start docker 2>/dev/null || sudo service docker start
 sudo timeout 600 docker pull -q "$IMAGE" || { echo "docker pull: FAIL"; exit 1; }
 
@@ -70,14 +79,21 @@ F=$(DISPLAY=:9 GALLIUM_DRIVER=d3d12 vblank_mode=0 timeout 12 glxgears 2>&1 | gre
 echo "glxgears: ${F:-no output}"
 
 say "2. VA-API encode"
-NODE=$(ls /dev/dri/renderD* 2>/dev/null | head -1)
-echo "render node: ${NODE:-none}"
-V=$(LIBVA_DRIVER_NAME=d3d12 timeout 20 vainfo --display drm --device "${NODE:-/dev/dri/card0}" 2>&1)
-echo "$V" | grep -E "Driver version|EncSlice" | head -12
+NODE=$(ls /dev/dri/renderD* /dev/dri/card* 2>/dev/null | head -1)
+echo "dri node: ${NODE:-none}"
+if [ -n "$NODE" ]; then
+  V=$(LIBVA_DRIVER_NAME=d3d12 timeout 20 vainfo --display drm --device "$NODE" 2>&1)
+  HW="vaapi=va:$NODE"
+else
+  # No DRM node: try VA-API through the X display instead.
+  V=$(DISPLAY=:9 LIBVA_DRIVER_NAME=d3d12 timeout 20 vainfo --display x11 2>&1)
+  HW="vaapi=va:"
+fi
+echo "$V" | grep -E "Driver version|EncSlice|error|failed" | head -12
 for c in hevc h264; do
   A=$(date +%s.%N)
-  T=$(LIBVA_DRIVER_NAME=d3d12 timeout 60 ffmpeg -hide_banner -loglevel error \
-       -init_hw_device vaapi=va:${NODE:-/dev/dri/card0} -filter_hw_device va \
+  T=$(DISPLAY=:9 LIBVA_DRIVER_NAME=d3d12 timeout 60 ffmpeg -hide_banner -loglevel error \
+       -init_hw_device "$HW" -filter_hw_device va \
        -f lavfi -i testsrc2=size=1920x1080:rate=60 -frames:v 600 \
        -vf format=nv12,hwupload -c:v ${c}_vaapi -b:v 20M -f null - 2>&1); RC=$?
   S=$(awk -v a="$A" -v b="$(date +%s.%N)" "BEGIN{print b-a}")
