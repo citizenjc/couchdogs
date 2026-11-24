@@ -92,6 +92,15 @@ void HttpRunnerClient::release_screen(const std::string &device) {
   (void)post("/screens/" + device + "/release", "{}");
 }
 
+void HttpRunnerClient::menu(const std::string &device, const std::string &item) {
+  // {} opens it; a named item carries it out or dismisses it.
+  boost::json::object request;
+  if (!item.empty()) {
+    request["item"] = item;
+  }
+  (void)post("/screens/" + device + "/menu", boost::json::serialize(request));
+}
+
 std::optional<ScreenInfo> HttpRunnerClient::source(const std::string &device) {
   const auto path = "/screens/" + device + "/source";
   const auto answer = request("GET", path, "", source_timeout_);

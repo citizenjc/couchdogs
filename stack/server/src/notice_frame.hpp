@@ -84,6 +84,10 @@ class NoticeReader {
 public:
   explicit NoticeReader(std::filesystem::path path) : path_(std::move(path)) {}
 
+  /// The file this reader follows: the control thread stats it to tell a shown
+  /// menu from one whose file is already gone (tap_at).
+  const std::filesystem::path &path() const { return path_; }
+
   /// The notice to show now, or nullptr. Reads the file again only when its
   /// inode, time or size changed, so a still notice costs one stat a tick.
   const NoticeFrame *poll();

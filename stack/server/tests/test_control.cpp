@@ -17,6 +17,7 @@
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iterator>
 #include <memory>
@@ -121,6 +122,13 @@ public:
     return source_;
   }
 
+  /// The join ring's menu the server asked for: the device and the item (empty
+  /// for open).
+  void menu(const std::string &device, const std::string &item) override {
+    std::lock_guard lock(mutex_);
+    menus_.emplace_back(device, item);
+  }
+
   /// What the source poll answers: a join switches the stream (and input) to it.
   void set_source(std::optional<couchdogs::ScreenInfo> info) {
     std::lock_guard lock(mutex_);
@@ -137,12 +145,18 @@ public:
     return released_;
   }
 
+  std::vector<std::pair<std::string, std::string>> menus() const {
+    std::lock_guard lock(mutex_);
+    return menus_;
+  }
+
 private:
   std::filesystem::path root_;
   mutable std::mutex mutex_;
   std::vector<std::string> opens_;
   std::vector<std::string> released_;
   std::optional<couchdogs::ScreenInfo> source_;
+  std::vector<std::pair<std::string, std::string>> menus_;
 };
 
 couchdogs::LaunchRequest launch_request(const std::string &device = "dtest") {
@@ -561,6 +575,70 @@ bool wait_until(const std::function<bool()> &done, std::chrono::milliseconds tim
     std::this_thread::sleep_for(5ms);
   }
   return done();
+}
+
+/// A v2 notice frame with the menu's item boxes (notice_frame.hpp), a 2 x 2 red
+/// pill at the root's corner and the items in its pixels.
+std::vector<std::uint8_t> menu_frame(
+    int root_width, int root_height,
+    const std::vector<std::tuple<std::string, int, int, int, int>> &items) {
+  std::vector<std::uint8_t> out(couchdogs::kNoticeMagicV2, couchdogs::kNoticeMagicV2 + 8);
+  const auto put32 = [&out](std::uint32_t value) {
+    for (int i = 0; i < 4; ++i) {
+      out.push_back(static_cast<std::uint8_t>(value >> (8 * i)));
+    }
+  };
+  for (const std::uint32_t value : {static_cast<std::uint32_t>(root_width),
+                                    static_cast<std::uint32_t>(root_height), 0u, 0u, 2u, 2u, 8u, 0u}) {
+    put32(value);
+  }
+  for (int i = 0; i < 2; ++i) {
+    out.insert(out.end(), {0, 0, 255, 255, 0, 0, 255, 255});
+  }
+  put32(static_cast<std::uint32_t>(items.size()));
+  for (const auto &[id, x, y, width, height] : items) {
+    std::array<std::uint8_t, 16> raw{};
+    std::copy_n(id.begin(), std::min<std::size_t>(id.size(), raw.size()), raw.begin());
+    out.insert(out.end(), raw.begin(), raw.end());
+    for (const std::uint32_t value : {static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y),
+                                      static_cast<std::uint32_t>(width),
+                                      static_cast<std::uint32_t>(height)}) {
+      put32(value);
+    }
+  }
+  return out;
+}
+
+/// Writes the overlay's frame file where `overlay.py` publishes it: a new file
+/// renamed over the old one (notice_frame.cpp polls the rename).
+void write_notice(const std::filesystem::path &run, const std::vector<std::uint8_t> &bytes) {
+  std::filesystem::create_directories(run);
+  const auto next = run / "next";
+  std::ofstream(next, std::ios::binary)
+      .write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+  std::filesystem::rename(next, run / couchdogs::kNoticeFileName);
+}
+
+/// Announces `device`'s stream and starts it with the client's ping, as a real
+/// client does, so the video worker polls the notice file and marks frames.
+std::shared_ptr<couchdogs::Stream> start_stream(Fixture &fixture,
+                                                const couchdogs::Rtsp::RtspTarget &target) {
+  fixture.sessions.announce("dtest", stream_config());
+  fake::ClientSocket video;
+  video.send_to(fake::payload_ping(target.ping_payload), fixture.sessions.video_port());
+  auto stream = fixture.sessions.control_target(target.connect_data)->stream;
+  REQUIRE(stream);
+  REQUIRE(fixture.parts.video->wait_for_calls(2, 5s));
+  return stream;
+}
+
+/// Makes the device join the TV through the source poll, and waits for the
+/// stream to mark a frame as joined (so tap_at has the ring's box).
+void join_tv(Fixture &fixture, const std::shared_ptr<couchdogs::Stream> &stream) {
+  fixture.runner.set_source(couchdogs::ScreenInfo{"tv", fixture.screen_socket("tv")});
+  REQUIRE(wait_until([&] { return stream->on_tv(); }));
+  const auto before = fixture.parts.video->calls();
+  REQUIRE(fixture.parts.video->wait_for_calls(before + 2, 5s));
 }
 
 } // namespace
@@ -1115,4 +1193,141 @@ TEST_CASE("a hold from padd reaches its handler, and nothing else does", "[contr
   CHECK(std::get<2>(holds[0]) == 1000ms);
   CHECK_FALSE(std::get<1>(holds[1]));
   padd.stop();
+}
+
+// --- the join ring's menu (ADR 0033) ----------------------------------------
+
+TEST_CASE("a left click on the join ring opens its menu on the control channel", "[control][input]") {
+  Fixture fixture;
+  FakePadd padd_socket(fixture.dir.path);
+  const auto target = fixture.launch();
+  const auto stream = start_stream(fixture, target);
+  join_tv(fixture, stream);
+  FakeInput tv(fixture.screen_socket("tv"));
+  FakeClient client(fixture.control.port(), target.connect_data, launch_request().aes_key);
+  REQUIRE(client.wait_connected(5s));
+
+  // The pointer goes to the ring's corner (0.01, 0.01) first: a desktop client
+  // sends only relative moves, and a click lands where the stream draws it.
+  client.send(mouse_move_abs(1, 1, 100, 100));
+  const auto moved = receive_json(tv, 5s);
+  REQUIRE(moved.has_value());
+  CHECK(moved->as_object().at("op") == "abs");
+
+  // The press opens the menu and is not a click in the app: no button datagram,
+  // one empty item to the runner.
+  client.send(mouse_button(1, true));
+  REQUIRE(wait_until([&] { return !fixture.runner.menus().empty(); }));
+  CHECK(fixture.runner.menus().front() ==
+        std::make_pair(std::string("dtest"), std::string()));
+  CHECK_FALSE(receive_json(tv, 300ms).has_value());
+}
+
+TEST_CASE("eaten_release_stays_eaten through the control channel, also after a state change",
+          "[control][input]") {
+  Fixture fixture;
+  FakePadd padd_socket(fixture.dir.path);
+  const auto target = fixture.launch();
+  const auto stream = start_stream(fixture, target);
+  join_tv(fixture, stream);
+  FakeInput tv(fixture.screen_socket("tv"));
+  FakeInput device(fixture.screen_socket("dtest"));
+  FakeClient client(fixture.control.port(), target.connect_data, launch_request().aes_key);
+  REQUIRE(client.wait_connected(5s));
+
+  client.send(mouse_move_abs(1, 1, 100, 100));
+  REQUIRE(receive_json(tv, 5s).has_value());
+  client.send(mouse_button(1, true));
+  REQUIRE(wait_until([&] { return !fixture.runner.menus().empty(); }));
+
+  // The stream goes back to the device's own screen before the release: the
+  // release still follows the eaten press (state is not asked again).
+  fixture.runner.set_source(std::nullopt);
+  REQUIRE(wait_until([&] { return !stream->on_tv(); }));
+  client.send(mouse_button(1, false));
+  CHECK_FALSE(receive_json(tv, 300ms).has_value());
+  CHECK_FALSE(receive_json(device, 300ms).has_value());
+}
+
+TEST_CASE("a touch on a menu item does it and eats that finger on the control channel",
+          "[control][input]") {
+  Fixture fixture;
+  FakePadd padd_socket(fixture.dir.path);
+  const auto target = fixture.launch();
+  write_notice(fixture.screen_socket("dtest").parent_path(),
+               menu_frame(64, 64, {{"close", 20, 20, 20, 20}}));
+  const auto stream = start_stream(fixture, target);
+  FakeInput device(fixture.screen_socket("dtest"));
+  FakeClient client(fixture.control.port(), target.connect_data, launch_request().aes_key);
+  REQUIRE(client.wait_connected(5s));
+
+  // (30, 30) of the 64 x 64 fake frame is inside the close box.
+  client.send(touch(pkts::TOUCH_EVENT_DOWN, 7, 30.0f / 64.0f, 30.0f / 64.0f));
+  REQUIRE(wait_until([&] { return !fixture.runner.menus().empty(); }));
+  CHECK(fixture.runner.menus().front() ==
+        std::make_pair(std::string("dtest"), std::string("close")));
+  CHECK_FALSE(receive_json(device, 300ms).has_value()); // the down is the menu's
+
+  // The same finger's move and up are not a click in the app either.
+  client.send(touch(pkts::TOUCH_EVENT_MOVE, 7, 0.5f, 0.5f));
+  CHECK_FALSE(receive_json(device, 300ms).has_value());
+  client.send(touch(pkts::TOUCH_EVENT_UP, 7, 0.5f, 0.5f));
+  CHECK_FALSE(receive_json(device, 300ms).has_value());
+
+  // The next finger is not eaten: the menu's file is gone with it (the runner
+  // clears the menu), so the same spot now passes to the app.
+  std::filesystem::remove(fixture.screen_socket("dtest").parent_path() /
+                          couchdogs::kNoticeFileName);
+  client.send(touch(pkts::TOUCH_EVENT_DOWN, 8, 0.5f, 0.5f));
+  const auto next = receive_json(device, 5s);
+  REQUIRE(next.has_value());
+  CHECK(next->as_object().at("id").as_int64() == 8);
+}
+
+TEST_CASE("a touch outside a shown menu dismisses it and still reaches the app on the control channel",
+          "[control][input]") {
+  Fixture fixture;
+  FakePadd padd_socket(fixture.dir.path);
+  const auto target = fixture.launch();
+  write_notice(fixture.screen_socket("dtest").parent_path(),
+               menu_frame(64, 64, {{"leave", 4, 4, 20, 20}}));
+  const auto stream = start_stream(fixture, target);
+  FakeInput device(fixture.screen_socket("dtest"));
+  FakeClient client(fixture.control.port(), target.connect_data, launch_request().aes_key);
+  REQUIRE(client.wait_connected(5s));
+
+  // Away from the leave box and from the ring (this device is on its own screen
+  // anyway): the press dismisses the menu and is the app's own tap.
+  client.send(touch(pkts::TOUCH_EVENT_DOWN, 4, 0.9f, 0.9f));
+  const auto down = receive_json(device, 5s);
+  REQUIRE(down.has_value());
+  CHECK(down->as_object().at("op") == "touch");
+  CHECK(down->as_object().at("event") == "down");
+  CHECK(down->as_object().at("id").as_int64() == 4);
+  REQUIRE(wait_until([&] { return !fixture.runner.menus().empty(); }));
+  CHECK(fixture.runner.menus().front() ==
+        std::make_pair(std::string("dtest"), std::string("dismiss")));
+}
+
+TEST_CASE("a right click on the join ring passes on the control channel", "[control][input]") {
+  Fixture fixture;
+  FakePadd padd_socket(fixture.dir.path);
+  const auto target = fixture.launch();
+  const auto stream = start_stream(fixture, target);
+  join_tv(fixture, stream);
+  FakeInput tv(fixture.screen_socket("tv"));
+  FakeClient client(fixture.control.port(), target.connect_data, launch_request().aes_key);
+  REQUIRE(client.wait_connected(5s));
+
+  client.send(mouse_move_abs(1, 1, 100, 100));
+  REQUIRE(receive_json(tv, 5s).has_value());
+
+  // Moonlight numbers the right button 3: it reaches the app and opens nothing.
+  client.send(mouse_button(3, true));
+  const auto press = receive_json(tv, 5s);
+  REQUIRE(press.has_value());
+  CHECK(press->as_object().at("op") == "button");
+  CHECK(press->as_object().at("button").as_int64() == 3);
+  CHECK(press->as_object().at("down").as_bool());
+  CHECK(fixture.runner.menus().empty());
 }

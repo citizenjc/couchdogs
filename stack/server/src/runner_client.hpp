@@ -52,6 +52,13 @@ public:
   /// caller then leaves the stream as it is. The default is for runners and
   /// fakes without joins.
   virtual std::optional<ScreenInfo> source(const std::string & /*device*/) { return std::nullopt; }
+
+  /// The join ring's menu on a joined device (ADR 0033): an empty `item` opens
+  /// it, "leave", "close" or "dismiss" carries one out. Throws
+  /// std::runtime_error when the runner refuses or does not answer; the caller
+  /// runs it off its own thread, so nobody waits for the screen work behind it.
+  /// The default is for runners and fakes without joins.
+  virtual void menu(const std::string & /*device*/, const std::string & /*item*/) {}
 };
 
 /// Talks to the runner over HTTP: `POST {url}/screens` with the device and its
@@ -71,6 +78,7 @@ public:
                          const std::string &name) override;
   void release_screen(const std::string &device) override;
   std::optional<ScreenInfo> source(const std::string &device) override;
+  void menu(const std::string &device, const std::string &item) override;
 
 private:
   struct Answer {

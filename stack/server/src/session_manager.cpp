@@ -563,6 +563,23 @@ void SessionManager::set_hold(const std::string &device, bool down,
   }
 }
 
+void SessionManager::menu(const std::string &device, std::string item) {
+  // Off the caller's thread: this comes from the control channel's single ENet
+  // thread, and the runner's menu work can sit behind a launch or a screen
+  // update for its whole timeout. The thread only holds the runner reference and
+  // its own copies, never this manager, so a stop that races it is harmless.
+  RunnerClient &runner = runner_;
+  std::thread([&runner, device, item = std::move(item)] {
+    try {
+      runner.menu(device, item);
+    } catch (const std::exception &error) {
+      // The device keeps its stream; a menu that did not reach the runner is a
+      // failed tap, not a failed session.
+      logs::log(logs::warning, "[session {}] the runner did not get the menu: {}", device, error.what());
+    }
+  }).detach();
+}
+
 void SessionManager::poll_sources_once() {
   struct Running {
     std::string device;

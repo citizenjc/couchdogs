@@ -20,6 +20,8 @@
 #include <string_view>
 #include <utility>
 
+#include <sys/stat.h>
+
 #include <boost/asio.hpp>
 #include <helpers/logger.hpp>
 
@@ -327,6 +329,63 @@ bool Stream::on_tv() const {
   return on_tv_;
 }
 
+std::pair<double, double> Stream::pointer_position() const {
+  std::lock_guard lock(marker_mutex_);
+  return {pointer_x_, pointer_y_};
+}
+
+Tap Stream::tap_at(double fx, double fy) {
+  std::vector<NoticeItem> items;
+  int width = 0;
+  int height = 0;
+  bool ring = false;
+  int ring_width = 0;
+  int ring_height = 0;
+  {
+    std::lock_guard lock(marker_mutex_);
+    items = menu_items_;
+    width = menu_width_;
+    height = menu_height_;
+    ring = ring_shown_;
+    ring_width = ring_width_;
+    ring_height = ring_height_;
+  }
+  // A shown menu's file can be gone before the next frame notices: poll() runs
+  // only per captured frame, and a still screen repeats the same one. The stat is
+  // cheap and keeps the control thread off the reader's own lock.
+  if (!items.empty()) {
+    struct stat seen {};
+    if (!notice_ || ::stat(notice_->path().c_str(), &seen) != 0) {
+      items.clear();
+    }
+  }
+  if (width > 0 && height > 0) {
+    const int x = static_cast<int>(fx * width);
+    const int y = static_cast<int>(fy * height);
+    if (!items.empty()) {
+      // The menu is showing: an item's box does it, anywhere else dismisses it
+      // and still reaches the app (the same press, minus the menu).
+      for (const auto &item : items) {
+        if (x >= item.x && x < item.x + item.width && y >= item.y && y < item.y + item.height) {
+          Tap tap;
+          tap.kind = Tap::Kind::item;
+          tap.item = item.id;
+          return tap;
+        }
+      }
+      Tap tap;
+      tap.kind = Tap::Kind::dismiss;
+      return tap;
+    }
+    if (ring && x >= 0 && y >= 0 && x < ring_width && y < ring_height) {
+      Tap tap;
+      tap.kind = Tap::Kind::open_menu;
+      return tap;
+    }
+  }
+  return Tap{};
+}
+
 void Stream::set_shown(bool joined, bool on_tv) {
   std::lock_guard lock(marker_mutex_);
   if (joined != joined_ || on_tv != on_tv_) {
@@ -460,6 +519,29 @@ Frame Stream::marked(const Frame &frame, std::chrono::steady_clock::time_point n
   // it covers the join ring, as a toast covers the logo on its own screen.
   const NoticeFrame *notice = notice_ ? notice_->poll() : nullptr;
   const std::uint64_t notice_seq = notice ? notice_->seq() : 0;
+  // The wait for a tap is answered here, on the one thread allowed to touch the
+  // reader and the marker (ADR 0033): the menu's item boxes in this frame's
+  // pixels, and the ring's drawn box for the state the frame carries. The control
+  // thread reads the copies alone.
+  std::vector<NoticeItem> items;
+  if (notice) {
+    items = notice_->items_for(frame.width, frame.height);
+  }
+  int ring_width = 0;
+  int ring_height = 0;
+  if (const auto *ring = marker_.art_for(state, frame.height)) {
+    ring_width = ring->width;
+    ring_height = ring->height;
+  }
+  {
+    std::lock_guard lock(marker_mutex_);
+    menu_items_ = std::move(items);
+    menu_width_ = frame.width;
+    menu_height_ = frame.height;
+    ring_shown_ = state != MarkerState::none;
+    ring_width_ = ring_width;
+    ring_height_ = ring_height;
+  }
   if (state == MarkerState::none && progress < 0 && pointer_x < 0 && !notice) {
     // Nothing to draw (its own screen, pointer idle): the copy is not needed
     // again until the next mark, which must not reuse it, since the capture may

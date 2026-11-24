@@ -20,6 +20,7 @@
 #include <random>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include <stream.hpp>
@@ -54,6 +55,52 @@ couchdogs::StreamSettings settings() {
 void require_first_idr(fake::ClientSocket &client) {
   REQUIRE(fake::readable(client.socket, 2s));
   CHECK(fake::frame_type(fake::receive_datagram(client.socket)) == 2);
+}
+
+/// A v2 notice frame with the menu's item boxes, the way overlay.py writes one
+/// (notice_frame.hpp): a 2 x 2 red pill at the root's corner, then the items.
+std::vector<std::uint8_t> menu_frame(
+    int root_width, int root_height,
+    const std::vector<std::tuple<std::string, int, int, int, int>> &items) {
+  std::vector<std::uint8_t> out(couchdogs::kNoticeMagicV2, couchdogs::kNoticeMagicV2 + 8);
+  const auto put32 = [&out](std::uint32_t value) {
+    for (int i = 0; i < 4; ++i) {
+      out.push_back(static_cast<std::uint8_t>(value >> (8 * i)));
+    }
+  };
+  for (const std::uint32_t value : {static_cast<std::uint32_t>(root_width),
+                                    static_cast<std::uint32_t>(root_height), 0u, 0u, 2u, 2u, 8u, 0u}) {
+    put32(value);
+  }
+  for (int i = 0; i < 2; ++i) { // two rows of stride 8: 2 x 2 BGRA pixels
+    out.insert(out.end(), {0, 0, 255, 255, 0, 0, 255, 255});
+  }
+  put32(static_cast<std::uint32_t>(items.size()));
+  for (const auto &[id, x, y, width, height] : items) {
+    std::array<std::uint8_t, 16> raw{};
+    std::copy_n(id.begin(), std::min<std::size_t>(id.size(), raw.size()), raw.begin());
+    out.insert(out.end(), raw.begin(), raw.end());
+    for (const std::uint32_t value : {static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y),
+                                      static_cast<std::uint32_t>(width),
+                                      static_cast<std::uint32_t>(height)}) {
+      put32(value);
+    }
+  }
+  return out;
+}
+
+std::filesystem::path temp_run() {
+  std::random_device random;
+  const auto run = std::filesystem::temp_directory_path() / ("couchdogs-tap-" + std::to_string(random()));
+  std::filesystem::create_directories(run);
+  return run;
+}
+
+void write_notice(const std::filesystem::path &run, const std::vector<std::uint8_t> &bytes) {
+  std::ofstream out(run / "next", std::ios::binary);
+  out.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+  out.close();
+  std::filesystem::rename(run / "next", run / couchdogs::kNoticeFileName);
 }
 
 } // namespace
@@ -813,4 +860,119 @@ TEST_CASE("the stream asks the factory for the GPU backend in its settings", "[s
   stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
   require_first_idr(client);
   CHECK(parts.last_backend->load() == static_cast<int>(couchdogs::GpuBackend::Nvenc));
+}
+
+// ADR 0033: a tap on the join ring opens its menu; a tap on an item does it; a
+// tap elsewhere dismisses the menu and still reaches the app. The stream only
+// matches boxes, the overlay draws them (notice_frame.hpp).
+
+TEST_CASE("ring_tap_opens_menu: a tap on a joined stream's ring opens the menu", "[stream][tap]") {
+  couchdogs::RtpPorts ports(0, 0);
+  fake::Parts parts;
+  parts.frame_width = 640;
+  parts.frame_height = 360;
+  auto stream_settings = settings();
+  // Straight to the badge: the ring is what a settled join shows.
+  stream_settings.marker_words = 0ms;
+  couchdogs::Stream stream(stream_settings, ports, parts.factory());
+  fake::ClientSocket client;
+
+  stream.start();
+  stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
+  require_first_idr(client);
+  REQUIRE(stream.switch_source("/run/couchdogs-tv/pipewire-0", true, true));
+  const auto before = parts.video->calls();
+  REQUIRE(parts.video->wait_for_calls(before + 3, 2s));
+
+  // The ring is drawn at the frame's top left (marker.hpp): (6, 3) is inside it.
+  const auto tap = stream.tap_at(0.01, 0.01);
+  CHECK(tap.kind == couchdogs::Tap::Kind::open_menu);
+  stream.stop();
+}
+
+TEST_CASE("own_screen_tap_passes: a tap on the device's own screen passes in its stream", "[stream][tap]") {
+  couchdogs::RtpPorts ports(0, 0);
+  fake::Parts parts;
+  parts.frame_width = 640;
+  parts.frame_height = 360;
+  couchdogs::Stream stream(settings(), ports, parts.factory());
+  fake::ClientSocket client;
+
+  stream.start();
+  stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
+  require_first_idr(client);
+  REQUIRE(parts.video->wait_for_calls(3, 2s));
+
+  // Nothing of the join ring is drawn on a device's own picture.
+  CHECK(stream.tap_at(0.01, 0.01).kind == couchdogs::Tap::Kind::pass);
+  stream.stop();
+}
+
+TEST_CASE("item_tap: a tap inside a menu item does that item in the stream", "[stream][tap]") {
+  const auto run = temp_run();
+  couchdogs::RtpPorts ports(0, 0);
+  fake::Parts parts;
+  auto stream_settings = settings();
+  stream_settings.pipewire_socket = run / "pipewire-0";
+  write_notice(run, menu_frame(64, 64, {{"close", 20, 20, 20, 20}}));
+  couchdogs::Stream stream(stream_settings, ports, parts.factory());
+  fake::ClientSocket client;
+
+  stream.start();
+  stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
+  require_first_idr(client);
+  REQUIRE(parts.video->wait_for_calls(3, 2s));
+
+  // (30, 30) of the 64 x 64 frame is inside the close box at 20..40.
+  const auto tap = stream.tap_at(30.0 / 64.0, 30.0 / 64.0);
+  CHECK(tap.kind == couchdogs::Tap::Kind::item);
+  CHECK(tap.item == "close");
+  stream.stop();
+  std::filesystem::remove_all(run);
+}
+
+TEST_CASE("outside_tap_dismisses: a tap outside a shown menu dismisses it in the stream", "[stream][tap]") {
+  const auto run = temp_run();
+  couchdogs::RtpPorts ports(0, 0);
+  fake::Parts parts;
+  auto stream_settings = settings();
+  stream_settings.pipewire_socket = run / "pipewire-0";
+  write_notice(run, menu_frame(64, 64, {{"leave", 4, 4, 20, 20}}));
+  couchdogs::Stream stream(stream_settings, ports, parts.factory());
+  fake::ClientSocket client;
+
+  stream.start();
+  stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
+  require_first_idr(client);
+  REQUIRE(parts.video->wait_for_calls(3, 2s));
+
+  // (57, 57) is past the leave box, so the press reaches the app after clearing
+  // the menu (the control channel sends "dismiss" and the press on).
+  CHECK(stream.tap_at(0.9, 0.9).kind == couchdogs::Tap::Kind::dismiss);
+  stream.stop();
+  std::filesystem::remove_all(run);
+}
+
+TEST_CASE("expired_menu_passes: a menu whose file is gone passes the tap in the stream", "[stream][tap]") {
+  const auto run = temp_run();
+  couchdogs::RtpPorts ports(0, 0);
+  fake::Parts parts;
+  auto stream_settings = settings();
+  stream_settings.pipewire_socket = run / "pipewire-0";
+  write_notice(run, menu_frame(64, 64, {{"close", 20, 20, 20, 20}}));
+  couchdogs::Stream stream(stream_settings, ports, parts.factory());
+  fake::ClientSocket client;
+
+  stream.start();
+  stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
+  require_first_idr(client);
+  REQUIRE(parts.video->wait_for_calls(3, 2s));
+  REQUIRE(stream.tap_at(30.0 / 64.0, 30.0 / 64.0).kind == couchdogs::Tap::Kind::item);
+
+  // The overlay removes its frame when the menu ends. A still screen may not
+  // show the video worker's next poll for a while, so tap_at checks the file too.
+  std::filesystem::remove(run / couchdogs::kNoticeFileName);
+  CHECK(stream.tap_at(30.0 / 64.0, 30.0 / 64.0).kind == couchdogs::Tap::Kind::pass);
+  stream.stop();
+  std::filesystem::remove_all(run);
 }
