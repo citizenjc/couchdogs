@@ -570,15 +570,21 @@ jobs:
           . client/moonlight-android/UPSTREAM
           android_tag=$TAG
           cat >release-body.md <<EOF
-          Couchdogs client, based on Moonlight (https://moonlight-stream.org) by the Moonlight Game Streaming Project, modified by the Couchdogs project. Licensed under the GPLv3; every package carries the licence text (LICENSE) and a modification notice (NOTICE-Couchdogs.txt).
+          ## Download
 
-          Based on moonlight-qt ${qt_tag} (Windows, macOS, Linux) and moonlight-android ${android_tag} (Android).
+          | Device | File | First open |
+          |---|---|---|
+          | Android | \`Couchdogs-android.apk\` | Signed; installs beside stock Moonlight |
+          | Windows | \`Couchdogs-windows-x64.zip\` | SmartScreen: "More info", then "Run anyway" |
+          | macOS | \`Couchdogs-macos.dmg\` | Open once, then System Settings, Privacy & Security, "Open Anyway" |
+          | Linux | \`Couchdogs-linux-x86_64.AppImage\` | \`chmod +x\` it first |
 
-          Corresponding source: Couchdogs-client-source.tar.gz, attached to this release, holds the exact source of these packages (this repository's client/ folder plus both patched upstream trees, submodules included). The repository itself is at https://github.com/${GITHUB_REPOSITORY}/tree/${GITHUB_REF_NAME} while it is reachable for you: our changes are the patch series in client/moonlight-qt/patches and client/moonlight-android/patches, applied onto the upstream release pinned in client/moonlight-qt/UPSTREAM and client/moonlight-android/UPSTREAM (repository, tag and commit). Rebuild with: bash client/scripts/apply.sh <qt|android> <dir>.
+          ## Licence and source
 
-          The desktop builds are unsigned, so each OS warns once on the first open. Windows SmartScreen: "More info", then "Run anyway". macOS Gatekeeper: open Couchdogs.app once, then System Settings, Privacy & Security, "Open Anyway" (or run xattr -d com.apple.quarantine /Applications/Couchdogs.app once). Linux: chmod +x Couchdogs-linux-x86_64.AppImage first.
+          Based on [Moonlight](https://moonlight-stream.org) (moonlight-qt ${qt_tag}, moonlight-android ${android_tag}), modified by the Couchdogs project. GPLv3; each package has \`LICENSE\` and \`NOTICE-Couchdogs.txt\`.
 
-          The APK is signed with the Couchdogs release key and installs beside stock Moonlight, since it has its own app id.
+          - Exact source of these packages: \`Couchdogs-client-source.tar.gz\` (attached).
+          - Our changes: the patch series in \`client/*/patches\` at [${GITHUB_REF_NAME}](https://github.com/${GITHUB_REPOSITORY}/tree/${GITHUB_REF_NAME}). Rebuild with \`bash client/scripts/apply.sh <qt|android> <dir>\`.
           EOF
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release create "$GITHUB_REF_NAME" --verify-tag -F release-body.md
