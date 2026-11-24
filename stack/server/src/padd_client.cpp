@@ -269,6 +269,15 @@ void PaddClient::leave(const std::string &device, int pad) {
   impl_->send(std::format(R"({{"op":"leave","device":"{}","pad":{}}})", device, pad));
 }
 
+void PaddClient::battery(const std::string &device, int pad, int percent, bool charging) {
+  if (!safe_device(device) || !safe_pad(pad)) {
+    return;
+  }
+  const auto value = percent >= 0 && percent <= 100 ? std::to_string(percent) : std::string("null");
+  impl_->send(std::format(R"({{"op":"battery","device":"{}","pad":{},"percent":{},"charging":{}}})", device, pad,
+                          value, charging ? "true" : "false"));
+}
+
 void PaddClient::key_hold(const std::string &device, KeyHoldOp op) {
   if (!safe_device(device)) {
     return;

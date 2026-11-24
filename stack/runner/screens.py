@@ -394,6 +394,9 @@ class Screens:
         self._local_at: float | None = None
         self._local_pads = 0
         self._local_keys = 0
+        # Each screen's inputs from the same post (POST /inputs), for its
+        # controller indicator: [{"kind", "player", "battery", "charging"}].
+        self._inputs: dict[str, list[dict]] = {}
         # The household's Bluetooth, for the TV home's "controller" field.
         self.bluetooth = bluetooth
         self._runners: dict[str, Runner] = {}
@@ -752,7 +755,8 @@ class Screens:
                 "left": left,
                 "watchers": self._watchers(device),
                 "joinable": self.settings.joinable(device), "settings": self._household(),
-                "about": self._about(), "name": self._display(device), "device": device}
+                "about": self._about(), "name": self._display(device), "device": device,
+                "inputs": self._screen_inputs(device)}
 
     def _household(self) -> dict:
         """The household values every home carries (ADR 0029): the page groups
@@ -974,6 +978,23 @@ class Screens:
             self._local_pads, self._local_keys = pads, keys
         return {}
 
+    def set_inputs(self, pads: int, keys: int, screens: dict[str, list[dict]]) -> dict:
+        """padd's POST /inputs: the host's counts (as set_local) and which
+        inputs play on each screen now."""
+        self.set_local(pads, keys)
+        with self._lock:
+            self._inputs = screens
+        return {}
+
+    def _screen_inputs(self, screen: str) -> list[dict]:
+        """The inputs playing on `screen`, or none when padd's last post is
+        stale (padd down: no pad works then)."""
+        with self._lock:
+            at = self._local_at
+            if at is None or self.mono() - at > LOCAL_FRESH:
+                return []
+            return list(self._inputs.get(screen, []))
+
     def _local_inputs(self) -> int | None:
         """pads + keys from a fresh count, 0 from a stale one, or None while no
         count has arrived yet and the runner is still young."""
@@ -1026,6 +1047,7 @@ class Screens:
                 "watchers": self._watchers("tv"),
                 "joinable": self.settings.joinable("tv"), "tv": True,
                 "controller": self._controller(self._local_inputs()),
+                "inputs": self._screen_inputs("tv"),
                 "picture": self._picture(),
                 "settings": self._household(), "about": self._about()}
 

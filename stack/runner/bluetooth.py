@@ -216,6 +216,7 @@ class Bluetooth:
         self.scan_until = 0.0
         self.jobs: dict[str, str] = {}  # address -> "pairing" or the last failure
         self.tried: dict[str, float] = {}  # auto-pair attempts, by address
+        self._skips_said: tuple[str, ...] = ()  # the last skip reasons logged
         self.unbonded: dict[str, float] = {}  # paired without a bond, first seen
         self.problem = ""
 
@@ -391,9 +392,11 @@ class Bluetooth:
         return not any(d["connected"] and d["kind"] in DRIVE_KINDS for d in self.devices)
 
     def _auto_pair(self) -> None:
-        if any(state == "pairing" for state in self.jobs.values()):
-            return
         now = self.clock()
+        busy = any(state == "pairing" for state in self.jobs.values())
+        self._say_skips(now, busy)
+        if busy:
+            return
         found = [d for d in self.devices
                  if not d["paired"] and d["near"] and d["has_name"] and d["kind"] in AUTO_KINDS
                  and now - self.tried.get(d["address"], -AUTO_RETRY_SECONDS - 1) > AUTO_RETRY_SECONDS]
@@ -403,6 +406,30 @@ class Bluetooth:
         self.tried[device["address"]] = now
         log(f"auto-pairing a {device['kind']} nearby")
         self._start_pair(device)
+
+    def _say_skips(self, now: float, busy: bool) -> None:
+        """Log why a nearby unpaired input is not being paired, once per change
+        of reason (owner: auto-pair "took ages"). Kinds and counts only: no
+        names or addresses in the log."""
+        reasons = []
+        for d in sorted(self.devices, key=lambda d: d["address"]):
+            if d["paired"] or not d["near"] or d["kind"] not in AUTO_KINDS:
+                continue
+            tried = self.tried.get(d["address"])
+            if busy:
+                reasons.append(f"a {d['kind']}: another pairing is running")
+            elif not d["has_name"]:
+                reasons.append(f"a {d['kind']}: no name yet")
+            elif tried is not None and now - tried <= AUTO_RETRY_SECONDS:
+                left = int(AUTO_RETRY_SECONDS - (now - tried))
+                reasons.append(f"a {d['kind']}: tried before, next try in {max(1, -(-left // 60))} min")
+        # The retry minutes count down: compare without them, so the line
+        # comes once per new reason, not once a minute.
+        key = tuple(r.split(", next try")[0] for r in reasons)
+        if key != self._skips_said:
+            self._skips_said = key
+            if reasons:
+                log("auto-pair skipping " + "; ".join(reasons))
 
     # --- pairing -------------------------------------------------------------
 

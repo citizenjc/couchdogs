@@ -2844,6 +2844,18 @@ def test_stale_padd_counts_count_as_zero(screens, clock):
     assert screens.tv_home()["controller"] == {"state": "off", "name": None}
 
 
+def test_every_home_lists_the_inputs_playing_on_it(screens, clock):
+    screens.open(DEVICE, 1280, 720, 60)
+    pad = {"kind": "pad", "player": 1, "battery": None, "charging": False}
+    assert screens.tv_home()["inputs"] == [] and screens.home(DEVICE)["inputs"] == []
+    screens.set_inputs(1, 0, {"tv": [pad], DEVICE: [dict(pad, battery=70)]})
+    assert screens.tv_home()["inputs"] == [pad]
+    assert screens.home(DEVICE)["inputs"] == [dict(pad, battery=70)]
+    assert screens.tv_home()["controller"] is None  # the counts still feed it
+    clock.now += screens_mod.LOCAL_FRESH + 1  # padd went quiet: no pad works
+    assert screens.tv_home()["inputs"] == [] and screens.home(DEVICE)["inputs"] == []
+
+
 def test_a_device_home_never_has_the_controller_field(screens):
     screens.open(DEVICE, 1280, 720, 60)
     assert "controller" not in screens.home(DEVICE)

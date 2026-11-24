@@ -44,6 +44,23 @@ header { display: flex; align-items: center; gap: 3vw; height: var(--top-h); pad
 #page img { height: 4.4vh; }
 /* Who joined the TV; the clock stays on the right. */
 #with { margin: 0 auto 0 0; font: 700 2.6vh Quicksand, system-ui, sans-serif; color: var(--dim); }
+/* The inputs playing on this screen (ADR 0038 amendment), left of the clock:
+   a glyph per input, a pad's player number, its battery as 4 bars (amber at
+   one, a bolt while charging). With nothing on the TV: a dim pad and what
+   auto-pair is doing. */
+#inputs { margin: 0; display: flex; align-items: center; gap: 2.2vh;
+          font: 700 2.4vh Quicksand, system-ui, sans-serif; color: var(--dim); }
+#inputs .input { display: flex; align-items: center; gap: .6vh; }
+#inputs .glyph { height: 3.6vh; }
+#inputs .none .glyph { opacity: .45; }
+#inputs .words { margin-left: .6vh; }
+#inputs .battery { display: flex; align-items: flex-end; gap: .25vh; height: 2.2vh; margin-left: .4vh; }
+#inputs .bar { width: .55vh; background: rgba(250, 247, 242, .25); border-radius: .15vh; }
+#inputs .bar:nth-child(1) { height: 40%; } #inputs .bar:nth-child(2) { height: 60%; }
+#inputs .bar:nth-child(3) { height: 80%; } #inputs .bar:nth-child(4) { height: 100%; }
+#inputs .bar.on { background: var(--text); }
+#inputs .low .bar.on { background: #F5B83D; }
+#inputs .bolt { height: 2.2vh; }
 #clock { margin: 0; font: 700 3.4vh Quicksand, system-ui, sans-serif; color: var(--dim); }
 
 /* min-height 0 lets the grid shrink below its content in the flex column;
@@ -184,17 +201,6 @@ h1 .dogs { color: var(--dogs); }
 }
 @keyframes pop { from { opacity: 0; transform: scale(.94); } }
 
-/* The TV's "No controller" panel (ADR 0038 amendment): a card-shaped band over
-   the home, not a modal: a device that joined the TV still drives the home
-   under it. No pointer or focus: nobody on the couch can press anything. It
-   has the cards' charcoal and radius and the page's own fade in. */
-#controller { position: fixed; z-index: 0; left: 50%; bottom: calc(var(--bar-h) + 4vh);
-              transform: translateX(-50%); width: 62vh; max-width: 90vw; padding: 3vh 5vh;
-              border-radius: 1.5vh; background: var(--tile); text-align: center;
-              pointer-events: none; animation: fade .18s ease-out; }
-#controller[hidden] { display: none; }
-#controller .ctitle { margin: 0; font: 700 4.4vh/1.15 Quicksand, system-ui, sans-serif; }
-#controller .ctext { margin: 1vh 0 0; color: var(--dim); font-size: 2.6vh; }
 #card .icon { width: 18vh; height: 18vh; object-fit: contain; }
 #card .icon.small { width: 10vh; height: 10vh; }
 #card h2 { margin: 0; font: 700 4.4vh/1.15 Quicksand, system-ui, sans-serif; text-align: center; }

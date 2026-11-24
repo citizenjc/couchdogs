@@ -152,6 +152,14 @@ def kind_of(caps: dict, bus: int, vendor: int, name: str = "") -> tuple[bool, bo
     return keys, mouse
 
 
+def input_kind(caps: dict, keys: bool, mouse: bool) -> str:
+    """The indicator's glyph for a taken node: letter keys make a keyboard
+    (a remote has none), keys without letters a remote, a pointer alone a mouse."""
+    if keys and LETTER_KEYS & set(caps.get(EV_KEY, [])):
+        return "keyboard"
+    return "remote" if keys else "mouse"
+
+
 class EscapeHold:
     """A lone Escape held is Home: server/src/key_hold.cpp in Python, so a
     keyboard on the host and one on a streamed device behave the same.
@@ -523,12 +531,19 @@ class Peripherals:
         self.clock = clock
         self._lock = threading.Lock()
         self._taken: dict[str, tuple] = {}
+        self._kinds: dict[str, str] = {}
         self._skip: set[str] = set()
 
     def count(self) -> int:
-        """The host keyboard, mouse or remote nodes held now (POST /local)."""
+        """The host keyboard, mouse or remote nodes held now (POST /inputs)."""
         with self._lock:
             return len(self._taken)
+
+    def kinds(self) -> list[str]:
+        """What each held node is, for the controller indicator: "keyboard",
+        "remote" or "mouse"."""
+        with self._lock:
+            return [self._kinds.get(path, "remote") for path in sorted(self._taken)]
 
     def _pick(self, letters: str, index: int):
         self.pill.send("tv", {"op": "pick", "letters": letters, "index": index,
@@ -580,6 +595,7 @@ class Peripherals:
                                 self.volume, self.router.typing_on, self._pick)
         with self._lock:
             self._taken[path] = (device, peripheral)
+            self._kinds[path] = input_kind(caps, keys, mouse)
         what = " and ".join(w for w, on in (("keys", keys), ("pointer", mouse)) if on)
         log(f"input {path} ({name}): {what} to the TV's front app")
         self.start_reader(path)
@@ -605,6 +621,7 @@ class Peripherals:
         finally:
             with self._lock:
                 self._taken.pop(path, None)
+                self._kinds.pop(path, None)
             try:
                 peripheral.gone()
             except Exception as e:  # noqa: BLE001

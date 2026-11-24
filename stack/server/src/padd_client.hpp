@@ -72,6 +72,11 @@ public:
   void state(const std::string &device, int pad,
              const moonlight::control::pkts::CONTROLLER_MULTI_PACKET &packet);
 
+  /// Moonlight's battery report for `pad` (the controller indicator): the
+  /// percentage (-1 when the client does not know it, sent as null) and
+  /// whether it charges.
+  void battery(const std::string &device, int pad, int percent, bool charging);
+
   /// The pad is gone: the launch ended, the peer left, or the client dropped it.
   void leave(const std::string &device, int pad);
 
