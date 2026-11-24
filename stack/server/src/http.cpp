@@ -263,11 +263,17 @@ std::string local_mac(const std::string &uniqueid) {
 
 /// The launch answer (Wolf's launch_success): the url comes from the Sessions
 /// layer, which owns the RTSP address.
-XML launch_answer(const std::string &rtsp_url) {
+XML launch_answer(const std::string &rtsp_url, bool resume) {
   XML xml;
   xml.put("root.<xmlattr>.status_code", 200);
   xml.put("root.sessionUrl0", rtsp_url);
   xml.put("root.gamesession", 1);
+  // Moonlight Android fails a /resume whose answer has no <resume> ("missing
+  // resume"), and it resumes whenever serverinfo says this device's launch is
+  // still there. Sunshine and Wolf both send it.
+  if (resume) {
+    xml.put("root.resume", 1);
+  }
   return xml;
 }
 
@@ -1312,7 +1318,7 @@ void Http::start() {
 
     try {
       const auto url = impl->sessions.launch(launch_request);
-      send_xml<SimpleWeb::HTTPS>(response, Status::ok, launch_answer(url));
+      send_xml<SimpleWeb::HTTPS>(response, Status::ok, launch_answer(url, request->path == "/resume"));
     } catch (const std::exception &) {
       // The reason is not printed: this layer cannot know what a streaming
       // exception carries, and no key material may reach the log.

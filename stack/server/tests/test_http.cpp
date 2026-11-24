@@ -639,6 +639,7 @@ TEST_CASE("launch passes mode and rikey", "[HTTP]") {
   // The url comes from the Sessions layer, which is what opens the screen.
   REQUIRE(reply.body.find("<sessionUrl0>rtsp://127.0.0.1:48010</sessionUrl0>") != std::string::npos);
   REQUIRE_THAT(reply.body, ContainsSubstring("<gamesession>1</gamesession>"));
+  REQUIRE(reply.body.find("resume") == std::string::npos);
 }
 
 TEST_CASE("one device's launch does not block another device's request", "[HTTP]") {
@@ -765,11 +766,11 @@ TEST_CASE("resume behaves as launch", "[HTTP]") {
 
   auto reply = https_get(server.http->https_port(), "/resume?appid=2&mode=1920x1080x60&rikey=00112233445566778899aabbccddeeff&rikeyid=1", client);
 
-  // No session resume in M6a: a fresh stream of the same screen, announced as a
-  // normal game session (Task 8 replaces the running stream).
+  // No session resume in M6a: a fresh stream of the same screen. The answer
+  // still says <resume>1</resume>, which Moonlight Android requires on a resume.
   REQUIRE(reply.status == 200);
   REQUIRE_THAT(reply.body, ContainsSubstring("<gamesession>1</gamesession>"));
-  REQUIRE(reply.body.find("resume") == std::string::npos);
+  REQUIRE_THAT(reply.body, ContainsSubstring("<resume>1</resume>"));
   REQUIRE(server.sessions.requests.size() == 1);
   REQUIRE(server.sessions.requests[0].device == client.device);
   REQUIRE(server.sessions.requests[0].width == 1920);
