@@ -564,7 +564,9 @@ class Screens:
             # Joined anything: the card about what it left has nothing to offer,
             # and a menu opened on the old join is over.
             self._left.pop(device, None)
-            self._menus.pop(device, None)
+            had_menu = self._menus.pop(device, None) is not None
+        if had_menu:
+            self.notify(device, {"op": "clear"})
         log(f"{device}: joined {self._display(screen)}")
         self._send_joins()
         # After the locks are released: the toast is an exec. The joiner never
@@ -683,11 +685,16 @@ class Screens:
             raise ScreenError('item must be "leave", "close" or "dismiss"')
         with self._lock:
             note = self._menus.pop(device, None)
-        if note is None:
-            raise ScreenError("no menu is open for this device")
+            joined = self._joins.get(device)
+        # Cleared even without a note: a runner restart or a join that ended
+        # under the menu drops the note, but the pill still shows its items
+        # until it is told otherwise.
         self.notify(device, {"op": "clear"})
         if item == "leave":
-            return self.go_home(device)
+            # Leave still means leave when the note is gone (runner restart).
+            return self.go_home(device) if joined is not None else self.home(device)
+        if note is None:
+            return self.home(device)
         if item == "close" and note["app_id"] is not None:
             runner = self._screen_runner(note["screen"])
             if runner is not None:
@@ -1090,7 +1097,9 @@ class Screens:
             if left is None or (only is not None and left != only):
                 return None
             del self._joins[device]
-            self._menus.pop(device, None)
+            had_menu = self._menus.pop(device, None) is not None
+        if had_menu:
+            self.notify(device, {"op": "clear"})
         log(f"{device}: left {self._display(left)}")
         self._send_joins()
         return left
@@ -1167,9 +1176,13 @@ class Screens:
             self._thaw(device)
         with self._lock:
             gone = [(d, s) for d, s in gone if self._joins.get(d) == s]
+            menus = []
             for device, _ in gone:
                 del self._joins[device]
-                self._menus.pop(device, None)
+                if self._menus.pop(device, None) is not None:
+                    menus.append(device)
+        for device in menus:
+            self.notify(device, {"op": "clear"})
         for device, target in gone:
             log(f"{device}: {target}'s screen stopped, back home")
         if gone:
@@ -1313,9 +1326,13 @@ class Screens:
         if not on:
             with self._lock:
                 gone = [d for d, s in self._joins.items() if s == screen]
+                menus = []
                 for device in gone:
                     del self._joins[device]
-                    self._menus.pop(device, None)
+                    if self._menus.pop(device, None) is not None:
+                        menus.append(device)
+            for device in menus:
+                self.notify(device, {"op": "clear"})
             for device in gone:
                 log(f"{device}: {self._display(screen)} closed to joins, back home")
             if screen != "tv" and self._watching() == screen:
@@ -1495,7 +1512,7 @@ class Screens:
         """Draw one notice on `screen` (its own output only, never the picture
         it shares, ADR 0036): the one path for every notice a screen shows
         (ADR 0033). `message` is a pill
-        state - toast, badge, progress, level, cancel or clear - and it is
+        state - toast, badge, progress, level, pick, menu, cancel or clear - and it is
         checked here, because the daemon is another image and a bad datagram
         would only be logged there. Never raises: a notice is a courtesy, and
         what it announces has already happened. True when the daemon took it."""

@@ -93,13 +93,16 @@ void HttpRunnerClient::release_screen(const std::string &device) {
 }
 
 void HttpRunnerClient::menu(const std::string &device, const std::string &item) {
-  // {} opens it; a named item carries it out or dismisses it. The short timeout
-  // keeps a hung runner from parking the detached menu thread for 35 s.
+  // {} opens it; a named item carries it out or dismisses it. Opening only reads
+  // what is in front, so the short timeout keeps a hung runner from parking the
+  // detached menu thread; an item may stop an app (a docker stop inside the
+  // request), which outlasts the short one, so it gets the normal timeout.
   boost::json::object request;
   if (!item.empty()) {
     request["item"] = item;
   }
-  (void)post("/screens/" + device + "/menu", boost::json::serialize(request), source_timeout_);
+  (void)post("/screens/" + device + "/menu", boost::json::serialize(request),
+             item.empty() ? source_timeout_ : timeout_);
 }
 
 std::optional<ScreenInfo> HttpRunnerClient::source(const std::string &device) {

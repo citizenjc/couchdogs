@@ -2989,11 +2989,33 @@ def test_close_after_the_noted_app_stopped(screens, docker):
     assert home["joined"] == OTHER
 
 
-def test_menu_item_without_open(screens):
+def test_menu_item_without_open(screens, pills):
+    # No note (a runner restart, or the join ended under the menu): the pill
+    # is still told to clear, and nothing else happens to an unjoined device.
     screens.open(DEVICE, 1280, 720, 60)
-    with pytest.raises(screens_mod.ScreenError):
-        screens.menu(DEVICE, "leave")
+    for item in ("leave", "close", "dismiss"):
+        pills.clear()
+        home = screens.menu(DEVICE, item)
+        assert home["joined"] is None
+        assert pills.wait(DEVICE)[-1] == (DEVICE, {"op": "clear"})
     assert DEVICE not in screens._menus
+
+
+def test_menu_leave_without_note_still_leaves(screens, pills):
+    # The runner restarted while the menu showed: Leave still ends the join.
+    joined_pair(screens)
+    home = screens.menu(DEVICE, "leave")
+    assert home["joined"] is None
+    assert screens.source(DEVICE)["screen"] == DEVICE
+
+
+def test_a_join_that_ends_clears_the_open_menu(screens, pills):
+    joined_pair(screens)
+    screens.menu(DEVICE)
+    pills.wait(DEVICE)
+    pills.clear()
+    screens.set_joinable(OTHER, False)  # closed to joins: the join ends here
+    assert (DEVICE, {"op": "clear"}) in pills.wait(DEVICE)
 
 
 def test_menu_dismiss(screens, pills):
