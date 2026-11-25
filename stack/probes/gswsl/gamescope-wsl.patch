@@ -1,0 +1,553 @@
+diff --git a/src/pipewire.cpp b/src/pipewire.cpp
+index 1f93cb8..70ae93b 100644
+--- a/src/pipewire.cpp
++++ b/src/pipewire.cpp
+@@ -97,34 +97,39 @@ static void build_format_params(struct spa_pod_builder *builder, spa_video_forma
+ 	uint64_t modifier = DRM_FORMAT_MOD_LINEAR;
+ 
+ 	struct spa_pod_frame obj_frame, choice_frame;
+-	spa_pod_builder_push_object(builder, &obj_frame, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat);
+-	spa_pod_builder_add(builder,
+-		SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
+-		SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
+-		SPA_FORMAT_VIDEO_format, SPA_POD_Id(format),
+-		SPA_FORMAT_VIDEO_size, SPA_POD_Rectangle(&size),
+-		SPA_FORMAT_VIDEO_framerate, SPA_POD_Fraction(&framerate),
+-		SPA_FORMAT_VIDEO_requested_size, SPA_POD_CHOICE_RANGE_Rectangle( &min_requested_size, &min_requested_size, &max_requested_size ),
+-		SPA_FORMAT_VIDEO_gamescope_focus_appid, SPA_POD_CHOICE_RANGE_Long( 0ll, INT64_MIN, INT64_MAX ),
+-		0);
+-	if (format == SPA_VIDEO_FORMAT_NV12) {
++	// Couchdogs WSL: offer the DMA-BUF (modifier) format only when the device
++	// can export one; otherwise consumers get the MemFd format below.
++	if ( g_device.supportsDmaBuf() )
++	{
++		spa_pod_builder_push_object(builder, &obj_frame, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat);
+ 		spa_pod_builder_add(builder,
+-			SPA_FORMAT_VIDEO_colorMatrix, SPA_POD_CHOICE_ENUM_Id(3,
+-							SPA_VIDEO_COLOR_MATRIX_BT601,
+-							SPA_VIDEO_COLOR_MATRIX_BT601,
+-							SPA_VIDEO_COLOR_MATRIX_BT709),
+-			SPA_FORMAT_VIDEO_colorRange, SPA_POD_CHOICE_ENUM_Id(3,
+-							SPA_VIDEO_COLOR_RANGE_16_235,
+-							SPA_VIDEO_COLOR_RANGE_16_235,
+-							SPA_VIDEO_COLOR_RANGE_0_255),
++			SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
++			SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
++			SPA_FORMAT_VIDEO_format, SPA_POD_Id(format),
++			SPA_FORMAT_VIDEO_size, SPA_POD_Rectangle(&size),
++			SPA_FORMAT_VIDEO_framerate, SPA_POD_Fraction(&framerate),
++			SPA_FORMAT_VIDEO_requested_size, SPA_POD_CHOICE_RANGE_Rectangle( &min_requested_size, &min_requested_size, &max_requested_size ),
++			SPA_FORMAT_VIDEO_gamescope_focus_appid, SPA_POD_CHOICE_RANGE_Long( 0ll, INT64_MIN, INT64_MAX ),
+ 			0);
++		if (format == SPA_VIDEO_FORMAT_NV12) {
++			spa_pod_builder_add(builder,
++				SPA_FORMAT_VIDEO_colorMatrix, SPA_POD_CHOICE_ENUM_Id(3,
++								SPA_VIDEO_COLOR_MATRIX_BT601,
++								SPA_VIDEO_COLOR_MATRIX_BT601,
++								SPA_VIDEO_COLOR_MATRIX_BT709),
++				SPA_FORMAT_VIDEO_colorRange, SPA_POD_CHOICE_ENUM_Id(3,
++								SPA_VIDEO_COLOR_RANGE_16_235,
++								SPA_VIDEO_COLOR_RANGE_16_235,
++								SPA_VIDEO_COLOR_RANGE_0_255),
++				0);
++		}
++		spa_pod_builder_prop(builder, SPA_FORMAT_VIDEO_modifier, SPA_POD_PROP_FLAG_MANDATORY);
++		spa_pod_builder_push_choice(builder, &choice_frame, SPA_CHOICE_Enum, 0);
++		spa_pod_builder_long(builder, modifier); // default
++		spa_pod_builder_long(builder, modifier);
++		spa_pod_builder_pop(builder, &choice_frame);
++		params.push_back((const struct spa_pod *) spa_pod_builder_pop(builder, &obj_frame));
+ 	}
+-	spa_pod_builder_prop(builder, SPA_FORMAT_VIDEO_modifier, SPA_POD_PROP_FLAG_MANDATORY);
+-	spa_pod_builder_push_choice(builder, &choice_frame, SPA_CHOICE_Enum, 0);
+-	spa_pod_builder_long(builder, modifier); // default
+-	spa_pod_builder_long(builder, modifier);
+-	spa_pod_builder_pop(builder, &choice_frame);
+-	params.push_back((const struct spa_pod *) spa_pod_builder_pop(builder, &obj_frame));
+ 
+ 	spa_pod_builder_push_object(builder, &obj_frame, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat);
+ 	spa_pod_builder_add(builder,
+@@ -642,7 +647,9 @@ static void run_pipewire(struct pipewire_state *state)
+ 		assert(!(pollfds[EVENT_NUDGE].revents & POLLHUP));
+ 
+ 		if (pollfds[EVENT_PIPEWIRE].revents & POLLIN) {
++			pw_loop_enter(state->loop);
+ 			ret = pw_loop_iterate(state->loop, -1);
++			pw_loop_leave(state->loop);
+ 			if (ret < 0) {
+ 				pwr_log.errorf("pw_loop_iterate failed");
+ 				break;
+@@ -720,12 +727,18 @@ bool init_pipewire(void)
+ 	}
+ 
+ 	state->running = true;
++	ret = 0;
++	pw_loop_enter(state->loop);
+ 	while (state->stream_node_id == SPA_ID_INVALID) {
+-		int ret = pw_loop_iterate(state->loop, -1);
+-		if (ret < 0) {
+-			pwr_log.errorf("pw_loop_iterate failed");
+-			return false;
+-		}
++		ret = pw_loop_iterate(state->loop, -1);
++		if (ret < 0)
++			break;
++	}
++	pw_loop_leave(state->loop);
++
++	if (ret < 0) {
++		pwr_log.errorf("pw_loop_iterate failed");
++		return false;
+ 	}
+ 
+ 	pwr_log.infof("stream available on node ID: %u", state->stream_node_id);
+diff --git a/src/rendervulkan.cpp b/src/rendervulkan.cpp
+index 65411dc..89b07d9 100644
+--- a/src/rendervulkan.cpp
++++ b/src/rendervulkan.cpp
+@@ -441,6 +441,8 @@ bool CVulkanDevice::createDevice()
+ 
+ 	bool hasDrmProps = false;
+ 	bool supportsForeignQueue = false;
++	bool supportsMemoryFd = false;
++	bool supportsDmaBufExt = false;
+ 	bool supportsHDRMetadata = false;
+ 	for ( uint32_t i = 0; i < supportedExtensionCount; ++i )
+ 	{
+@@ -459,8 +461,30 @@ bool CVulkanDevice::createDevice()
+ 		if ( strcmp(supportedExts[i].extensionName,
+ 			 VK_EXT_HDR_METADATA_EXTENSION_NAME) == 0 )
+ 			 supportsHDRMetadata = true;
++
++		// Couchdogs WSL: under WSL2 the GPU is reached through D3D12 (Mesa's
++		// dozen), which has no DRM node and no DMA-BUF. Track what is there
++		// instead of assuming it.
++		if ( strcmp(supportedExts[i].extensionName,
++			 VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME) == 0 )
++			supportsMemoryFd = true;
++
++		if ( strcmp(supportedExts[i].extensionName,
++			 VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME) == 0 )
++			supportsDmaBufExt = true;
++
++		if ( strcmp(supportedExts[i].extensionName,
++			 VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME) == 0 )
++			m_bSupportsSemaphoreFd = true;
++
++		if ( strcmp(supportedExts[i].extensionName,
++			 VK_EXT_ROBUSTNESS_2_EXTENSION_NAME) == 0 )
++			m_bSupportsRobustness2 = true;
+ 	}
+ 
++	m_bSupportsDmaBuf = supportsMemoryFd && supportsDmaBufExt;
++	vk_log.infof( "physical device %s DMA-BUF", m_bSupportsDmaBuf ? "supports" : "does not support" );
++
+ 	vk_log.infof( "physical device %s DRM format modifiers", m_bSupportsModifiers ? "supports" : "does not support" );
+ 
+ 	if ( !GetBackend()->ValidPhysicalDevice( physDev() ) )
+@@ -512,6 +536,15 @@ bool CVulkanDevice::createDevice()
+ 	}
+ 	else
+ #endif
++	if ( !GetBackend()->UsesVulkanSwapchain() && !GetBackend()->IsSessionBased() )
++	{
++		// Couchdogs WSL: no DRM node (D3D12 under WSL2). Headless only: clients
++		// hand us shm buffers, PipeWire gets MemFd frames, no explicit sync.
++		vk_log.infof( "physical device has no DRM node: running without DMA-BUF (shm buffers only)" );
++		m_bSupportsDmaBuf = false;
++		m_bSupportsModifiers = false;
++	}
++	else
+ 	{
+ 		vk_log.errorf( "physical device doesn't support VK_EXT_physical_device_drm" );
+ 		return false;
+@@ -527,13 +560,39 @@ bool CVulkanDevice::createDevice()
+ 		VkPhysicalDeviceVulkan12Features vulkan12Features = {
+ 			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
+ 		};
++		VkPhysicalDeviceSamplerYcbcrConversionFeatures ycbcrQuery = {
++			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES,
++			.pNext = &vulkan12Features,
++		};
++		VkPhysicalDeviceRobustness2FeaturesEXT robustness2Query = {
++			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT,
++			.pNext = &ycbcrQuery,
++		};
+ 		VkPhysicalDeviceFeatures2 features2 = {
+ 			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+-			.pNext = &vulkan12Features,
++			.pNext = m_bSupportsRobustness2 ? (void *)&robustness2Query : (void *)&ycbcrQuery,
+ 		};
+ 		vk.GetPhysicalDeviceFeatures2( physDev(), &features2 );
+ 
+ 		m_bSupportsFp16 = vulkan12Features.shaderFloat16 && features2.features.shaderInt16;
++
++		// Couchdogs WSL: Mesa's dozen (Vulkan on D3D12) has neither null
++		// descriptors nor YCbCr samplers. Without null descriptors, unused
++		// slots get small placeholder textures (see vulkan_init); without
++		// YCbCr samplers, NV12 cannot be sampled (only written, for capture).
++		m_bSupportsRobustness2 = m_bSupportsRobustness2 && robustness2Query.nullDescriptor;
++		m_bSupportsYcbcr = ycbcrQuery.samplerYcbcrConversion;
++		// Test hook: take the dozen path on a device that has both.
++		if ( getenv( "GAMESCOPE_TEST_NO_NULL_DESCRIPTORS" ) )
++			m_bSupportsRobustness2 = m_bSupportsYcbcr = false;
++
++		VkPhysicalDeviceProperties props;
++		vk.GetPhysicalDeviceProperties( physDev(), &props );
++		m_bSupportsVulkan13 = props.apiVersion >= VK_API_VERSION_1_3;
++
++		vk_log.infof( "physical device: Vulkan %s, null descriptors %s, YCbCr samplers %s",
++			m_bSupportsVulkan13 ? "1.3" : "1.2",
++			m_bSupportsRobustness2 ? "yes" : "no", m_bSupportsYcbcr ? "yes" : "no" );
+ 	}
+ 
+ 	float queuePriorities = 1.0f;
+@@ -579,12 +638,17 @@ bool CVulkanDevice::createDevice()
+ 		enabledExtensions.push_back( VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME );
+ 	}
+ 
+-	enabledExtensions.push_back( VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME );
+-	enabledExtensions.push_back( VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME );
++	if ( m_bSupportsDmaBuf )
++	{
++		enabledExtensions.push_back( VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME );
++		enabledExtensions.push_back( VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME );
++	}
+ 
+-	enabledExtensions.push_back( VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME );
++	if ( m_bSupportsSemaphoreFd )
++		enabledExtensions.push_back( VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME );
+ 
+-	enabledExtensions.push_back( VK_EXT_ROBUSTNESS_2_EXTENSION_NAME );
++	if ( m_bSupportsRobustness2 )
++		enabledExtensions.push_back( VK_EXT_ROBUSTNESS_2_EXTENSION_NAME );
+ #if 0
+ 	enabledExtensions.push_back( VK_KHR_MAINTENANCE_5_EXTENSION_NAME );
+ #endif
+@@ -622,9 +686,15 @@ bool CVulkanDevice::createDevice()
+ 		.presentId = VK_TRUE,
+ 	};
+ 
++	// Couchdogs WSL: present id/wait only with a swapchain, dynamic rendering
++	// (reshade only) only on a Vulkan 1.3 device.
++	if ( !m_bSupportsVulkan13 )
++		presentWaitFeatures.pNext = nullptr;
++
+ 	VkPhysicalDeviceFeatures2 features2 = {
+ 		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+-		.pNext = &presentIdFeatures,
++		.pNext = GetBackend()->UsesVulkanSwapchain() ? (void *)&presentIdFeatures
++			: m_bSupportsVulkan13 ? (void *)&features13 : nullptr,
+ 		.features = {
+ 			.shaderInt16 = m_bSupportsFp16,
+ 		},
+@@ -649,15 +719,17 @@ bool CVulkanDevice::createDevice()
+ 
+ 	VkPhysicalDeviceSamplerYcbcrConversionFeatures ycbcrFeatures = {
+ 		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES,
+-		.pNext = std::exchange(features2.pNext, &ycbcrFeatures),
+ 		.samplerYcbcrConversion = VK_TRUE,
+ 	};
++	if ( m_bSupportsYcbcr )
++		ycbcrFeatures.pNext = std::exchange(features2.pNext, &ycbcrFeatures);
+ 
+ 	VkPhysicalDeviceRobustness2FeaturesEXT robustness2Features = {
+ 		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT,
+-		.pNext = std::exchange(features2.pNext, &robustness2Features),
+ 		.nullDescriptor = VK_TRUE,
+ 	};
++	if ( m_bSupportsRobustness2 )
++		robustness2Features.pNext = std::exchange(features2.pNext, &robustness2Features);
+ 
+ 	VkResult res = vk.CreateDevice(physDev(), &deviceCreateInfo, nullptr, &m_device);
+ 	if ( res == VK_ERROR_NOT_PERMITTED_KHR && gamescope::Process::HasCapSysNice() )
+@@ -748,7 +820,8 @@ bool CVulkanDevice::createLayouts()
+ 		.forceExplicitReconstruction = VK_FALSE,
+ 	};
+ 
+-	vk.CreateSamplerYcbcrConversion( device(), &ycbcrSamplerConversionCreateInfo, nullptr, &m_ycbcrConversion );
++	if ( m_bSupportsYcbcr )
++		vk.CreateSamplerYcbcrConversion( device(), &ycbcrSamplerConversionCreateInfo, nullptr, &m_ycbcrConversion );
+ 
+ 	VkSamplerYcbcrConversionInfo ycbcrSamplerConversionInfo = {
+ 		.sType = VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_INFO,
+@@ -766,7 +839,8 @@ bool CVulkanDevice::createLayouts()
+ 		.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK,
+ 	};
+ 	
+-	vk.CreateSampler( device(), &ycbcrSamplerInfo, nullptr, &m_ycbcrSampler );
++	if ( m_bSupportsYcbcr )
++		vk.CreateSampler( device(), &ycbcrSamplerInfo, nullptr, &m_ycbcrSampler );
+ 
+ 	// Create an array of our ycbcrSampler to fill up
+ 	std::array<VkSampler, VKR_SAMPLER_SLOTS> ycbcrSamplers;
+@@ -803,7 +877,9 @@ bool CVulkanDevice::createLayouts()
+ 			.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+ 			.descriptorCount = VKR_SAMPLER_SLOTS,
+ 			.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
+-			.pImmutableSamplers = ycbcrSamplers.data(),
++			// Couchdogs WSL: no YCbCr sampler without the feature; dispatch
++			// then fills plain samplers (the slot only ever holds a placeholder).
++			.pImmutableSamplers = m_bSupportsYcbcr ? ycbcrSamplers.data() : nullptr,
+ 		},
+ 		VkDescriptorSetLayoutBinding {
+ 			.binding = 5,
+@@ -894,7 +970,10 @@ bool CVulkanDevice::createPools()
+ 		.pNext = &ycbcrProps,
+ 	};
+ 
+-	res = vk.GetPhysicalDeviceImageFormatProperties2( physDev(), &imageFormatInfo, &imageFormatProps );
++	if ( m_bSupportsYcbcr )
++		res = vk.GetPhysicalDeviceImageFormatProperties2( physDev(), &imageFormatInfo, &imageFormatProps );
++	else
++		ycbcrProps.combinedImageSamplerDescriptorCount = 1;
+ 
+ 	VkDescriptorPoolSize poolSizes[3] {
+ 		{
+@@ -1242,10 +1321,32 @@ int32_t CVulkanDevice::findMemoryType( VkMemoryPropertyFlags properties, uint32_
+ 		
+ 		if ( ( properties & m_memoryProperties.memoryTypes[ i ].propertyFlags ) != properties )
+ 			continue;
++
++		// Test hook: act like dozen on a discrete GPU, where no memory is both
++		// device-local and host-visible (lavapipe has one type with both).
++		static const bool s_bTestNoBar = getenv( "GAMESCOPE_TEST_NO_NULL_DESCRIPTORS" ) != nullptr;
++		const VkMemoryPropertyFlags barFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
++		if ( s_bTestNoBar && ( properties & barFlags ) == barFlags )
++			break;
+ 		
+ 		return i;
+ 	}
+-	
++
++	// A discrete GPU without resizable BAR (and Mesa's dozen on D3D12) has no
++	// memory that is both device-local and host-visible. Callers that ask for
++	// both only want a fast upload/staging buffer, so plain host-visible
++	// memory works, just slower.
++	if ( ( properties & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT ) && ( properties & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT ) )
++	{
++		static bool s_bLogged = false;
++		if ( !s_bLogged )
++		{
++			vk_log.infof( "no device-local host-visible memory: using host memory for uploads" );
++			s_bLogged = true;
++		}
++		return findMemoryType( properties & ~VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, requiredTypeBits );
++	}
++
+ 	return -1;
+ }
+ 
+@@ -1626,6 +1727,13 @@ void CVulkanCmdBuffer::bindPipeline(VkPipeline pipeline)
+ 	m_device->vk.CmdBindPipeline(m_cmdBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+ }
+ 
++// Couchdogs WSL: placeholders for descriptor slots nothing is bound to, on
++// devices without VK_EXT_robustness2 nullDescriptor (Mesa's dozen).
++static gamescope::OwningRc<CVulkanTexture> s_pDummySampled;
++static gamescope::OwningRc<CVulkanTexture> s_pDummyStorage;
++static gamescope::OwningRc<CVulkanTexture> s_pDummyLut1D;
++static gamescope::OwningRc<CVulkanTexture> s_pDummyLut3D;
++
+ void CVulkanCmdBuffer::dispatch(uint32_t x, uint32_t y, uint32_t z)
+ {
+ 	for (auto src : m_boundTextures)
+@@ -1726,6 +1834,13 @@ void CVulkanCmdBuffer::dispatch(uint32_t x, uint32_t y, uint32_t z)
+ 		imageDescriptors[i].sampler = m_device->sampler(m_samplerState[i]);
+ 		imageDescriptors[i].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+ 		ycbcrImageDescriptors[i].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
++		if ( !m_device->supportsYcbcr() )
++			ycbcrImageDescriptors[i].sampler = m_device->sampler(m_samplerState[i]);
++		if ( !m_device->supportsNullDescriptor() )
++		{
++			imageDescriptors[i].imageView = s_pDummySampled->linearView();
++			ycbcrImageDescriptors[i].imageView = s_pDummySampled->linearView();
++		}
+ 		if (m_boundTextures[i] == nullptr)
+ 			continue;
+ 
+@@ -1755,12 +1870,32 @@ void CVulkanCmdBuffer::dispatch(uint32_t x, uint32_t y, uint32_t z)
+ 		lut3DDescriptor[i].sampler = m_device->sampler(nearestState);
+ 		lut3DDescriptor[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+ 		lut3DDescriptor[i].imageView = m_lut3D[i] ? m_lut3D[i]->srgbView() : VK_NULL_HANDLE;
++
++		if ( !m_device->supportsNullDescriptor() )
++		{
++			if ( !m_shaperLut[i] )
++			{
++				shaperLutDescriptor[i].imageView = s_pDummyLut1D->srgbView();
++				shaperLutDescriptor[i].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
++			}
++			if ( !m_lut3D[i] )
++			{
++				lut3DDescriptor[i].imageView = s_pDummyLut3D->srgbView();
++				lut3DDescriptor[i].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
++			}
++		}
+ 	}
+ 
+ 	if (!m_target->isYcbcr())
+ 	{
+ 		targetDescriptors[0].imageView = m_target->srgbView();
+ 		targetDescriptors[0].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
++
++		if ( !m_device->supportsNullDescriptor() )
++		{
++			targetDescriptors[1].imageView = s_pDummyStorage->linearView();
++			targetDescriptors[1].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
++		}
+ 	}
+ 	else
+ 	{
+@@ -2041,6 +2176,15 @@ bool CVulkanTexture::BInit( uint32_t width, uint32_t height, uint32_t depth, uin
+ 		flags.bExportable = true;
+ 	}
+ 
++	// Couchdogs WSL: nothing can be exported or imported without DMA-BUF;
++	// output and capture images stay plain (PipeWire falls back to MemFd).
++	if ( !g_device.supportsDmaBuf() )
++	{
++		if ( pDMA != nullptr )
++			return false;
++		flags.bExportable = false;
++	}
++
+ 	if ( flags.bTransferSrc == true )
+ 	{
+ 		usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+@@ -3527,6 +3671,50 @@ VkInstance vulkan_get_instance( void )
+ 	return s_pVkInstance;
+ }
+ 
++static gamescope::OwningRc<CVulkanTexture> create_dummy_texture( uint32_t width, uint32_t height, uint32_t depth, uint32_t drmFormat, CVulkanTexture::createFlags flags )
++{
++	flags.bTransferDst = true;
++	gamescope::OwningRc<CVulkanTexture> pTex = new CVulkanTexture();
++	if ( !pTex->BInit( width, height, depth, drmFormat, flags ) )
++		return nullptr;
++
++	// Zero it; the copy also leaves it in VK_IMAGE_LAYOUT_GENERAL.
++	size_t size = width * height * depth * DRMFormatGetBPP( drmFormat );
++	auto [ dst, offset ] = g_device.uploadBufferData( size );
++	memset( dst, 0, size );
++	auto cmdBuffer = g_device.commandBuffer();
++	cmdBuffer->copyBufferToImage( g_device.uploadBuffer(), offset, 0, pTex.get() );
++	g_device.submit( std::move( cmdBuffer ) );
++	g_device.waitIdle();
++	return pTex;
++}
++
++static bool init_dummy_textures()
++{
++	CVulkanTexture::createFlags sampled;
++	sampled.bSampled = true;
++	CVulkanTexture::createFlags storage;
++	storage.bStorage = true;
++	CVulkanTexture::createFlags lut1d;
++	lut1d.bSampled = true;
++	lut1d.imageType = VK_IMAGE_TYPE_1D;
++	CVulkanTexture::createFlags lut3d;
++	lut3d.bSampled = true;
++	lut3d.imageType = VK_IMAGE_TYPE_3D;
++
++	s_pDummySampled = create_dummy_texture( 1, 1, 1, DRM_FORMAT_XRGB8888, sampled );
++	s_pDummyStorage = create_dummy_texture( 1, 1, 1, DRM_FORMAT_GR88, storage );
++	s_pDummyLut1D = create_dummy_texture( 1, 1, 1, DRM_FORMAT_ABGR16161616, lut1d );
++	s_pDummyLut3D = create_dummy_texture( 1, 1, 1, DRM_FORMAT_ABGR16161616, lut3d );
++	if ( !s_pDummySampled || !s_pDummyStorage || !s_pDummyLut1D || !s_pDummyLut3D )
++	{
++		vk_log.errorf( "failed to create placeholder textures" );
++		return false;
++	}
++	vk_log.infof( "no null descriptors: using placeholder textures" );
++	return true;
++}
++
+ bool vulkan_init( VkInstance instance, VkSurfaceKHR surface )
+ {
+ 	static bool s_bInitted = false;
+@@ -3542,6 +3730,9 @@ bool vulkan_init( VkInstance instance, VkSurfaceKHR surface )
+ 	if (!init_nis_data())
+ 		return false;
+ 
++	if ( !g_device.supportsNullDescriptor() && !init_dummy_textures() )
++		return false;
++
+ 	if ( GetBackend()->UsesVulkanSwapchain() )
+ 	{
+ 		std::thread present_wait_thread( present_wait_thread_func );
+@@ -4239,6 +4430,8 @@ static const struct wlr_drm_format_set *renderer_get_texture_formats( struct wlr
+ {
+ 	if (buffer_caps & WLR_BUFFER_CAP_DMABUF)
+ 	{
++		if ( !g_device.supportsDmaBuf() )
++			return nullptr;
+ 		return &sampledDRMFormats;
+ 	}
+ 	else if (buffer_caps & WLR_BUFFER_CAP_DATA_PTR)
+diff --git a/src/rendervulkan.hpp b/src/rendervulkan.hpp
+index 63cc602..dffd823 100644
+--- a/src/rendervulkan.hpp
++++ b/src/rendervulkan.hpp
+@@ -801,6 +801,9 @@ public:
+ 	inline VkPipelineLayout pipelineLayout() {return m_pipelineLayout;}
+ 	inline int drmRenderFd() {return m_drmRendererFd;}
+ 	inline bool supportsModifiers() {return m_bSupportsModifiers;}
++	inline bool supportsDmaBuf() {return m_bSupportsDmaBuf;}
++	inline bool supportsNullDescriptor() {return m_bSupportsRobustness2;}
++	inline bool supportsYcbcr() {return m_bSupportsYcbcr;}
+ 	inline bool hasDrmPrimaryDevId() {return m_bHasDrmPrimaryDevId;}
+ 	inline dev_t primaryDevId() {return m_drmPrimaryDevId;}
+ 	inline bool supportsFp16() {return m_bSupportsFp16;}
+@@ -867,6 +870,11 @@ protected:
+ 	bool m_bSupportsFp16 = false;
+ 	bool m_bHasDrmPrimaryDevId = false;
+ 	bool m_bSupportsModifiers = false;
++	bool m_bSupportsDmaBuf = false;
++	bool m_bSupportsSemaphoreFd = false;
++	bool m_bSupportsRobustness2 = false;
++	bool m_bSupportsYcbcr = false;
++	bool m_bSupportsVulkan13 = false;
+ 	bool m_bInitialized = false;
+ 
+ 
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 6448336..64b2204 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -7236,10 +7236,16 @@ void update_wayland_res(CommitDoneList_t *doneCommits, steamcompmgr_win_t *w, Re
+ 			{
+ 				fence = dup( dmabuf.fd[0] );
+ 			}
+-			else
++			else if ( g_device.supportsDmaBuf() )
+ 			{
+ 				fence = newCommit->vulkanTex->memoryFence();
+ 			}
++			else
++			{
++				// No DMA-BUF (WSL2): shm buffers are copied into the texture on
++				// upload, so there is nothing to wait for.
++				bKnownReady = true;
++			}
+ 		}
+ 
+ 		gpuvis_trace_printf( "pushing wait for commit %lu win %lx", newCommit->commitID, w->type == steamcompmgr_win_type_t::XWAYLAND ? w->xwayland().id : 0 );
+diff --git a/src/wlserver.cpp b/src/wlserver.cpp
+index 1631ca7..e6604ae 100644
+--- a/src/wlserver.cpp
++++ b/src/wlserver.cpp
+@@ -2015,9 +2015,11 @@ bool wlserver_init( void ) {
+ 
+ 	// Have to make this old ancient thing for compat with older XWayland.
+ 	// Someday, he will be purged.
+-	wlr_drm_create(wlserver.display, wlserver.wlr.renderer);
++	// Couchdogs WSL: both need a DRM render node, which WSL2 does not have.
++	if ( g_device.drmRenderFd() >= 0 )
++		wlr_drm_create(wlserver.display, wlserver.wlr.renderer);
+ 
+-	if ( GetBackend()->SupportsExplicitSync() )
++	if ( GetBackend()->SupportsExplicitSync() && g_device.drmRenderFd() >= 0 )
+ 	{
+ 		create_explicit_sync();
+ 		wl_log.infof( "Using explicit sync when available" );

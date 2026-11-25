@@ -1,0 +1,59 @@
+#!/bin/bash
+# Couchdogs WSL2 spike: patched Gamescope headless + glxgears, then read its
+# PipeWire stream the way the Couchdogs server does (BGRx, shm, no modifier).
+# Usage: gswsl-test wsl   (Vulkan on dozen, GL on d3d12; needs /dev/dxg)
+#        gswsl-test host  (Vulkan on llvmpipe with no /dev/dri: also no DRM node)
+set -uo pipefail
+mode=${1:-wsl}
+export XDG_RUNTIME_DIR=/tmp/xdg; mkdir -p -m 700 "$XDG_RUNTIME_DIR"; pkill -x gamescope; pkill -x pipewire; pkill -x wireplumber; sleep 1
+if [ "$mode" = wsl ]; then
+  export VK_DRIVER_FILES=/opt/dzn/share/vulkan/icd.d/dzn_icd.x86_64.json
+else
+  export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json LIBGL_ALWAYS_SOFTWARE=1
+  [ "$mode" = host-dzn ] && export GAMESCOPE_TEST_NO_NULL_DESCRIPTORS=1
+fi
+say() { printf '\n== %s\n' "$*"; }
+
+say "vulkan ($mode)"
+timeout -k 5 20 vulkaninfo --summary 2>&1 | grep -E "deviceName|driverName|apiVersion|ERROR" | head -6
+VI=$(timeout -k 5 20 vulkaninfo 2>/dev/null)
+for e in VK_EXT_physical_device_drm VK_EXT_external_memory_dma_buf VK_KHR_external_semaphore_fd \
+         VK_KHR_dynamic_rendering VK_EXT_robustness2 VK_KHR_timeline_semaphore; do
+  echo "$VI" | grep -q "$e" && echo "$e: yes" || echo "$e: no"
+done
+echo "$VI" | grep -m1 -E "nullDescriptor" | sed 's/^ */robustness2 /'
+
+say "gamescope headless + glxgears"
+pipewire >/tmp/pw.log 2>&1 &
+sleep 1; wireplumber >/tmp/wp.log 2>&1 &
+sleep 1
+# Under gdb so a crash prints where it happened (the WSL run segfaulted when
+# the capture connected). gdb follows only gamescope, not Xwayland or glxgears.
+gdb -q -batch -ex "set pagination off" -ex "set disable-randomization off" -ex "set print thread-events off" \
+  -ex "handle SIGPIPE SIGUSR1 SIGUSR2 SIG32 SIG33 SIG34 SIG35 SIGCHLD nostop noprint pass" \
+  -ex run -ex "info threads" -ex "bt full 12" -ex "info registers rip" \
+  -ex "x/6i \$pc" -ex "thread apply all bt 8" \
+  --args gamescope --backend headless -W 1920 -H 1080 -r 60 -- glxgears >/tmp/gs.log 2>&1 &
+gs=$!
+sleep 8
+if kill -0 "$gs" 2>/dev/null; then echo "gamescope: running after 8 s"; else
+  wait "$gs"; echo "gamescope: exited $?"; fi
+grep -iE "DMA-BUF|DRM|shm|host memory|error|fail|fatal|selected|abort" /tmp/gs.log | grep -v scriptmgr | head -20
+
+say "capture (BGRx, like the server)"
+A=$(date +%s.%N)
+timeout -k 5 40 gst-launch-1.0 -q pipewiresrc target-object=gamescope num-buffers=300 \
+  ! video/x-raw,format=BGRx ! fakesink sync=false >/tmp/cap.log 2>&1; rc=$?
+S=$(awk -v a="$A" -v b="$(date +%s.%N)" 'BEGIN{print b-a}')
+if [ $rc = 0 ]; then awk -v s="$S" 'BEGIN{printf "capture: 300 frames in %.1f s = %.1f fps\n", s, 300/s}'
+else echo "capture: FAIL rc=$rc"; tail -5 /tmp/cap.log; fi
+timeout -k 5 20 gst-launch-1.0 -q pipewiresrc target-object=gamescope num-buffers=1 \
+  ! video/x-raw,format=BGRx ! videoconvert ! video/x-raw,format=GRAY8 ! filesink location=/tmp/f.gray >/dev/null 2>&1
+if [ -s /tmp/f.gray ]; then
+  od -An -tu1 -v /tmp/f.gray | awk '{for(i=1;i<=NF;i++){s+=$i;if($i>40)b++;n++}} END{printf "frame: %d px, mean %.1f, %.2f%% lit (glxgears draws ~5-15%%)\n", n, s/n, 100*b/n}'
+else echo "frame: none"; fi
+say "gamescope crash backtrace (empty if it did not crash)"
+sed -n '/received signal/,$p' /tmp/gs.log | grep -vE "^\[(New|Thread) |^$" | head -150
+say "gamescope cpu"
+top -b -n1 -p "$(pgrep -x gamescope | head -1)" 2>/dev/null | tail -2
+pkill -x gamescope; kill "$gs" 2>/dev/null; sleep 1
