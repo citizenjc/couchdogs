@@ -97,7 +97,7 @@ Built (ADR 0040, [design](superpowers/specs/2026-11-22-m8b-couchdogs-client-desi
 - ADR 0023, NVIDIA: built, never run on an NVIDIA card. Run `stack/server/test.sh` and a stream on an NVIDIA host.
 - ADR 0032, install without a TV: built, never installed on a host without a TV.
 - ADR 0038, remotes: built, untested with a real remote until the owner has one.
-- Windows server through WSL2 (streams to devices only): run `stack/probes/wsl2.sh` in a WSL2 Ubuntu on a Windows PC. It checks GPU rendering and encoding through Mesa's d3d12 driver inside a container, and where Gamescope breaks there. Wolf's 2026 attempt rendered on the CPU because its containers lacked `/dev/dxg` and `/usr/lib/wsl`.
+- Windows server through WSL2 (streams to devices only): parked on branch `wsl2` (ADR 0042 draft; encode works, Gamescope on dozen crashes at capture).
 
 ## Open questions
 
