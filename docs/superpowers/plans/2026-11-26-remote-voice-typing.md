@@ -35,9 +35,9 @@
 4. Audio notifications outside a take (before AUDIO_START, after the end, odd lengths): ignored, no crash, no state change. Test in Task 3 (`test_audio_outside_a_take_is_ignored`).
 5. `/type` answering 404/409 or the runner unreachable: the pill says "Nothing to type into here" (404/409) and the service keeps running; an unreachable runner is logged and the next press works. Test in Task 7 (`test_type_refused_shows_nothing_to_type`, `test_runner_down_does_not_kill_the_loop`).
 
-## Ruling to confirm with the owner
+## Image (owner's call, 2026-11-26)
 
-The spec says "own image on the Couchdogs base image". That base image is the Fedora graphics image apps run on (Mesa, PipeWire, X11 libs). The runner and padd, the other stack services, build on the pinned `python:3.13-slim`. This plan builds `voice` like padd (pinned `python:3.13-slim`), which is smaller and needs no graphics. Recorded in ADR 0042. If the owner wants the Fedora base, only Task 7's Dockerfile changes.
+No new image: the voice code, faster-whisper and the model go into the **padd image** (pinned `python:3.13-slim`), and compose runs a separate `voice` container from it with entrypoint `python /app/voice.py`. Own container, own memory limit: a model crash or its RAM never takes padd's keys down. Not the Fedora base image (graphics, not needed). Recorded in ADR 0042.
 
 ---
 
@@ -52,7 +52,7 @@ The spec says "own image on the Couchdogs base image". That base image is the Fe
 **Interfaces:**
 - Produces: `class ImaAdpcm` with `reset() -> None` and `decode(data: bytes) -> array.array` (typecode `"h"`, two samples per byte, high nibble first, state carried across calls).
 
-- [ ] **Step 1: Write ADR 0042** (about 15 lines, status Accepted, the owner approved the design): context (BPR3S mic, ATVV), decision (the `voice` service, faster-whisper `base` CPU int8, household languages, python slim image), consequences (about 1 GB RAM, offline, any ATVV remote). Credits: faster-whisper (MIT, SYSTRAN), Whisper weights (MIT, OpenAI), CTranslate2 (MIT), the ATVV protocol as Google's (spoken, not copied). Link the spec.
+- [ ] **Step 1: Write ADR 0042** (about 15 lines, status Accepted, the owner approved the design): context (BPR3S mic, ATVV), decision (the `voice` service, faster-whisper `base` CPU int8, household languages, run from the padd image as its own container), consequences (about 1 GB RAM, offline, any ATVV remote). Credits: faster-whisper (MIT, SYSTRAN), Whisper weights (MIT, OpenAI), CTranslate2 (MIT), the ATVV protocol as Google's (spoken, not copied). Link the spec.
 
 - [ ] **Step 2: Write the failing tests**
 
@@ -348,10 +348,10 @@ Plus one shell JS test in the style of `test_settings_shell_js.py`: choosing Eng
 **Files:**
 - Create: `stack/voice/bluez.py` (jeepney: list BlueZ devices whose GATT has `SERVICE`; per remote, `StartNotify` on AUDIO and CONTROL, `WriteValue` on TX with `{"type": "command"}`; watch `PropertiesChanged` on those characteristics and `InterfacesRemoved`/`Connected=false` for `gone`; on a new connection write `GET_CAPS` once)
 - Create: `stack/voice/voice.py` (main: load the model in a thread, `available` true once loaded; one bus thread feeding `Voice`; a 50 ms tick; a worker thread for `heard` → `Transcriber.words` → `/type` → pill → `finished()`)
-- Create: `stack/voice/Dockerfile`
-- Modify: `stack/compose.yml`, `stack/compose.build.yml`, `stack/compose.no-tv.yml`, `.github/workflows/images.yml`
+- Modify: `stack/padd/Dockerfile` (copy `stack/voice/*.py` into `/app/`, install voice's packages, bake the model)
+- Modify: `stack/compose.yml`, `stack/compose.no-tv.yml`
 - Modify: `docs/architecture.md`, `README.md` (credits table), `docs/decisions/0038-remotes-keyboards-and-typing.md` (one line: voice types through `/type`, ADR 0042)
-- Test: `stack/tests/test_voice_service.py`, `stack/tests/test_compose.py`, `stack/tests/test_workflow.py`
+- Test: `stack/tests/test_voice_service.py`, `stack/tests/test_compose.py`
 
 **Interfaces:**
 - Consumes: `Voice` actions (Task 3), `Transcriber`/`load` (Task 4), `listen` notice (Task 5), padd `GET /voice` and runner `GET /voice` (Task 6), runner `POST /type {screen, text}` and `POST /notify {op,...}` (ADR 0038, 0033).
@@ -387,13 +387,13 @@ def test_logs_hold_no_words():
     # every log line after a take: contains "take", seconds and outcome; never the words
 ```
 
-Compose/workflow tests: `voice` in `RUNTIME_SERVICES` with image `${IMAGE_PREFIX-ghcr.io/citizenjc/}couchdogs-voice:${IMAGE_TAG:-latest}`, `mem_limit` and `memswap_limit` `1g`, `init: true`, `restart: unless-stopped`, the `/run/dbus:/run/host-dbus:ro` volume and `DBUS_SYSTEM_BUS_ADDRESS` as the runner has, `RUNNER_URL`, `PADD_URL`; `voice-image` build service; `voice` in `compose.no-tv.yml` with `profiles: [tv]`; `voice` in the workflow's `IMAGES` with context `stack/`, no `needs_base`.
+Compose/workflow tests: `voice` in `RUNTIME_SERVICES` with the padd image `${IMAGE_PREFIX-ghcr.io/citizenjc/}couchdogs-padd:${IMAGE_TAG:-latest}`, `entrypoint: ["python", "/app/voice.py"]`, `mem_limit` and `memswap_limit` `1g`, `init: true`, `restart: unless-stopped`, the `/run/dbus:/run/host-dbus:ro` volume and `DBUS_SYSTEM_BUS_ADDRESS` as the runner has, `RUNNER_URL`, `PADD_URL`; no new build service and no new workflow image; `voice` in `compose.no-tv.yml` with `profiles: [tv]`; padd's own limit stays `256m`.
 
 - [ ] **Step 2: Run, expect FAIL.**
 
-- [ ] **Step 3: Implement** `Service`, then `bluez.py` and `voice.py`. Dockerfile: pinned `python:3.13-slim` (the digest padd uses), `pip install` pinned `faster-whisper`, `jeepney==0.9.0`, `numpy`; a build step downloads `Systran/faster-whisper-base` into `/models` (pin the Hugging Face revision) and the runtime has `HF_HUB_OFFLINE=1`; runs as a non-root user; header comment lists parts and licences like padd's.
+- [ ] **Step 3: Implement** `Service`, then `bluez.py` and `voice.py`. padd's Dockerfile: `pip install` pinned `faster-whisper`, `jeepney==0.9.0`, `numpy`; a build step downloads `Systran/faster-whisper-base` into `/models` (pin the Hugging Face revision) and the runtime has `HF_HUB_OFFLINE=1`; its header comment gains the voice parts and licences. Voice-only modules sit in their own layer after padd's so a padd code change does not re-download the model.
 
-- [ ] **Step 4: Run the whole suite, expect PASS**; `docker build -f stack/voice/Dockerfile stack/` locally if a builder is available, else note it is first built on the host in Task 8.
+- [ ] **Step 4: Run the whole suite, expect PASS**; `docker build -f stack/padd/Dockerfile stack/` locally if a builder is available, else note it is first built on the host in Task 8.
 
 - [ ] **Step 5: Commit** `voice: the service that types what the remote hears`.
 
@@ -403,8 +403,8 @@ Compose/workflow tests: `voice` in `RUNTIME_SERVICES` with image `${IMAGE_PREFIX
 - Create (not committed): `~/.tmp/couchdogs/voice/roll.sh` and variants, from `~/.tmp/couchdogs/hdr2/hd2.sh` (MODE=status|build|switch, DRY=1 by default); host scratch only in `/root/.cache/couchdogs/work/voice/`, removed after.
 - Modify (gitignored): `local/history.md`, `local/tv-checks.md`
 
-- [ ] **Step 1: Build** `couchdogs-voice:local` (and runner, padd, shell, screen images that changed) on the host with the buildx builder `couchdogs-builder` from a commit archive (stage parts under the 1 MiB stdin limit).
-- [ ] **Step 2: Measure `base` vs `small`** on the host: run each in a throwaway container with a memory limit, transcribe the spike's style of phrase in English and Portuguese recorded by the owner at the TV (owner presses mic; the service in a debug mode keeps the take in RAM only, prints words to the operator's terminal, nothing on disk). Record peak RSS, seconds per phrase and whether the words were right. Pick the model; if `small`, change the Dockerfile and the memory limit, commit.
+- [ ] **Step 1: Build** `couchdogs-padd:local` (now with voice; and runner, padd, shell, screen images that changed) on the host with the buildx builder `couchdogs-builder` from a commit archive (stage parts under the 1 MiB stdin limit).
+- [ ] **Step 2: Measure `base` vs `small`** on the host: run each in a throwaway container with a memory limit, transcribe the spike's style of phrase in English and Portuguese recorded by the owner at the TV (owner presses mic; the service in a debug mode keeps the take in RAM only, prints words to the operator's terminal, nothing on disk). Record peak RSS, seconds per phrase and whether the words were right. Pick the model; if `small`, change padd's Dockerfile and voice's memory limit, commit.
 - [ ] **Step 3: Roll out**: stop TV apps first (runner `/stop`), recreate `runner`, `padd`, `shell` (screen-tv only if Task 5's overlay changed its image), start `voice`. Check `docker stats` for `voice` under its limit, logs clean, grep the runner log for `home not on screen`.
 - [ ] **Step 4: Owner check on the TV**: YouTube search box, mic, "cats" → typed; Portuguese phrase; a press with no speech → "Didn't catch that". Whatever cannot be checked now goes to `local/tv-checks.md`.
 - [ ] **Step 5: Log** the rollout in `local/history.md` (images, ids, rollback = rebuild the previous commit), run the host-detail grep, push to origin main.
