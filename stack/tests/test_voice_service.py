@@ -1,7 +1,11 @@
 """The voice service with fakes: no D-Bus, no model, no HTTP server."""
+import threading
+import time
 from array import array
+from pathlib import Path
 from urllib.parse import urlparse
 
+import stt
 import voice
 from atvv import Voice
 
@@ -202,3 +206,33 @@ def test_notify_failure_never_ends_the_take():
     service.handle_heard(SECOND)
 
     assert voice_stub.finished_calls == 1
+
+
+def test_pills_queue_in_order_and_other_calls_pass_through():
+    got, gate = [], threading.Event()
+
+    def http(method, url, body=None):
+        if urlparse(url).path == "/notify":
+            gate.wait(5)
+            got.append(body)
+            return 200, {"shown": True}
+        return 201, {"sent": 1}
+
+    pills = voice.PillQueue(http, voice.RUNNER_URL + "/notify")
+    pills.start()
+    assert pills("POST", voice.RUNNER_URL + "/type",
+                 {"screen": "tv", "text": "x"}) == (201, {"sent": 1})
+    assert pills("POST", voice.RUNNER_URL + "/notify",
+                 {"op": "toast", "text": "one", "seconds": 3}) == (200, {"queued": True})
+    assert pills("POST", voice.RUNNER_URL + "/notify",
+                 {"op": "toast", "text": "two", "seconds": 3}) == (200, {"queued": True})
+    gate.set()
+    deadline = time.monotonic() + 5
+    while len(got) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert [body["text"] for body in got] == ["one", "two"]
+
+
+def test_model_revision_matches_the_image():
+    dockerfile = Path(__file__).resolve().parent.parent / "padd" / "Dockerfile"
+    assert f"ARG HF_REVISION={stt.MODEL_REVISION}" in dockerfile.read_text()

@@ -11,7 +11,9 @@ the bytes to the ATVV state machine. It never decodes or logs audio.
 The D-Bus client is jeepney (pure Python, MIT), the same part the runner uses.
 Calls and signals use two connections: the signal connection has to sit in
 `receive` while the call connection waits for a reply, and a blocking
-connection drops messages that are not its own reply.
+connection drops messages that are not its own reply. One lock serialises
+every use of each connection. The maps the signal handler reads have a lock of
+their own, so a D-Bus call never makes a signal wait and the other way round.
 """
 
 import threading
@@ -23,14 +25,19 @@ BLUEZ = "org.bluez"
 DEVICE = "org.bluez.Device1"
 GATT_SERVICE = "org.bluez.GattService1"
 CHARACTERISTIC = "org.bluez.GattCharacteristic1"
-CHARACTERISTIC_IFACE = CHARACTERISTIC
 OM = "org.freedesktop.DBus.ObjectManager"
 PROPERTIES = "org.freedesktop.DBus.Properties"
 
 CHARACTERISTICS = {TX: "tx", AUDIO: "audio", CONTROL: "control"}
 SCAN_SECONDS = 2.0
-RECONNECT_SECONDS = 30.0
+FIRST_WAIT = 2.0
+MAX_WAIT = 30.0
 NOTIFY_ERRORS = ("org.bluez.Error.InProgress", "org.bluez.Error.AlreadyExists")
+# D-Bus header field codes (jeepney's HeaderFields.member/path are these), kept
+# as numbers so the pure signal handling needs no jeepney import.
+SIGNAL = 1
+FIELD_PATH = 1
+FIELD_MEMBER = 3
 
 
 class BusError(Exception):
@@ -133,8 +140,9 @@ class Bluez:
 
     `write(remote, data)` writes on that remote's TX characteristic; the
     callbacks receive control and audio bytes, and `gone` when its link or
-    service disappears. The service's D-Bus calls may run from any thread, so
-    `write` and the connection setup share a lock.
+    service disappears. `_call_lock` serialises the one blocking call
+    connection; `_maps_lock` only covers the routing tables, so signal handling
+    never waits for a D-Bus call and a call never waits for a signal.
     """
 
     def __init__(self, on_control, on_audio, on_gone, log):
@@ -142,40 +150,79 @@ class Bluez:
         self._on_audio = on_audio
         self._on_gone = on_gone
         self._log = log
-        self._lock = threading.Lock()
+        self._call_lock = threading.Lock()
+        self._maps_lock = threading.Lock()
         self._call = None
         self._signal = None
         self._ready: set[str] = set()
         self._tx: dict[str, str] = {}
         self._chars: dict[str, tuple[str, str]] = {}  # char path -> (remote, kind)
+        self._caps_sent: set[str] = set()  # GET_CAPS went on this connection
 
     # --- the thread -------------------------------------------------------------
 
     def forever(self, stop: threading.Event) -> None:
+        """Keep a connection up. A first connect that fails waits 2 s, growing
+        to 30 s; a connection that last worked also starts again after 2 s, so
+        a bluetoothd restart does not leave the remote deaf for half a minute."""
+        wait = FIRST_WAIT
         while not stop.is_set():
             try:
-                self._serve(stop)
-            except Exception as e:  # no bus, bluetoothd gone: try again
+                self._connect()
+            except Exception as e:  # no bus, refused, auth: try again shortly
+                self._log(f"bluetooth: {e.__class__.__name__}: {e}")
+                stop.wait(wait)
+                wait = min(wait * 2, MAX_WAIT)
+                continue
+            wait = FIRST_WAIT
+            try:
+                self._loop(stop)
+            except Exception as e:  # the socket went: rebuild both connections
                 self._log(f"bluetooth: {e.__class__.__name__}: {e}")
             self._drop()
-            stop.wait(RECONNECT_SECONDS)
+            if not stop.is_set():
+                stop.wait(FIRST_WAIT)
 
-    def _serve(self, stop: threading.Event) -> None:
+    def _connect(self) -> None:
         from jeepney import MatchRule
-        self._call = JeepneyBus()
-        self._signal = JeepneyBus()
-        for rule in (
-            MatchRule(type="signal", sender=BLUEZ, interface=PROPERTIES,
-                      member="PropertiesChanged", path_namespace="/org/bluez"),
-            MatchRule(type="signal", sender=BLUEZ, interface=OM,
-                      member="InterfacesRemoved", path="/"),
-        ):
-            self._signal.add_match(rule)
+        call = JeepneyBus()
+        signal = None
+        try:
+            signal = JeepneyBus()
+            self._call, self._signal = call, signal
+            for rule in (
+                MatchRule(type="signal", sender=BLUEZ, interface=PROPERTIES,
+                          member="PropertiesChanged", path_namespace="/org/bluez"),
+                MatchRule(type="signal", sender=BLUEZ, interface=OM,
+                          member="InterfacesRemoved", path="/"),
+            ):
+                signal.add_match(rule)
+        except Exception:
+            for bus in (call, signal):
+                if bus is not None:
+                    bus.close()
+            self._call = self._signal = None
+            raise
+
+    def _loop(self, stop: threading.Event) -> None:
         next_scan = 0.0
+        scan_wait = FIRST_WAIT
         while not stop.is_set():
             now = time.monotonic()
             if now >= next_scan:
-                self._refresh()
+                try:
+                    self._refresh()
+                except BusError as e:
+                    if e.name == "gone":
+                        raise  # the connection really went
+                    # One slow scan must not drop every live session: retry in
+                    # place, backing off from 2 s to 30 s.
+                    self._log(f"bluetooth: scan failed ({e.name or e})")
+                    stop.wait(scan_wait)
+                    scan_wait = min(scan_wait * 2, MAX_WAIT)
+                    next_scan = time.monotonic() + SCAN_SECONDS
+                    continue
+                scan_wait = FIRST_WAIT
                 next_scan = now + SCAN_SECONDS
             try:
                 message = self._signal.receive(timeout=0.2)
@@ -186,95 +233,110 @@ class Bluez:
     def _drop(self) -> None:
         """The bus went: every subscription went with it, and a session whose
         remote we lost must end rather than keep the one-at-a-time lock."""
-        with self._lock:
-            gone = list(self._ready)
-            self._ready.clear()
-            self._tx.clear()
-            self._chars.clear()
+        with self._call_lock:
+            with self._maps_lock:
+                gone = list(self._ready)
+                self._ready.clear()
+                self._tx.clear()
+                self._chars.clear()
+                self._caps_sent.clear()
+            call, signal = self._call, self._signal
+            self._call = self._signal = None
+            for bus in (call, signal):
+                if bus is not None:
+                    bus.close()
         for remote in gone:
             self._gone(remote)
-        for bus in (self._call, self._signal):
-            if bus is not None:
-                bus.close()
-        self._call = self._signal = None
 
     # --- BlueZ ------------------------------------------------------------------
 
     def _refresh(self) -> None:
-        objects = self._call.call("/", OM, "GetManagedObjects")[0]
+        with self._call_lock:
+            if self._call is None:
+                return
+            objects = self._call.call("/", OM, "GetManagedObjects")[0]
         found = chars_for(objects)
         new_tx = {remote: chars["tx"][0] for remote, chars in found.items()}
         new_chars = {}
         for remote, chars in found.items():
             for kind, (path, _props) in chars.items():
                 new_chars[path] = (remote, kind)
-        old_ready = set()
-        with self._lock:
+        with self._maps_lock:
             old_ready = self._ready & set(found)
+            gone = self._ready - set(found)
+            self._ready &= set(found)
             self._tx = new_tx
             self._chars = new_chars
-        for remote in self._ready - set(found):
+        for remote in gone:
             # It disconnected (or left BlueZ): its session must end.
-            with self._lock:
-                self._ready.discard(remote)
             self._gone(remote)
-        for remote in found:
+        for remote, chars in found.items():
             if remote in old_ready:
                 continue
-            if self._start(remote, found[remote]):
-                with self._lock:
+            if self._start(remote, chars):
+                with self._maps_lock:
                     self._ready.add(remote)
 
     def _start(self, remote: str, chars: dict) -> bool:
-        """Subscribe and ask for the capabilities once. False means a call
-        failed: the next scan tries again rather than leaving the remote
-        marked ready with no notifications."""
-        ok = True
-        for kind in ("audio", "control"):
-            path = chars[kind][0]
-            try:
-                self._call.call(path, CHARACTERISTIC, "StartNotify")
-            except BusError as e:
-                if e.name not in NOTIFY_ERRORS:
-                    self._log(f"bluetooth: notify {kind} failed ({e.name or e})")
+        """Subscribe and ask for the capabilities once per connection. False
+        means a call failed: the next scan retries, but GET_CAPS is not sent
+        again just because StartNotify has to be tried again."""
+        with self._call_lock:
+            if self._call is None:
+                return False
+            ok = True
+            for kind in ("audio", "control"):
+                path = chars[kind][0]
+                try:
+                    self._call.call(path, CHARACTERISTIC, "StartNotify")
+                except BusError as e:
+                    if e.name not in NOTIFY_ERRORS:
+                        self._log(f"bluetooth: notify {kind} failed ({e.name or e})")
+                        ok = False
+            with self._maps_lock:
+                caps_sent = remote in self._caps_sent
+            if not caps_sent:
+                tx = chars["tx"][0]
+                try:
+                    self._call.call(tx, CHARACTERISTIC, "WriteValue", "aya{sv}",
+                                    (GET_CAPS, {"type": ("s", "command")}))
+                    with self._maps_lock:
+                        self._caps_sent.add(remote)
+                except BusError as e:
+                    self._log(f"bluetooth: GET_CAPS failed ({e.name or e})")
                     ok = False
-        tx = chars["tx"][0]
-        try:
-            self._call.call(tx, CHARACTERISTIC, "WriteValue", "aya{sv}",
-                            (GET_CAPS, {"type": ("s", "command")}))
-        except BusError as e:
-            self._log(f"bluetooth: GET_CAPS failed ({e.name or e})")
-            ok = False
-        return ok
+            return ok
 
     def write(self, remote: str, data: bytes) -> None:
         """Write on that remote's TX characteristic: MIC_OPEN, MIC_CLOSE or
         GET_CAPS. A remote BlueZ already dropped is simply skipped."""
-        with self._lock:
+        with self._maps_lock:
             path = self._tx.get(remote)
         if path is None:
             return
-        with self._lock:
+        with self._call_lock:
+            if self._call is None:
+                return
             self._call.call(path, CHARACTERISTIC, "WriteValue", "aya{sv}",
                             (bytes(data), {"type": ("s", "command")}))
 
     def _handle(self, message) -> None:
-        from jeepney import HeaderFields, MessageType
-        if message.header.message_type != MessageType.signal:
+        if message.header.message_type != SIGNAL:
             return
         fields = message.header.fields
-        member = fields.get(HeaderFields.member, "")
-        path = fields.get(HeaderFields.path, "")
+        member = fields.get(FIELD_MEMBER, "")
+        path = fields.get(FIELD_PATH, "")
         if member == "PropertiesChanged":
             interface = message.body[0] if message.body else ""
             changed = message.body[1] if len(message.body) > 1 else {}
             if interface == DEVICE:
-                if path in self._ready and "Connected" in changed and not _value(changed, "Connected", True):
-                    with self._lock:
-                        self._ready.discard(path)
+                with self._maps_lock:
+                    gone = (path in self._ready and "Connected" in changed
+                            and not _value(changed, "Connected", True))
+                if gone:
                     self._gone(path)
             elif interface == CHARACTERISTIC and "Value" in changed:
-                with self._lock:
+                with self._maps_lock:
                     known = self._chars.get(path)
                 if known is None:
                     return
@@ -292,15 +354,22 @@ class Bluez:
         elif member == "InterfacesRemoved":
             removed = message.body[0] if message.body else ""
             interfaces = message.body[1] if len(message.body) > 1 else ()
-            if DEVICE in interfaces and removed in self._ready:
-                with self._lock:
-                    self._ready.discard(removed)
-                self._gone(removed)
+            if DEVICE in interfaces:
+                with self._maps_lock:
+                    gone = removed in self._ready
+                if gone:
+                    self._gone(removed)
             elif GATT_SERVICE in interfaces or CHARACTERISTIC in interfaces:
-                with self._lock:
+                with self._maps_lock:
                     self._chars.pop(removed, None)
 
     def _gone(self, remote: str) -> None:
+        with self._maps_lock:
+            self._ready.discard(remote)
+            self._tx.pop(remote, None)
+            self._chars = {path: known for path, known in self._chars.items()
+                           if known[0] != remote}
+            self._caps_sent.discard(remote)
         try:
             self._on_gone(remote)
         except Exception as e:  # never end the bus thread

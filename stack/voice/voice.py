@@ -72,6 +72,45 @@ def http(method: str, url: str, body: dict | None = None) -> tuple[int, dict]:
         return e.code, _json(e.read())
 
 
+class PillQueue:
+    """The TV's pill on its own thread, in order.
+
+    A slow or restarting runner must never hold up MIC_OPEN on the bus thread
+    or a MIC_CLOSE on the tick thread. Every POST /notify is queued; other
+    calls go straight through. A full queue drops its oldest notice, which is
+    the one already superseded.
+    """
+
+    def __init__(self, http, notify_url: str, size: int = 16):
+        self._http = http
+        self._notify_url = notify_url
+        self._queue: queue.Queue = queue.Queue(maxsize=size)
+
+    def start(self) -> None:
+        threading.Thread(target=self._work, name="pill", daemon=True).start()
+
+    def __call__(self, method: str, url: str, body: dict | None = None):
+        if method == "POST" and url == self._notify_url:
+            try:
+                self._queue.put_nowait((url, body))
+            except queue.Full:
+                try:
+                    self._queue.get_nowait()
+                except queue.Empty:
+                    pass
+                self._queue.put_nowait((url, body))
+            return 200, {"queued": True}
+        return self._http(method, url, body)
+
+    def _work(self) -> None:
+        while True:
+            url, body = self._queue.get()
+            try:
+                self._http("POST", url, body)
+            except Exception:  # a notice is a courtesy; keep the thread alive
+                pass
+
+
 class LockedVoice:
     """`Voice` behind one lock: the bus, the tick and the worker share it."""
 
@@ -248,8 +287,10 @@ def main() -> None:
 
     threads = [threading.Thread(target=load_model, name="model", daemon=True)]
     session = LockedVoice(Voice(ready))
+    pills = PillQueue(http, RUNNER_URL + "/notify")
+    pills.start()
     service = Service(session, lambda remote, data: bluez.write(remote, data),
-                      http, ready_transcriber, log)
+                      pills, ready_transcriber, log)
 
     def dispatch(actions: list[tuple]) -> None:
         try:
