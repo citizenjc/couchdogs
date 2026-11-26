@@ -1,0 +1,81 @@
+"""Turning one voice take into text for the search box.
+
+The samples come from the remote's mic as 16 kHz signed 16-bit values. Whisper
+wants 32-bit floats in [-1, 1] with the take's DC offset gone (the spike found
+a constant offset from the remote enough to skew a take). The take is
+transcribed in one of the household's languages: Whisper scores every language
+it knows, and the highest-scoring allowed one is used. With no list, Whisper
+detects the language itself.
+
+This module never logs the audio or the words; callers decide what to record.
+"""
+
+import numpy
+
+FEATURE_RATE = 32768.0
+
+
+def clean(text: str) -> str:
+    """One line, trimmed, no final full stop; empty if only punctuation is left."""
+    text = " ".join(text.split())
+    if text.endswith("."):
+        text = text[:-1].rstrip()
+    if not any(char.isalnum() for char in text):
+        return ""
+    return text
+
+
+def pick_language(scores: list[tuple[str, float]], allowed: list[str]) -> str | None:
+    """The highest-scoring allowed language, or None to let Whisper detect.
+
+    An allowed list with no scored entry keeps its first code, so a household
+    language Whisper did not rank still gets used.
+    """
+    if not allowed:
+        return None
+    score_of = dict(scores)
+    best = None
+    best_score = None
+    for code in allowed:
+        score = score_of.get(code)
+        if score is not None and (best is None or score > best_score):
+            best = code
+            best_score = score
+    return best if best is not None else allowed[0]
+
+
+class Transcriber:
+    """One loaded model; turns a take's int16 samples into cleaned text."""
+
+    def __init__(self, model) -> None:
+        self._model = model
+
+    def words(self, samples, languages: list[str]) -> str:
+        audio = numpy.array(samples, dtype=numpy.float32) / FEATURE_RATE
+        audio -= audio.mean()
+        language = None
+        if languages:
+            _top, _probability, scores = self._model.detect_language(audio)
+            language = pick_language(scores, languages)
+        segments, _info = self._model.transcribe(
+            audio,
+            language=language,
+            beam_size=5,
+            condition_on_previous_text=False,
+            without_timestamps=True,
+        )
+        return clean(" ".join(segment.text for segment in segments))
+
+
+def load(name: str = "base", root: str = "/models") -> Transcriber:
+    """Load the baked-in model from disk on the CPU; never download at run time."""
+    from faster_whisper import WhisperModel
+
+    model = WhisperModel(
+        name,
+        device="cpu",
+        compute_type="int8",
+        download_root=root,
+        local_files_only=True,
+    )
+    return Transcriber(model)
