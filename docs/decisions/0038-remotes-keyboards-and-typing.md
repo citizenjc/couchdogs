@@ -119,3 +119,7 @@ battery as the header's 4 bars. The card line says "Searching…" while a scan
 runs. A on a nearby device pairs it; on a paired one it opens Disconnect
 (only while connected; the runner calls Device1 `Disconnect`, the pairing
 stays), Forget (asks first, Keep focused) and Close.
+
+## Amendment (2026-11-26): an air-mouse remote's OK is Enter
+
+The BPR3S sends OK as its pointer node's left button, and its gyro moves the pointer all the time, so OK clicked wherever the pointer had drifted and never picked the selected tile. A pointer node whose device (same Bluetooth address, or same USB path) also has a key node with a Back key is a remote's pointer: its left button goes to the app as Enter, and its motion still moves the pointer. A keyboard with a touchpad has no Back key, so its clicks stay clicks.

@@ -40,6 +40,7 @@ alone cannot tell them apart.
 Never logged: keys, text, movement.
 """
 import os
+import re
 import queue
 import select
 import socket
@@ -150,6 +151,16 @@ def kind_of(caps: dict, bus: int, vendor: int, name: str = "") -> tuple[bool, bo
     if not keys and not mouse:
         return None
     return keys, mouse
+
+
+def device_ident(device) -> str:
+    """The physical device a node belongs to: its uniq (a Bluetooth device's
+    address, the same on all its nodes), else its phys without the /inputN."""
+    uniq = str(getattr(device, "uniq", "") or "")
+    if uniq:
+        return "uniq:" + uniq
+    phys = str(getattr(device, "phys", "") or "")
+    return "phys:" + re.sub(r"/input\d+$", "", phys) if phys else ""
 
 
 def input_kind(caps: dict, keys: bool, mouse: bool) -> str:
@@ -347,8 +358,10 @@ class Peripheral:
                  hi_res: tuple[bool, bool] = (False, False),
                  volume: Callable[[str], None] = lambda change: None,
                  typing: Callable[[str], bool] = lambda screen: False,
-                 pick: Callable[[str, int], None] = lambda letters, index: None):
+                 pick: Callable[[str, int], None] = lambda letters, index: None,
+                 ok_click: Callable[[], bool] = lambda: False):
         self.dev = dev
+        self.ok_click = ok_click
         self.typing = typing
         self.pick = pick
         self.multi = MultiTap()
@@ -413,6 +426,14 @@ class Peripheral:
             if value == 1:
                 # Any other key or button types the letter shown first.
                 self._run(self.multi.commit())
+            if code == BTN_LEFT and self.mouse and self.ok_click():
+                # An air-mouse remote's OK is its pointer's left button; the
+                # gyro moves the pointer all the time, so a click would land
+                # wherever it drifted. It is the remote's OK: Enter.
+                if value in (0, 1):
+                    self._flush()
+                    self._run(self.escape.key(0x0D, value == 1, now))
+                return
             if code in MOUSE_BUTTONS and self.mouse:
                 if value in (0, 1):
                     self._flush()
@@ -533,6 +554,8 @@ class Peripherals:
         self._taken: dict[str, tuple] = {}
         self._kinds: dict[str, str] = {}
         self._skip: set[str] = set()
+        self._ident: dict[str, str] = {}  # path -> the physical device it belongs to
+        self._remote_keys: set[str] = set()  # devices with a key node that has a Back key
 
     def count(self) -> int:
         """The host keyboard, mouse or remote nodes held now (POST /inputs)."""
@@ -544,6 +567,14 @@ class Peripherals:
         "remote" or "mouse"."""
         with self._lock:
             return [self._kinds.get(path, "remote") for path in sorted(self._taken)]
+
+    def _is_remote_pointer(self, path: str) -> bool:
+        """A pointer node whose device also has a key node with a Back key: an
+        air-mouse remote (the BPR3S), whose OK comes as the pointer's left
+        button. A PC keyboard with a touchpad has no Back key."""
+        with self._lock:
+            ident = self._ident.get(path)
+            return bool(ident) and ident in self._remote_keys
 
     def _pick(self, letters: str, index: int):
         self.pill.send("tv", {"op": "pick", "letters": letters, "index": index,
@@ -588,13 +619,18 @@ class Peripherals:
             return
         keys, mouse = kind
         rel = set(caps.get(EV_REL, []))
+        ident = device_ident(device)
         dev = "host:" + os.path.basename(path)
         peripheral = Peripheral(dev, mouse, lambda: self.router.input_screen("tv"), self.sender.send,
                                 lambda action: self.router.key_hold("tv", action),
                                 (REL_WHEEL_HI_RES in rel, REL_HWHEEL_HI_RES in rel),
-                                self.volume, self.router.typing_on, self._pick)
+                                self.volume, self.router.typing_on, self._pick,
+                                lambda: self._is_remote_pointer(path))
         with self._lock:
             self._taken[path] = (device, peripheral)
+            self._ident[path] = ident
+            if ident and keys and KEY_BACK in set(caps.get(EV_KEY, [])):
+                self._remote_keys.add(ident)
             self._kinds[path] = input_kind(caps, keys, mouse)
         what = " and ".join(w for w, on in (("keys", keys), ("pointer", mouse)) if on)
         log(f"input {path} ({name}): {what} to the TV's front app")
@@ -622,6 +658,9 @@ class Peripherals:
             with self._lock:
                 self._taken.pop(path, None)
                 self._kinds.pop(path, None)
+                ident = self._ident.pop(path, None)
+                if ident and ident not in self._ident.values():
+                    self._remote_keys.discard(ident)
             try:
                 peripheral.gone()
             except Exception as e:  # noqa: BLE001

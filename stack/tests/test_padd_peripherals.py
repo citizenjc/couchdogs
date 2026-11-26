@@ -244,8 +244,9 @@ def test_sender_never_raises(tmp_path, capsys):
 
 
 class FakeDevice:
-    def __init__(self, caps, bus=p.BUS_USB, vendor=0x046D, name="Kbd"):
+    def __init__(self, caps, bus=p.BUS_USB, vendor=0x046D, name="Kbd", uniq="", phys=""):
         self.caps, self.info, self.name = caps, Info(bus, vendor, 1, 1), name
+        self.uniq, self.phys = uniq, phys
         self.grabbed = self.closed = False
 
     def capabilities(self, absinfo=False):
@@ -424,3 +425,37 @@ def test_input_kind():
     assert p.input_kind(KEYBOARD, True, False) == "keyboard"
     assert p.input_kind({p.EV_KEY: [103, 108, 28, 1]}, True, False) == "remote"  # arrows, OK, Back
     assert p.input_kind(MOUSE, False, True) == "mouse"
+
+
+def test_air_mouse_ok_is_enter():
+    r = Rig()
+    r.dev.ok_click = lambda: True
+    r.dev.event(p.EV_REL, p.REL_X, -9, 0)
+    r.key(p.BTN_LEFT, 1, 0.0)
+    r.key(p.BTN_LEFT, 0, 0.1)
+    assert [m["op"] for _, m in r.sent][0] == "rel"
+    assert r.keys() == [(0x0D, True), (0x0D, False)]
+    assert not any(m["op"] == "button" for _, m in r.sent)
+
+
+def test_device_ident():
+    assert p.device_ident(FakeDevice({}, uniq="aa")) == "uniq:aa"
+    assert p.device_ident(FakeDevice({}, phys="usb-1/input0")) == "phys:usb-1"
+    assert p.device_ident(FakeDevice({})) == ""
+
+
+def test_remote_pointer_found_by_its_key_node():
+    remote_keys = {p.EV_KEY: [p.KEY_BACK, p.KEY_HOMEPAGE, 30]}
+    pointer = {p.EV_KEY: [p.BTN_LEFT, p.BTN_RIGHT], p.EV_REL: [p.REL_X, p.REL_Y]}
+    pc_keys = {p.EV_KEY: [28, 30]}
+    devices = {"/dev/input/event1": FakeDevice(remote_keys, bus=p.BUS_BLUETOOTH, uniq="r"),
+               "/dev/input/event2": FakeDevice(pointer, bus=p.BUS_BLUETOOTH, uniq="r"),
+               "/dev/input/event3": FakeDevice(pc_keys, uniq="k"),
+               "/dev/input/event4": FakeDevice(pointer, uniq="k")}
+    ps = p.Peripherals(FakeRouter(), sender=p.Sender(lambda s: "/nonexistent"), tv=True,
+                       open_device=devices.__getitem__, list_nodes=lambda: sorted(devices),
+                       start_reader=lambda path: None)
+    ps.scan()
+    assert ps._is_remote_pointer("/dev/input/event2")
+    assert not ps._is_remote_pointer("/dev/input/event4")
+    assert ps._taken["/dev/input/event2"][1].ok_click()
