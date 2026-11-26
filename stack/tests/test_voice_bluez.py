@@ -119,6 +119,52 @@ class FakeCall:
         raise AssertionError(f"unexpected call {method}")
 
 
+class ScanTimeout:
+    def call(self, *_args, **_kwargs):
+        raise bluez.BusError("slow scan", "timeout")
+
+
+class Stop:
+    """Records a wait instead of sleeping; setting it lets _loop return."""
+
+    def __init__(self):
+        self.stopped = False
+        self.waits = []
+
+    def is_set(self):
+        return self.stopped
+
+    def wait(self, seconds):
+        self.waits.append(seconds)
+        self.stopped = True
+
+
+class FakeSignal:
+    def __init__(self, message, stop):
+        self.message = message
+        self.stop = stop
+
+    def receive(self, timeout):
+        self.stop.stopped = True  # one message, then the loop ends
+        return self.message
+
+
+def test_a_failed_scan_keeps_receiving_signals():
+    got = []
+    service = make(audio=lambda remote, data: got.append((remote, data)))
+    service._chars[AUDIO_PATH] = (DEVICE_PATH, "audio")
+    service._call = ScanTimeout()
+    stop = Stop()
+    service._signal = FakeSignal(
+        signal("PropertiesChanged", AUDIO_PATH,
+               [bluez.CHARACTERISTIC, {"Value": ("ay", b"\x01")}, []]), stop)
+
+    service._loop(stop)
+
+    assert got == [(DEVICE_PATH, b"\x01")]
+    assert stop.waits == []  # a failed scan must not stop the signal reader
+
+
 def test_get_caps_goes_once_per_connection_when_notify_keeps_failing():
     logs = []
     service = make(logs=logs)
@@ -132,3 +178,19 @@ def test_get_caps_goes_once_per_connection_when_notify_keeps_failing():
     assert len(caps) == 1
     assert DEVICE_PATH not in service._ready
     assert sum(call[2] == "StartNotify" for call in service._call.calls) == 4
+
+
+def test_a_never_ready_remote_gets_get_caps_again_after_it_disappears():
+    service = make()
+    service._call = FakeCall(objects())
+
+    service._refresh()  # StartNotify keeps failing, GET_CAPS went through
+    assert DEVICE_PATH not in service._ready
+    service._call.managed = {}  # the remote left before it was ever ready
+    service._refresh()
+    service._call.managed = objects()  # it came back on the same bus
+    service._refresh()
+
+    caps = [call for call in service._call.calls
+            if call[2] == "WriteValue" and call[4][0] == bluez.GET_CAPS]
+    assert len(caps) == 2

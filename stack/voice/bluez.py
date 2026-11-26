@@ -216,11 +216,12 @@ class Bluez:
                     if e.name == "gone":
                         raise  # the connection really went
                     # One slow scan must not drop every live session: retry in
-                    # place, backing off from 2 s to 30 s.
+                    # place, backing off from 2 s to 30 s. Only the scan is put
+                    # off: the signal reader keeps draining audio and control,
+                    # or a failed scan during a live take would stall it.
                     self._log(f"bluetooth: scan failed ({e.name or e})")
-                    stop.wait(scan_wait)
+                    next_scan = time.monotonic() + scan_wait
                     scan_wait = min(scan_wait * 2, MAX_WAIT)
-                    next_scan = time.monotonic() + SCAN_SECONDS
                     continue
                 scan_wait = FIRST_WAIT
                 next_scan = now + SCAN_SECONDS
@@ -265,6 +266,9 @@ class Bluez:
             old_ready = self._ready & set(found)
             gone = self._ready - set(found)
             self._ready &= set(found)
+            # A remote that left without ever becoming ready must get GET_CAPS
+            # again on its next connection; _gone only sees ready remotes.
+            self._caps_sent &= set(found)
             self._tx = new_tx
             self._chars = new_chars
         for remote in gone:
