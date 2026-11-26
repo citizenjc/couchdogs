@@ -288,8 +288,28 @@ def test_internal_api_with_the_real_runner(tmp_path):
         srv.server_close()
 
 
-# --- the store (M7a) ---------------------------------------------------------
+def test_get_voice_and_post_settings_voice_languages(tmp_path):
+    # Remote voice typing (Task 6): the voice service reads the household's
+    # codes from the runner, and the page sets them like the clock.
+    env = {"DATA_DIR": "/srv/d", "COUCHDOGS_MEM_BUDGET": "8g",
+           "STATE_DIR": str(tmp_path / "state")}
+    write_store(env, {"es-de": "id: es-de\ntitle: EmulationStation\n"
+                              "image: couchdogs-es-de:local\nmem_limit: 6g\ncopies: one\n"})
+    run = runner_mod.Runner(env, FakeDocker(), FakeScreen(), FakePadd())
+    srv = api.make_api(run, "127.0.0.1", 0)
+    url = serve(srv)
+    try:
+        assert request(url + "/voice") == (200, {"languages": []})
+        assert request(url + "/settings", "POST", {"voice_languages": ["pt"]})[0] == 200
+        assert request(url + "/voice") == (200, {"languages": ["pt"]})
+        assert request(url + "/settings", "POST", {"voice_languages": ["zz"]})[0] == 400
+        assert request(url + "/voice") == (200, {"languages": ["pt"]})
+    finally:
+        srv.shutdown()
+        srv.server_close()
 
+
+# --- the store (M7a) ---------------------------------------------------------
 def test_store_is_the_catalogue(internal, fake):
     assert request(internal + "/store") == (200, fake.store_reply)
     assert fake.calls == [("store",)]

@@ -6,7 +6,9 @@ off; the file keeps the screens that did, as `no_join`.
 
 For the household (ADR 0029, the TV's Settings page): `group_by_kind` (group
 the home and the Store by Watch and Play, off by default) and `clock` ("24h"
-or "12h", 24h by default, the header clock on every screen).
+or "12h", 24h by default, the header clock on every screen). For remote voice
+typing, `voice_languages` is the household's list of Whisper codes, empty for
+any language.
 
 Per screen too, for the one-time Controls hint (ADR 0033): `hinted`, the screens
 that have already been shown how the gestures work when an app first opened
@@ -35,6 +37,24 @@ DEFAULT_CLOCK = "24h"
 # The picture sizes the TV's row offers, smallest first: 1080p, 1440p and 4K.
 # A TV gets the ones its output lists (the screen writes them to tv-modes).
 PICTURE_SIZES = ("1920x1080", "2560x1440", "3840x2160")
+# The Whisper codes the voice service takes, in the Settings card's order. Empty
+# means any language; a list tells it which one to use (Task 7).
+VOICE_LANGUAGES = ("en", "pt", "es", "fr", "de", "it", "nl", "pl", "uk", "ru",
+                   "tr", "ar", "hi", "zh", "ja", "ko", "sv", "da", "no", "fi")
+MAX_VOICE_LANGUAGES = 5
+
+
+def valid_voice_languages(codes) -> list[str] | None:
+    """The codes as a list, or None when they are not a valid household pick:
+    codes from VOICE_LANGUAGES, no repeats, at most MAX_VOICE_LANGUAGES."""
+    if not isinstance(codes, list) or len(codes) > MAX_VOICE_LANGUAGES:
+        return None
+    chosen = []
+    for code in codes:
+        if not isinstance(code, str) or code not in VOICE_LANGUAGES or code in chosen:
+            return None
+        chosen.append(code)
+    return chosen
 
 
 def _log(message: str):
@@ -114,6 +134,26 @@ class Settings:
         """The header clock on every screen: "24h" or "12h"."""
         return self._value("clock", lambda v: v if v in CLOCKS else None,
                            DEFAULT_CLOCK, " or ".join(CLOCKS))
+
+    def voice_languages(self) -> list[str]:
+        """The household's Whisper codes, in its order; empty for any language."""
+        raw = self._read().get("voice_languages", [])
+        codes = valid_voice_languages(raw)
+        if codes is not None:
+            self._bad_values.pop("voice_languages", None)
+            return codes
+        self._bad_value("voice_languages", raw, "voice_languages is not up to "
+                        f"{MAX_VOICE_LANGUAGES} different codes from {', '.join(VOICE_LANGUAGES)}; "
+                        "using any language")
+        return []
+
+    def set_voice_languages(self, codes) -> None:
+        chosen = valid_voice_languages(codes)
+        if chosen is None:
+            raise ValueError("voice_languages must be up to "
+                             f"{MAX_VOICE_LANGUAGES} different codes from "
+                             f"{', '.join(VOICE_LANGUAGES)}")
+        self._set("voice_languages", chosen)
 
     def _set(self, name: str, value) -> None:
         with self._writes:

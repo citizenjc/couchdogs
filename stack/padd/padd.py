@@ -14,6 +14,8 @@ HTTP API the runner calls:
   POST /front  {"screen", "container", "gesture"}   that container gets the pads
                optional "pads": "one" gives it one shared pad (Chromium apps)
   POST /forget {"container"}                         the container stopped
+  GET  /voice                                        {"screen": ...}: where the
+               TV's input goes, for the voice service (Task 7)
 
 Remote pads (M6a Task 9): the Moonlight server's control channel decrypts the
 pads of a device streaming to it and forwards them here as JSON datagrams on
@@ -1081,6 +1083,13 @@ def make_api(router, host: str, port: int,
             except ValueError:
                 self.reply(400, {"error": f"expected {usage}"})
                 return None
+
+        def do_GET(self):
+            if self.path == "/voice":
+                # The voice service types where the remote's own keys go, which
+                # is the TV's input screen: the device the TV shows, or "tv".
+                return self.reply(200, {"screen": router.input_screen("tv")})
+            self.reply(404, {"error": "not found"})
 
         def do_POST(self):
             if self.path == "/front":

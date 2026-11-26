@@ -219,3 +219,27 @@ def test_a_bad_picture_size_in_the_file_falls_back_and_logs_once(tmp_path, capsy
     s = Settings(path)
     assert s.picture_size() is None and s.picture_size() is None
     assert capsys.readouterr().err.count("picture_size") == 1
+
+
+# --- the voice languages (remote voice typing) -------------------------------
+
+def test_voice_languages_default_empty_and_round_trip(tmp_path):
+    path = tmp_path / "settings.json"
+    s = Settings(path)
+    assert s.voice_languages() == []
+    s.set_voice_languages(["en", "pt"])
+    assert Settings(path).voice_languages() == ["en", "pt"]
+    # The code's own order is kept, as the page picked it.
+    assert json.loads(path.read_text()) == {"voice_languages": ["en", "pt"]}
+    for bad in (["xx"], ["en", "en"], "en", ["en"] * 6):
+        with pytest.raises(ValueError):
+            s.set_voice_languages(bad)
+    assert s.voice_languages() == ["en", "pt"]
+
+
+def test_a_bad_voice_languages_value_falls_back_and_logs_once(tmp_path, capsys):
+    path = tmp_path / "settings.json"
+    path.write_text('{"voice_languages": ["xx"]}')
+    s = Settings(path)
+    assert s.voice_languages() == [] and s.voice_languages() == []
+    assert capsys.readouterr().err.count("voice_languages") == 1

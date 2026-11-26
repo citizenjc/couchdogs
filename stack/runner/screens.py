@@ -65,7 +65,7 @@ from sizes import ConfigError, parse_size
 from runner import (NAME_LABEL, RUNNING_STATES, TV_SCREEN, Runner, RunnerError,
                     _web_address, _web_port, closing, is_paused, log, tv_on)
 from images import core_image
-from settings import CLOCKS, PICTURE_SIZES, Settings
+from settings import CLOCKS, PICTURE_SIZES, Settings, valid_voice_languages
 from spec import PAIR_DIR, PAIR_VOLUME, RUN_DIR, SCREENS_VOLUME, gpu_requests, volume_mount
 from viewer import VIEWER_APP
 
@@ -756,7 +756,8 @@ class Screens:
     def _household(self) -> dict:
         """The household values every home carries (ADR 0029): the page groups
         its apps by kind and draws the clock from these."""
-        return {"group_by_kind": self.settings.group_by_kind(), "clock": self.settings.clock()}
+        return {"group_by_kind": self.settings.group_by_kind(), "clock": self.settings.clock(),
+                "voice_languages": self.settings.voice_languages()}
 
     def _about(self) -> dict:
         """Settings > About (ADR 0029), read only: the version this install runs
@@ -1308,20 +1309,22 @@ class Screens:
     def set_settings(self, screen: str, body: dict) -> dict:
         """POST /settings on one screen's home (ADR 0029).
 
-        "joinable" is that screen's own (ADR 0027). "group_by_kind" and "clock"
-        are the household's and any home sets them (ADR 0029 as amended): a
-        paired device is the household's too. A change is toasted on every
-        other home, so each sees why it changed. Answers that screen's
-        home, so the page redraws from the runner.
+        "joinable" is that screen's own (ADR 0027). "group_by_kind", "clock"
+        and "voice_languages" are the household's and any home sets them
+        (ADR 0029 as amended): a paired device is the household's too. A change
+        is toasted on every other home, so each sees why it changed. Answers
+        that screen's home, so the page redraws from the runner.
         """
         if screen != "tv":
             _check(screen)
         else:
             self._no_tv()
-        keys = [key for key in ("joinable", "group_by_kind", "clock", "picture_size") if key in body]
+        keys = [key for key in ("joinable", "group_by_kind", "clock", "voice_languages",
+                                "picture_size") if key in body]
         if not keys:
             raise ScreenError('expected {"joinable": true|false}, {"group_by_kind": true|false}, '
-                              '{"clock": "24h"|"12h"} or {"picture_size": "1920x1080"}')
+                              '{"clock": "24h"|"12h"}, {"voice_languages": [...]} or '
+                              '{"picture_size": "1920x1080"}')
         if "picture_size" in body:
             # The TV's own, alone: it restarts the TV's screen, which nothing
             # else in the same body should ride on. A device's size is its
@@ -1332,7 +1335,7 @@ class Screens:
                 raise ScreenError("picture_size goes alone")
             self.set_picture_size(body["picture_size"])
             return self.tv_home()
-        household = [key for key in ("group_by_kind", "clock") if key in body]
+        household = [key for key in ("group_by_kind", "clock", "voice_languages") if key in body]
         # Every value is checked before anything is written: a body that is wrong
         # in one place must change nothing, or the page and the file disagree
         # (the shell checks too; the runner is the one that has to hold).
@@ -1342,26 +1345,34 @@ class Screens:
             raise ScreenError("group_by_kind must be true or false")
         if "clock" in body and body["clock"] not in CLOCKS:
             raise ScreenError(f"clock must be {CLOCKS[0]!r} or {CLOCKS[1]!r}")
+        if "voice_languages" in body and valid_voice_languages(body["voice_languages"]) is None:
+            raise ScreenError("voice_languages must be up to 5 different codes from the list")
         if "joinable" in body:
             self.set_joinable(screen, body["joinable"])
         if household:
-            before = (self.settings.group_by_kind(), self.settings.clock())
+            before = (self.settings.group_by_kind(), self.settings.clock(),
+                      tuple(self.settings.voice_languages()))
             try:
                 if "group_by_kind" in body:
                     self.settings.set_group_by_kind(body["group_by_kind"])
                 if "clock" in body:
                     self.settings.set_clock(body["clock"])
+                if "voice_languages" in body:
+                    self.settings.set_voice_languages(body["voice_languages"])
             except ValueError as e:  # the setters' own check, kept as a backstop
                 raise ScreenError(str(e)) from None
             except OSError as e:
                 raise ScreenNotReady(f"cannot save the setting: {e}") from None
             log(f"settings: group by kind {'on' if self.settings.group_by_kind() else 'off'}, "
-                f"clock {self.settings.clock()}")
+                f"clock {self.settings.clock()}, "
+                f"{len(self.settings.voice_languages())} voice language(s)")
             said = []
             if self.settings.group_by_kind() != before[0]:
                 said.append("grouped apps by kind" if before[0] is False else "stopped grouping apps")
             if self.settings.clock() != before[1]:
                 said.append("set the clock to " + ("12-hour" if self.settings.clock() == "12h" else "24-hour"))
+            if tuple(self.settings.voice_languages()) != before[2]:
+                said.append("set the voice languages")
             if said:
                 # Every other home hears of it, not only the TV: all homes are
                 # equal, and a household may have no TV at all.

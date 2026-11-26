@@ -13,9 +13,10 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       devices joined to the TV, [{screen,
                                       title}]; "joinable": whether others may
                                       join the TV; "tv": true;
-                                      "settings" ({group_by_kind, clock}) and
-                                      "about" ({version, web: {port, address}})
-                                      on the TV, for the Settings page (ADR 0029)
+                                      "settings" ({group_by_kind, clock,
+                                      voice_languages}) and "about" ({version,
+                                      web: {port, address}}) on the TV, for the
+                                      Settings page (ADR 0029)
                                       The TV also says "controller": null while
                                       the host has any input paired over
                                       Bluetooth or plugged in by USB, else
@@ -64,11 +65,11 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       Also under /screens/<device>/bluetooth
   POST /settings {joinable}           true | false: "Others can join this screen"
                                       (ADR 0027); off ends the joins there.
-                                      {group_by_kind} and {clock: "24h"|"12h"}
-                                      are the household's, from any home (a
-                                      device's change is toasted on the TV,
-                                      ADR 0029); any of them answers that
-                                      screen's home
+                                      {group_by_kind}, {clock: "24h"|"12h"} and
+                                      {voice_languages: ["en", "pt"]} are the
+                                      household's, from any home (a device's
+                                      change is toasted on the TV, ADR 0029);
+                                      any of them answers that screen's home
                                       {picture_size: "3840x2160"}: the TV's
                                       only, alone; a size the TV offers;
                                       restarts screen-tv (ADR 0034)
@@ -104,6 +105,12 @@ Typing from the LAN page (ADR 0038; the web service calls these):
   POST /type {screen, key}            one press of enter, backspace, tab,
                                       escape, left, up, right or down; 404 a
                                       screen not open, 409 one not taking input
+
+The voice service (Task 7) asks where to type and in which languages:
+
+  GET  /voice                         {"languages": ["en", "pt"]}: the
+                                      household's Whisper codes in its order,
+                                      empty for any language
 
 The household (M7c; the web service and the shells call these):
 
@@ -159,9 +166,9 @@ A remote device's own screen (M6a, screens.py; the server calls these):
                                       own screen as its own Home would, and is
                                       told "<name> stopped sharing"; a watcher
                                       that already left changes nothing (M6c)
-  POST /screens/<device>/settings {joinable|group_by_kind|clock}
-                                      as the bare path, for that screen; a
-                                      household change also toasts the TV
+  POST /screens/<device>/settings {joinable|group_by_kind|clock|voice_languages}
+                                       as the bare path, for that screen; a
+                                       household change also toasts the TV
   POST /screens/<device>/notify       as the bare /notify, for that screen
   POST /screens/<device>/menu         {} opens the join ring's menu on that
                                       device (Leave, then Close <App> when the
@@ -458,6 +465,10 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 return self.store_icon(icon.group(1))
             if self.path == "/typing":
                 return self.call(lambda: registry().typing_screens())
+            if self.path == "/voice":
+                # The voice service's languages: read from the household file,
+                # so a change on any home reaches it on its next request.
+                return self.reply(200, {"languages": registry().settings.voice_languages()})
             if BLUETOOTH_PATH.match(self.path):
                 return self.bluetooth_call(lambda: bluetooth.view())
             if self.path == "/household":

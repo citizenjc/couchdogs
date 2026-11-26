@@ -491,9 +491,13 @@ def test_go_home_never_raises():
 
 
 class RecRouter:
-    def __init__(self, error=None):
+    def __init__(self, error=None, input_screen="tv"):
         self.calls = []
         self.error = error
+        self.screen = input_screen
+
+    def input_screen(self, home):
+        return self.screen
 
     def set_front(self, screen, container, gesture, pads="all"):
         self.calls.append(("front", screen, container, gesture) + ((pads,) if pads != "all" else ()))
@@ -531,6 +535,21 @@ def post(url, body: bytes, headers=None):
             return resp.status, json.loads(resp.read())
     except urllib.error.HTTPError as e:
         return e.code, json.loads(e.read())
+
+
+def get(url):
+    try:
+        with urllib.request.urlopen(url, timeout=5) as resp:
+            return resp.status, json.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+
+def test_padd_voice_names_the_tv_input_screen(server):
+    # The voice service asks padd where the remote's keys go (Task 7).
+    router = RecRouter(input_screen="d0123456789ab")
+    url = server(router)
+    assert get(url + "/voice") == (200, {"screen": "d0123456789ab"})
 
 
 def test_api_front_and_forget(server):

@@ -58,6 +58,9 @@ BTN_LEFT, BTN_RIGHT, BTN_MIDDLE, BTN_SIDE, BTN_EXTRA = 0x110, 0x111, 0x112, 0x11
 BTN_SOUTH = 0x130  # a pad: padd.py's
 KEY_ESC, KEY_BACK, KEY_HOMEPAGE = 1, 158, 172
 KEY_MUTE, KEY_VOLUMEDOWN, KEY_VOLUMEUP = 113, 114, 115
+# A remote's mic key: padd grabs the node so its keys reach the app, but this
+# one is the voice service's (Task 7, over ATVV), so it goes nowhere here.
+KEY_VOICECOMMAND = 582
 VOLUME_KEYS = {KEY_MUTE: "mute", KEY_VOLUMEDOWN: "down", KEY_VOLUMEUP: "up"}
 BUS_USB, BUS_BLUETOOTH = 0x03, 0x05
 QEMU_VENDOR = 0x0627

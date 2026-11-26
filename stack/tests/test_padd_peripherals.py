@@ -136,6 +136,16 @@ def test_remote_home_and_back():
     assert r.holds == ["hold_home", "hold_start", "hold_home"]
 
 
+def test_voice_command_key_reaches_no_app():
+    # A remote's mic key is the voice service's (Task 7, over ATVV), not the
+    # app's: padd grabs the node but must not turn it into a Windows key.
+    r = Rig()
+    assert p.KEY_VOICECOMMAND == 582
+    r.key(p.KEY_VOICECOMMAND, 1)
+    r.key(p.KEY_VOICECOMMAND, 0)
+    assert r.sent == [] and r.holds == []
+
+
 def test_volume_keys_go_to_the_tv_s_sound_not_the_app():
     r = Rig()
     r.screen = "d00ab"  # the TV shows a device: its sound still plays on the TV

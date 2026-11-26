@@ -75,6 +75,26 @@ const probe = `
     settingsPlay();
     out.posts = calls.filter(([path]) => path === "/api/settings").map(([, body]) => body);
 
+    // Voice languages (remote voice typing): a card of toggle chips, one per
+    // code; none reads "Any language", and picking two posts their codes.
+    settingsPage.row = rowOf("voice");
+    settingsPlay();
+    out.voice = { title: card.title, kind: card.kind, value: settingsRows()[rowOf("voice")].value };
+    calls.length = 0;
+    card.sel = 0;                       // English
+    lastPress = { action: "", at: 0 };  // the harness clock never moves
+    input("ok");
+    card.sel = 1;                       // Português
+    lastPress = { action: "", at: 0 };
+    input("ok");
+    out.voicePicked = {
+      picked: card.picked.slice(),
+      posts: calls.filter(([path]) => path === "/api/settings").map(([, body]) => body),
+      value: settingsRows()[rowOf("voice")].value,
+    };
+    input("back");
+    out.voiceClosed = card;
+
     // About is read only: the version and where the household page is.
     settingsPage.row = rowOf("about");
     settingsPlay();
@@ -297,6 +317,7 @@ def test_the_page_has_the_rows_the_owner_asked_for(page):
         ["Sign-in code", ""],
         ["Group apps by kind", "Off"],
         ["Clock", "24-hour"],
+        ["Voice languages", "Any language"],
         ["About", "v0.3.0"],
     ]
 
@@ -312,6 +333,7 @@ def test_a_device_home_has_the_household_rows_and_its_own_name(page):
         ["Sign-in code", ""],
         ["Group apps by kind", "Off"],
         ["Clock", "24-hour"],
+        ["Voice languages", "Any language"],
         ["About", "v0.3.0"],
     ]
     assert page["devicePosts"] == [{"clock": "12h"}]
@@ -332,6 +354,17 @@ def test_the_devices_row_says_how_many_have_paired(page):
 
 def test_the_household_values_are_posted_from_the_page(page):
     assert page["posts"] == [{"group_by_kind": True}, {"clock": "12h"}]
+
+
+def test_the_voice_languages_card_posts_the_codes_and_reads_their_names(page):
+    # A card of toggle chips, one per language; none picked reads "Any language",
+    # and two picks post both codes and read back as their names.
+    assert page["voice"] == {"title": "Voice languages", "kind": "languages",
+                             "value": "Any language"}
+    assert page["voicePicked"]["picked"] == ["en", "pt"]
+    assert page["voicePicked"]["posts"][-1] == {"voice_languages": ["en", "pt"]}
+    assert page["voicePicked"]["value"] == "English, Português"
+    assert page["voiceClosed"] is None  # B/Back closes the card
 
 
 def test_the_clock_redraws_as_soon_as_the_household_changes_it(page):

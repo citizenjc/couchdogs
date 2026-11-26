@@ -50,7 +50,17 @@ const COLS = 6;
 // Household values from the runner (ADR 0029), read from every home: whether
 // the home and the Store group their apps by kind (Watch, then Play) and which
 // clock the header shows. Recipes keep their kind either way.
-let prefs = { groupByKind: false, clock: "24h" };
+let prefs = { groupByKind: false, clock: "24h", voiceLanguages: [] };
+// The Whisper codes the voice service takes and their names, in the same order
+// as the runner's settings.py. None picked means any language (Task 6).
+const VOICE_LANGUAGES = [
+  ["en", "English"], ["pt", "Português"], ["es", "Español"], ["fr", "Français"],
+  ["de", "Deutsch"], ["it", "Italiano"], ["nl", "Nederlands"], ["pl", "Polski"],
+  ["uk", "Українська"], ["ru", "Русский"], ["tr", "Türkçe"], ["ar", "العربية"],
+  ["hi", "हिन्दी"], ["zh", "中文"], ["ja", "日本語"], ["ko", "한국어"],
+  ["sv", "Svenska"], ["da", "Dansk"], ["no", "Norsk"], ["fi", "Suomi"],
+];
+const MAX_VOICE_LANGUAGES = 5;
 const KIND_GROUPS = [["watch", "Watch"], ["play", "Play"]];
 const POLL_MS = 3000;
 const STORE_MS = 1000; // the store's own poll: progress moves every second
@@ -339,6 +349,12 @@ function noteHousehold(home) {
     const changed = clock !== prefs.clock;
     prefs.groupByKind = home.settings.group_by_kind === true;
     prefs.clock = clock;
+    // Unknown codes are dropped: the row never shows a language this page does
+    // not offer, and an older runner without the field reads as any language.
+    const languages = Array.isArray(home.settings.voice_languages)
+      ? home.settings.voice_languages.filter((code) => VOICE_LANGUAGES.some(([c]) => c === code))
+      : [];
+    prefs.voiceLanguages = languages;
     if (changed) tick(); // at once, not up to a tick later
   }
   if (home.about) shared.about = home.about; // this install's, on every home
@@ -581,6 +597,7 @@ function hints() {
   else if (card && card.kind === "start") list = [["cancel", "Cancel"]];
   else if (card && (card.kind === "message" || card.kind === "controls")) list = [["ok", "OK"]];
   else if (card && card.kind === "pair") list = [["ok", "Send"], ["back", "Close"]];
+  else if (card && card.kind === "languages") list = [["ok", "Toggle"], ["back", "Close"]];
   else if (card && card.kind === "code") {
     list = [["ok", "Close"], ["alt", "Sign out every browser"], ["back", "Close"]];
   }
@@ -718,6 +735,18 @@ function open(next) {
     });
     parts.push(kinds);
   }
+  if (card.kind === "languages") {
+    // One chip per language, the picked ones filled; the focused chip rings so
+    // the pad's arrows are visible on the TV.
+    const chips = el("div", "kinds languages");
+    VOICE_LANGUAGES.forEach(([code, name], i) => {
+      const chip = el("span", "kind" + (card.picked.includes(code) ? " on" : "")
+        + (card.sel === i ? " sel" : ""), name);
+      chip.onclick = () => { card.sel = i; toggleLanguage(i); };
+      chips.append(chip);
+    });
+    parts.push(chips);
+  }
   if (card.items) {
     const list = el("div", "items");
     list.id = "items";
@@ -794,6 +823,7 @@ function cardInput(action) {
   }
   if (card.kind === "pair") return pairInput(action);
   if (card.kind === "code") return codeInput(action);
+  if (card.kind === "languages") return languagesInput(action);
   if (action === "up" || action === "down") {
     const sel = nextItem(card.sel, action === "up" ? -1 : 1);
     if (sel >= 0) {
@@ -1202,6 +1232,19 @@ function joinInput(action) {
 // runner toasts a device's change on the TV), the paired devices and About. A
 // household may have no TV, so none of these wait for one; a device's home also
 // names the device.
+// A language's name from its Whisper code, or the code itself for a runner
+// that sends one this page does not offer (the row must still say something).
+function languageName(code) {
+  const found = VOICE_LANGUAGES.find(([c]) => c === code);
+  return found ? found[1] : code;
+}
+
+// The row's value: the picked languages by name, or "Any language" for none.
+function languageNames(codes) {
+  if (!Array.isArray(codes) || !codes.length) return "Any language";
+  return codes.map(languageName).join(", ");
+}
+
 function settingsRows() {
   const onOff = (on) => (on ? "On" : "Off");
   const rows = [];
@@ -1230,6 +1273,8 @@ function settingsRows() {
   if (shared.household) {
     rows.push({ key: "group", label: "Group apps by kind", value: onOff(prefs.groupByKind) });
     rows.push({ key: "clock", label: "Clock", value: prefs.clock === "12h" ? "12-hour" : "24-hour" });
+    rows.push({ key: "voice", label: "Voice languages", value: languageNames(prefs.voiceLanguages),
+                more: true });
     // Read only: what this install runs, and where the household page is.
     rows.push({ key: "about", label: "About", value: (shared.about || {}).version || "", more: true });
   }
@@ -1303,6 +1348,7 @@ function settingsPlay() {
   if (row.key === "code") return openCode();
   if (row.key === "group") return setHousehold({ group_by_kind: !prefs.groupByKind }, "Cannot change it");
   if (row.key === "clock") return setHousehold({ clock: prefs.clock === "12h" ? "24h" : "12h" }, "Cannot change it");
+  if (row.key === "voice") return openVoiceLanguages();
   if (row.key === "picture") return askPictureSize();
   if (row.key === "about") return openAbout();
   if (row.key === "name") return message(shared.name, "Rename it in Devices, just below.");
@@ -1320,6 +1366,64 @@ function setJoinable(next) {
 // carries them back, so the page and the runner never disagree.
 function setHousehold(body, what) {
   api("/api/settings", body).then(update, (e) => fail(what, e));
+}
+
+// Settings > Voice languages (remote voice typing): the codes the voice service
+// listens for, a chip each, none picked meaning any language. A pick posts the
+// whole list like the clock does and the row reads the names back.
+function openVoiceLanguages() {
+  const picked = (prefs.voiceLanguages || []).filter((code) =>
+    VOICE_LANGUAGES.some(([c]) => c === code));
+  open({
+    kind: "languages", title: "Voice languages",
+    text: "What the voice service listens for. Nothing picked: any language.",
+    picked, sel: 0,
+  });
+}
+
+function drawLanguages() {
+  document.querySelectorAll("#card .kind").forEach((chip, i) => {
+    const code = VOICE_LANGUAGES[i] ? VOICE_LANGUAGES[i][0] : null;
+    chip.className = "kind" + (card.picked.includes(code) ? " on" : "")
+      + (card.sel === i ? " sel" : "");
+  });
+}
+
+function toggleLanguage(index) {
+  const pair = VOICE_LANGUAGES[index];
+  if (!pair) return;
+  const code = pair[0];
+  const before = card.picked.slice();
+  const chosen = new Set(before);
+  if (chosen.has(code)) chosen.delete(code);
+  else if (chosen.size < MAX_VOICE_LANGUAGES) chosen.add(code);
+  else return; // the runner's own limit: a sixth pick does nothing
+  // Keep the list in the card's order, whatever order they were picked in.
+  const next = VOICE_LANGUAGES.map(([c]) => c).filter((c) => chosen.has(c));
+  card.picked = next;
+  prefs.voiceLanguages = next;
+  drawLanguages();
+  api("/api/settings", { voice_languages: next }).then(update, (e) => {
+    if (card && card.kind === "languages") {
+      card.picked = before;
+      drawLanguages();
+    }
+    prefs.voiceLanguages = before;
+    fail("Cannot change the voice languages", e);
+  });
+}
+
+function languagesInput(action) {
+  if (action === "back" || action === "menu") return close();
+  if (action === "ok") return toggleLanguage(card.sel);
+  // The chips sit in a grid, so every arrow walks the list: a TV remote that
+  // only sends one direction still reaches them all.
+  const step = { left: -1, up: -1, right: 1, down: 1 }[action];
+  if (!step) return;
+  const sel = card.sel + step;
+  if (sel < 0 || sel >= VOICE_LANGUAGES.length) return;
+  card.sel = sel;
+  drawLanguages();
 }
 
 // Settings > Picture size (ADR 0034): the sizes the TV's screen said this TV
