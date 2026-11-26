@@ -51,7 +51,11 @@ def test_every_state_has_the_words_or_the_glyph_it_shows():
     assert pill.LEAVE_WORDS == "Leave"
     assert pill.HOME_WORDS == "Home"
     assert pill.BADGE_GLYPH == "ring"
-    assert set(pill.GLYPH_SHAPES) >= {"screen", "handheld", "ring"}
+    assert set(pill.GLYPH_SHAPES) >= {"screen", "handheld", "ring", "mic"}
+
+
+def test_mic_glyph_fits_the_box():
+    assert all(0 <= v <= 64 for s in pill.glyph_shapes("mic") for v in s[1:5])
 
 
 def test_every_glyph_is_centred_in_its_64_unit_box():

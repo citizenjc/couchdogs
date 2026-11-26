@@ -2299,6 +2299,14 @@ def test_a_level_notice_is_checked_like_the_others():
     assert screens_mod._notice({"op": "level", "label": "V", "value": 0.5, "seconds": 99}) is None
 
 
+def test_notice_listen():
+    assert screens_mod._notice({"op": "listen", "label": " Listening… ", "seconds": 12}) == \
+        {"op": "listen", "label": "Listening…", "seconds": 12.0}
+    assert screens_mod._notice({"op": "listen", "label": "", "seconds": 12}) is None
+    assert screens_mod._notice({"op": "listen", "label": "x" * 41, "seconds": 12}) == \
+        {"op": "listen", "label": "x" * 40, "seconds": 12.0}
+
+
 def test_the_tv_hint_names_only_what_its_pads_do():
     # A pad on the TV's own screen goes Home with Guide only; a lone Back held
     # goes Home only for a device's pads (padd/router.py).

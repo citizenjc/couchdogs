@@ -6,6 +6,7 @@
     couchdogs-overlay badge  ring
     couchdogs-overlay progress <label> <seconds>
     couchdogs-overlay level <label> <0..1> <seconds>
+    couchdogs-overlay listen <label> <seconds>
     couchdogs-overlay pick <letters> <index> <seconds>
     couchdogs-overlay cancel | clear
 
@@ -20,6 +21,9 @@ window updates.
     {"op": "badge", "glyph": "ring"}
     {"op": "progress", "label": "Home", "seconds": 1.0}
     {"op": "level", "label": "Volume", "value": 0.45, "seconds": 2}
+    {"op": "listen", "label": "Listening…", "seconds": 12}
+                              a voice take: the mic glyph breathes while it
+                              shows, and its label changes as the take moves on
     {"op": "pick", "letters": "abc2", "index": 1, "seconds": 1}
                               a remote's multi-tap key: the letters it
                               cycles through, the one it would type marked
@@ -84,6 +88,7 @@ MAX_PROGRESS = 10
 MENU_IDS = ("leave", "close")
 MAX_MENU_ITEMS = 4
 MAX_MENU_TEXT = 40
+MAX_LISTEN_LABEL = 40  # a take's words: Listening…, Writing…, then the words
 SOCKET_NAME = "couchdogs-overlay.sock"
 # A device screen's notices, for the server to blend into that device's own
 # stream (ADR 0036): no window there, so nothing reaches the capture a guest
@@ -104,6 +109,7 @@ MAX_DATAGRAM = 4096
 RUN_DIR = "/run/couchdogs"
 FADE_IN = 0.15   # s
 FADE_OUT = 0.20  # s
+BREATHE_PERIOD = 1.2  # s: a voice take's mic between half and full opacity
 SLIDE = 10       # px at 1080p: the pill comes in from the left
 FRAME_MS = 33    # the drawer's tick while something shows
 CLEAR_MS = 150   # an empty frame shows this long before the window unmaps
@@ -156,6 +162,11 @@ def message(op, text="", seconds=0.0, glyph="ring", label="", value=0.0, letters
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
             raise ValueError("a level's value is 0 to 1")
         return {"op": "level", "label": label, "value": float(value), "seconds": float(seconds)}
+    if op == "listen":
+        if not isinstance(label, str) or not 0 < len(label) <= MAX_LISTEN_LABEL \
+                or _seconds(seconds, MAX_SECONDS) is None:
+            raise ValueError("a listen needs a label and seconds")
+        return {"op": "listen", "label": label, "seconds": float(seconds)}
     if op == "pick":
         if not isinstance(letters, str) or not 0 < len(letters) <= MAX_LETTERS \
                 or _seconds(seconds, MAX_SECONDS) is None:
@@ -248,6 +259,12 @@ def apply(notice: Notice, msg: dict, now: float) -> Notice:
         started = notice.started if notice.kind == "level" and now < notice.until else now
         return Notice("level", label=msg["label"], value=msg["value"], started=started,
                       until=now + msg["seconds"])
+    if op == "listen":
+        # A take moves Listening… -> Writing… -> the words in one pill: keep its
+        # start while it shows, as a level does, so only the words change.
+        started = notice.started if notice.kind == "listen" and now < notice.until else now
+        return Notice("listen", label=msg["label"], started=started,
+                      until=now + msg["seconds"])
     if op == "pick":
         # Each tap of the key sends one, as a volume key does: the pill stays
         # put and only the marked letter moves.
@@ -267,6 +284,16 @@ def progress(notice: Notice, now: float) -> float:
     if notice.kind != "progress" or notice.duration <= 0:
         return 0.0
     return min(1.0, max(0.0, (now - notice.started) / notice.duration))
+
+
+def breathe(notice: Notice, now: float) -> float:
+    """The mic's opacity while a take shows: half to full and back every
+    BREATHE_PERIOD, starting full, so a screen that is only listening still
+    looks alive. Every other notice's glyph is fully opaque."""
+    if notice.kind != "listen":
+        return 1.0
+    phase = 2 * math.pi * (now - notice.started) / BREATHE_PERIOD
+    return 0.75 + 0.25 * math.cos(phase)
 
 
 def alpha(notice: Notice, now: float) -> float:
@@ -319,6 +346,9 @@ def next_frame(notice: Notice, now: float) -> float | None:
     if not visible(notice, now):
         return None
     if now < notice.started + FADE_IN:
+        return frame
+    if notice.kind == "listen":
+        # The mic breathes while the take shows: a still pill would freeze it.
         return frame
     if notice.kind == "badge" or notice.until is None:
         return None
@@ -591,6 +621,19 @@ def draw_pill(cr, w, h, notice, now, scale):
         cr.set_source_rgba(*_rgba(pill.WHITE))
         draw_words(cr, words, size, text_x, (pill.BADGE_CY - 8) * scale)
         draw_meter(cr, box, scale, dx, text_x, 1.0, notice.value)
+        return
+    if notice.kind == "listen":
+        # A voice take: the words pill with a mic that breathes, so a screen
+        # that has heard nothing yet still looks alive.
+        box = pill.tab_box()
+        fill_pill(cr, box, scale, dx)
+        size = pill.GLYPH * scale
+        draw_glyph(cr, "mic", pill.BADGE_CX * scale - size / 2 + dx,
+                   pill.BADGE_CY * scale - size / 2, size,
+                   scale_alpha=breathe(notice, now))
+        words, size = fit_words(cr, notice.label, pill.TEXT_PX, scale)
+        cr.set_source_rgba(*_rgba(pill.WHITE))
+        draw_words(cr, words, size, text_x, pill.BADGE_CY * scale)
         return
     if notice.kind == "pick":
         draw_pick(cr, notice, scale, dx, text_x)
@@ -920,6 +963,7 @@ USAGE = {
     "badge": "couchdogs-overlay badge ring",
     "progress": "couchdogs-overlay progress <label> <seconds>",
     "level": "couchdogs-overlay level <label> <0..1> <seconds>",
+    "listen": "couchdogs-overlay listen <label> <seconds>",
     "pick": "couchdogs-overlay pick <letters> <index> <seconds>",
     "cancel": "couchdogs-overlay cancel",
     "clear": "couchdogs-overlay clear",
@@ -948,6 +992,8 @@ def cli_message(argv):
             return message("progress", label=argv[1], seconds=argv[2])
         if op == "level" and len(argv) == 4:
             return message("level", label=argv[1], value=float(argv[2]), seconds=argv[3])
+        if op == "listen" and len(argv) == 3:
+            return message("listen", label=argv[1], seconds=argv[2])
         if op == "pick" and len(argv) == 4:
             return message("pick", letters=argv[1], index=int(argv[2]), seconds=argv[3])
         if op in ("cancel", "clear") and len(argv) == 1:

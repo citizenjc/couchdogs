@@ -144,6 +144,12 @@ GLYPH_SHAPES = {
     "ring": [
         ("ring", 32, 32, 18, 7, "orange"),
     ],
+    # A voice take: a microphone, capsule, stand and base, centred on 32.
+    "mic": [
+        ("rect", 24, 8, 40, 38, 8, "white"),
+        ("rect", 30, 44, 34, 54, 1, "white"),
+        ("rect", 22, 52, 42, 56, 2, "white"),
+    ],
 }
 COLORS = {"white": WHITE, "orange": ORANGE}
 BADGE_GLYPH = "ring"

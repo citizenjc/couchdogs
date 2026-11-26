@@ -38,7 +38,8 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       device is told (M6c)
   POST /notify {op, ...}              one status pill notice on that screen
                                       (ADR 0033): a toast, badge, progress,
-                                      cancel or clear, as the pill's drawer takes
+                                      level, listen, pick, menu, cancel or
+                                      clear, as the pill's drawer takes
                                       it. {} shown false when no drawer is there.
                                       Never an error: a notice is a courtesy
   POST /volume {change}               up, down or mute: the TV's own sound

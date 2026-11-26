@@ -282,6 +282,11 @@ def _notice(message) -> dict | None:
             return None
         return {"op": "level", "label": label.strip()[:40],
                 "value": min(1.0, max(0.0, float(value))), "seconds": float(seconds)}
+    if op == "listen":
+        label = message.get("label")
+        if not isinstance(label, str) or not label.strip():
+            return None
+        return {"op": "listen", "label": label.strip()[:40], "seconds": float(seconds)}
     if op == "menu":
         # The same rules overlay.message holds: one to four items, each one of
         # the two ids, its text one to 40 characters, or the daemon drops it.
@@ -1469,7 +1474,7 @@ class Screens:
         """Draw one notice on `screen` (its own output only, never the picture
         it shares, ADR 0036): the one path for every notice a screen shows
         (ADR 0033). `message` is a pill
-        state - toast, badge, progress, level, pick, menu, cancel or clear - and it is
+        state - toast, badge, progress, level, listen, pick, menu, cancel or clear - and it is
         checked here, because the daemon is another image and a bad datagram
         would only be logged there. Never raises: a notice is a courtesy, and
         what it announces has already happened. True when the daemon took it."""

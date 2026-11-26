@@ -46,6 +46,8 @@ def bound(run_dir):
     ["progress", "", "1"], ["progress", "Home", "11"], ["clear", "x"], ["cancel", "x"],
     ["daemon", "x"], ["level", "Volume", "0.5"], ["level", "Volume", "1.5", "2"],
     ["level", "", "0.5", "2"], ["level", "Volume", "x", "2"],
+    ["listen", "Listening…", "0"], ["listen", "Listening…", "61"],
+    ["listen", "", "12"], ["listen", "x" * 41, "12"],
     ["pick", "abc2", "1"], ["pick", "", "0", "1"], ["pick", "abc2", "4", "1"],
     ["pick", "abc2", "-1", "1"], ["pick", "abc2", "x", "1"], ["pick", "abcdefghijklm", "0", "1"],
 ])
@@ -63,6 +65,8 @@ def test_the_commands_make_the_daemon_s_messages():
         "op": "progress", "label": "Home", "seconds": 1.0}
     assert overlay.cli_message(["level", "Volume", "0.4", "2"]) == {
         "op": "level", "label": "Volume", "value": 0.4, "seconds": 2.0}
+    assert overlay.cli_message(["listen", "Listening…", "12"]) == {
+        "op": "listen", "label": "Listening…", "seconds": 12.0}
     assert overlay.cli_message(["pick", "abc2", "1", "1"]) == {
         "op": "pick", "letters": "abc2", "index": 1, "seconds": 1.0}
     assert overlay.cli_message(["cancel"]) == {"op": "cancel"}
@@ -135,6 +139,39 @@ def test_a_level_stays_put_while_its_key_repeats():
     toast = overlay.apply(overlay.NONE, overlay.message("toast", text="Hi", seconds=4), now)
     assert overlay.apply(toast, overlay.message("level", label="Volume", value=0.5, seconds=2),
                          now + 1).started == now + 1
+
+
+def test_listen_message():
+    assert overlay.message("listen", label="Listening…", seconds=12) == {
+        "op": "listen", "label": "Listening…", "seconds": 12.0}
+    with pytest.raises(ValueError):
+        overlay.message("listen", label="", seconds=12)
+    with pytest.raises(ValueError):
+        overlay.message("listen", label="x" * 41, seconds=12)
+    with pytest.raises(ValueError):
+        overlay.message("listen", label="x", seconds=61)
+
+
+def test_listen_relabel_keeps_its_place():
+    # Listening -> Writing is one take: the pill stays put and only its words
+    # change, as a held volume key's does.
+    n1 = overlay.apply(overlay.NONE, overlay.message("listen", label="Listening…", seconds=12), 0)
+    n2 = overlay.apply(n1, overlay.message("listen", label="Writing…", seconds=12), 2)
+    assert n2.kind == "listen" and n2.label == "Writing…" and n2.started == 0
+    assert n2.until == 14
+    later = overlay.apply(n2, overlay.message("listen", label="Listening…", seconds=12), 99)
+    assert later.started == 99
+
+
+def test_a_listen_glyph_breathes_while_it_shows():
+    now = 5.0
+    notice = overlay.apply(overlay.NONE, overlay.message("listen", label="Listening…", seconds=12), now)
+    lowest = min(overlay.breathe(notice, now + i * overlay.BREATHE_PERIOD / 40) for i in range(40))
+    highest = max(overlay.breathe(notice, now + i * overlay.BREATHE_PERIOD / 40) for i in range(40))
+    assert lowest == pytest.approx(0.5, abs=0.01)
+    assert highest == pytest.approx(1.0, abs=0.01)
+    # It keeps asking for frames while it shows: a still pill would freeze.
+    assert overlay.next_frame(notice, now + 2) == overlay.FRAME_MS / 1000
 
 
 def test_the_pill_slides_in_and_out():
@@ -345,6 +382,7 @@ class _Cairo:
     overlay.message("badge", glyph="ring"),
     overlay.message("progress", label="Home", seconds=1),
     overlay.message("level", label="Volume", value=0.3, seconds=2),
+    overlay.message("listen", label="Listening…", seconds=12),
     overlay.message("pick", letters=" 0", index=0, seconds=1),
     overlay.message("menu", seconds=6,
                     items=[{"id": "leave", "text": "Leave"},
@@ -371,6 +409,7 @@ class _Recorder(_Cairo):
     overlay.message("toast", text="Hi", seconds=4),
     overlay.message("progress", label="Home", seconds=1),
     overlay.message("level", label="Volume", value=0.3, seconds=2),
+    overlay.message("listen", label="Listening…", seconds=12),
 ])
 def test_the_words_sit_inside_the_pill(msg):
     # Seen on the TV: every notice's words a line above its pill (the
