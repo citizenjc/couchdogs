@@ -1,6 +1,6 @@
 # Voice typing from a remote's mic button: design
 
-Status: draft for the owner, 2026-11-26 (builder check done, languages answered).
+Status: approved by the owner, 2026-11-26.
 
 ## Intent
 
@@ -41,7 +41,7 @@ Searching on the TV means spelling words with the D-pad or T9. The owner's BPR3S
 
 ## The how, as decided
 
-- **Speech-to-text:** Whisper through faster-whisper on the host's CPU (owner: "whisper feels fine"). Languages: English and Portuguese (owner). Multilingual model `base`; each phrase is transcribed in whichever of the two Whisper's language detection scores higher (never a third language, which short phrases otherwise trigger). If `base` mishears Portuguese on the host, `small` is the step up (more RAM and CPU per phrase): the builder measures both on the host before choosing. A new part, so a new ADR (credits: faster-whisper MIT, Whisper weights MIT, the ATVV protocol as Google's).
+- **Speech-to-text:** Whisper through faster-whisper on the host's CPU (owner: "whisper feels fine"). Languages: a household setting (a list of Whisper language codes; empty means detect any of Whisper's ~99). With a list, each phrase is transcribed in whichever listed language Whisper's detection scores higher (short phrases otherwise drift into a wrong language). The owner's household sets English and Portuguese. Multilingual model `base`, good for widely spoken languages and weaker for rare ones. If `base` mishears Portuguese on the host, `small` is the step up (more RAM and CPU per phrase): the builder measures both on the host before choosing. A new part, so a new ADR (credits: faster-whisper MIT, Whisper weights MIT, the ATVV protocol as Google's).
 - **Listening feedback:** the existing status pill (owner: "notification pill as per usual"), a new notice kind next to `pick` and `level`.
 - **Typing:** the runner's existing `POST /type {screen, text}` (ADR 0038), the path the LAN page's Type box already uses. Nothing new in the screens.
 
