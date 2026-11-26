@@ -158,6 +158,8 @@ class Bluez:
         self._tx: dict[str, str] = {}
         self._chars: dict[str, tuple[str, str]] = {}  # char path -> (remote, kind)
         self._caps_sent: set[str] = set()  # GET_CAPS went on this connection
+        self._notify_failed: set[str] = set()  # said already, once per remote
+        self._scan_now = False  # a connection or an unknown Value asks for one
 
     # --- the thread -------------------------------------------------------------
 
@@ -209,7 +211,8 @@ class Bluez:
         scan_wait = FIRST_WAIT
         while not stop.is_set():
             now = time.monotonic()
-            if now >= next_scan:
+            if now >= next_scan or self._scan_now:
+                self._scan_now = False
                 try:
                     self._refresh()
                 except BusError as e:
@@ -241,6 +244,8 @@ class Bluez:
                 self._tx.clear()
                 self._chars.clear()
                 self._caps_sent.clear()
+                self._notify_failed.clear()
+                self._scan_now = False
             call, signal = self._call, self._signal
             self._call = self._signal = None
             for bus in (call, signal):
@@ -280,6 +285,7 @@ class Bluez:
             if self._start(remote, chars):
                 with self._maps_lock:
                     self._ready.add(remote)
+                self._log(f"bluetooth: remote ready: {remote}")
 
     def _start(self, remote: str, chars: dict) -> bool:
         """Subscribe and ask for the capabilities once per connection. False
@@ -289,14 +295,25 @@ class Bluez:
             if self._call is None:
                 return False
             ok = True
+            failure = ""
             for kind in ("audio", "control"):
                 path = chars[kind][0]
                 try:
                     self._call.call(path, CHARACTERISTIC, "StartNotify")
                 except BusError as e:
                     if e.name not in NOTIFY_ERRORS:
-                        self._log(f"bluetooth: notify {kind} failed ({e.name or e})")
+                        failure = failure or f"{kind} ({e.name or e})"
                         ok = False
+            with self._maps_lock:
+                if failure:
+                    say = remote not in self._notify_failed
+                    self._notify_failed.add(remote)
+                else:
+                    say = False
+                    self._notify_failed.discard(remote)
+            if failure and say:
+                # Once per remote until it succeeds or goes, not every scan.
+                self._log(f"bluetooth: notify failed: {failure}")
             with self._maps_lock:
                 caps_sent = remote in self._caps_sent
             if not caps_sent:
@@ -337,12 +354,22 @@ class Bluez:
                 with self._maps_lock:
                     gone = (path in self._ready and "Connected" in changed
                             and not _value(changed, "Connected", True))
+                    appeared = ("Connected" in changed
+                                and bool(_value(changed, "Connected", False)))
                 if gone:
                     self._gone(path)
+                elif appeared:
+                    # BLE remotes wake on the key press and reconnect; their
+                    # GATT paths were dropped with the old link, so scan now
+                    # or the first START_SEARCH lands with no characteristic
+                    # mapping and is lost.
+                    self._scan_now = True
             elif interface == CHARACTERISTIC and "Value" in changed:
                 with self._maps_lock:
                     known = self._chars.get(path)
                 if known is None:
+                    # A new connection can beat the scan to its first value.
+                    self._scan_now = True
                     return
                 remote, kind = known
                 data = _value(changed, "Value", b"")
@@ -374,6 +401,8 @@ class Bluez:
             self._chars = {path: known for path, known in self._chars.items()
                            if known[0] != remote}
             self._caps_sent.discard(remote)
+            self._notify_failed.discard(remote)
+        self._log(f"bluetooth: remote gone: {remote}")
         try:
             self._on_gone(remote)
         except Exception as e:  # never end the bus thread

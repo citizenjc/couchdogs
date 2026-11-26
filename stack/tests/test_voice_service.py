@@ -1,4 +1,5 @@
 """The voice service with fakes: no D-Bus, no model, no HTTP server."""
+import queue
 import threading
 import time
 from array import array
@@ -21,6 +22,16 @@ class FakeVoice:
     def finished(self):
         self.finished_calls += 1
         return []
+
+
+class EndedVoice(FakeVoice):
+    def __init__(self, ended):
+        super().__init__()
+        self.ended = ended
+
+    def take_ended(self):
+        ended, self.ended = self.ended, None
+        return ended
 
 
 class FakeTranscriber:
@@ -103,6 +114,34 @@ def test_type_refused_shows_nothing_to_type():
         assert voice_stub.finished_calls == 1
 
 
+def test_type_400_closes_with_didnt_catch_that():
+    service, http, _transcriber, voice_stub, _logs, _writes = make(
+        words="Search for cats.", answers=answers(type_status=400))
+    service.handle_heard(SECOND)
+
+    assert {"op": "toast", "text": "Didn't catch that", "seconds": 3} in http.notices()
+    assert voice_stub.finished_calls == 1
+
+
+def test_type_500_closes_with_voice_unavailable():
+    service, http, _transcriber, voice_stub, _logs, _writes = make(
+        words="Search for cats.", answers=answers(type_status=500))
+    service.handle_heard(SECOND)
+
+    assert {"op": "toast", "text": "Voice isn't available", "seconds": 4} in http.notices()
+    assert voice_stub.finished_calls == 1
+
+
+def test_every_session_end_logs_one_take_line():
+    for outcome in ("nothing", "busy", "opening timeout", "mic open error",
+                    "remote gone", "error"):
+        service, _http, _transcriber, _voice_stub, logs, _writes = make(
+            answers=answers(), voice_stub=EndedVoice((outcome, 2.5)))
+        service.run_actions([])
+
+        assert logs == [f"take 2.5s: {outcome}"]
+
+
 def test_empty_words_are_nothing():
     service, http, _transcriber, voice_stub, _logs, _writes = make(
         words=" . ", answers=answers())
@@ -140,6 +179,7 @@ def test_runner_down_does_not_kill_the_loop():
     assert session.control("r2", b"\x08", 5) == [("write", "r2", b"\x0c\x00"),
                                                  ("pill", "listening")]
     assert any("take" in line and "error" in line for line in logs)
+    assert {"op": "toast", "text": "Voice isn't available", "seconds": 4} in _http.notices()
 
 
 def test_padd_down_types_on_the_tv():
@@ -231,6 +271,21 @@ def test_pills_queue_in_order_and_other_calls_pass_through():
     while len(got) < 2 and time.monotonic() < deadline:
         time.sleep(0.01)
     assert [body["text"] for body in got] == ["one", "two"]
+
+
+def test_a_pill_put_that_races_a_full_queue_never_raises():
+    class AlwaysFull:
+        def put_nowait(self, item):
+            raise queue.Full
+
+        def get_nowait(self):
+            return None
+
+    pills = voice.PillQueue(lambda *args: (200, {}), voice.RUNNER_URL + "/notify")
+    pills._queue = AlwaysFull()
+
+    assert pills("POST", voice.RUNNER_URL + "/notify",
+                 {"op": "clear"}) == (200, {"queued": True})
 
 
 def test_model_revision_matches_the_image():

@@ -52,10 +52,18 @@ class Voice:
         self._adpcm: ImaAdpcm | None = None
         self._endpoint: Endpoint | None = None
         self._samples: array | None = None
+        self._ended: tuple[str, float] | None = None
 
     @property
     def busy(self) -> bool:
         return self._state is not None
+
+    def take_ended(self) -> tuple[str, float] | None:
+        """The last session that ended without a take to transcribe: its
+        outcome and seconds, once. A heard take is logged by the service after
+        it is typed, so this is None for that path."""
+        ended, self._ended = self._ended, None
+        return ended
 
     def control(self, remote: str, data: bytes, now: float) -> list[tuple]:
         if not data:
@@ -66,9 +74,9 @@ class Voice:
         if op == _AUDIO_START:
             return self._audio_start(remote, now)
         if op == _AUDIO_STOP:
-            return self._audio_stop(remote)
+            return self._audio_stop(remote, now)
         if op == _MIC_OPEN_ERROR and len(data) > 1 and data[1] == 0x01:
-            return self._mic_open_error(remote)
+            return self._mic_open_error(remote, now)
         return []
 
     def audio(self, remote: str, data: bytes, now: float) -> list[tuple]:
@@ -87,6 +95,7 @@ class Voice:
             # The remote gives up waiting for MIC_OPEN shortly after 3 s, so
             # stop it rather than leave a session that will stream nothing.
             remote = self._remote
+            self._ended = ("opening timeout", now - self._opened)
             self._idle()
             return [("write", remote, MIC_CLOSE), ("pill", "unavailable")]
         if self._state == "listening" and now - self._audio_started >= _TAKE_S:
@@ -97,6 +106,8 @@ class Voice:
         if remote != self._remote:
             return []
         if self._state in ("opening", "listening"):
+            seconds = self._endpoint.seconds if self._state == "listening" and self._endpoint else 0.0
+            self._ended = ("remote gone", seconds)
             self._idle()
             return [("clear",)]
         # While writing, finished() releases the lock (see the module docstring).
@@ -110,6 +121,7 @@ class Voice:
     def _press(self, remote: str, now: float) -> list[tuple]:
         if self._state is None:
             if not self._available():
+                self._ended = ("error", 0.0)
                 return [("pill", "unavailable")]
             self._remote = remote
             self._state = "opening"
@@ -117,10 +129,12 @@ class Voice:
             return [("write", remote, MIC_OPEN), ("pill", "listening")]
         if self._state == "listening" and remote == self._remote:
             return self._finish_take()
-        if self._state == "opening" and remote == self._remote:
-            # No audio has started yet; the remote streams once MIC_OPEN is
-            # answered, and a press once listening does stop the take.
+        if remote == self._remote and self._state in ("opening", "writing"):
+            # A repeat press on the remote already opening a mic, or whose
+            # words are being written, is not "someone else talking": ignore
+            # it rather than replace its own pill.
             return []
+        self._ended = ("busy", 0.0)
         return [("pill", "busy")]
 
     def _audio_start(self, remote: str, now: float) -> list[tuple]:
@@ -133,20 +147,22 @@ class Voice:
         self._state = "listening"
         return []
 
-    def _audio_stop(self, remote: str) -> list[tuple]:
+    def _audio_stop(self, remote: str, now: float) -> list[tuple]:
         if remote != self._remote:
             return []
         if self._state == "opening":
             # AUDIO_STOP before AUDIO_START means the remote gave up, not that
             # voice is unavailable; clear it like a disconnect at that stage.
+            self._ended = ("remote gone", now - self._opened)
             self._idle()
             return [("write", remote, MIC_CLOSE), ("clear",)]
         if self._state == "listening":
             return self._finish_take()
         return []
 
-    def _mic_open_error(self, remote: str) -> list[tuple]:
+    def _mic_open_error(self, remote: str, now: float) -> list[tuple]:
         if remote == self._remote and self._state == "opening":
+            self._ended = ("mic open error", now - self._opened)
             self._idle()
             return [("pill", "unavailable")]
         return []
@@ -166,6 +182,8 @@ class Voice:
             self._samples = None
             self._state = "writing"
         else:
+            seconds = self._endpoint.seconds if self._endpoint is not None else 0.0
+            self._ended = ("nothing", seconds)
             actions.append(("pill", "nothing"))
             self._idle()
         return actions

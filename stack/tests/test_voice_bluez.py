@@ -104,8 +104,9 @@ def test_value_changes_route_audio_and_control_and_ignore_unknown_paths():
 class FakeCall:
     """The methods _refresh and _start use, recording every call."""
 
-    def __init__(self, managed):
+    def __init__(self, managed, notify_ok=False):
         self.managed = managed
+        self.notify_ok = notify_ok
         self.calls = []
 
     def call(self, path, interface, method, signature="", body=(), timeout=5.0):
@@ -113,7 +114,9 @@ class FakeCall:
         if method == "GetManagedObjects":
             return (self.managed,)
         if method == "StartNotify":
-            raise bluez.BusError("not now", "org.bluez.Error.Failed")
+            if not self.notify_ok:
+                raise bluez.BusError("not now", "org.bluez.Error.Failed")
+            return ()
         if method == "WriteValue":
             return ()
         raise AssertionError(f"unexpected call {method}")
@@ -194,3 +197,68 @@ def test_a_never_ready_remote_gets_get_caps_again_after_it_disappears():
     caps = [call for call in service._call.calls
             if call[2] == "WriteValue" and call[4][0] == bluez.GET_CAPS]
     assert len(caps) == 2
+
+
+def test_an_unknown_value_asks_for_an_immediate_scan():
+    service = make()
+    service._handle(signal("PropertiesChanged", "/org/bluez/hci0/dev_BB/unknown",
+                           [bluez.CHARACTERISTIC, {"Value": ("ay", b"\x01")}, []]))
+    assert service._scan_now
+
+
+def test_connected_true_asks_for_a_scan_before_the_first_value(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(bluez.time, "monotonic", lambda: clock[0])
+    got = []
+    service = make(audio=lambda remote, data: got.append((remote, data)))
+    call = FakeCall({})  # the initial scan still sees the old, empty link
+    service._call = call
+    stop = Stop()
+    connected = signal("PropertiesChanged", DEVICE_PATH,
+                       [bluez.DEVICE, {"Connected": ("b", True)}, []])
+    value = signal("PropertiesChanged", AUDIO_PATH,
+                   [bluez.CHARACTERISTIC, {"Value": ("ay", b"\x07")}, []])
+
+    class Signal:
+        def __init__(self):
+            self.seen = 0
+
+        def receive(self, timeout):
+            clock[0] += 0.5
+            self.seen += 1
+            if self.seen == 1:
+                call.managed = objects()  # the remote has just reconnected
+                return connected
+            if self.seen == 2:
+                return value
+            stop.stopped = True
+            raise TimeoutError
+
+    service._signal = Signal()
+    service._loop(stop)
+
+    assert got == [(DEVICE_PATH, b"\x07")]
+
+
+def test_remote_ready_and_gone_are_logged_by_object_path():
+    logs = []
+    service = make(logs=logs)
+    service._call = FakeCall(objects(), notify_ok=True)
+
+    service._refresh()
+    service._handle(signal("PropertiesChanged", DEVICE_PATH,
+                           [bluez.DEVICE, {"Connected": ("b", False)}, []]))
+
+    assert any(f"remote ready: {DEVICE_PATH}" in line for line in logs)
+    assert any(f"remote gone: {DEVICE_PATH}" in line for line in logs)
+
+
+def test_a_failing_notify_is_logged_once_per_remote():
+    logs = []
+    service = make(logs=logs)
+    service._call = FakeCall(objects())  # StartNotify always fails
+
+    service._refresh()
+    service._refresh()
+
+    assert sum("notify failed" in line for line in logs) == 1

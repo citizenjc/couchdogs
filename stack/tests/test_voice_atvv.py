@@ -172,6 +172,61 @@ def test_finished_frees_the_lock():
                                            ("pill", "listening")]
 
 
+def test_a_press_on_the_writing_remote_is_ignored():
+    v = Voice(lambda: True)
+    take_with_speech_then_quiet(v)
+    assert v.control("r1", b"\x08", 3.0) == []
+    assert v.busy
+    assert v.control("r2", b"\x08", 3.1) == [("pill", "busy")]
+
+
+def test_take_ended_reports_unavailable_busy_and_no_speech_once():
+    missing = Voice(lambda: False)
+    missing.control("r1", b"\x08", 0)
+    assert missing.take_ended() == ("error", 0.0)
+    assert missing.take_ended() is None
+
+    busy = Voice(lambda: True)
+    busy.control("r1", b"\x08", 0)
+    busy.control("r2", b"\x08", 1)
+    assert busy.take_ended() == ("busy", 0.0)
+
+    quiet = Voice(lambda: True)
+    quiet.control("r1", b"\x08", 0)
+    quiet.control("r1", AUDIO_START, 0)
+    for i in range(600):
+        quiet.audio("r1", QUIET, 0.01 * (i + 1))
+    quiet.tick(10.01)
+    assert quiet.take_ended() == ("nothing", 9.6)
+
+
+def test_take_ended_reports_opening_errors_and_a_gone_remote():
+    timeout = Voice(lambda: True)
+    timeout.control("r1", b"\x08", 0)
+    timeout.tick(3.1)
+    outcome, seconds = timeout.take_ended()
+    assert outcome == "opening timeout" and 3.0 < seconds <= 3.1
+
+    refused = Voice(lambda: True)
+    refused.control("r1", b"\x08", 0)
+    refused.control("r1", b"\x0c\x01\x0f", 0.2)
+    assert refused.take_ended() == ("mic open error", 0.2)
+
+    gave_up = Voice(lambda: True)
+    gave_up.control("r1", b"\x08", 0)
+    gave_up.control("r1", b"\x00\x08", 0.3)
+    assert gave_up.take_ended() == ("remote gone", 0.3)
+
+    gone = Voice(lambda: True)
+    gone.control("r1", b"\x08", 0)
+    gone.control("r1", AUDIO_START, 0)
+    for i in range(30):
+        gone.audio("r1", FRAME, 0.01 * (i + 1))
+    gone.gone("r1")
+    outcome, seconds = gone.take_ended()
+    assert outcome == "remote gone" and 0 < seconds <= 0.5
+
+
 def test_adpcm_restarts_at_every_audio_start():
     v = Voice(lambda: True)
     first = heard_of(take_with_speech_then_quiet(v, start=0))

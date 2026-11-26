@@ -98,7 +98,12 @@ class PillQueue:
                     self._queue.get_nowait()
                 except queue.Empty:
                     pass
-                self._queue.put_nowait((url, body))
+                # Another thread may have filled the one place meanwhile: a
+                # notice may be lost, never the session that sends it.
+                try:
+                    self._queue.put_nowait((url, body))
+                except queue.Full:
+                    pass
             return 200, {"queued": True}
         return self._http(method, url, body)
 
@@ -138,6 +143,10 @@ class LockedVoice:
         with self._lock:
             return self._voice.finished()
 
+    def take_ended(self):
+        with self._lock:
+            return self._voice.take_ended()
+
     @property
     def busy(self) -> bool:
         with self._lock:
@@ -174,6 +183,14 @@ class Service:
                     self._notify(notice)
             elif kind == "clear":
                 self._notify({"op": "clear"})
+        # Sessions that never reached a take (busy, opening timeout, mic open
+        # error, remote gone, no speech) carry their outcome and seconds here.
+        take_ended = getattr(self._voice, "take_ended", None)
+        if take_ended is not None:
+            ended = take_ended()
+            if ended is not None:
+                outcome, seconds = ended
+                self._log(f"take {float(seconds):.1f}s: {outcome}")
 
     def handle_heard(self, samples) -> None:
         """Transcribe one take, type it, say what happened, free the lock."""
@@ -182,7 +199,7 @@ class Service:
         try:
             transcriber = self._transcriber_ready()
             if transcriber is None:
-                outcome = "unavailable"
+                outcome = "error"
                 self._notify(PILLS["unavailable"])
                 return
             words = transcriber.words(samples, self._languages())
@@ -196,13 +213,19 @@ class Service:
                                            {"screen": self._screen(), "text": text})
             except OSError as e:
                 detail = f" ({e.__class__.__name__})"
+                self._notify(PILLS["unavailable"])
                 return
             if status in (404, 409):
                 outcome = "refused"
                 self._notify(NOTHING_TO_TYPE)
                 return
+            if status == 400:
+                detail = " (HTTP 400)"
+                self._notify(PILLS["nothing"])
+                return
             if status != 200:
                 detail = f" (HTTP {status})"
+                self._notify(PILLS["unavailable"])
                 return
             self._notify({"op": "toast", "text": text, "seconds": WORDS_SECONDS})
             outcome = "typed"
