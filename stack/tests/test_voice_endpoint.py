@@ -46,3 +46,11 @@ def test_seconds_counts_samples():
     e = Endpoint()
     e.feed(quiet(0.5))
     assert abs(e.seconds - 0.5) < 0.02
+
+
+def test_one_click_is_not_speech():
+    # The stream can open with a single full-scale window; a silent take
+    # must not end as "heard".
+    e = Endpoint()
+    click = [32767] * 128 + [-32768] * 128
+    assert not e.feed(quiet(0.1) + click + quiet(3)) and not e.heard
