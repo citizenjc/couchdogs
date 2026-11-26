@@ -79,7 +79,8 @@ const probe = `
     // code; none reads "Any language", and picking two posts their codes.
     settingsPage.row = rowOf("voice");
     settingsPlay();
-    out.voice = { title: card.title, kind: card.kind, value: settingsRows()[rowOf("voice")].value };
+    out.voice = { title: card.title, kind: card.kind, value: settingsRows()[rowOf("voice")].value,
+                  text: card.text };
     calls.length = 0;
     card.sel = 0;                       // English
     lastPress = { action: "", at: 0 };  // the harness clock never moves
@@ -94,6 +95,41 @@ const probe = `
     };
     input("back");
     out.voiceClosed = card;
+
+    // Up to five: a sixth chip press says so and changes nothing.
+    openVoiceLanguages();
+    const five = ["en", "pt", "es", "fr", "de"];
+    card.picked = five.slice();
+    prefs.voiceLanguages = five.slice();
+    calls.length = 0;
+    card.sel = 5;                        // Italiano, past the five picked
+    lastPress = { action: "", at: 0 };
+    input("ok");
+    out.voiceLimit = {
+      kind: card.kind,
+      picked: card.picked.slice(),
+      posts: calls.filter(([path]) => path === "/api/settings").length,
+      notices: calls.filter(([path]) => path === "/api/notify").map(([, body]) => body),
+    };
+    input("back");
+
+    // While the card is open, another home changes the list: the card follows
+    // the poll, so the next pick builds on the runner's list, not a stale one.
+    settingsPage.row = rowOf("voice");
+    settingsPlay();
+    update({ apps: [{ id: "es-de", title: "EmulationStation", running: false }], errors: [], join: [],
+             tv: true, joinable: true,
+             settings: { group_by_kind: false, clock: "24h", voice_languages: ["fr"] },
+             about: shared.about });
+    card.sel = 0;                        // English, beside the polled Français
+    calls.length = 0;
+    lastPress = { action: "", at: 0 };
+    input("ok");
+    out.voiceStale = {
+      picked: card.picked.slice(),
+      posted: calls.filter(([path]) => path === "/api/settings").map(([, body]) => body)[0] || null,
+    };
+    input("back");
 
     // About is read only: the version and where the household page is.
     settingsPage.row = rowOf("about");
@@ -360,11 +396,31 @@ def test_the_voice_languages_card_posts_the_codes_and_reads_their_names(page):
     # A card of toggle chips, one per language; none picked reads "Any language",
     # and two picks post both codes and read back as their names.
     assert page["voice"] == {"title": "Voice languages", "kind": "languages",
-                             "value": "Any language"}
+                             "value": "Any language",
+                             "text": "What the voice service listens for, up to 5. "
+                                     "Nothing picked: any language."}
     assert page["voicePicked"]["picked"] == ["en", "pt"]
     assert page["voicePicked"]["posts"][-1] == {"voice_languages": ["en", "pt"]}
     assert page["voicePicked"]["value"] == "English, Português"
     assert page["voiceClosed"] is None  # B/Back closes the card
+
+
+def test_a_sixth_voice_language_says_the_limit_and_changes_nothing(page):
+    # Owner-facing: a press that the runner would refuse is not silent, or a
+    # dead remote and the limit look the same.
+    limit = page["voiceLimit"]
+    assert limit["kind"] == "languages"
+    assert limit["picked"] == ["en", "pt", "es", "fr", "de"]
+    assert limit["posts"] == 0
+    assert limit["notices"] == [{"text": "Up to 5 languages", "seconds": 4}]
+
+
+def test_the_voice_card_follows_a_household_change_while_open(page):
+    # A poll from another home's change updates the card's picks, so the next
+    # toggle posts the runner's list plus the pick, not a stale list that would
+    # overwrite that change.
+    assert page["voiceStale"]["picked"] == ["en", "fr"]
+    assert page["voiceStale"]["posted"] == {"voice_languages": ["en", "fr"]}
 
 
 def test_the_clock_redraws_as_soon_as_the_household_changes_it(page):

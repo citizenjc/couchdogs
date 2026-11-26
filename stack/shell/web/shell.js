@@ -355,6 +355,13 @@ function noteHousehold(home) {
       ? home.settings.voice_languages.filter((code) => VOICE_LANGUAGES.some(([c]) => c === code))
       : [];
     prefs.voiceLanguages = languages;
+    // The card shows the household's list, so another home's change reaches it
+    // too; otherwise the next toggle there would post a stale list back.
+    if (card && card.kind === "languages"
+        && JSON.stringify(card.picked) !== JSON.stringify(languages)) {
+      card.picked = languages.slice();
+      drawLanguages();
+    }
     if (changed) tick(); // at once, not up to a tick later
   }
   if (home.about) shared.about = home.about; // this install's, on every home
@@ -1376,7 +1383,7 @@ function openVoiceLanguages() {
     VOICE_LANGUAGES.some(([c]) => c === code));
   open({
     kind: "languages", title: "Voice languages",
-    text: "What the voice service listens for. Nothing picked: any language.",
+    text: "What the voice service listens for, up to 5. Nothing picked: any language.",
     picked, sel: 0,
   });
 }
@@ -1393,11 +1400,13 @@ function toggleLanguage(index) {
   const pair = VOICE_LANGUAGES[index];
   if (!pair) return;
   const code = pair[0];
-  const before = card.picked.slice();
+  // Build from the household's list, not the card's copy: a poll may have
+  // changed it while the card was open, and this POST must not undo that.
+  const before = (prefs.voiceLanguages || []).slice();
   const chosen = new Set(before);
   if (chosen.has(code)) chosen.delete(code);
   else if (chosen.size < MAX_VOICE_LANGUAGES) chosen.add(code);
-  else return; // the runner's own limit: a sixth pick does nothing
+  else return toast("Up to 5 languages"); // the runner's own limit, said aloud
   // Keep the list in the card's order, whatever order they were picked in.
   const next = VOICE_LANGUAGES.map(([c]) => c).filter((c) => chosen.has(c));
   card.picked = next;

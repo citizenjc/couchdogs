@@ -167,8 +167,8 @@ A remote device's own screen (M6a, screens.py; the server calls these):
                                       told "<name> stopped sharing"; a watcher
                                       that already left changes nothing (M6c)
   POST /screens/<device>/settings {joinable|group_by_kind|clock|voice_languages}
-                                       as the bare path, for that screen; a
-                                       household change also toasts the TV
+                                      as the bare path, for that screen; a
+                                      household change also toasts the TV
   POST /screens/<device>/notify       as the bare /notify, for that screen
   POST /screens/<device>/menu         {} opens the join ring's menu on that
                                       device (Leave, then Close <App> when the

@@ -304,6 +304,13 @@ def test_get_voice_and_post_settings_voice_languages(tmp_path):
         assert request(url + "/voice") == (200, {"languages": ["pt"]})
         assert request(url + "/settings", "POST", {"voice_languages": ["zz"]})[0] == 400
         assert request(url + "/voice") == (200, {"languages": ["pt"]})
+        # The page's own limit: five pass, a sixth is refused and writes nothing.
+        five = ["en", "pt", "es", "fr", "de"]
+        assert request(url + "/settings", "POST", {"voice_languages": five})[0] == 200
+        assert request(url + "/voice") == (200, {"languages": five})
+        assert request(url + "/settings", "POST",
+                       {"voice_languages": five + ["it"]})[0] == 400
+        assert request(url + "/voice") == (200, {"languages": five})
     finally:
         srv.shutdown()
         srv.server_close()
