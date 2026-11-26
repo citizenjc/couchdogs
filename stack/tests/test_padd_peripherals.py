@@ -44,14 +44,19 @@ def test_socket_for():
 
 
 class Rig:
-    def __init__(self, mouse=True, hi_res=(False, False), typing=False):
+    def __init__(self, mouse=True, hi_res=(False, False), typing=False, voice_down=None):
         self.sent, self.holds, self.volume, self.screen = [], [], [], "tv"
         self.picks, self.typing = [], typing
-        self.dev = p.Peripheral("host:event7", mouse, lambda: self.screen,
-                                lambda screen, msg: self.sent.append((screen, msg)) or True,
-                                self.holds.append, hi_res, self.volume.append,
-                                lambda screen: self.typing,
-                                lambda letters, index: self.picks.append((letters, index)))
+        self.pills = []
+        self.dev = p.Peripheral(
+            "host:event7", mouse, lambda: self.screen,
+            lambda screen, msg: self.sent.append((screen, msg)) or True,
+            self.holds.append, hi_res, self.volume.append,
+            lambda screen: self.typing,
+            lambda letters, index: self.picks.append((letters, index)),
+            voice_down=voice_down or (lambda: False),
+            pill=lambda screen, msg: self.pills.append((screen, msg)) or True,
+            start=lambda fn: fn())
 
     def key(self, code, value, now=0.0):
         self.dev.event(p.EV_KEY, code, value, now)
@@ -144,6 +149,48 @@ def test_voice_command_key_reaches_no_app():
     r.key(p.KEY_VOICECOMMAND, 1)
     r.key(p.KEY_VOICECOMMAND, 0)
     assert r.sent == [] and r.holds == []
+
+
+def test_voice_key_with_voice_down_says_unavailable():
+    # Voice down: the service cannot say so itself, so padd's TV pill does.
+    down = Rig(voice_down=lambda: True)
+    down.key(p.KEY_VOICECOMMAND, 1)
+    down.key(p.KEY_VOICECOMMAND, 0)
+    assert down.pills == [("tv", {"op": "toast", "text": "Voice isn't available",
+                                 "seconds": 4})]
+    assert down.sent == [] and down.holds == []
+
+    up = Rig(voice_down=lambda: False)
+    up.key(p.KEY_VOICECOMMAND, 1)
+    up.key(p.KEY_VOICECOMMAND, 0)
+    assert up.pills == [] and up.sent == []
+
+
+def test_voice_down_reads_the_health_endpoint():
+    class Reply:
+        def __init__(self, body):
+            self.body = body
+
+        def read(self):
+            return self.body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def open_ready(url, timeout):
+        assert url == "http://voice:8995/health" and timeout == 1.0
+        return Reply(b'{"ready": true}')
+
+    assert p.voice_down("http://voice:8995", open_ready) is False
+    assert p.voice_down("http://voice:8995", lambda url, timeout: Reply(b'{"ready": false}')) is True
+
+    def refused(url, timeout):
+        raise OSError("refused")
+
+    assert p.voice_down("http://voice:8995", refused) is True
 
 
 def test_volume_keys_go_to_the_tv_s_sound_not_the_app():

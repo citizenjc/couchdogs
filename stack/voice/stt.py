@@ -13,6 +13,10 @@ This module never logs the audio or the words; callers decide what to record.
 import numpy
 
 FEATURE_RATE = 32768.0
+# The Hugging Face revision baked into the image (padd/Dockerfile downloads the
+# same one): an offline, local-only load must name it, because the cache has no
+# "main" ref for a commit-pinned download.
+MODEL_REVISION = "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66"
 
 
 def clean(text: str) -> str:
@@ -67,7 +71,7 @@ class Transcriber:
         return clean(" ".join(segment.text for segment in segments))
 
 
-def load(name: str = "base", root: str = "/models") -> Transcriber:
+def load(name: str = "base", root: str = "/models", revision: str = MODEL_REVISION) -> Transcriber:
     """Load the baked-in model from disk on the CPU; never download at run time."""
     from faster_whisper import WhisperModel
 
@@ -76,6 +80,7 @@ def load(name: str = "base", root: str = "/models") -> Transcriber:
         device="cpu",
         compute_type="int8",
         download_root=root,
+        revision=revision,
         local_files_only=True,
     )
     return Transcriber(model)

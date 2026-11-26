@@ -13,6 +13,12 @@
 # - python-evdev (BSD) for reading the real pads.
 # - SDL_GameControllerDB (zlib) at a fixed commit, checksummed: which button
 #   is which on each known pad (sdlmap.py, ADR 0014).
+# - faster-whisper (MIT, SYSTRAN) and CTranslate2 (MIT) with OpenAI's Whisper
+#   `base` weights (MIT), for the voice service that also runs from this image
+#   (ADR 0042): the model is baked in here and loaded offline at start.
+# - jeepney (MIT), the pure-Python system D-Bus client the voice service uses
+#   to reach the host's BlueZ; its remote voice protocol (ATVV) is Google's,
+#   spoken from the wire, not copied.
 ARG WOLF=ghcr.io/games-on-whales/wolf@sha256:47ce7a0b67ee6645d2c6fefd8fdda7fee49a00e327c39597a04e84a0cd052910
 ARG PYTHON=python:3.13-slim@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90
 
@@ -39,8 +45,19 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 RUN --mount=type=bind,from=build,source=/wheels,target=/wheels \
     pip install --no-cache-dir --no-index /wheels/*.whl
+# Voice's packages and model come before any app code: changing padd or voice
+# must not download the model again. numpy plays Whisper's float audio.
+ARG FASTER_WHISPER=1.2.1
+ARG NUMPY=2.5.5
+ARG HF_REVISION=ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66
+RUN pip install --no-cache-dir "faster-whisper==${FASTER_WHISPER}" "jeepney==0.9.0" "numpy==${NUMPY}"
+RUN python -c "from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-base', revision='${HF_REVISION}', cache_dir='/models', allow_patterns=['config.json', 'preprocessor_config.json', 'model.bin', 'tokenizer.json', 'vocabulary.*'])"
 COPY --from=wolf /wolf/fake-udev /usr/local/bin/fake-udev
 ADD --checksum=sha256:e0e58f7dc4f2416823519160b2d419eaace68bcfc8f670132a65d4684c14854b https://raw.githubusercontent.com/mdqinc/SDL_GameControllerDB/9d63598d49a62b19580fc63aed6cdf906be8e1d6/gamecontrollerdb.txt /app/gamecontrollerdb.txt
 COPY runner/dockerapi.py padd/router.py padd/hotplug.py padd/sdlmap.py padd/peripherals.py padd/padd.py /app/
-ENV PYTHONUNBUFFERED=1
+# Voice's modules are a layer of their own, after padd's: a voice change does
+# not touch padd's code, and neither re-runs the model download above.
+COPY voice/adpcm.py voice/endpoint.py voice/atvv.py voice/stt.py voice/bluez.py voice/voice.py /app/
+# The model is on disk: never ask Hugging Face at run time.
+ENV PYTHONUNBUFFERED=1 HF_HUB_OFFLINE=1
 ENTRYPOINT ["python", "/app/padd.py"]

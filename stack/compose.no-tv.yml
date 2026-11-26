@@ -13,3 +13,6 @@ services:
     profiles: [tv]
   shell:
     profiles: [tv]
+  # Voice typing is for the host remotes in front of the TV (ADR 0042).
+  voice:
+    profiles: [tv]

@@ -75,10 +75,11 @@ def test_build_services_in_build_file():
 
 SERVICES = {**COMPOSE["services"], **BUILD["services"]}
 # Our own server replaced Wolf (ADR 0012): a plain `up` starts it with the TV.
-RUNTIME_SERVICES = {"screen-tv", "shell", "runner", "padd", "server", "web", "viewer"}
-# The two services that need a display (ADR 0032): compose.no-tv.yml, which
-# setup adds to COMPOSE_FILE when no output is connected, leaves them out.
-TV_SERVICES = {"screen-tv", "shell"}
+RUNTIME_SERVICES = {"screen-tv", "shell", "runner", "padd", "server", "web", "viewer", "voice"}
+# The services that need the TV or a host remote (ADR 0032, 0042):
+# compose.no-tv.yml, which setup adds to COMPOSE_FILE when no output is
+# connected, leaves them out.
+TV_SERVICES = {"screen-tv", "shell", "voice"}
 NO_TV = yaml.safe_load((STACK / "compose.no-tv.yml").read_text())
 # App images are built and signed by the store repo's CI (ADR 0030); Couchdogs
 # builds its own base, screen, viewer and the stack's services.
@@ -264,6 +265,24 @@ def test_padd():
     assert svc["device_cgroup_rules"] == ["c 13:* rmw"]
     assert "/var/run/docker.sock:/var/run/docker.sock" in svc["volumes"]
     assert volume_name(volume_targets("padd")["/opt/couchdogs-tools"]) == "couchdogs-tools"
+    # Voice runs from padd's image; padd tells the TV when it is down.
+    assert svc["environment"]["VOICE_URL"] == "http://voice:8995"
+
+
+def test_voice():
+    # The voice service (ADR 0042) runs from the padd image as its own
+    # container: a model crash or its RAM never takes padd's keys down.
+    svc = SERVICES["voice"]
+    assert svc["image"] == "${IMAGE_PREFIX-ghcr.io/citizenjc/}couchdogs-padd:${IMAGE_TAG:-latest}"
+    assert svc["entrypoint"] == ["python", "/app/voice.py"]
+    assert svc["mem_limit"] == svc["memswap_limit"] == "1g"
+    assert svc["init"] is True and svc["restart"] == "unless-stopped"
+    assert "build" not in svc
+    assert "/run/dbus:/run/host-dbus:ro" in svc["volumes"]
+    env = svc["environment"]
+    assert env["DBUS_SYSTEM_BUS_ADDRESS"] == "unix:path=/run/host-dbus/system_bus_socket"
+    assert env["RUNNER_URL"] == "http://runner:8980"
+    assert env["PADD_URL"] == "http://padd:8990"
 
 
 def test_runner_and_padd_images_build_from_stack():

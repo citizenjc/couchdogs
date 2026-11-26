@@ -56,7 +56,7 @@ from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import sdlmap
-from peripherals import Peripherals, Volume
+from peripherals import Peripherals, Volume, voice_down
 from dockerapi import Docker, DockerError
 from hotplug import announce_cmd, clear_cmd, hwdb_remove_cmd, hwdb_write_cmd, plug_cmd, udev_events, unplug_cmd
 from router import (A, B, BACK, DEVICE_RE, DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT, DPAD_UP, HOME,
@@ -1250,7 +1250,9 @@ def main():
     # Keyboards, mice and remotes on the host (ADR 0038 part 1): into the
     # TV's input daemon, beside the pads on the same scan.
     volume = Volume(env.get("RUNNER_URL") or "http://runner:8980", post_json)
-    keys = Peripherals(router, is_physical=is_physical, tv=pads.tv, volume=volume.change)
+    voice_url = env.get("VOICE_URL") or "http://voice:8995"
+    keys = Peripherals(router, is_physical=is_physical, tv=pads.tv, volume=volume.change,
+                       voice_down=lambda: voice_down(voice_url))
     # Every home shows its inputs; without a controller nothing can drive the
     # TV, and its home says so. Its own thread, because a slow runner must not
     # hold the pad scan.

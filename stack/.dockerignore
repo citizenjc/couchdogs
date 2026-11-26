@@ -7,6 +7,7 @@
 !runner/Dockerfile
 !padd/*.py
 !padd/Dockerfile
+!voice/*.py
 !server/brand/make_marker.py
 !rom-aliases
 !images

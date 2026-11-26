@@ -286,6 +286,9 @@ services:
       # With TV=off a pad plugged into the host is ignored: there is no TV
       # screen to play on (ADR 0032). Remote devices' pads are unaffected.
       TV: ${TV:-on}
+      # The remote's mic key checks that voice is up, so padd's pill can say
+      # when it is not (ADR 0042).
+      VOICE_URL: http://voice:8995
     devices: ["/dev/uinput"]
     device_cgroup_rules: ["c 13:* rmw"]
     volumes:
@@ -299,6 +302,26 @@ services:
       # remotes go to the TV's, or to the device screen the TV shows.
       - tv-run:/run/couchdogs-tv:ro
       - screens:/run/couchdogs-screens:ro
+
+  # Voice typing (ADR 0042): the remote's ATVV mic over BlueZ, transcribed on
+  # the CPU, typed through the runner's /type. It runs from the padd image as
+  # its own container, so the model's RAM and any crash stay away from padd's
+  # keys; the model is baked in and loaded at start.
+  voice:
+    image: ${IMAGE_PREFIX-ghcr.io/citizenjc/}couchdogs-padd:${IMAGE_TAG:-latest}
+    entrypoint: ["python", "/app/voice.py"]
+    restart: unless-stopped
+    init: true
+    mem_limit: 1g
+    memswap_limit: 1g
+    environment:
+      RUNNER_URL: http://runner:8980
+      PADD_URL: http://padd:8990
+      # The host's bluetoothd over its system bus, as the runner has it.
+      DBUS_SYSTEM_BUS_ADDRESS: unix:path=/run/host-dbus/system_bus_socket
+    volumes:
+      # Read-only: a socket is connected to, never written as a file.
+      - /run/dbus:/run/host-dbus:ro
 
 volumes:
   # Fixed names: the runner mounts them into app containers by name.
