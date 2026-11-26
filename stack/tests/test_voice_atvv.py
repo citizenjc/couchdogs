@@ -53,6 +53,14 @@ def test_audio_outside_a_take_is_ignored():
     assert v.audio("r1", FRAME, 0.1) == [] and v.audio("r1", b"\x01", 0.1) == []
 
 
+def test_audio_stop_while_opening_gives_up():
+    v = Voice(lambda: True)
+    v.control("r1", b"\x08", 0)
+    assert v.control("r1", b"\x00\x08", 0.1) == [("write", "r1", b"\x0d"),
+                                                ("clear",)]
+    assert not v.busy
+
+
 def test_silence_after_speech_closes_and_hands_over():
     v = Voice(lambda: True)
     acts = take_with_speech_then_quiet(v)
@@ -78,6 +86,17 @@ def test_ten_seconds_caps_a_take():
     for i in range(30):
         assert v.audio("r1", FRAME, 0.01 * (i + 1)) == []
     acts = v.tick(10.01)
+    assert ("write", "r1", b"\x0d") in acts and len(heard_of(acts)) > 0
+    assert v.busy
+
+
+def test_audio_past_ten_seconds_ends_the_take():
+    v = Voice(lambda: True)
+    v.control("r1", b"\x08", 0)
+    v.control("r1", AUDIO_START, 0)
+    for i in range(30):
+        assert v.audio("r1", FRAME, 0.01 * (i + 1)) == []
+    acts = v.audio("r1", QUIET, 10.01)
     assert ("write", "r1", b"\x0d") in acts and len(heard_of(acts)) > 0
     assert v.busy
 

@@ -78,7 +78,7 @@ class Voice:
         assert self._samples is not None
         samples = self._adpcm.decode(data)
         self._samples.extend(samples)
-        if self._endpoint.feed(samples):
+        if self._endpoint.feed(samples) or now - self._audio_started >= _TAKE_S:
             return self._finish_take()
         return []
 
@@ -118,7 +118,8 @@ class Voice:
         if self._state == "listening" and remote == self._remote:
             return self._finish_take()
         if self._state == "opening" and remote == self._remote:
-            # A duplicate START_SEARCH before audio is not a second press.
+            # No audio has started yet; the remote streams once MIC_OPEN is
+            # answered, and a press once listening does stop the take.
             return []
         return [("pill", "busy")]
 
@@ -133,7 +134,14 @@ class Voice:
         return []
 
     def _audio_stop(self, remote: str) -> list[tuple]:
-        if remote == self._remote and self._state == "listening":
+        if remote != self._remote:
+            return []
+        if self._state == "opening":
+            # AUDIO_STOP before AUDIO_START means the remote gave up, not that
+            # voice is unavailable; clear it like a disconnect at that stage.
+            self._idle()
+            return [("write", remote, MIC_CLOSE), ("clear",)]
+        if self._state == "listening":
             return self._finish_take()
         return []
 
