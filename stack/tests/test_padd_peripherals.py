@@ -459,3 +459,20 @@ def test_remote_pointer_found_by_its_key_node():
     assert ps._is_remote_pointer("/dev/input/event2")
     assert not ps._is_remote_pointer("/dev/input/event4")
     assert ps._taken["/dev/input/event2"][1].ok_click()
+
+
+def test_air_mouse_remote_shows_once_as_a_remote():
+    # The BPR3S's key node has letters (a keyboard on its own) and its pointer
+    # node a mouse: the indicator showed both. One device, one remote glyph.
+    remote_keys = {p.EV_KEY: [p.KEY_BACK, p.KEY_HOMEPAGE, 30]}
+    pointer = {p.EV_KEY: [p.BTN_LEFT, p.BTN_RIGHT], p.EV_REL: [p.REL_X, p.REL_Y]}
+    pc_keys = {p.EV_KEY: [28, 30]}
+    devices = {"/dev/input/event1": FakeDevice(remote_keys, bus=p.BUS_BLUETOOTH, uniq="r"),
+               "/dev/input/event2": FakeDevice(pointer, bus=p.BUS_BLUETOOTH, uniq="r"),
+               "/dev/input/event3": FakeDevice(pc_keys, uniq="k"),
+               "/dev/input/event4": FakeDevice(pointer, uniq="k")}
+    ps = p.Peripherals(FakeRouter(), sender=p.Sender(lambda s: "/nonexistent"), tv=True,
+                       open_device=devices.__getitem__, list_nodes=lambda: sorted(devices),
+                       start_reader=lambda path: None)
+    ps.scan()
+    assert ps.kinds() == ["remote", "keyboard", "mouse"]

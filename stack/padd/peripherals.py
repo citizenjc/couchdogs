@@ -564,9 +564,19 @@ class Peripherals:
 
     def kinds(self) -> list[str]:
         """What each held node is, for the controller indicator: "keyboard",
-        "remote" or "mouse"."""
+        "remote" or "mouse". An air-mouse remote (the BPR3S) is one device with
+        a key node that has letters and a pointer node: it shows once, as a remote."""
         with self._lock:
-            return [self._kinds.get(path, "remote") for path in sorted(self._taken)]
+            kinds, remotes = [], set()
+            for path in sorted(self._taken):
+                ident = self._ident.get(path)
+                if ident and ident in self._remote_keys:
+                    if ident not in remotes:
+                        remotes.add(ident)
+                        kinds.append("remote")
+                    continue
+                kinds.append(self._kinds.get(path, "remote"))
+            return kinds
 
     def _is_remote_pointer(self, path: str) -> bool:
         """A pointer node whose device also has a key node with a Back key: an
