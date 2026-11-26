@@ -33,9 +33,11 @@ SCAN_SECONDS = 2.0
 FIRST_WAIT = 2.0
 MAX_WAIT = 30.0
 NOTIFY_ERRORS = ("org.bluez.Error.InProgress", "org.bluez.Error.AlreadyExists")
-# D-Bus header field codes (jeepney's HeaderFields.member/path are these), kept
-# as numbers so the pure signal handling needs no jeepney import.
-SIGNAL = 1
+# D-Bus codes, kept as numbers so the pure signal handling needs no jeepney
+# import: message type 4 is a signal (1 is a method call), and header fields 1
+# and 3 are path and member. jeepney's HeaderFields compare equal to these
+# ints, but its MessageType is a plain Enum that never does, hence `.value`.
+SIGNAL = 4
 FIELD_PATH = 1
 FIELD_MEMBER = 3
 
@@ -352,7 +354,7 @@ class Bluez:
                             (bytes(data), {"type": ("s", "command")}))
 
     def _handle(self, message) -> None:
-        if message.header.message_type != SIGNAL:
+        if getattr(message.header.message_type, "value", message.header.message_type) != SIGNAL:
             return
         fields = message.header.fields
         member = fields.get(FIELD_MEMBER, "")

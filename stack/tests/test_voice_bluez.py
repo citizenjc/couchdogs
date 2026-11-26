@@ -273,3 +273,22 @@ def test_remote_for_maps_a_bluetooth_address_to_its_ready_remote():
     assert b.remote_for("") == remote  # padd saw no address: the one remote
     b._ready = {remote, "/org/bluez/hci0/dev_11_22_33_44_55_66"}
     assert b.remote_for("") is None
+
+
+def test_a_real_jeepney_signal_reaches_the_session():
+    # The fakes once shared a wrong SIGNAL constant with the code, so every
+    # real signal was dropped on the host while the tests passed.
+    from jeepney import DBusAddress, new_signal
+    from jeepney.low_level import Parser
+
+    seen = []
+    b = Bluez(lambda remote, data: seen.append((remote, data)), lambda *a: None,
+              lambda *a: None, lambda m: None)
+    b._chars = {CONTROL_PATH: (DEVICE_PATH, "control")}
+    message = new_signal(DBusAddress(CONTROL_PATH, interface=bluez.PROPERTIES),
+                         "PropertiesChanged", "sa{sv}as",
+                         (bluez.CHARACTERISTIC, {"Value": ("ay", b"\x04\xff\x02\x01")}, []))
+    parser = Parser()
+    parser.add_data(message.serialise(serial=1))
+    b._handle(parser.get_next_message())
+    assert seen == [(DEVICE_PATH, b"\x04\xff\x02\x01")]
