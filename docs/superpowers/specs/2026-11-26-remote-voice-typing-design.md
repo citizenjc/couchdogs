@@ -10,7 +10,7 @@ Searching on the TV means spelling words with the D-pad or T9. The owner's BPR3S
 
 - The BPR3S is Bluetooth LE and speaks Google's Android TV voice protocol (ATVV v1.0, GATT service `ab5e0001-5a21-4f05-bc7d-af01f617b664`: TX `…0002` write, audio `…0003` notify, control `…0004` notify). Other remotes with a Google Assistant button use the same service, so this is not one-remote glue.
 - Asked GET_CAPS (`0a 0100 0003 07` on TX), it answers on control `0b 0100 02 ff 0080 0000`: v1.0, ADPCM 16 kHz, 128-byte frames.
-- The mic button sends consumer usage 0x00CF (Linux `KEY_VOICECOMMAND`) on the HID node padd already grabs, and the remote itself sends START_SEARCH (`08`) on control. It streams nothing until the host answers MIC_OPEN `0c 00` on TX within about 3 s (else MIC_OPEN_ERROR `0c 010f`).
+- The mic button sends consumer usage 0x00CF (Linux `KEY_VOICECOMMAND`) on the HID node padd already grabs, (the BPR3S sends no START_SEARCH on control after all, found on the first TV test; the host must open the mic on this key). It streams nothing until the host answers MIC_OPEN `0c 00` on TX within about 3 s (else MIC_OPEN_ERROR `0c 010f`).
 - After MIC_OPEN: AUDIO_START `04 ff 02 01`, then 128-byte frames on audio (about 62/s), until MIC_CLOSE `0d` from us or the remote's own stop (`00 08`, about 15 s).
 - Frames are IMA ADPCM, high nibble first, predictor and step index 0 at stream start, 16 kHz mono. Decoded and run through faster-whisper `base` (CPU, int8) it gave "Search for cats." exactly.
 - The host's BlueZ exposes all of this on the system D-Bus; the runner already holds a connection there (ADR 0038 part 2).
@@ -54,7 +54,7 @@ Searching on the TV means spelling words with the D-pad or T9. The owner's BPR3S
 - **Pill:** "Listening…" while the mic is open, then the typed words for a moment, or "Didn't catch that" / "Voice isn't available" (model not loaded, service down).
 - **Model loaded at start and kept** (a few hundred MB) so the first search is not slow; downloaded into the image at build, never at runtime.
 - **Typing is blind,** like the LAN Type box: there is no way to know a text box has focus, so the user opens one first; the pill shows the words, so a press in the wrong place is visible. If `/type` answers that nothing takes input there (404/409), the pill says so and nothing is typed. Accents and other non-ASCII letters already type (the input daemon maps Unicode keysyms).
-- **The remote's START_SEARCH is the trigger,** answered whenever a screen the remote drives is open; padd's `KEY_VOICECOMMAND` is only dropped, not used.
+- **padd's `KEY_VOICECOMMAND` is the trigger** (amended after the first TV test): padd posts it with the remote's address to the voice service, which sends MIC_OPEN. A remote's own START_SEARCH also triggers; both from one press count once.
 - **A second press while listening stops and transcribes** what was said so far (it does not discard it).
 - **One voice session at a time:** a press on another remote while one is listening or transcribing gets a "busy" pill and no MIC_OPEN.
 - **On wherever padd runs** (a host with the TV and Bluetooth); not in the no-TV compose, where there are no host remotes. No setting until someone needs one.

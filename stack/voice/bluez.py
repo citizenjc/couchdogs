@@ -328,6 +328,16 @@ class Bluez:
                     ok = False
             return ok
 
+    def remote_for(self, address: str) -> str | None:
+        """The ready remote with this Bluetooth address (padd's mic key names
+        its node's uniq), or the only ready remote when padd has none."""
+        with self._maps_lock:
+            ready = sorted(self._ready)
+        if not address:
+            return ready[0] if len(ready) == 1 else None
+        leaf = "dev_" + address.strip().upper().replace(":", "_")
+        return next((remote for remote in ready if remote.rsplit("/", 1)[-1] == leaf), None)
+
     def write(self, remote: str, data: bytes) -> None:
         """Write on that remote's TX characteristic: MIC_OPEN, MIC_CLOSE or
         GET_CAPS. A remote BlueZ already dropped is simply skipped."""

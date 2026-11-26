@@ -131,6 +131,10 @@ class LockedVoice:
         with self._lock:
             return self._voice.audio(*args)
 
+    def press(self, *args):
+        with self._lock:
+            return self._voice.press(*args)
+
     def tick(self, *args):
         with self._lock:
             return self._voice.tick(*args)
@@ -269,12 +273,30 @@ class Service:
             pass
 
 
-def make_health(ready):
+def make_health(ready, press=lambda address: 404, port: int = VOICE_PORT):
+    """`GET /health` says whether the model is loaded; `POST /press` is a
+    remote's mic key from padd: 200 when a remote with that address took it
+    (the session shows its own pill), 404 when no ATVV remote matches."""
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            body = {"ready": bool(ready())} if self.path == "/health" else None
-            data = json.dumps(body if body is not None else {"error": "not found"}).encode()
-            self.send_response(200 if body is not None else 404)
+            if self.path == "/health":
+                self._reply(200, {"ready": bool(ready())})
+            else:
+                self._reply(404, {"error": "not found"})
+
+        def do_POST(self):
+            if self.path != "/press":
+                self._reply(404, {"error": "not found"})
+                return
+            length = int(self.headers.get("Content-Length") or 0)
+            body = _json(self.rfile.read(min(length, 4096)))
+            address = body.get("address")
+            status = press(address if isinstance(address, str) else "")
+            self._reply(status, {"taken": status == 200})
+
+        def _reply(self, status: int, body: dict):
+            data = json.dumps(body).encode()
+            self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
@@ -283,7 +305,7 @@ def make_health(ready):
         def log_message(self, fmt, *args):
             log(f"api: {self.command} {self.path.split('?')[0]}")
 
-    return ThreadingHTTPServer(("0.0.0.0", VOICE_PORT), Handler)
+    return ThreadingHTTPServer(("0.0.0.0", port), Handler)
 
 
 def main() -> None:
@@ -347,6 +369,19 @@ def main() -> None:
 
     bluez = Bluez(bus_control, bus_audio, bus_gone, log)
 
+    def press(address: str) -> int:
+        # The BPR3S never sends START_SEARCH: its mic key is a HID key, which
+        # padd reads and forwards here. Opening the mic on it starts the take.
+        remote = bluez.remote_for(address)
+        if remote is None:
+            return 404
+        try:
+            dispatch(session.press(remote, time.monotonic()))
+        except Exception as e:
+            log(f"press failed ({e.__class__.__name__})")
+            return 500
+        return 200
+
     def ticker() -> None:
         while True:
             time.sleep(TICK_S)
@@ -371,7 +406,7 @@ def main() -> None:
     for thread in threads:
         thread.start()
     log(f"listening: runner {RUNNER_URL}, padd {PADD_URL}, health on {VOICE_PORT}")
-    make_health(ready).serve_forever()
+    make_health(ready, press).serve_forever()
 
 
 if __name__ == "__main__":

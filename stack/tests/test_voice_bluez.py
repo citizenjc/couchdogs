@@ -262,3 +262,14 @@ def test_a_failing_notify_is_logged_once_per_remote():
     service._refresh()
 
     assert sum("notify failed" in line for line in logs) == 1
+
+
+def test_remote_for_maps_a_bluetooth_address_to_its_ready_remote():
+    b = Bluez(lambda *a: None, lambda *a: None, lambda *a: None, lambda m: None)
+    remote = "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF"
+    b._ready = {remote}
+    assert b.remote_for("aa:bb:cc:dd:ee:ff") == remote
+    assert b.remote_for("11:22:33:44:55:66") is None
+    assert b.remote_for("") == remote  # padd saw no address: the one remote
+    b._ready = {remote, "/org/bluez/hci0/dev_11_22_33_44_55_66"}
+    assert b.remote_for("") is None

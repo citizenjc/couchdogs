@@ -291,3 +291,38 @@ def test_a_pill_put_that_races_a_full_queue_never_raises():
 def test_model_revision_matches_the_image():
     dockerfile = Path(__file__).resolve().parent.parent / "padd" / "Dockerfile"
     assert f"ARG HF_REVISION={stt.MODEL_REVISION}" in dockerfile.read_text()
+
+
+def test_press_endpoint_answers_padd():
+    import json
+    import urllib.request
+
+    seen = []
+
+    def press(address):
+        seen.append(address)
+        return 200 if address == "AA" else 404
+
+    server = voice.make_health(lambda: True, press, port=0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+
+        def post(body):
+            request = urllib.request.Request(base + "/press", data=json.dumps(body).encode(),
+                                             method="POST")
+            try:
+                with urllib.request.urlopen(request, timeout=2) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read())
+
+        assert post({"address": "AA"}) == (200, {"taken": True})
+        assert post({"address": "BB"}) == (404, {"taken": False})
+        assert post({"address": 5}) == (404, {"taken": False})
+        assert seen == ["AA", "BB", ""]
+        with urllib.request.urlopen(base + "/health", timeout=2) as r:
+            assert json.loads(r.read()) == {"ready": True}
+    finally:
+        server.shutdown()
+        server.server_close()

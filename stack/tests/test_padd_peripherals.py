@@ -44,7 +44,7 @@ def test_socket_for():
 
 
 class Rig:
-    def __init__(self, mouse=True, hi_res=(False, False), typing=False, voice_down=None):
+    def __init__(self, mouse=True, hi_res=(False, False), typing=False, voice_press=None):
         self.sent, self.holds, self.volume, self.screen = [], [], [], "tv"
         self.picks, self.typing = [], typing
         self.pills = []
@@ -54,7 +54,7 @@ class Rig:
             self.holds.append, hi_res, self.volume.append,
             lambda screen: self.typing,
             lambda letters, index: self.picks.append((letters, index)),
-            voice_down=voice_down or (lambda: False),
+            voice_press=voice_press or (lambda: True),
             pill=lambda screen, msg: self.pills.append((screen, msg)) or True,
             start=lambda fn: fn())
 
@@ -142,8 +142,8 @@ def test_remote_home_and_back():
 
 
 def test_voice_command_key_reaches_no_app():
-    # A remote's mic key is the voice service's (Task 7, over ATVV), not the
-    # app's: padd grabs the node but must not turn it into a Windows key.
+    # A remote's mic key is the voice service's, not the app's: padd grabs the
+    # node but must not turn it into a Windows key.
     r = Rig()
     assert p.KEY_VOICECOMMAND == 582
     r.key(p.KEY_VOICECOMMAND, 1)
@@ -151,22 +151,28 @@ def test_voice_command_key_reaches_no_app():
     assert r.sent == [] and r.holds == []
 
 
-def test_voice_key_with_voice_down_says_unavailable():
-    # Voice down: the service cannot say so itself, so padd's TV pill does.
-    down = Rig(voice_down=lambda: True)
+def test_voice_key_is_handed_to_the_voice_service_once():
+    # The BPR3S never sends START_SEARCH: the key press is the trigger.
+    presses = []
+    r = Rig(voice_press=lambda: presses.append(1) or True)
+    r.key(p.KEY_VOICECOMMAND, 1)
+    r.key(p.KEY_VOICECOMMAND, 0)
+    assert presses == [1] and r.pills == []
+
+
+def test_voice_press_not_taken_says_unavailable():
+    # Voice down or no ATVV remote: the service cannot say so, padd's pill does.
+    down = Rig(voice_press=lambda: False)
     down.key(p.KEY_VOICECOMMAND, 1)
     down.key(p.KEY_VOICECOMMAND, 0)
     assert down.pills == [("tv", {"op": "toast", "text": "Voice isn't available",
                                  "seconds": 4})]
     assert down.sent == [] and down.holds == []
 
-    up = Rig(voice_down=lambda: False)
-    up.key(p.KEY_VOICECOMMAND, 1)
-    up.key(p.KEY_VOICECOMMAND, 0)
-    assert up.pills == [] and up.sent == []
 
+def test_voice_press_posts_the_address():
+    import json as _json
 
-def test_voice_down_reads_the_health_endpoint():
     class Reply:
         def __init__(self, body):
             self.body = body
@@ -180,17 +186,19 @@ def test_voice_down_reads_the_health_endpoint():
         def __exit__(self, *args):
             return False
 
-    def open_ready(url, timeout):
-        assert url == "http://voice:8995/health" and timeout == 1.0
-        return Reply(b'{"ready": true}')
+    def taken(request, timeout):
+        assert request.full_url == "http://voice:8995/press" and timeout == 1.0
+        assert request.get_method() == "POST"
+        assert _json.loads(request.data) == {"address": "AA:BB"}
+        return Reply(b'{"taken": true}')
 
-    assert p.voice_down("http://voice:8995", open_ready) is False
-    assert p.voice_down("http://voice:8995", lambda url, timeout: Reply(b'{"ready": false}')) is True
+    assert p.voice_press("http://voice:8995", "AA:BB", taken) is True
+    assert p.voice_press("http://voice:8995", "", lambda r, timeout: Reply(b'{"taken": false}')) is False
 
-    def refused(url, timeout):
+    def refused(request, timeout):
         raise OSError("refused")
 
-    assert p.voice_down("http://voice:8995", refused) is True
+    assert p.voice_press("http://voice:8995", "AA:BB", refused) is False
 
 
 def test_volume_keys_go_to_the_tv_s_sound_not_the_app():

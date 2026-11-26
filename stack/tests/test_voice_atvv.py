@@ -233,3 +233,25 @@ def test_adpcm_restarts_at_every_audio_start():
     v.finished()
     second = heard_of(take_with_speech_then_quiet(v, start=5))
     assert list(first) == list(second)
+
+
+def test_padd_press_opens_the_mic_like_start_search():
+    v = Voice(lambda: True)
+    assert v.press("r1", 0) == [("write", "r1", b"\x0c\x00"), ("pill", "listening")]
+
+
+def test_key_and_start_search_from_one_press_count_once():
+    # A remote that sends both the HID key and START_SEARCH must not end its
+    # own take with the second copy.
+    v = Voice(lambda: True)
+    v.press("r1", 0)
+    assert v.control("r1", b"\x08", 0.2) == []
+    assert v.busy
+
+
+def test_a_second_press_after_the_gap_still_ends_the_take():
+    v = Voice(lambda: True)
+    v.press("r1", 0)
+    v.control("r1", b"\x04\xff\x02\x01", 0.1)
+    acts = v.press("r1", 1.5)
+    assert acts[0] == ("write", "r1", b"\x0d")

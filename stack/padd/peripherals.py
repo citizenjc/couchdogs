@@ -64,7 +64,7 @@ KEY_MUTE, KEY_VOLUMEDOWN, KEY_VOLUMEUP = 113, 114, 115
 # one is the voice service's (Task 7, over ATVV), so it goes nowhere here. If
 # that service is down, its own pill cannot say so, so padd does.
 KEY_VOICECOMMAND = 582
-VOICE_HEALTH_TIMEOUT = 1.0
+VOICE_TIMEOUT = 1.0
 VOICE_UNAVAILABLE = {"op": "toast", "text": "Voice isn't available", "seconds": 4}
 VOLUME_KEYS = {KEY_MUTE: "mute", KEY_VOLUMEDOWN: "down", KEY_VOLUMEUP: "up"}
 BUS_USB, BUS_BLUETOOTH = 0x03, 0x05
@@ -135,19 +135,24 @@ def log(message: str):
     print(f"padd: {message}", flush=True)
 
 
-def voice_down(url: str, open_url=urllib.request.urlopen) -> bool:
-    """Whether the voice service is down: no answer, or `ready` false.
+def voice_press(url: str, address: str, open_url=urllib.request.urlopen) -> bool:
+    """Hand a mic key press to the voice service; whether it took it.
 
-    padd asks on a thread when the mic key is pressed, with a short timeout:
-    the key must reach the app at once, and a service that is starting or
-    crashed is exactly what the TV's pill should say.
+    Some remotes (the BPR3S) never send ATVV's START_SEARCH: their mic button
+    is only this HID key, and the voice service opens the mic when padd says
+    so. False (no answer, not ready, no ATVV remote with this address) is
+    what the TV's pill must say, because the service cannot. padd asks on a
+    thread with a short timeout so the reader never waits.
     """
+    request = urllib.request.Request(
+        url.rstrip("/") + "/press", data=json.dumps({"address": address}).encode(),
+        method="POST", headers={"Content-Type": "application/json"})
     try:
-        with open_url(url.rstrip("/") + "/health", timeout=VOICE_HEALTH_TIMEOUT) as response:
+        with open_url(request, timeout=VOICE_TIMEOUT) as response:
             body = json.loads(response.read() or b"{}")
-    except Exception:  # no answer, not JSON, or not a 200
-        return True
-    return not (isinstance(body, dict) and body.get("ready") is True)
+    except Exception:  # no answer, an HTTP error, or not JSON
+        return False
+    return isinstance(body, dict) and body.get("taken") is True
 
 
 def socket_for(screen: str, tv_dir: str = TV_RUN_DIR, screens_dir: str = SCREENS_DIR) -> str:
@@ -383,12 +388,12 @@ class Peripheral:
                  typing: Callable[[str], bool] = lambda screen: False,
                  pick: Callable[[str, int], None] = lambda letters, index: None,
                  ok_click: Callable[[], bool] = lambda: False,
-                 voice_down: Callable[[], bool] = lambda: False,
+                 voice_press: Callable[[], bool] = lambda: False,
                  pill: Callable[[str, dict], bool] = lambda screen, message: False,
                  start: Callable[[Callable[[], None]], None] = None):
         self.dev = dev
         self.ok_click = ok_click
-        self.voice_down = voice_down
+        self.voice_press = voice_press
         self.pill = pill
         self.start = start or (lambda fn: threading.Thread(target=fn, daemon=True).start())
         self.typing = typing
@@ -469,11 +474,11 @@ class Peripheral:
                     self._to({"op": "button", "button": MOUSE_BUTTONS[code], "down": value == 1})
                 return
             if code == KEY_VOICECOMMAND:
-                # The remote's own ATVV press is the trigger; this key only
-                # lets padd say "Voice isn't available" when the service is
-                # down. It never reaches the app and never blocks the reader.
+                # The mic key starts a voice take: the voice service opens
+                # the remote's mic over ATVV. It never reaches the app and
+                # never blocks the reader.
                 if value == 1:
-                    self.start(self._voice_check)
+                    self.start(self._voice_press)
                 return
             if code == KEY_HOMEPAGE:
                 if value == 1:
@@ -520,13 +525,13 @@ class Peripheral:
         self._run(self.escape.tick(now))
         self._run(self.multi.tick(now))
 
-    def _voice_check(self):
-        """A mic key press: ask the voice service, say so on the TV if down."""
+    def _voice_press(self):
+        """A mic key press: hand it to the voice service, say so if it can't."""
         try:
-            if self.voice_down():
+            if not self.voice_press():
                 self.pill("tv", dict(VOICE_UNAVAILABLE))
-        except Exception as e:  # a check must never end a node's reader
-            log(f"voice check failed: {e.__class__.__name__}")
+        except Exception as e:  # a press must never end a node's reader
+            log(f"voice press failed: {e.__class__.__name__}")
 
     def gone(self):
         """The node went away: the hold's pill goes, and the app lets go of
@@ -583,11 +588,11 @@ class Peripherals:
     def __init__(self, router, sender: Sender | None = None, is_physical=None, tv: bool = True,
                  open_device=_open, list_nodes=None, start_reader=None, clock=time.monotonic,
                  volume: Callable[[str], None] = lambda change: None, pill_sender: Sender | None = None,
-                 voice_down: Callable[[], bool] = lambda: False):
+                 voice_press: Callable[[str], bool] = lambda address: False):
         import glob
         self.router = router
         self.volume = volume
-        self.voice_down = voice_down
+        self.voice_press = voice_press
         self.sender = sender or Sender()
         self.pill = pill_sender or Sender(lambda _screen: os.path.join(TV_RUN_DIR, OVERLAY_SOCKET))
         self.is_physical = is_physical or (lambda path: True)
@@ -676,13 +681,14 @@ class Peripherals:
         keys, mouse = kind
         rel = set(caps.get(EV_REL, []))
         ident = device_ident(device)
+        address = str(getattr(device, "uniq", "") or "")  # a Bluetooth remote's address
         dev = "host:" + os.path.basename(path)
         peripheral = Peripheral(dev, mouse, lambda: self.router.input_screen("tv"), self.sender.send,
                                 lambda action: self.router.key_hold("tv", action),
                                 (REL_WHEEL_HI_RES in rel, REL_HWHEEL_HI_RES in rel),
                                 self.volume, self.router.typing_on, self._pick,
                                 lambda: self._is_remote_pointer(path),
-                                self.voice_down, self.pill.send)
+                                lambda: self.voice_press(address), self.pill.send)
         with self._lock:
             self._taken[path] = (device, peripheral)
             self._ident[path] = ident

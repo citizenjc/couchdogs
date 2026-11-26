@@ -1,8 +1,11 @@
 """The ATVV session: one remote's mic take, one remote at a time.
 
-ATT (Android TV) remotes speak the ATVV protocol over BLE. Pressing the mic
-button sends START_SEARCH; we answer with MIC_OPEN and the remote streams IMA
-ADPCM until it sends AUDIO_STOP, a second press arrives, or the take times out.
+ATT (Android TV) remotes speak the ATVV protocol over BLE. A mic press arrives
+either as START_SEARCH on the control characteristic or, on remotes that only
+send the HID mic key (KEY_VOICECOMMAND), as padd's `press`; we answer with
+MIC_OPEN and the remote streams IMA ADPCM until it sends AUDIO_STOP, a second
+press arrives, or the take times out. A remote that sends both counts once:
+presses from one remote within ``_PRESS_GAP_S`` of the last are the same press.
 The decoded samples go to the endpoint, which decides when 1.2 s of silence
 after speech has passed.
 
@@ -38,6 +41,7 @@ _AUDIO_STOP = 0x00
 _MIC_OPEN_ERROR = 0x0C
 _OPEN_S = 3.0
 _TAKE_S = 10.0
+_PRESS_GAP_S = 0.5
 
 
 class Voice:
@@ -53,6 +57,7 @@ class Voice:
         self._endpoint: Endpoint | None = None
         self._samples: array | None = None
         self._ended: tuple[str, float] | None = None
+        self._pressed: dict[str, float] = {}  # remote -> its last press
 
     @property
     def busy(self) -> bool:
@@ -64,6 +69,10 @@ class Voice:
         it is typed, so this is None for that path."""
         ended, self._ended = self._ended, None
         return ended
+
+    def press(self, remote: str, now: float) -> list[tuple]:
+        """The remote's mic key, seen by padd as KEY_VOICECOMMAND."""
+        return self._press(remote, now)
 
     def control(self, remote: str, data: bytes, now: float) -> list[tuple]:
         if not data:
@@ -119,6 +128,10 @@ class Voice:
         return []
 
     def _press(self, remote: str, now: float) -> list[tuple]:
+        last = self._pressed.get(remote)
+        if last is not None and now - last < _PRESS_GAP_S:
+            return []
+        self._pressed[remote] = now
         if self._state is None:
             if not self._available():
                 self._ended = ("error", 0.0)
