@@ -67,6 +67,11 @@ header { display: flex; align-items: center; gap: 3vw; height: var(--top-h); pad
 #inputs .input { display: flex; align-items: center; gap: .8vh; }
 #inputs .glyph { height: 4.4vh; }
 #inputs .mouse .glyph, #inputs .remote .glyph { height: 3.4vh; }
+/* The remote and the mouse are narrow drawings in a square box (24 and 32 of
+   64 units with the stroke): trim the empty sides so they sit as close to the
+   clock and their neighbours as a pad does. */
+#inputs .remote .glyph { margin: 0 -1.06vh; }
+#inputs .mouse .glyph { margin: 0 -.85vh; }
 #inputs .none .glyph { opacity: .3; }
 #inputs .words { margin-left: .6vh; font-size: 2.6vh; }
 /* The battery's 4 bars, also on the Bluetooth card's rows. */
