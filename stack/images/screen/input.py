@@ -102,6 +102,11 @@ WORKER_TICK_S = 0.5
 # How often the root size is re-read, so a TV mode change does not scale every
 # coordinate to the old size (M7).
 SIZE_CHECK_S = 1.0
+# How often the worker checks that the dead keys are still mapped. Xwayland
+# loads a new keymap after the daemon starts (seen on the TV), which wipes them;
+# mapping one again only at the press lost that accent, since clients fetch the
+# new keymap after the key has gone by.
+DEAD_CHECK_S = 1.0
 # How many datagrams may wait for the worker. A stalled worker (Xwayland or
 # Gamescope hung) must not queue minutes of stale input into a capped container.
 QUEUE_LIMIT = 512
@@ -598,6 +603,7 @@ class Input:
         for (mark, keysym), keycode in zip(DEAD_KEYSYMS.items(), free[SPARE_KEYCODES:]):
             backend.remap(keycode, (keysym,))
             self.dead_keycodes[mark] = keycode
+        self.dead_checked = self.clock()
 
     # --- per-device state ---------------------------------------------------
 
@@ -690,14 +696,20 @@ class Input:
         code = self.dead_keycodes.get(parts[0])
         if code is None:
             return None
-        keysym = DEAD_KEYSYMS[parts[0]]
+        return code if self.ensure_dead_key(parts[0], code) else None
+
+    def ensure_dead_key(self, mark: str, code: int) -> bool:
+        """Whether `code` holds the dead key for `mark`, mapping it again when a
+        new keymap left the keycode empty. A keycode the keymap has since given
+        something else is left alone."""
+        keysym = DEAD_KEYSYMS[mark]
         levels = self.backend.levels(code)
-        if levels[:1] != (keysym,):
-            if any(levels):
-                return None
-            # A new keymap (a keyboard plugged into the compositor) dropped it.
-            self.backend.remap(code, (keysym,))
-        return code
+        if levels[:1] == (keysym,):
+            return True
+        if any(levels):
+            return False
+        self.backend.remap(code, (keysym,))
+        return True
 
     def type_dead(self, device, dead: int, code: int, shift: bool) -> None:
         # The dead key goes without Shift (Shift with it did not compose); the
@@ -757,9 +769,15 @@ class Input:
 
     def tick(self) -> None:
         """Work that is due with no datagram: the spare mappings go back after
-        SPARE_HOLD_S without text, never in the same burst as the press."""
-        if self.spare_deadline is not None and self.clock() >= self.spare_deadline:
+        SPARE_HOLD_S without text, never in the same burst as the press, and a
+        dead key a new keymap dropped is mapped again before anyone types."""
+        now = self.clock()
+        if self.spare_deadline is not None and now >= self.spare_deadline:
             self.clear_spares()
+        if now - self.dead_checked >= DEAD_CHECK_S:
+            self.dead_checked = now
+            for mark, code in self.dead_keycodes.items():
+                self.ensure_dead_key(mark, code)
 
     def clear_spares(self) -> None:
         self.spare_deadline = None

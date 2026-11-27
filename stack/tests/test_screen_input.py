@@ -424,6 +424,23 @@ def test_a_dead_key_a_new_keymap_dropped_is_mapped_again(inp, x):
                        ("key", 38, True), ("key", 38, False)]
 
 
+def test_the_worker_tick_maps_dropped_dead_keys_before_anyone_types(x, clock):
+    # Xwayland loaded a new keymap after the daemon started and wiped them.
+    inp = make(x, clock=clock)
+    del x.keymap[189]
+    x.keymap[188] = (0x7A,)  # given away: left alone
+    clock.now = 0.5
+    inp.tick()
+    assert x.calls == []
+    clock.now = 1.0
+    inp.tick()
+    assert x.calls == [("remap", 189, (0xFE53,))]
+    x.calls.clear()
+    clock.now = 2.0
+    inp.tick()
+    assert x.calls == []
+
+
 def test_a_dead_keycode_the_keymap_gave_away_is_left_alone(inp, x):
     x.keymap[189] = (0x7A,)
     feed(inp, op="text", text="\u00e3")
