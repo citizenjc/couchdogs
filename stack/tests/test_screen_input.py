@@ -41,7 +41,7 @@ class FakeX:
         self.clock = None
         # Free keycodes, highest first: the spare path picks from them, so they
         # must stay free unless something maps them.
-        self.spares = [200, 199, 198, 197, 196, 195, 194, 193, 192]
+        self.spares = list(range(200, 185, -1))
         for code, levels in ((38, (0x61, 0x41)), (56, (0x62, 0x42)), (36, (0xFF0D,)),
                              (50, (0xFFE1,)), (62, (0xFFE2,)), (10, (0x31, 0x21))):
             self.keymap[code] = levels
@@ -104,6 +104,15 @@ class FakeClock:
         self.now += seconds
 
 
+def make(x, **kwargs):
+    """An Input on `x`, with the dead keys it maps at start left out of the
+    calls, so a test sees only what its own datagrams do."""
+    inp = screen_input.Input(x, **kwargs)
+    x.calls.clear()
+    x.timeline.clear()
+    return inp
+
+
 @pytest.fixture
 def x():
     return FakeX()
@@ -114,7 +123,7 @@ def clock():
 
 @pytest.fixture
 def inp(x):
-    return screen_input.Input(x)
+    return make(x)
 
 @pytest.fixture
 def logged(monkeypatch):
@@ -225,7 +234,7 @@ def test_text_holds_shift_for_a_shifted_level(inp, x):
                        ("key", 50, False)]
 
 def test_text_remaps_a_spare_keycode_for_a_character_the_keyboard_lacks(x, clock):
-    inp = screen_input.Input(x, clock=clock)
+    inp = make(x, clock=clock)
     feed(inp, op="text", text="\u20ac")  # the euro sign: no key on this keyboard
     keysym = 0x01000000 + 0x20AC  # X's Unicode keysym range
     # The mapping stays: clients fetch the keymap asynchronously, so reverting in
@@ -235,7 +244,7 @@ def test_text_remaps_a_spare_keycode_for_a_character_the_keyboard_lacks(x, clock
 
 
 def test_a_spare_keycode_goes_back_after_two_seconds_without_text(x, clock):
-    inp = screen_input.Input(x, clock=clock)
+    inp = make(x, clock=clock)
     feed(inp, op="text", text="\u20ac")
     x.calls.clear()
     # Another op a second later: still inside the hold, so nothing is reverted.
@@ -250,7 +259,7 @@ def test_a_spare_keycode_goes_back_after_two_seconds_without_text(x, clock):
 
 
 def test_the_worker_tick_reverts_it_with_no_op_at_all(x, clock):
-    inp = screen_input.Input(x, clock=clock)
+    inp = make(x, clock=clock)
     feed(inp, op="text", text="\u20ac")
     x.calls.clear()
     clock.now = 3.0
@@ -263,25 +272,25 @@ def test_the_worker_tick_reverts_it_with_no_op_at_all(x, clock):
 
 
 def test_the_spare_keycodes_rotate(x, clock):
-    inp = screen_input.Input(x, clock=clock, sleep=clock.sleep)
+    inp = make(x, clock=clock, sleep=clock.sleep)
     euro = 0x01000000 + 0x20AC
-    feed(inp, op="text", text="\u20ac\u00e7")
+    feed(inp, op="text", text="\u20ac\u00df")
     # Two different characters take two keycodes, so the first one's mapping is
     # not pulled out from under a client that has not fetched it yet.
     assert [call for call in x.calls if call[0] == "remap"] == [("remap", 200, (euro,)),
-                                                               ("remap", 199, (0xE7,))]
+                                                               ("remap", 199, (0xDF,))]
     # Neither of those slots had been pressed before, so no wait was needed.
     assert clock.slept == []
 
 
 def test_a_slot_already_holding_the_character_is_reused(x, clock):
-    inp = screen_input.Input(x, clock=clock, sleep=clock.sleep)
+    inp = make(x, clock=clock, sleep=clock.sleep)
     euro = 0x01000000 + 0x20AC
-    feed(inp, op="text", text="\u20ac\u00e7\u20ac")
+    feed(inp, op="text", text="\u20ac\u00df\u20ac")
     # The third character is the first one again, so slot 200 is used as it is:
     # two mappings, not three, and no wait on its own keysym.
     assert [call for call in x.calls if call[0] == "remap"] == [("remap", 200, (euro,)),
-                                                               ("remap", 199, (0xE7,))]
+                                                               ("remap", 199, (0xDF,))]
     assert clock.slept == []
 
 
@@ -291,8 +300,8 @@ def test_a_burst_of_spare_characters_never_reuses_a_slot_too_soon(x, clock):
     # press must be old enough for the clients to have fetched its keysym before it
     # is rewritten, or the earlier character resolves as the later one (I-B).
     x.clock = clock
-    inp = screen_input.Input(x, clock=clock, sleep=clock.sleep)
-    chars = "\u20ac\u00e7\u00e3\u00f5\u00e1\u00e9\u00ed\u00f3\u00fa"
+    inp = make(x, clock=clock, sleep=clock.sleep)
+    chars = "\u20ac\u00df\u00f8\u00e6\u0142\u00f0\u00fe\u0153\u00bf"
     assert len(set(chars)) == 9
     feed(inp, op="text", text=chars)
 
@@ -350,25 +359,84 @@ def test_text_lifts_a_held_right_shift_too(inp, x):
 
 
 def test_a_spare_character_lifts_a_held_shift_too(x, clock):
-    # A spare keycode mapped to "ç" is one keysym at level 0, but Shift gives its
-    # capital: with Shift still down the app would get "Ç" (the review's m3).
-    inp = screen_input.Input(x, clock=clock, sleep=clock.sleep)
+    # A spare keycode mapped to "ø" is one keysym at level 0, but Shift gives its
+    # capital: with Shift still down the app would get "Ø" (the review's m3).
+    inp = make(x, clock=clock, sleep=clock.sleep)
     feed(inp, op="key", vk=0x10, down=True, dev="pad")
     x.calls.clear()
-    feed(inp, op="text", text="\u00e7", dev="pad")
-    assert x.calls == [("remap", 200, (0xE7,)), ("key", 50, False),
+    feed(inp, op="text", text="\u00f8", dev="pad")
+    assert x.calls == [("remap", 200, (0xF8,)), ("key", 50, False),
                        ("key", 200, True), ("key", 200, False), ("key", 50, True)]
 
 
 def test_a_character_on_a_second_group_goes_through_a_spare_keycode(x, clock):
-    # "õ" is the third level of its key here (a group a plain shift cannot reach),
+    # "ø" is the third level of its key here (a group a plain shift cannot reach),
     # so typing it as the level-0 symbol would be wrong (the review's M4).
-    x.keymap[90] = (0x6F, 0x4F, 0xF5, 0xD5)
+    x.keymap[90] = (0x6F, 0x4F, 0xF8, 0xD8)
     for keysym in x.keymap[90]:
         x.codes[keysym] = 90
-    inp = screen_input.Input(x, clock=clock)
-    feed(inp, op="text", text="\u00f5")
-    assert x.calls == [("remap", 200, (0xF5,)), ("key", 200, True), ("key", 200, False)]
+    inp = make(x, clock=clock)
+    feed(inp, op="text", text="\u00f8")
+    assert x.calls == [("remap", 200, (0xF8,)), ("key", 200, True), ("key", 200, False)]
+
+
+# The dead keys, below the spare pool: grave 192, acute 191, circumflex 190,
+# tilde 189, diaeresis 188, cedilla 187.
+
+def test_start_maps_one_dead_key_per_mark_below_the_spare_pool(x):
+    screen_input.Input(x)
+    assert x.calls == [("remap", 192, (0xFE50,)), ("remap", 191, (0xFE51,)),
+                       ("remap", 190, (0xFE52,)), ("remap", 189, (0xFE53,)),
+                       ("remap", 188, (0xFE57,)), ("remap", 187, (0xFE5B,))]
+
+
+def test_an_accented_letter_is_its_dead_key_then_the_letter(inp, x):
+    # Chromium inserted nothing for "ã" on a spare keycode, but composes the
+    # dead tilde and "a" (seen on the TV, 2026-11-27).
+    feed(inp, op="text", text="\u00e3")
+    assert x.calls == [("key", 189, True), ("key", 189, False),
+                       ("key", 38, True), ("key", 38, False)]
+
+
+def test_a_capital_takes_shift_on_the_letter_not_on_the_dead_key(inp, x):
+    feed(inp, op="text", text="\u00c1")
+    assert x.calls == [("key", 191, True), ("key", 191, False), ("key", 50, True),
+                       ("key", 38, True), ("key", 38, False), ("key", 50, False)]
+
+
+def test_a_dead_key_lifts_a_held_shift(inp, x):
+    feed(inp, op="key", vk=0x10, down=True, dev="pad")
+    x.calls.clear()
+    feed(inp, op="text", text="\u00e1", dev="pad")
+    assert x.calls == [("key", 50, False), ("key", 191, True), ("key", 191, False),
+                       ("key", 38, True), ("key", 38, False), ("key", 50, True)]
+
+
+def test_an_accented_letter_with_no_key_for_its_letter_takes_a_spare(inp, x):
+    feed(inp, op="text", text="\u00e9")  # no "e" key on this keyboard
+    assert x.calls == [("remap", 200, (0xE9,)), ("key", 200, True), ("key", 200, False)]
+
+
+def test_a_dead_key_a_new_keymap_dropped_is_mapped_again(inp, x):
+    del x.keymap[189]
+    feed(inp, op="text", text="\u00e3")
+    assert x.calls == [("remap", 189, (0xFE53,)), ("key", 189, True), ("key", 189, False),
+                       ("key", 38, True), ("key", 38, False)]
+
+
+def test_a_dead_keycode_the_keymap_gave_away_is_left_alone(inp, x):
+    x.keymap[189] = (0x7A,)
+    feed(inp, op="text", text="\u00e3")
+    assert x.calls == [("remap", 200, (0xE3,)), ("key", 200, True), ("key", 200, False)]
+
+
+def test_dead_key_parts():
+    assert screen_input.dead_key_parts("\u00e3") == ("\u0303", "a")
+    assert screen_input.dead_key_parts("\u00c7") == ("\u0327", "C")
+    assert screen_input.dead_key_parts("\u00fc") == ("\u0308", "u")
+    assert screen_input.dead_key_parts("\u00f8") is None  # no decomposition
+    assert screen_input.dead_key_parts("\u01ce") is None  # caron: no dead key mapped
+    assert screen_input.dead_key_parts("a") is None
 
 
 def test_the_key_table_has_the_iso_and_function_keys():
@@ -548,7 +616,7 @@ def test_release_ends_a_touch_gesture(inp, x):
 def test_the_screen_size_is_read_again_on_a_point(x, clock):
     # A TV mode change moves every fraction if the size is kept from the start
     # (the review's M7). Once a second is enough.
-    inp = screen_input.Input(x, clock=clock)
+    inp = make(x, clock=clock)
     feed(inp, op="abs", x=0.5, y=0.5)
     assert x.calls == [("move_abs", 640, 360)]
     x.width, x.height = 1920, 1080
@@ -579,7 +647,7 @@ def test_bind_replaces_a_stale_file_and_opens_the_socket(tmp_path):
         sender = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
         try:
             sender.sendto(b'{"op":"abs","x":0.5,"y":0.5}', str(path))
-            daemon = screen_input.Daemon(screen_input.Input(FakeX()))
+            daemon = screen_input.Daemon(make(FakeX()))
             daemon.handle(sock.recv(screen_input.MAX_DATAGRAM))
             assert daemon.input.backend.calls == [("move_abs", 640, 360)]
         finally:
@@ -599,7 +667,7 @@ def test_a_datagram_over_4k_is_not_a_datagram(tmp_path):
         finally:
             sender.close()
         assert len(text) == screen_input.MAX_DATAGRAM
-        daemon = screen_input.Daemon(screen_input.Input(FakeX()))
+        daemon = screen_input.Daemon(make(FakeX()))
         assert daemon.handle(text) is False  # truncated: not JSON any more
     finally:
         sock.close()
@@ -610,7 +678,7 @@ def test_the_reader_empties_the_socket_into_a_queue(tmp_path):
     import threading
     path = tmp_path / "input.sock"
     sock = screen_input.bind(path)
-    inp = screen_input.Input(FakeX())
+    inp = make(FakeX())
     daemon = screen_input.Daemon(inp)
     reader = threading.Thread(target=daemon.read_forever, args=(sock,), daemon=True)
     reader.start()
@@ -636,7 +704,7 @@ def test_the_reader_empties_the_socket_into_a_queue(tmp_path):
 
 
 def test_a_bad_datagram_is_still_one_line(tmp_path):
-    daemon = screen_input.Daemon(screen_input.Input(FakeX()))
+    daemon = screen_input.Daemon(make(FakeX()))
     daemon.queue.put(b"not json")
     daemon.queue.put(b"not json")
     assert daemon.handle(daemon.queue.get()) is False
@@ -780,7 +848,7 @@ def routed(clock, logged):
         return opened[name]
 
     router = screen_input.Router(screen, opener, clock=clock)
-    return screen_input.Input(router), screen, opened, clock
+    return make(router), screen, opened, clock
 
 
 def test_with_nothing_named_the_pointer_stays_on_the_screen(routed):

@@ -53,6 +53,7 @@ import socket
 import sys
 import threading
 import time
+import unicodedata
 from pathlib import Path
 
 # The screen's run directory: the volume the server and the screen share. Not
@@ -82,6 +83,20 @@ SPARE_KEYCODES = 8
 # (I2), so a keycode must not change under a press that just happened. Eight slots
 # make this rare; the wait is xdotool's own answer to the same race.
 SPARE_REMAP_HOLD_S = 0.08
+# Chromium (every TV app: YouTube, Plex, Steam's CEF) types nothing for a spare
+# keycode: it sends a keydown for "í" and never inserts it. It does compose a dead
+# key followed by a letter, so an accented Latin letter is typed that way: the
+# combining mark's dead keysym, then the base letter's own key. Each dead key has
+# a keycode of its own at level 0 (Shift with a dead key did not compose), mapped
+# once at start so no app holds a keymap from before it.
+DEAD_KEYSYMS = {
+    "̀": 0xFE50,  # dead_grave
+    "́": 0xFE51,  # dead_acute
+    "̂": 0xFE52,  # dead_circumflex
+    "̃": 0xFE53,  # dead_tilde
+    "̈": 0xFE57,  # dead_diaeresis
+    "̧": 0xFE5B,  # dead_cedilla
+}
 # How often the worker wakes with no datagram, to revert a spare keycode.
 WORKER_TICK_S = 0.5
 # How often the root size is re-read, so a TV mode change does not scale every
@@ -154,6 +169,16 @@ def keysym_for(char: str) -> int:
     Unicode's 0x01000000 + code point range (as xdotool and Xlib do it)."""
     code = ord(char)
     return code if 0x20 <= code <= 0xFF else 0x01000000 + code
+
+
+def dead_key_parts(char: str):
+    """(combining mark, base letter) for a letter a dead key composes, such as
+    "ã" -> ("\\u0303", "a"), or None. Only an ASCII letter with one of the marks
+    in DEAD_KEYSYMS: those are the keys the keyboard has and the dead keys mapped."""
+    parts = unicodedata.normalize("NFD", char)
+    if len(parts) == 2 and parts[0].isascii() and parts[0].isalpha() and parts[1] in DEAD_KEYSYMS:
+        return parts[1], parts[0]
+    return None
 
 
 def number(value):
@@ -549,8 +574,8 @@ class Input:
         for vk, name in VK_KEYSYMS.items():
             code = backend.keycode_for(backend.keysym(name))
             if code:
-                # Resolved once: the only remapping this daemon does is on a
-                # spare keycode, so a key's own keycode never changes.
+                # Resolved once: the only remapping this daemon does is on a free
+                # keycode (spare or dead), so a key's own keycode never changes.
                 self.keycodes[vk] = code
         self.shift_keycode = backend.keycode_for(backend.keysym("Shift_L"))
         # Either side: a hardware keyboard on the handheld holds Shift_R as readily
@@ -562,10 +587,17 @@ class Input:
         # keymap asynchronously and reverting at once lost the character (I2);
         # it is reverted after SPARE_HOLD_S without text, and the slots are chosen
         # so a mapping is never rewritten just after a press on it.
-        self.spare_pool = list(backend.spare_keycodes(SPARE_KEYCODES))
+        free = list(backend.spare_keycodes(SPARE_KEYCODES + len(DEAD_KEYSYMS)))
+        self.spare_pool = free[:SPARE_KEYCODES]
         self.spare_mapped = {}  # keycode -> keysym now mapped there
         self.spare_pressed = {}  # keycode -> clock time of the last press there
         self.spare_deadline = None
+        # The dead keys take the free keycodes below the spare pool, and keep
+        # them: a dead keysym on a key nobody presses changes nothing else.
+        self.dead_keycodes = {}  # combining mark -> its dead key's keycode
+        for (mark, keysym), keycode in zip(DEAD_KEYSYMS.items(), free[SPARE_KEYCODES:]):
+            backend.remap(keycode, (keysym,))
+            self.dead_keycodes[mark] = keycode
 
     # --- per-device state ---------------------------------------------------
 
@@ -615,23 +647,65 @@ class Input:
     # --- text and the spare keycodes ----------------------------------------
 
     def type_char(self, device, char: str) -> None:
+        own = self.own_key(char)
+        if own is None:
+            dead = self.dead_key_for(char)
+            if dead is not None:
+                self.type_dead(device, dead, *self.own_key(dead_key_parts(char)[1]))
+                return
+            # No key types it, or it sits on a level this keyboard reaches only
+            # with a group switch (M4): a spare keycode says the character itself.
+            self.type_with_spare(device, keysym_for(char))
+            return
+        held = self.lift_shifts(device)
+        self.press_own(*own)
+        self.restore_shifts(held)
+
+    def own_key(self, char: str):
+        """(keycode, shift) for a character on this keyboard's first two levels,
+        or None: odd levels need shift ("a" is level 0, "A" level 1)."""
         keysym = keysym_for(char)
         code = self.backend.keycode_for(keysym)
         levels = self.backend.levels(code) if code else ()
         if not code or keysym not in levels or levels.index(keysym) >= 2:
-            # No key types it, or it sits on a level this keyboard reaches only
-            # with a group switch (M4): a spare keycode says the character itself.
-            self.type_with_spare(device, keysym)
-            return
-        # Odd levels need shift ("a" is level 0, "A" level 1).
-        shift = levels.index(keysym) % 2 == 1 and bool(self.shift_keycode)
-        held = self.lift_shifts(device)
+            return None
+        return code, levels.index(keysym) % 2 == 1 and bool(self.shift_keycode)
+
+    def press_own(self, code: int, shift: bool) -> None:
         if shift:
             self.backend.key(self.shift_keycode, True)
         self.backend.key(code, True)
         self.backend.key(code, False)
         if shift:
             self.backend.key(self.shift_keycode, False)
+
+    def dead_key_for(self, char: str):
+        """The keycode of the dead key that composes `char` with its base
+        letter, or None (no such mark, no keycode for it, or no key for the
+        letter). A keycode the keymap has since given something else is left
+        alone: then the spare path types the character."""
+        parts = dead_key_parts(char)
+        if parts is None or self.own_key(parts[1]) is None:
+            return None
+        code = self.dead_keycodes.get(parts[0])
+        if code is None:
+            return None
+        keysym = DEAD_KEYSYMS[parts[0]]
+        levels = self.backend.levels(code)
+        if levels[:1] != (keysym,):
+            if any(levels):
+                return None
+            # A new keymap (a keyboard plugged into the compositor) dropped it.
+            self.backend.remap(code, (keysym,))
+        return code
+
+    def type_dead(self, device, dead: int, code: int, shift: bool) -> None:
+        # The dead key goes without Shift (Shift with it did not compose); the
+        # capital comes from Shift on the letter, as on a real keyboard.
+        held = self.lift_shifts(device)
+        self.backend.key(dead, True)
+        self.backend.key(dead, False)
+        self.press_own(code, shift)
         self.restore_shifts(held)
 
     def lift_shifts(self, device):
