@@ -1900,17 +1900,18 @@ function wizardDone(installing) {
 
 // Settings > Help & about (ADR 0033): the gestures as a legend, for the person
 // who never had them told. Every home gets the same list and it names no
-// device kinds: a pad is a pad, on the TV too.
+// device kinds: a pad is a pad, on the TV too. Leaving a joined screen is what
+// Home does there, so it sits on the Home row, not in a note under the legend.
 const GESTURES = [
-  [["Guide"], "Hold for Home"],
-  [["Select"], "Hold alone 1 s for Home"],
-  [["Esc"], "Hold alone 1 s for Home, on a keyboard"],
+  [["Guide"], "Hold for Home, or to leave a screen you joined"],
+  [["Select"], "Hold alone 1 s, the same as Guide"],
+  [["Esc"], "Hold alone 1 s on a keyboard, the same as Guide"],
   [["A", "B"], "Open, back"],
   [["Start"], "Options"],
 ];
 function openHelp() {
   open({ kind: "controls", title: "Help & about", gestures: GESTURES,
-         after: ["On a screen you joined, Home leaves it."].concat(aboutLines()).join("\n"),
+         after: aboutLines().join("\n"),
          items: [{ label: "OK", run: () => {} }], sel: 0 });
 }
 

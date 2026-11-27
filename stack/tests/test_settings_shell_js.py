@@ -325,9 +325,11 @@ def test_help_and_about_explains_the_gestures(page):
     assert controls["kind"] == "controls"  # a legend of key chips, not a text block
     keys = {key for chips, _ in controls["gestures"] for key in chips}
     assert {"Guide", "Select", "Esc", "A", "B", "Start"} <= keys
-    # The gesture words only: the version line below them is not a gesture.
-    words = " ".join(w for _, w in controls["gestures"]) + " " + controls["after"].split("\n")[0]
+    # Leaving a joined screen is a gesture row like the rest (the owner: a note
+    # under the legend read as disjointed), and the text below is only About.
+    words = " ".join(w for _, w in controls["gestures"])
     assert "1 s" in words and "Home" in words and "joined" in words
+    assert "joined" not in controls["after"]
     # All homes are equal: the same gestures everywhere, so neither a device kind
     # nor the TV is named (ADR 0029, 0032, 0033).
     for word in ("handheld", "phone", "tablet", "laptop", "PC", "TV"):
@@ -443,8 +445,7 @@ def test_the_clock_uses_hour_cycle_and_redraws_at_once():
 
 def test_help_and_about_names_the_version_and_the_household_page(page):
     # The owner: Controls and About only explain, so they are one row.
-    assert page["controls"]["after"] == ("On a screen you joined, Home leaves it.\n"
-                                         "Version v0.3.0\nLAN page: this machine's address, port 8970")
+    assert page["controls"]["after"] == "Version v0.3.0\nLAN page: this machine's address, port 8970"
     assert page["controls"]["items"] == ["OK"]
     # WEB_URL, when the household set one, is the address it can be opened at.
     assert page["aboutUrl"].endswith("Version v0.3.0\nLAN page: http://media.lan:8970")
