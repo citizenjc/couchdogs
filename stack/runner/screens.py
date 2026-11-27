@@ -783,11 +783,15 @@ class Screens:
         return view
 
     def _version(self) -> str | None:
-        """The image's recorded commit, else the tag this install runs; None when
-        Docker cannot be asked (the caller then caches nothing).
+        """What Settings calls this install's version; None when Docker cannot
+        be asked (the caller then caches nothing).
 
-        Images published today carry no revision label, so a clone reads its tag
-        ("local") and a published install its version tag.
+        A release image says its version (`org.opencontainers.image.version`,
+        set by CI's metadata-action, e.g. "1.2.0"); an image built from a clone
+        or by a host rollout says the commit it came from (`...revision`, which
+        CI also sets, so the version wins), shortened as git does. Without
+        either, the tag this install runs ("local" or "latest") is all there is.
+        Only a number counts as a version: a manual CI run labels the branch name.
         """
         try:
             info = self.docker.image_inspect(core_image("runner", self.env)) or {}
@@ -795,9 +799,12 @@ class Screens:
             log(f"about: {e}")
             return None
         labels = (info.get("Config") or {}).get("Labels") or {}
+        version = str(labels.get("org.opencontainers.image.version") or "").strip()
+        if re.fullmatch(r"\d+\.\d+\.\d+\S*", version):
+            return version
         revision = str(labels.get("org.opencontainers.image.revision") or "").strip()
         if revision:
-            return revision[:12]
+            return revision[:7]
         return (self.env.get("IMAGE_TAG") or "").strip() or "unknown"
 
     def _device_joins(self, device: str) -> list[dict]:

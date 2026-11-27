@@ -287,8 +287,12 @@ def test_voice():
 
 def test_runner_and_padd_images_build_from_stack():
     for name in ("runner", "padd"):
-        build = SERVICES[f"{name}-image"]["build"]
+        build = dict(SERVICES[f"{name}-image"]["build"])
+        labels = build.pop("labels", {})
         assert build == {"context": ".", "dockerfile": f"{name}/Dockerfile"}, name
+    # Settings shows the runner's commit as the version of a built install.
+    assert labels == {} and SERVICES["runner-image"]["build"]["labels"] == {
+        "org.opencontainers.image.revision": "${COUCHDOGS_REVISION:-}"}
     # stack/ can hold Wolf's data and saves (./data): the context sends only
     # what the two Dockerfiles copy.
     rules = [l for l in (STACK / ".dockerignore").read_text().splitlines() if l and not l.startswith("#")]

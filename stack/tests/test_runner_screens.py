@@ -1777,6 +1777,27 @@ def test_about_does_not_cache_a_failed_inspect(server, screens, docker):
     assert code == 200 and home["about"]["version"] == "local"
 
 
+def test_about_names_a_release_by_number_and_a_build_by_its_commit(server, screens, docker):
+    # Settings showed "Version local" on a host-built install: the commit says
+    # which code runs, and a release says its number even though CI labels the
+    # commit too. A manual CI run labels the branch name, which is no version.
+    runner = "couchdogs-runner:local"
+    docker.images.add(runner)
+    cases = [
+        ({"org.opencontainers.image.revision": "de3998f1c2a4b5d6e7f8"}, "de3998f"),
+        ({"org.opencontainers.image.version": "1.2.0",
+          "org.opencontainers.image.revision": "de3998f1c2a4b5d6e7f8"}, "1.2.0"),
+        ({"org.opencontainers.image.version": "main",
+          "org.opencontainers.image.revision": "de3998f1c2a4b5d6e7f8"}, "de3998f"),
+        ({}, "local"),
+    ]
+    for labels, shown in cases:
+        docker.image_labels[runner] = labels
+        screens._about_view = None
+        code, home = request(server + "/home")
+        assert code == 200 and home["about"]["version"] == shown, labels
+
+
 def test_about_does_not_hold_the_screens_lock_across_the_inspect(screens, docker):
     # It is a Docker call: holding the screens lock across it would stall every
     # join and home on other threads (ADR 0029 review M7). A slow inspect must

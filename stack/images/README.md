@@ -44,7 +44,7 @@ The build services live in `stack/compose.build.yml`, not in `compose.yml` (an i
 ```bash
 cd stack
 b="docker buildx build --builder couchdogs-builder --load"
-$b -t couchdogs-runner:local -f runner/Dockerfile .
+$b -t couchdogs-runner:local -f runner/Dockerfile --label org.opencontainers.image.revision="$(git rev-parse HEAD)" .
 $b -t couchdogs-padd:local -f padd/Dockerfile .
 $b -t couchdogs-server:local server
 $b -t couchdogs-shell:local -f shell/kiosk/Dockerfile --build-context hooks=images/base shell
