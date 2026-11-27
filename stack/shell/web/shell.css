@@ -202,14 +202,15 @@ h1 .dogs { color: var(--dogs); }
                     border-top: .4vh solid; }
 
 /* Cards: the options menu, the start card, questions and errors. The page
-   behind is dimmed with a plain translucent layer; the card centres in the
-   space above the bottom bar. */
+   behind is dimmed with a plain translucent layer; the card centres on the
+   screen, kept clear of the bottom bar by the same padding at top and bottom
+   (padding only at the bottom put every card 5vh above the middle). */
 /* The overlay is always in the tree, hidden by opacity and visibility, so a
    card can also fade out: display: none cannot animate (ADR 0033). Hidden, it
    takes no touch or click. */
 #overlay { position: fixed; z-index: 1; top: 0; left: 0; right: 0; bottom: 0; display: flex; align-items: center;
            justify-content: center; background: rgba(0, 0, 0, .65);
-           padding: 0 0 var(--bar-h); opacity: 0; visibility: hidden;
+           padding: var(--bar-h) 0; opacity: 0; visibility: hidden;
            transition: opacity .16s ease-out, visibility 0s linear .16s; }
 #overlay.open, #overlay.closing { visibility: visible; }
 #overlay.open { opacity: 1; transition: opacity .18s ease-out; }
