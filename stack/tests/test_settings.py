@@ -237,6 +237,18 @@ def test_voice_languages_default_empty_and_round_trip(tmp_path):
     assert s.voice_languages() == ["en", "pt"]
 
 
+def test_voice_remote_is_false_until_set_and_then_stays(tmp_path):
+    path = tmp_path / "settings.json"
+    s = Settings(path)
+    assert s.voice_remote() is False
+    s.set_voice_remote()
+    s.set_voice_remote()
+    assert Settings(path).voice_remote() is True
+    assert json.loads(path.read_text()) == {"voice_remote": True}
+    path.write_text('{"voice_remote": "yes"}')
+    assert s.voice_remote() is False
+
+
 def test_a_bad_voice_languages_value_falls_back_and_logs_once(tmp_path, capsys):
     path = tmp_path / "settings.json"
     path.write_text('{"voice_languages": ["xx"]}')

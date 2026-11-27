@@ -1817,14 +1817,15 @@ def test_the_household_settings_ride_on_every_home(server, screens, env):
     screens.open(DEVICE, 1280, 720, 60, name="Handheld")
     code, home = request(server + "/home")
     assert code == 200
-    assert home["settings"] == {"group_by_kind": False, "clock": "24h", "voice_languages": []}
+    assert home["settings"] == {"group_by_kind": False, "clock": "24h", "voice_languages": [],
+                                "voice_remote": False}
     # The runner image's tag is the version here (a clone: ADR 0029); the LAN
     # page's port comes from WEB_PORT, and WEB_URL names the address when set.
     assert home["about"] == {"version": "local", "web": {"port": 8970, "address": None}}
 
     code, device_home = request(server + f"/screens/{DEVICE}/home")
     assert code == 200 and device_home["settings"] == {"group_by_kind": False, "clock": "24h",
-                                                       "voice_languages": []}
+                                                       "voice_languages": [], "voice_remote": False}
     assert device_home["about"] == home["about"]
     # The device's own name for its Settings page; the TV-only rows key on "tv".
     assert device_home["name"] == "Handheld" and "tv" not in device_home
@@ -1836,7 +1837,7 @@ def test_any_home_sets_the_household_settings_and_every_other_home_hears(server,
     screens.open(DEVICE, 1280, 720, 60, name="Handheld")
     code, home = request(server + "/settings", "POST", {"group_by_kind": True, "clock": "12h"})
     assert code == 200 and home["settings"] == {"group_by_kind": True, "clock": "12h",
-                                                 "voice_languages": []}
+                                                 "voice_languages": [], "voice_remote": False}
     # Written where a restart finds them, like the join setting.
     assert screens.settings.group_by_kind() is True and screens.settings.clock() == "12h"
     fresh = screens_mod.Screens(env, docker, screens.padd, clock=screens.clock, tv=screens.tv)

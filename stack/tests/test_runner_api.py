@@ -311,6 +311,10 @@ def test_get_voice_and_post_settings_voice_languages(tmp_path):
         assert request(url + "/settings", "POST",
                        {"voice_languages": five + ["it"]})[0] == 400
         assert request(url + "/voice") == (200, {"languages": five})
+        # The voice service's report of a mic remote reaches every home.
+        assert request(url + "/home")[1]["settings"]["voice_remote"] is False
+        assert request(url + "/voice", "POST", {}) == (200, {"voice_remote": True})
+        assert request(url + "/home")[1]["settings"]["voice_remote"] is True
     finally:
         srv.shutdown()
         srv.server_close()

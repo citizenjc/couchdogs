@@ -63,6 +63,8 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       disconnect or forget a listed device;
                                       the list after it.
                                       Also under /screens/<device>/bluetooth
+  POST /voice {}                      a remote with a mic is ready (the voice
+                                      service): Settings shows Voice search
   POST /settings {joinable}           true | false: "Others can join this screen"
                                       (ADR 0027); off ends the joins there.
                                       {group_by_kind}, {clock: "24h"|"12h"} and
@@ -553,6 +555,14 @@ def make_api(runner: Runner, host: str, port: int, screens: Screens | None = Non
                 except (RunnerError, ScreenError) as e:
                     return self.reply(400, {"error": str(e)})
                 return self.household(owner, "/household/" + action)
+            if self.path == "/voice":
+                # The voice service had a remote with a mic ready: from now on
+                # Settings shows Voice search on every home.
+                try:
+                    registry().settings.set_voice_remote()
+                except OSError as e:
+                    return self.reply(500, {"error": str(e)})
+                return self.reply(200, {"voice_remote": True})
             if self.path == "/notify":
                 return self.notify_screen(registry(), "tv")
             if BLUETOOTH_PATH.match(self.path):

@@ -757,7 +757,8 @@ class Screens:
         """The household values every home carries (ADR 0029): the page groups
         its apps by kind and draws the clock from these."""
         return {"group_by_kind": self.settings.group_by_kind(), "clock": self.settings.clock(),
-                "voice_languages": self.settings.voice_languages()}
+                "voice_languages": self.settings.voice_languages(),
+                "voice_remote": self.settings.voice_remote()}
 
     def _about(self) -> dict:
         """Settings > About (ADR 0029), read only: the version this install runs

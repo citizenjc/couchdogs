@@ -294,6 +294,6 @@ h1 .dogs { color: var(--dogs); }
               font: 700 2.6vh Quicksand, system-ui, sans-serif;
               transition: background-color .12s ease-out, color .12s; }
 #card .kind.on { background: var(--focus); color: var(--text); }
-/* The Voice languages card's focused chip: the pad walks these, so the one A
+/* The Voice search card's focused chip: the pad walks these, so the one A
    would toggle has a ring of its own even when it is not yet picked. */
 #card .kind.sel { outline: .4vh solid var(--text); outline-offset: .2vh; }

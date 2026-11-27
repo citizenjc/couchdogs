@@ -367,7 +367,16 @@ def main() -> None:
         except Exception as e:
             log(f"gone failed ({e.__class__.__name__})")
 
-    bluez = Bluez(bus_control, bus_audio, bus_gone, log)
+    def remote_ready(remote: str) -> None:
+        # Its own thread: a slow runner must not hold up the Bluetooth loop.
+        def report() -> None:
+            try:
+                http("POST", RUNNER_URL + "/voice", {})
+            except OSError:
+                pass  # the next connection tells it again
+        threading.Thread(target=report, name="ready", daemon=True).start()
+
+    bluez = Bluez(bus_control, bus_audio, bus_gone, log, remote_ready)
 
     def press(address: str) -> int:
         # The BPR3S never sends START_SEARCH: its mic key is a HID key, which

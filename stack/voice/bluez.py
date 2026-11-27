@@ -147,8 +147,11 @@ class Bluez:
     never waits for a D-Bus call and a call never waits for a signal.
     """
 
-    def __init__(self, on_control, on_audio, on_gone, log):
+    def __init__(self, on_control, on_audio, on_gone, log, on_ready=None):
         self._on_control = on_control
+        # Told each time a remote becomes ready, so the runner learns that the
+        # household has a mic remote. Optional: tests leave it out.
+        self._on_ready = on_ready
         self._on_audio = on_audio
         self._on_gone = on_gone
         self._log = log
@@ -288,6 +291,8 @@ class Bluez:
                 with self._maps_lock:
                     self._ready.add(remote)
                 self._log(f"bluetooth: remote ready: {remote}")
+                if self._on_ready is not None:
+                    self._on_ready(remote)
 
     def _start(self, remote: str, chars: dict) -> bool:
         """Subscribe and ask for the capabilities once per connection. False

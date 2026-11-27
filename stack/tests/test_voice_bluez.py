@@ -253,6 +253,19 @@ def test_remote_ready_and_gone_are_logged_by_object_path():
     assert any(f"remote gone: {DEVICE_PATH}" in line for line in logs)
 
 
+def test_on_ready_is_told_once_per_connection():
+    # The runner learns from it that the household has a mic remote.
+    ready = []
+    service = Bluez(lambda *a: None, lambda *a: None, lambda *a: None,
+                    lambda m: None, ready.append)
+    service._call = FakeCall(objects(), notify_ok=True)
+
+    service._refresh()
+    service._refresh()
+
+    assert ready == [DEVICE_PATH]
+
+
 def test_a_failing_notify_is_logged_once_per_remote():
     logs = []
     service = make(logs=logs)

@@ -32,6 +32,8 @@ const probe = `
     update({ apps: [{ id: "es-de", title: "EmulationStation", running: false }], errors: [], join: [],
              tv: true, joinable: true, settings: { group_by_kind: false, clock: "24h" },
              about: { version: "v0.3.0", web: { port: 8970, address: null } } });
+    // No remote with a mic yet: Voice search would explain nothing usable.
+    out.voiceHidden = !settingsRows().some((r) => r.key === "voice");
 
     // The clock is redrawn when the household changes it, not up to a tick
     // later (a tick is 10 s).
@@ -44,7 +46,8 @@ const probe = `
     out.clockTicks = ticks;
     tick = drawTick;
     update({ apps: [{ id: "es-de", title: "EmulationStation", running: false }], errors: [], join: [],
-             tv: true, joinable: true, settings: { group_by_kind: false, clock: "24h" },
+             tv: true, joinable: true,
+             settings: { group_by_kind: false, clock: "24h", voice_remote: true },
              about: { version: "v0.3.0", web: { port: 8970, address: null } } });
 
     // A page change restarts the enter animation on the page and its header
@@ -75,7 +78,7 @@ const probe = `
     settingsPlay();
     out.posts = calls.filter(([path]) => path === "/api/settings").map(([, body]) => body);
 
-    // Voice languages (remote voice typing): a card of toggle chips, one per
+    // Voice search (remote voice typing): a card of toggle chips, one per
     // code; none reads "Any language", and picking two posts their codes.
     settingsPage.row = rowOf("voice");
     settingsPlay();
@@ -119,7 +122,8 @@ const probe = `
     settingsPlay();
     update({ apps: [{ id: "es-de", title: "EmulationStation", running: false }], errors: [], join: [],
              tv: true, joinable: true,
-             settings: { group_by_kind: false, clock: "24h", voice_languages: ["fr"] },
+             settings: { group_by_kind: false, clock: "24h", voice_languages: ["fr"],
+                         voice_remote: true },
              about: shared.about });
     card.sel = 0;                        // English, beside the polled Français
     calls.length = 0;
@@ -353,7 +357,7 @@ def test_the_page_has_the_rows_the_owner_asked_for(page):
         ["Sign-in code", ""],
         ["Group apps by kind", "Off"],
         ["Clock", "24-hour"],
-        ["Voice languages", "Any language"],
+        ["Voice search", "Any language"],
         ["About", "v0.3.0"],
     ]
 
@@ -369,7 +373,6 @@ def test_a_device_home_has_the_household_rows_and_its_own_name(page):
         ["Sign-in code", ""],
         ["Group apps by kind", "Off"],
         ["Clock", "24-hour"],
-        ["Voice languages", "Any language"],
         ["About", "v0.3.0"],
     ]
     assert page["devicePosts"] == [{"clock": "12h"}]
@@ -392,13 +395,22 @@ def test_the_household_values_are_posted_from_the_page(page):
     assert page["posts"] == [{"group_by_kind": True}, {"clock": "12h"}]
 
 
-def test_the_voice_languages_card_posts_the_codes_and_reads_their_names(page):
+def test_voice_search_waits_for_a_remote_with_a_mic(page):
+    # The owner: the row "assumes everyone knows what it's for, and that they
+    # have a way to input voice". The homes after the probe's voice part carry
+    # no voice_remote either, so their row lists above leave it out too.
+    assert page["voiceHidden"] is True
+
+
+def test_the_voice_search_card_posts_the_codes_and_reads_their_names(page):
     # A card of toggle chips, one per language; none picked reads "Any language",
     # and two picks post both codes and read back as their names.
-    assert page["voice"] == {"title": "Voice languages", "kind": "languages",
+    assert page["voice"] == {"title": "Voice search", "kind": "languages",
                              "value": "Any language",
-                             "text": "What the voice service listens for, up to 5. "
-                                     "Nothing picked: any language."}
+                             "text": "Press the mic on your remote and say what to look for; "
+                                     "the words are typed into the search box. If a search "
+                                     "comes out in the wrong language, pick the languages "
+                                     "you speak."}
     assert page["voicePicked"]["picked"] == ["en", "pt"]
     assert page["voicePicked"]["posts"][-1] == {"voice_languages": ["en", "pt"]}
     assert page["voicePicked"]["value"] == "English, Português"

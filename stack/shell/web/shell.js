@@ -50,7 +50,7 @@ const COLS = 6;
 // Household values from the runner (ADR 0029), read from every home: whether
 // the home and the Store group their apps by kind (Watch, then Play) and which
 // clock the header shows. Recipes keep their kind either way.
-let prefs = { groupByKind: false, clock: "24h", voiceLanguages: [] };
+let prefs = { groupByKind: false, clock: "24h", voiceLanguages: [], voiceRemote: false };
 // The Whisper codes the voice service takes and their names, in the same order
 // as the runner's settings.py. None picked means any language (Task 6).
 const VOICE_LANGUAGES = [
@@ -355,6 +355,7 @@ function noteHousehold(home) {
       ? home.settings.voice_languages.filter((code) => VOICE_LANGUAGES.some(([c]) => c === code))
       : [];
     prefs.voiceLanguages = languages;
+    prefs.voiceRemote = home.settings.voice_remote === true;
     // The card shows the household's list, so another home's change reaches it
     // too; otherwise the next toggle there would post a stale list back.
     if (card && card.kind === "languages"
@@ -1280,8 +1281,13 @@ function settingsRows() {
   if (shared.household) {
     rows.push({ key: "group", label: "Group apps by kind", value: onOff(prefs.groupByKind) });
     rows.push({ key: "clock", label: "Clock", value: prefs.clock === "12h" ? "12-hour" : "24-hour" });
-    rows.push({ key: "voice", label: "Voice languages", value: languageNames(prefs.voiceLanguages),
-                more: true });
+    // Only once the household has a remote with a mic (the voice service told
+    // the runner): without one the row would explain a feature nobody can use.
+    // A pick made before stays visible, so it can still be changed.
+    if (prefs.voiceRemote || prefs.voiceLanguages.length) {
+      rows.push({ key: "voice", label: "Voice search", value: languageNames(prefs.voiceLanguages),
+                  more: true });
+    }
     // Read only: what this install runs, and where the household page is.
     rows.push({ key: "about", label: "About", value: (shared.about || {}).version || "", more: true });
   }
@@ -1375,15 +1381,17 @@ function setHousehold(body, what) {
   api("/api/settings", body).then(update, (e) => fail(what, e));
 }
 
-// Settings > Voice languages (remote voice typing): the codes the voice service
+// Settings > Voice search (remote voice typing): the codes the voice service
 // listens for, a chip each, none picked meaning any language. A pick posts the
 // whole list like the clock does and the row reads the names back.
 function openVoiceLanguages() {
   const picked = (prefs.voiceLanguages || []).filter((code) =>
     VOICE_LANGUAGES.some(([c]) => c === code));
   open({
-    kind: "languages", title: "Voice languages",
-    text: "What the voice service listens for, up to 5. Nothing picked: any language.",
+    kind: "languages", title: "Voice search",
+    text: "Press the mic on your remote and say what to look for; the words are typed "
+      + "into the search box. If a search comes out in the wrong language, pick the "
+      + "languages you speak.",
     picked, sel: 0,
   });
 }

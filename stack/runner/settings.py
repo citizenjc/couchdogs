@@ -8,7 +8,8 @@ For the household (ADR 0029, the TV's Settings page): `group_by_kind` (group
 the home and the Store by Watch and Play, off by default) and `clock` ("24h"
 or "12h", 24h by default, the header clock on every screen). For remote voice
 typing, `voice_languages` is the household's list of Whisper codes, empty for
-any language.
+any language, and `voice_remote` is true once the voice service has had a
+remote with a mic ready (Settings shows its row only from then on).
 
 Per screen too, for the one-time Controls hint (ADR 0033): `hinted`, the screens
 that have already been shown how the gestures work when an app first opened
@@ -154,6 +155,17 @@ class Settings:
                              f"{MAX_VOICE_LANGUAGES} different codes from "
                              f"{', '.join(VOICE_LANGUAGES)}")
         self._set("voice_languages", chosen)
+
+    def voice_remote(self) -> bool:
+        """Whether a remote with a mic has ever been ready: the voice row means
+        nothing to a household without one. Anything but true reads as false."""
+        return self._read().get("voice_remote") is True
+
+    def set_voice_remote(self) -> None:
+        """Remembers that a mic remote was ready. Written once: the voice
+        service reports every connection, and the file need not change again."""
+        if not self.voice_remote():
+            self._set("voice_remote", True)
 
     def _set(self, name: str, value) -> None:
         with self._writes:
