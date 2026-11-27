@@ -203,14 +203,14 @@ tv_size() {
     echo "Measuring the encoder at $mode (pulls the server image if it is missing)..." >&2
     if ! fps=$(measure_encoder "$(server_image)" "$mode" "$3" "$4"); then
         echo "couchdogs: could not measure the encoder; the TV runs at 1920x1080" \
-            "(Settings > Picture size can try $mode)." >&2
+            "(Settings > Resolution can try $mode)." >&2
         echo 1920x1080
     elif ((fps >= 55)); then
         echo "encoder: $fps fps at $mode; the TV runs at $mode" >&2
         echo "$mode"
     else
         echo "encoder: $fps fps at $mode, short of 60; the TV runs at 1920x1080" \
-            "(Settings > Picture size changes it)." >&2
+            "(Settings > Resolution changes it)." >&2
         echo 1920x1080
     fi
 }
@@ -322,7 +322,7 @@ setup() {
     fi
 
     # Measured once: a TV_RESOLUTION already in .env is the household's (or an
-    # earlier setup's) and is kept. Settings > Picture size overrides it later.
+    # earlier setup's) and is kept. Settings > Resolution overrides it later.
     local size=$mode
     if [[ "$tv" == on ]] && ! has_key TV_RESOLUTION; then
         size=$(tv_size "$mode" "$card-$conn" "$render" "$vendor")

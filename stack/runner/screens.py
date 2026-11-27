@@ -133,7 +133,7 @@ TYPE_SEND_TIMEOUT = 2.0
 # The keys the page offers, as Windows virtual-key codes (the daemon's map).
 TYPE_KEYS = {"enter": 0x0D, "backspace": 0x08, "tab": 0x09, "escape": 0x1B,
              "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28}
-# Settings > Picture size (ADR 0034), in the TV's run directory: the runner
+# Settings > Resolution (ADR 0034), in the TV's run directory: the runner
 # writes the picked size, the screen writes the size it runs and the TV's modes.
 PICTURE_FILE = "picture-size"
 TV_SIZE_FILE = "tv-size"
@@ -884,7 +884,7 @@ class Screens:
         if not self.tv_present:
             raise NoSuchScreen("this install has no TV")
 
-    # --- Settings > Picture size (ADR 0034) -------------------------------
+    # --- Settings > Resolution (ADR 0034) -------------------------------
 
     def _tv_run_dir(self) -> Path:
         return Path(self.env.get("TV_RUN_DIR") or TV_RUN_DIR)

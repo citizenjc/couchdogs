@@ -169,7 +169,7 @@ def test_headless_needs_no_card_or_sound(tmp_path):
     assert "connected output" not in r.stderr
 
 
-# --- Settings > Picture size (ADR 0034) ---------------------------------------
+# --- Settings > Resolution (ADR 0034) ---------------------------------------
 
 def _tv_modes(sysfs: Path, *modes: str) -> None:
     (sysfs / "class/drm/card1-HDMI-A-2/modes").write_text("".join(m + "\n" for m in modes))

@@ -2319,7 +2319,7 @@ def test_the_tv_hint_names_only_what_its_pads_do():
     assert "Esc" in screens_mod.hint_text(DEVICE)
 
 
-# --- Settings > Picture size (ADR 0034) ---------------------------------------
+# --- Settings > Resolution (ADR 0034) ---------------------------------------
 
 def _tv_screen_says(env, size="1920x1080", modes=("3840x2160", "2560x1440", "1920x1080", "1280x720")):
     """What the TV's screen writes at its start (images/screen/entry.sh)."""

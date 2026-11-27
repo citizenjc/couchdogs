@@ -102,7 +102,7 @@ else
             echo "couchdogs-screen: ignoring picture-size $picked: the TV does not offer it" >&2
         else
             resolution=$picked
-            res_var="Settings > Picture size"
+            res_var="Settings > Resolution"
         fi
     fi
 fi
@@ -133,7 +133,7 @@ fi
 run mkdir -p "$RUN_DIR"
 run chmod 1777 "$RUN_DIR"
 if [ "$backend" = drm ]; then
-    # For Settings > Picture size (the runner reads both through tv-run).
+    # For Settings > Resolution (the runner reads both through tv-run).
     if [ "$DRY" = 1 ]; then
         echo "tv-size: $resolution"
         echo "tv-modes: $(tr '\n' ' ' <<<"$modes")"

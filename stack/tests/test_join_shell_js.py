@@ -164,7 +164,7 @@ const probe = `
       .map((k) => [k.kids[0].textContent, k.kids[1] ? k.kids[1].textContent : ""]);
     out.settings = { name: pageView().title, rows: rowsNow(), hints: hintList(),
                      lastTile: apps[apps.length - 1].id };
-    settingsPage.row = 1;                 // Others can join this screen
+    settingsPage.row = settingsRows().findIndex((r) => r.key === "join");
     settingsPlay();
     out.toggled = calls.filter(([path]) => path === "/api/settings").map(([, body]) => body);
     close();
@@ -293,13 +293,12 @@ def test_the_settings_page_holds_the_households_options(page):
     assert page["settings"]["lastTile"] == "settings"  # after Store and Join
     assert page["settings"]["rows"] == [
         ["Devices", ""],  # no answer yet: the count is the server's
-        ["Others can join this screen", "On"],
-        ["Controls", ""],  # every home, ADR 0033: explains, no value to switch
         ["Bluetooth", ""],  # the household's adapter, ADR 0038
         ["Sign-in code", ""],
-        ["Group apps by kind", "Off"],
+        ["Others can join this screen", "On"],
         ["Clock", "24-hour"],
-        ["About", "v0.3.0"],
+        ["Group apps by kind", "Off"],
+        ["Help & about", "v0.3.0"],  # every home, ADR 0033: explains, no value to switch
     ]
     # The first row opens a card, so its hint says Open, not Change.
     assert page["settings"]["hints"] == ["ok:Open", "back:Home"]
@@ -318,15 +317,15 @@ def test_a_device_shell_gets_its_own_row_and_the_households(page):
     # household may have no TV: the devices and the sign-in code are on every home.
     # Bluetooth is the TV's alone: a device screen has none of its own.
     assert [row[0] for row in page["deviceSettings"]["rows"]] == [
-        "Devices", "Others can join this screen", "Controls", "Sign-in code", "Group apps by kind",
-        "Clock", "About"]
+        "Devices", "Sign-in code", "Others can join this screen", "Clock", "Group apps by kind",
+        "Help & about"]
 
 
 def test_an_older_runner_leaves_the_page_with_no_rows(page):
     # A runner from before ADR 0029 sends no joinable and no settings: the page
     # shows what it has and nothing it would have to ask for, never an error.
-    # Controls needs no answer at all (ADR 0033): the gestures are the page's.
-    assert page["oldRunner"]["rows"] == [["Controls", ""]]
+    # Help needs no answer at all (ADR 0033): the gestures are the page's.
+    assert page["oldRunner"]["rows"] == [["Help & about", ""]]
 
 
 def test_an_app_running_elsewhere_offers_join_and_close_only(page):

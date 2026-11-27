@@ -135,27 +135,22 @@ const probe = `
     };
     input("back");
 
-    // About is read only: the version and where the household page is.
-    settingsPage.row = rowOf("about");
+    // Help & about (ADR 0033): the gestures in plain words, on every home, and
+    // no device kinds in them; then the version and where the household page is.
+    settingsPage.row = rowOf("help");
     settingsPlay();
-    out.about = { title: card.title, text: card.text, items: labels() };
+    out.controls = { title: card.title, kind: card.kind, gestures: card.gestures, after: card.after,
+                     hint: hinted, items: labels() };
     close();
     shared.about = { version: "v0.3.0", web: { port: 8970, address: "http://media.lan" } };
-    openAbout();
-    out.aboutUrl = card.text;
+    openHelp();
+    out.aboutUrl = card.after;
     close();
     // WEB_URL is a full URL with its port (.env.example), so the port is not
     // appended a second time.
     shared.about = { version: "v0.3.0", web: { port: 8970, address: "http://media.lan:8970" } };
-    openAbout();
-    out.aboutFullUrl = card.text;
-    close();
-
-    // Controls (ADR 0033): the gestures in plain words, on every home, and no
-    // device kinds in it.
-    settingsPage.row = rowOf("controls");
-    settingsPlay();
-    out.controls = { title: card.title, kind: card.kind, gestures: card.gestures, after: card.after, hint: hinted };
+    openHelp();
+    out.aboutFullUrl = card.after;
     close();
 
     // Devices: the row asks for the list first, and the card opens from that
@@ -267,7 +262,7 @@ const probe = `
     close();
     closeSettings();
 
-    // Picture size (ADR 0034): the TV's row, with the sizes its screen said the
+    // Resolution (ADR 0034): the TV's row, with the sizes its screen said the
     // TV shows; the card starts on the size it runs, which posts nothing.
     const tvHome = (picture) => update({
       apps: [{ id: "es-de", title: "EmulationStation", running: false }], errors: [], join: [],
@@ -324,13 +319,14 @@ def test_the_settings_tile_is_the_last_one_on_every_home(page):
     assert page["page"]["icon"] == "icons/header-settings.svg"
 
 
-def test_the_controls_card_explains_the_gestures(page):
+def test_help_and_about_explains_the_gestures(page):
     controls = page["controls"]
-    assert controls["title"] == "Controls"
+    assert controls["title"] == "Help & about"
     assert controls["kind"] == "controls"  # a legend of key chips, not a text block
     keys = {key for chips, _ in controls["gestures"] for key in chips}
     assert {"Guide", "Select", "Esc", "A", "B", "Start"} <= keys
-    words = " ".join(w for _, w in controls["gestures"]) + " " + controls["after"]
+    # The gesture words only: the version line below them is not a gesture.
+    words = " ".join(w for _, w in controls["gestures"]) + " " + controls["after"].split("\n")[0]
     assert "1 s" in words and "Home" in words and "joined" in words
     # All homes are equal: the same gestures everywhere, so neither a device kind
     # nor the TV is named (ADR 0029, 0032, 0033).
@@ -351,14 +347,13 @@ def test_a_page_change_comes_in_once_and_a_redraw_does_not(page):
 def test_the_page_has_the_rows_the_owner_asked_for(page):
     assert page["page"]["rows"] == [
         ["Devices", ""],  # the count is the server's, and it has not answered yet
-        ["Others can join this screen", "On"],
-        ["Controls", ""],
         ["Bluetooth", ""],
         ["Sign-in code", ""],
-        ["Group apps by kind", "Off"],
+        ["Others can join this screen", "On"],
         ["Clock", "24-hour"],
+        ["Group apps by kind", "Off"],
         ["Voice search", "Any language"],
-        ["About", "v0.3.0"],
+        ["Help & about", "v0.3.0"],
     ]
 
 
@@ -368,12 +363,11 @@ def test_a_device_home_has_the_household_rows_and_its_own_name(page):
     assert page["deviceRows"] == [
         ["This device", "Handheld"],
         ["Devices", ""],
-        ["Others can join this screen", "On"],
-        ["Controls", ""],
         ["Sign-in code", ""],
-        ["Group apps by kind", "Off"],
+        ["Others can join this screen", "On"],
         ["Clock", "24-hour"],
-        ["About", "v0.3.0"],
+        ["Group apps by kind", "Off"],
+        ["Help & about", "v0.3.0"],
     ]
     assert page["devicePosts"] == [{"clock": "12h"}]
     # Every home's shell has the pair socket: Devices asks for the list.
@@ -447,12 +441,13 @@ def test_the_clock_uses_hour_cycle_and_redraws_at_once():
     assert "hour12:" not in source
 
 
-def test_about_is_read_only_and_names_the_household_page(page):
-    assert page["about"]["title"] == "About"
-    assert page["about"]["text"] == "Version v0.3.0\nLAN page: this machine's address, port 8970"
-    assert page["about"]["items"] == ["OK"]
+def test_help_and_about_names_the_version_and_the_household_page(page):
+    # The owner: Controls and About only explain, so they are one row.
+    assert page["controls"]["after"] == ("On a screen you joined, Home leaves it.\n"
+                                         "Version v0.3.0\nLAN page: this machine's address, port 8970")
+    assert page["controls"]["items"] == ["OK"]
     # WEB_URL, when the household set one, is the address it can be opened at.
-    assert page["aboutUrl"] == "Version v0.3.0\nLAN page: http://media.lan:8970"
+    assert page["aboutUrl"].endswith("Version v0.3.0\nLAN page: http://media.lan:8970")
 
 
 def test_a_device_card_offers_rename_and_forget(page):
@@ -514,12 +509,12 @@ def test_the_devices_row_asks_for_the_list_before_it_opens_a_card(page):
 
 
 def test_about_never_appends_the_port_twice(page):
-    assert page["aboutFullUrl"] == "Version v0.3.0\nLAN page: http://media.lan:8970"
+    assert page["aboutFullUrl"].endswith("Version v0.3.0\nLAN page: http://media.lan:8970")
 
 
 def test_the_tv_has_a_picture_size_row_with_the_sizes_it_shows(page):
-    assert ["Picture size", "4K"] in page["pictureRows"]
-    assert page["picture"]["title"] == "Picture size"
+    assert ["Resolution", "4K"] in page["pictureRows"]
+    assert page["picture"]["title"] == "Resolution"
     assert "goes dark" in page["picture"]["text"]
     assert page["picture"]["items"] == ["1080p", "4K (now)"]
     assert page["picture"]["sel"] == 1
@@ -530,5 +525,5 @@ def test_only_a_new_picture_size_is_posted(page):
 
 
 def test_no_picture_row_without_the_screen_s_word_or_on_a_device(page):
-    assert "Picture size" not in page["noPictureRows"]
-    assert "Picture size" not in page["devicePictureRows"]
+    assert "Resolution" not in page["noPictureRows"]
+    assert "Resolution" not in page["devicePictureRows"]

@@ -15,3 +15,5 @@ Settings on the TV gets a "Picture size" row: the sizes 1080p, 1440p and 4K that
 ## Consequences
 
 `TV_RESOLUTION` becomes the default the row overrides. The measure is the encoder only; a GPU that encodes 4K but renders a game slowly is the household's call in the row. A screen image from before this has no `tv-modes`, so the row stays hidden until `screen-tv` runs the new one.
+
+Amendment (owner, 2026-11-27): the row and its card are called "Resolution", the word people know for it.

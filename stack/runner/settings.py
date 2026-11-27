@@ -15,7 +15,7 @@ Per screen too, for the one-time Controls hint (ADR 0033): `hinted`, the screens
 that have already been shown how the gestures work when an app first opened
 there. A screen that was hinted once never gets the pill again.
 
-For the TV (ADR 0034): `picture_size`, the size Settings > Picture size picked
+For the TV (ADR 0034): `picture_size`, the size Settings > Resolution picked
 ("3840x2160"), absent until one is picked (the TV then runs TV_RESOLUTION).
 
 The file lives in the `DATA_DIR/runner` folder so a restart keeps the choices.

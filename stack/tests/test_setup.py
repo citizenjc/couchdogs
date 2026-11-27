@@ -815,7 +815,7 @@ def test_a_slow_encoder_puts_the_tv_at_1080p(repo, tmp_path):
             PATH=encoder_docker(tmp_path, tmp_path / "log", fps="31.0"))
     assert r.returncode == 0, r.stderr
     assert read_env(repo)["TV_RESOLUTION"] == "1920x1080"
-    assert "Settings > Picture size" in r.stderr
+    assert "Settings > Resolution" in r.stderr
 
 
 @pytest.mark.parametrize("stub", [dict(image_there=False), dict(run_ok=False), dict(fps="")])

@@ -163,9 +163,10 @@ def page():
     return json.loads(run.stdout)
 
 
-def test_the_tv_has_a_bluetooth_row_after_controls(page):
+def test_the_tv_has_a_bluetooth_row_after_devices(page):
+    # Connecting things first, together (the owner's order).
     rows = page["rows"]
-    assert rows.index("Bluetooth") == rows.index("Controls") + 1
+    assert rows.index("Bluetooth") == rows.index("Devices") + 1
 
 
 def test_a_device_home_and_an_old_runner_have_no_bluetooth_row(page):

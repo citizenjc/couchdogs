@@ -1257,30 +1257,28 @@ function settingsRows() {
   const onOff = (on) => (on ? "On" : "Off");
   const rows = [];
   if (!shared.tv && shared.name) rows.push({ key: "name", label: "This device", value: shared.name });
-  // A runner from before ADR 0029 has no household rows, so none of these.
+  // In the owner's order: connecting things, then this screen, then the
+  // household's preferences, then help. A runner from before ADR 0029 has no
+  // household rows, so none of those.
   if (shared.household) {
     const paired = pairedDevices === null ? "" : pairedDevices.length + " paired";
     rows.push({ key: "devices", label: "Devices", value: paired, more: true });
   }
-  if (typeof shared.joinable === "boolean") {
-    rows.push({ key: "join", label: "Others can join this screen", value: onOff(shared.joinable) });
-  }
-  // The TV's own (ADR 0034): a device's size is its client's. Only once the
-  // TV's screen has said what it runs and what the TV shows.
-  if (shared.picture && (shared.picture.size || shared.picture.sizes.length)) {
-    rows.push({ key: "picture", label: "Picture size", value: sizeName(shared.picture.size) });
-  }
-  // Every home, whether or not it has a household: the gestures are the same
-  // on every screen (ADR 0033). It only explains, so it has no value that
-  // would read like something to switch.
-  rows.push({ key: "controls", label: "Controls", value: "", more: true });
   // The host's Bluetooth (ADR 0038): only on the TV's home, the one screen
   // with the adapter beside it; a device screen has no Bluetooth of its own.
   if (shared.tv) rows.push({ key: "bluetooth", label: "Bluetooth", value: "", more: true });
   if (shared.household) rows.push({ key: "code", label: "Sign-in code", value: "", more: true });
+  // The TV's own (ADR 0034): a device's size is its client's. Only once the
+  // TV's screen has said what it runs and what the TV shows.
+  if (shared.picture && (shared.picture.size || shared.picture.sizes.length)) {
+    rows.push({ key: "picture", label: "Resolution", value: sizeName(shared.picture.size) });
+  }
+  if (typeof shared.joinable === "boolean") {
+    rows.push({ key: "join", label: "Others can join this screen", value: onOff(shared.joinable) });
+  }
   if (shared.household) {
-    rows.push({ key: "group", label: "Group apps by kind", value: onOff(prefs.groupByKind) });
     rows.push({ key: "clock", label: "Clock", value: prefs.clock === "12h" ? "12-hour" : "24-hour" });
+    rows.push({ key: "group", label: "Group apps by kind", value: onOff(prefs.groupByKind) });
     // Only once the household has a remote with a mic (the voice service told
     // the runner): without one the row would explain a feature nobody can use.
     // A pick made before stays visible, so it can still be changed.
@@ -1288,9 +1286,13 @@ function settingsRows() {
       rows.push({ key: "voice", label: "Voice search", value: languageNames(prefs.voiceLanguages),
                   more: true });
     }
-    // Read only: what this install runs, and where the household page is.
-    rows.push({ key: "about", label: "About", value: (shared.about || {}).version || "", more: true });
   }
+  // Every home, whether or not it has a household: the gestures are the same
+  // on every screen (ADR 0033), with the version and the household page's
+  // address below them. Both only explain, so they share one row.
+  rows.push({ key: "help", label: "Help & about",
+              value: shared.household ? (shared.about || {}).version || "" : "",
+              more: true });
   return rows;
 }
 
@@ -1356,14 +1358,13 @@ function settingsPlay() {
   // yet (a press right after opening Settings showed "Loading..." for ever).
   if (row.key === "devices") return loadDevices(true);
   if (row.key === "join") return setJoinable(!shared.joinable);
-  if (row.key === "controls") return openControls();
+  if (row.key === "help") return openHelp();
   if (row.key === "bluetooth") return openBluetooth();
   if (row.key === "code") return openCode();
   if (row.key === "group") return setHousehold({ group_by_kind: !prefs.groupByKind }, "Cannot change it");
   if (row.key === "clock") return setHousehold({ clock: prefs.clock === "12h" ? "24h" : "12h" }, "Cannot change it");
   if (row.key === "voice") return openVoiceLanguages();
   if (row.key === "picture") return askPictureSize();
-  if (row.key === "about") return openAbout();
   if (row.key === "name") return message(shared.name, "Rename it in Devices, just below.");
 }
 
@@ -1443,7 +1444,7 @@ function languagesInput(action) {
   drawLanguages();
 }
 
-// Settings > Picture size (ADR 0034): the sizes the TV's screen said this TV
+// Settings > Resolution (ADR 0034): the sizes the TV's screen said this TV
 // shows. A new one restarts the TV's screen, so the card says what happens; the
 // selection starts on the size it runs, so a stray A changes nothing.
 const SIZE_NAMES = { "1920x1080": "1080p", "2560x1440": "1440p", "3840x2160": "4K" };
@@ -1451,15 +1452,15 @@ function sizeName(size) { return SIZE_NAMES[size] || size || ""; }
 
 function askPictureSize() {
   const picture = shared.picture;
-  if (!picture.sizes.length) return message("Picture size", "This TV lists no other size.");
+  if (!picture.sizes.length) return message("Resolution", "This TV lists no other resolution.");
   const items = picture.sizes.map((size) => ({
     label: sizeName(size) + (size === picture.size ? " (now)" : ""),
     run: size === picture.size ? () => {}
-      : () => setHousehold({ picture_size: size }, "Cannot change the picture size"),
+      : () => setHousehold({ picture_size: size }, "Cannot change the resolution"),
   }));
   const now = picture.sizes.indexOf(picture.size);
   open({
-    kind: "menu", title: "Picture size",
+    kind: "menu", title: "Resolution",
     text: "The TV goes dark for a few seconds, and an open app starts again.",
     items, sel: now < 0 ? 0 : now,
   });
@@ -1474,11 +1475,14 @@ function webAddress(web) {
   return web.address + ":" + web.port;
 }
 
-function openAbout() {
-  const about = shared.about || {};
-  const version = about.version ? "Version " + about.version : "Version unknown";
+// The version and the household page's address, for Help & about: none on a
+// runner from before ADR 0029, which sends no `about`.
+function aboutLines() {
+  const about = shared.about;
+  if (!about) return [];
   const address = webAddress(about.web || {});
-  message("About", [version, address && "LAN page: " + address].filter(Boolean).join("\n"));
+  return [about.version ? "Version " + about.version : "Version unknown",
+          address && "LAN page: " + address].filter(Boolean);
 }
 
 // --- The paired devices (ADR 0029) -------------------------------------------
@@ -1894,7 +1898,7 @@ function wizardDone(installing) {
   refreshSoon();
 }
 
-// Settings > Controls (ADR 0033): the gestures as a legend, for the person
+// Settings > Help & about (ADR 0033): the gestures as a legend, for the person
 // who never had them told. Every home gets the same list and it names no
 // device kinds: a pad is a pad, on the TV too.
 const GESTURES = [
@@ -1904,9 +1908,9 @@ const GESTURES = [
   [["A", "B"], "Open, back"],
   [["Start"], "Options"],
 ];
-function openControls() {
-  open({ kind: "controls", title: "Controls", gestures: GESTURES,
-         after: "On a screen you joined, Home leaves it.",
+function openHelp() {
+  open({ kind: "controls", title: "Help & about", gestures: GESTURES,
+         after: ["On a screen you joined, Home leaves it."].concat(aboutLines()).join("\n"),
          items: [{ label: "OK", run: () => {} }], sel: 0 });
 }
 
