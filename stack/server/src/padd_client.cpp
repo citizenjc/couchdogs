@@ -239,11 +239,17 @@ void PaddClient::on_hold(Hold handler) {
   impl_->on_hold = std::move(handler);
 }
 
-void PaddClient::arrive(const std::string &device, int pad) {
+void PaddClient::arrive(const std::string &device, int pad, const std::string &family) {
   if (!safe_device(device) || !safe_pad(pad)) {
     return;
   }
-  impl_->send(std::format(R"({{"op":"arrive","device":"{}","pad":{}}})", device, pad));
+  // The family comes from Moonlight's controller type, so padd can label the
+  // buttons the pad actually prints (ADR 0046). It is one of padd's own words,
+  // never a client's text.
+  const std::string safe_family =
+      family == "playstation" || family == "nintendo" ? family : "xbox";
+  impl_->send(std::format(R"({{"op":"arrive","device":"{}","pad":{},"family":"{}"}})",
+                          device, pad, safe_family));
 }
 
 void PaddClient::state(const std::string &device, int pad,

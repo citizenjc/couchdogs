@@ -50,7 +50,8 @@ const COLS = 6;
 // Household values from the runner (ADR 0029), read from every home: whether
 // the home and the Store group their apps by kind (Watch, then Play) and which
 // clock the header shows. Recipes keep their kind either way.
-let prefs = { groupByKind: false, clock: "24h", voiceLanguages: [], voiceRemote: false };
+let prefs = { groupByKind: false, clock: "24h", voiceLanguages: [], voiceRemote: false,
+              buttonLabels: "auto" };
 // The Whisper codes the voice service takes and their names, in the same order
 // as the runner's settings.py. None picked means any language (Task 6).
 const VOICE_LANGUAGES = [
@@ -79,6 +80,7 @@ const stopping = new Set(); // app ids with a stop request out
 const ignoredPairs = new Set(); // pair ids the player closed (Back), until they leave the list
 let drawn = ""; // what the tiles show, so polling only redraws on a change
 let hinted = "";
+let hintedFamily = ""; // the family the last drawn hints used (ADR 0046)
 // The open store page (M7a): {apps: null until the first poll, row, col,
 // storeError: the household's line when the last fetch failed}. It is a page
 // of its own, not a card, so the pad moves between its two rows.
@@ -365,6 +367,10 @@ function noteHousehold(home) {
       : [];
     prefs.voiceLanguages = languages;
     prefs.voiceRemote = home.settings.voice_remote === true;
+    // A runner from before ADR 0046 has no field: Automatic (Xbox until a pad
+    // says otherwise), which is the old look.
+    prefs.buttonLabels = BUTTON_LABELS.includes(home.settings.button_labels)
+      ? home.settings.button_labels : "auto";
     // The card shows the household's list, so another home's change reaches it
     // too; otherwise the next toggle there would post a stale list back.
     if (card && card.kind === "languages"
@@ -613,8 +619,47 @@ function homeTile(app, i) {
 // three-line glyph both carry).
 // While an app starts the pads already go to it (padd follows the front),
 // so on a pad only Guide reaches Home; B and Back work from a remote.
-const KEYS = { ok: ["A", "OK"], back: ["B", "Back"], menu: ["menu"], cancel: ["Guide", "Back"], alt: ["X"] };
+// The pad labels follow the family of the pad in use (ADR 0046): Couchdogs
+// maps buttons by position, so only the printed letters change. A name that
+// starts with "@" is a small line glyph in icons/ (Servo draws SVGs as <img>,
+// never inline). The remote's own key comes second and never changes.
+const KEYS_BY_FAMILY = {
+  xbox: { ok: ["A", "OK"], back: ["B", "Back"], menu: ["menu"],
+          cancel: ["Guide", "Back"], alt: ["X"] },
+  playstation: { ok: ["@ps-cross", "OK"], back: ["@ps-circle", "Back"], menu: ["menu"],
+                 cancel: ["PS", "Back"], alt: ["@ps-square"] },
+  nintendo: { ok: ["B", "OK"], back: ["A", "Back"], menu: ["menu"],
+              cancel: ["Home", "Back"], alt: ["Y"] },
+};
+const PAD_FAMILIES = ["xbox", "playstation", "nintendo"];
+const BUTTON_LABELS = ["auto", "xbox", "playstation", "nintendo"];
+const BUTTON_LABEL_NAMES = { auto: "Automatic", xbox: "Xbox",
+                             playstation: "PlayStation", nintendo: "Nintendo" };
+
+// The family whose labels this screen shows: the household's pick, or
+// Automatic's lowest-numbered pad in this screen's inputs (no pad: Xbox).
+function padFamily() {
+  if (prefs.buttonLabels !== "auto" && PAD_FAMILIES.includes(prefs.buttonLabels)) {
+    return prefs.buttonLabels;
+  }
+  const pads = inputs.filter((i) => i && i.kind === "pad" && typeof i.player === "number");
+  pads.sort((a, b) => a.player - b.player);
+  const family = pads.length ? pads[0].family : "xbox";
+  return PAD_FAMILIES.includes(family) ? family : "xbox";
+}
+
+function keyChip(name) {
+  if (typeof name === "string" && name.startsWith("@")) {
+    const img = el("img", "glyph");
+    img.src = "icons/" + name.slice(1) + ".svg";
+    img.alt = "";
+    return img;
+  }
+  return name === "menu" ? el("span", "menu") : document.createTextNode(name);
+}
+
 function hints() {
+  const KEYS = KEYS_BY_FAMILY[padFamily()];
   let list = [];
   if (card && card.kind === "menu") list = [["ok", "Select"], ["back", card.back ? "Back" : "Close"]];
   else if (card && card.kind === "start") list = [["cancel", "Cancel"]];
@@ -641,13 +686,15 @@ function hints() {
     else if (app && !stopping.has(app.id)) list = [["ok", app.running ? "Resume" : "Open"], ["menu", "Options"]];
   }
   const key = JSON.stringify(list);
-  if (key === hinted) return;
+  const family = padFamily();
+  if (key === hinted && family === hintedFamily) return;
   hinted = key;
+  hintedFamily = family;
   $("hints").replaceChildren(...list.map(([k, label]) => {
     const chip = el("span", "key");
     KEYS[k].forEach((name, i) => {
       if (i) chip.append(el("span", "or"));
-      chip.append(name === "menu" ? el("span", "menu") : document.createTextNode(name));
+      chip.append(keyChip(name));
     });
     const hint = el("span", "hint");
     hint.append(chip, el("span", "", label));
@@ -727,7 +774,11 @@ function open(next) {
     const list = el("div", "gestures");
     card.gestures.forEach(([keys, words]) => {
       const chips = el("span", "gkeys");
-      keys.forEach((name) => chips.append(el("span", "key", name)));
+      keys.forEach((name) => {
+        const chip = el("span", "key");
+        chip.append(keyChip(name));
+        chips.append(chip);
+      });
       list.append(chips, el("span", "gwords", words));
     });
     parts.push(list);
@@ -1249,12 +1300,12 @@ function joinInput(action) {
 // --- The Settings page (ADR 0029) --------------------------------------------
 
 // Every home's options live here, not in an app's Options menu: the last tile on
-// every home opens this page, a column of rows in the wizard's own shape. Every
-// home shows its own row ("Others can join this screen"), the household's
-// grouping, clock and sign-in code (a paired device is the household's too; the
-// runner toasts a device's change on the TV), the paired devices and About. A
-// household may have no TV, so none of these wait for one; a device's home also
-// names the device.
+// every home opens this page, rows in labelled sections in the wizard's own
+// shape. Every home shows its own row ("Others can join this screen"), the
+// household's grouping, clock and sign-in code (a paired device is the
+// household's too; the runner toasts a device's change on the TV), the paired
+// devices and About. A household may have no TV, so none of these wait for one;
+// a device's home also names the device.
 // A language's name from its Whisper code, or the code itself for a runner
 // that sends one this page does not offer (the row must still say something).
 function languageName(code) {
@@ -1268,68 +1319,139 @@ function languageNames(codes) {
   return codes.map(languageName).join(", ");
 }
 
+// The page's sections in the owner's order, split into two columns so the whole
+// page fits without scrolling (a new row would otherwise run it off the TV):
+// Connect and This screen on the left, Household and Help on the right. A
+// section with no rows (a device has no Bluetooth, an old runner no household)
+// draws no heading.
+const SETTINGS_SECTIONS = [
+  { title: "Connect", col: 0, keys: ["devices", "bluetooth", "code"] },
+  { title: "This screen", col: 0, keys: ["name", "picture", "join"] },
+  { title: "Household", col: 1, keys: ["clock", "group", "labels", "voice"] },
+  { title: "Help", col: 1, keys: ["controls", "about"] },
+];
+
+function settingsSectionOf(key) {
+  return SETTINGS_SECTIONS.find((section) => section.keys.includes(key)) || null;
+}
+
 function settingsRows() {
   const onOff = (on) => (on ? "On" : "Off");
-  const rows = [];
-  if (!shared.tv && shared.name) rows.push({ key: "name", label: "This device", value: shared.name });
+  const buckets = { connect: [], screen: [], household: [], help: [] };
+  if (!shared.tv && shared.name) buckets.screen.push({ key: "name", label: "This device", value: shared.name });
   // In the owner's order: connecting things, then this screen, then the
   // household's preferences, then help. A runner from before ADR 0029 has no
   // household rows, so none of those.
   if (shared.household) {
     const paired = pairedDevices === null ? "" : pairedDevices.length + " paired";
-    rows.push({ key: "devices", label: "Devices", value: paired, more: true });
+    buckets.connect.push({ key: "devices", label: "Devices", value: paired, more: true });
   }
   // The host's Bluetooth (ADR 0038): only on the TV's home, the one screen
   // with the adapter beside it; a device screen has no Bluetooth of its own.
-  if (shared.tv) rows.push({ key: "bluetooth", label: "Bluetooth", value: "", more: true });
-  if (shared.household) rows.push({ key: "code", label: "Sign-in code", value: "", more: true });
+  if (shared.tv) buckets.connect.push({ key: "bluetooth", label: "Bluetooth", value: "", more: true });
+  if (shared.household) buckets.connect.push({ key: "code", label: "Sign-in code", value: "", more: true });
   // The TV's own (ADR 0034): a device's size is its client's. Only once the
   // TV's screen has said what it runs and what the TV shows.
   if (shared.picture && (shared.picture.size || shared.picture.sizes.length)) {
-    rows.push({ key: "picture", label: "Resolution", value: sizeName(shared.picture.size) });
+    buckets.screen.push({ key: "picture", label: "Resolution", value: sizeName(shared.picture.size) });
   }
   if (typeof shared.joinable === "boolean") {
-    rows.push({ key: "join", label: "Others can join this screen", value: onOff(shared.joinable) });
+    buckets.screen.push({ key: "join", label: "Others can join this screen", value: onOff(shared.joinable) });
   }
   if (shared.household) {
-    rows.push({ key: "clock", label: "Clock", value: prefs.clock === "12h" ? "12-hour" : "24-hour" });
-    rows.push({ key: "group", label: "Group apps by kind", value: onOff(prefs.groupByKind) });
+    buckets.household.push({ key: "clock", label: "Clock", value: prefs.clock === "12h" ? "12-hour" : "24-hour" });
+    buckets.household.push({ key: "group", label: "Group apps by kind", value: onOff(prefs.groupByKind) });
+    // The letters on the pad in your hands (ADR 0046): Automatic follows the
+    // pad in use; a pad that reports the wrong maker can be overridden here.
+    buckets.household.push({ key: "labels", label: "Button labels",
+                             value: BUTTON_LABEL_NAMES[prefs.buttonLabels] });
     // Only once the household has a remote with a mic (the voice service told
     // the runner): without one the row would explain a feature nobody can use.
     // A pick made before stays visible, so it can still be changed.
     if (prefs.voiceRemote || prefs.voiceLanguages.length) {
-      rows.push({ key: "voice", label: "Voice search", value: languageNames(prefs.voiceLanguages),
-                  more: true });
+      buckets.household.push({ key: "voice", label: "Voice search", value: languageNames(prefs.voiceLanguages),
+                               more: true });
     }
   }
   // Every home, whether or not it has a household: the gestures are the same
-  // on every screen (ADR 0033), with the version and the household page's
-  // address below them. Both only explain, so they share one row.
-  rows.push({ key: "help", label: "Help & about",
-              value: shared.household ? (shared.about || {}).version || "" : "",
-              more: true });
-  return rows;
+  // on every screen (ADR 0033), and About names the build. Both only explain,
+  // so they sit in Help, as two rows (the owner: separate them again).
+  buckets.help.push({ key: "controls", label: "Controls",
+                      value: BUTTON_LABEL_NAMES[padFamily()], more: true });
+  buckets.help.push({ key: "about", label: "About",
+                      value: shared.household ? (shared.about || {}).version || "" : "",
+                      more: true });
+  return [...buckets.connect, ...buckets.screen, ...buckets.household, ...buckets.help];
+}
+
+// The page's rows grouped as sections in each column, top to bottom, with each
+// row's index in settingsRows(). Up and Down walk this order (headings are not
+// rows), and Left and Right use it to find the other column's nearest row.
+function settingsColumns() {
+  const cols = [[], []];
+  let section = null;
+  settingsRows().forEach((row, i) => {
+    const def = settingsSectionOf(row.key);
+    if (!def) return;
+    if (!section || section.title !== def.title || section.col !== def.col) {
+      section = { title: def.title, col: def.col, rows: [] };
+      cols[def.col].push(section);
+    }
+    section.rows.push(i);
+  });
+  return cols;
+}
+
+// How far down the page each row sits, in row-heights: a heading takes two and
+// each row one. Both columns start at the same top, so this is what "nearest in
+// height" means for Left and Right, whatever rows each column has.
+const SETTINGS_HEAD = 2;
+function settingsHeights(cols) {
+  const heights = [];
+  cols.forEach((sections) => {
+    let y = 0;
+    sections.forEach((section) => {
+      y += SETTINGS_HEAD;
+      section.rows.forEach((i) => { heights[i] = y; y += 1; });
+    });
+  });
+  return heights;
 }
 
 function renderSettings() {
   const rows = settingsRows();
+  const cols = settingsColumns();
   const key = JSON.stringify([rows, settingsPage.row]);
   if (key !== drawn) {
     drawn = key;
     $("apps").className = "settings";
-    const kids = [el("h2", "wtitle", "Settings")];
-    rows.forEach((row, i) => {
-      const line = el("div", "wrow" + (i === settingsPage.row ? " focus" : ""));
-      line.append(el("span", "wname", row.label));
-      if (row.value) line.append(el("span", "wabout", row.value));
-      // A row that opens a card shows a chevron; one that changes a value
-      // shows only the value.
-      if (row.more) line.append(el("span", "wmore"));
-      // A click is the page's own testing path (the TV has no mouse).
-      line.onclick = () => { settingsPage.row = i; render(); settingsPlay(); };
-      kids.push(line);
+    const boxes = [el("div", "scol"), el("div", "scol")];
+    const filled = [false, false];
+    cols.forEach((sections, c) => {
+      sections.forEach((section) => {
+        const box = el("section", "ssect");
+        box.append(el("h2", "srow", section.title));
+        const list = el("div", "srows");
+        section.rows.forEach((i) => {
+          const row = rows[i];
+          const line = el("div", "wrow" + (i === settingsPage.row ? " focus" : ""));
+          line.append(el("span", "wname", row.label));
+          if (row.value) line.append(el("span", "wabout", row.value));
+          // A row that opens a card shows a chevron; one that changes a value
+          // shows only the value.
+          if (row.more) line.append(el("span", "wmore"));
+          // A click is the page's own testing path (the TV has no mouse).
+          line.onclick = () => { settingsPage.row = i; render(); settingsPlay(); };
+          list.append(line);
+        });
+        box.append(list);
+        boxes[c].append(box);
+        filled[c] = true;
+      });
     });
-    $("apps").replaceChildren(...kids);
+    const shown = boxes.filter((box, c) => filled[c]);
+    if (shown.length === 1) shown[0].className = "scol wide";
+    $("apps").replaceChildren(...shown);
   }
   hints();
 }
@@ -1358,11 +1480,32 @@ function settingsInput(action) {
   const rows = settingsRows();
   if (!rows.length) return;
   if (action === "ok") return settingsPlay();
-  const step = { up: -1, down: 1 }[action];
-  if (!step) return;
-  const row = settingsPage.row + step;
-  if (row < 0 || row >= rows.length) return;
-  settingsPage.row = row;
+  const cols = settingsColumns();
+  const heights = settingsHeights(cols);
+  const col = cols.findIndex((sections) => sections.some((s) => s.rows.includes(settingsPage.row)));
+  if (col < 0) return;
+  if (action === "up" || action === "down") {
+    // Within this column only, across its sections: never a heading, never the
+    // other column, and no wrap.
+    const list = cols[col].flatMap((s) => s.rows);
+    const next = list[list.indexOf(settingsPage.row) + (action === "up" ? -1 : 1)];
+    if (next === undefined) return;
+    settingsPage.row = next;
+    return render();
+  }
+  if (action !== "left" && action !== "right") return;
+  // The other column's row nearest the same height; nothing when that column
+  // has no rows or there is no column that way.
+  const other = cols[col + (action === "right" ? 1 : -1)];
+  if (!other) return;
+  const targets = other.flatMap((s) => s.rows);
+  if (!targets.length) return;
+  const y = heights[settingsPage.row];
+  let best = targets[0];
+  targets.forEach((i) => {
+    if (Math.abs(heights[i] - y) < Math.abs(heights[best] - y)) best = i;
+  });
+  settingsPage.row = best;
   render();
 }
 
@@ -1373,11 +1516,16 @@ function settingsPlay() {
   // yet (a press right after opening Settings showed "Loading..." for ever).
   if (row.key === "devices") return loadDevices(true);
   if (row.key === "join") return setJoinable(!shared.joinable);
-  if (row.key === "help") return openHelp();
+  if (row.key === "controls") return openControls();
+  if (row.key === "about") return openAbout();
   if (row.key === "bluetooth") return openBluetooth();
   if (row.key === "code") return openCode();
   if (row.key === "group") return setHousehold({ group_by_kind: !prefs.groupByKind }, "Cannot change it");
   if (row.key === "clock") return setHousehold({ clock: prefs.clock === "12h" ? "24h" : "12h" }, "Cannot change it");
+  if (row.key === "labels") {
+    const next = BUTTON_LABELS[(BUTTON_LABELS.indexOf(prefs.buttonLabels) + 1) % BUTTON_LABELS.length];
+    return setHousehold({ button_labels: next }, "Cannot change it");
+  }
   if (row.key === "voice") return openVoiceLanguages();
   if (row.key === "picture") return askPictureSize();
   if (row.key === "name") return message(shared.name, "Rename it in Devices, just below.");
@@ -1490,14 +1638,16 @@ function webAddress(web) {
   return web.address + ":" + web.port;
 }
 
-// The version and the household page's address, for Help & about: none on a
-// runner from before ADR 0029, which sends no `about`.
+// The version, the household page's address and the image revision when the
+// runner sends one, for About: none on a runner from before ADR 0029, which
+// sends no `about`.
 function aboutLines() {
   const about = shared.about;
   if (!about) return [];
   const address = webAddress(about.web || {});
   return [about.version ? "Version " + about.version : "Version unknown",
-          address && "LAN page: " + address].filter(Boolean);
+          address && "LAN page: " + address,
+          about.revision && "Image revision " + about.revision].filter(Boolean);
 }
 
 // --- The paired devices (ADR 0029) -------------------------------------------
@@ -1913,20 +2063,38 @@ function wizardDone(installing) {
   refreshSoon();
 }
 
-// Settings > Help & about (ADR 0033): the gestures as a legend, for the person
+// Settings > Controls (ADR 0033): the gestures as a legend, for the person
 // who never had them told. Every home gets the same list and it names no
 // device kinds: a pad is a pad, on the TV too. Leaving a joined screen is what
 // Home does there, so it sits on the Home row, not in a note under the legend.
-const GESTURES = [
-  [["Guide"], "Hold for Home, or to leave a screen you joined"],
-  [["Select"], "Hold alone 1 s, the same as Guide"],
-  [["Esc"], "Hold alone 1 s on a keyboard, the same as Guide"],
-  [["A", "B"], "Open, back"],
-  [["Start"], "Options"],
-];
-function openHelp() {
-  open({ kind: "controls", title: "Help & about", gestures: GESTURES,
-         after: aboutLines().join("\n"),
+// The pad's names follow the family in use (ADR 0046); Esc is a keyboard's.
+// About is its own row and card now, so this one only explains the controls.
+const GESTURES_BY_FAMILY = {
+  xbox: { home: ["Guide"], select: ["View"], okback: ["A", "B"], start: ["Menu"], word: "Guide" },
+  playstation: { home: ["PS"], select: ["Create"], okback: ["@ps-cross", "@ps-circle"],
+                 start: ["Options"], word: "PS" },
+  nintendo: { home: ["Home"], select: ["@pad-minus"], okback: ["B", "A"],
+              start: ["@pad-plus"], word: "Home" },
+};
+function gesturesNow() {
+  const g = GESTURES_BY_FAMILY[padFamily()];
+  return [
+    [g.home, "Hold for Home, or to leave a screen you joined"],
+    [g.select, "Hold alone 1 s, the same as " + g.word],
+    [["Esc"], "Hold alone 1 s on a keyboard, the same as " + g.word],
+    [g.okback, "Open, back"],
+    [g.start, "Options"],
+  ];
+}
+function openControls() {
+  open({ kind: "controls", title: "Controls", gestures: gesturesNow(),
+         items: [{ label: "OK", run: () => {} }], sel: 0 });
+}
+
+// Settings > About: the version this install runs, the LAN page's address and
+// the image revision when the runner knows it. A plain OK card, like errors.
+function openAbout() {
+  open({ kind: "message", title: "About", text: aboutLines().join("\n"),
          items: [{ label: "OK", run: () => {} }], sel: 0 });
 }
 

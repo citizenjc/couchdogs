@@ -105,12 +105,45 @@ def test_screen_inputs_groups_pads_by_the_screen_they_play_on():
         ("remote:dbbb:0", "dbbb", 1),
     ])
     batteries = {"remote:dabc:0": (55, True)}
-    got = padd.screen_inputs(router, lambda path: batteries.get(path, (None, False)), [])
+    families = {"remote:dabc:0": "playstation"}
+    got = padd.screen_inputs(router, lambda path: batteries.get(path, (None, False)), [],
+                             pad_family=lambda path: families.get(path, "xbox"))
     assert got == {
-        "tv": [{"kind": "pad", "player": 1, "battery": 55, "charging": True},
-               {"kind": "pad", "player": 2, "battery": None, "charging": False}],
-        "dbbb": [{"kind": "pad", "player": 1, "battery": None, "charging": False}],
+        "tv": [{"kind": "pad", "player": 1, "battery": 55, "charging": True,
+                "family": "playstation"},
+               {"kind": "pad", "player": 2, "battery": None, "charging": False,
+                "family": "xbox"}],
+        "dbbb": [{"kind": "pad", "player": 1, "battery": None, "charging": False,
+                  "family": "xbox"}],
     }
+
+
+def test_pad_families_follow_the_maker():
+    # ADR 0046: Sony and Nintendo name the letters on their pads; everything
+    # else, and an id the kernel does not give, reads as Xbox.
+    assert padd.pad_family(0x054C) == "playstation"
+    assert padd.pad_family(0x057E) == "nintendo"
+    assert padd.pad_family(0x045E) == "xbox"  # Microsoft
+    assert padd.pad_family(None) == "xbox"
+
+
+def test_a_remote_pad_keeps_the_family_moonlight_named():
+    class _Router:
+        def real_added(self, *args, **kwargs):
+            pass
+
+        def real_removed(self, *args):
+            pass
+
+    remote = padd.Remote(_Router())
+    remote.remote_message({"op": "arrive", "device": "dabc", "pad": 0, "family": "nintendo"})
+    assert remote.family("remote:dabc:0") == "nintendo"
+    # A server from before ADR 0046 sends no family: Xbox, the old look.
+    remote.remote_message({"op": "arrive", "device": "dabc", "pad": 1})
+    assert remote.family("remote:dabc:1") == "xbox"
+    # A leave forgets it, so a reconnect cannot keep a stale label.
+    remote.remote_message({"op": "leave", "device": "dabc", "pad": 0})
+    assert remote.family("remote:dabc:0") == "xbox"
 
 
 def test_a_host_pad_s_bluetooth_address_goes_along_when_known():
@@ -118,9 +151,9 @@ def test_a_host_pad_s_bluetooth_address_goes_along_when_known():
     addresses = {"/dev/input/event20": "AA:BB:CC:DD:EE:01"}
     got = padd.screen_inputs(router, lambda path: (None, False), [], addresses.get)
     assert got == {"tv": [
-        {"kind": "pad", "player": 1, "battery": None, "charging": False,
+        {"kind": "pad", "player": 1, "battery": None, "charging": False, "family": "xbox",
          "address": "AA:BB:CC:DD:EE:01"},
-        {"kind": "pad", "player": 2, "battery": None, "charging": False}]}
+        {"kind": "pad", "player": 2, "battery": None, "charging": False, "family": "xbox"}]}
 
 
 def test_host_keyboards_and_remotes_go_where_the_tv_types():

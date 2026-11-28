@@ -14,7 +14,8 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       title}]; "joinable": whether others may
                                       join the TV; "tv": true;
                                       "settings" ({group_by_kind, clock,
-                                      voice_languages}) and "about" ({version,
+                                      voice_languages, button_labels}) and
+                                      "about" ({version, revision?,
                                       web: {port, address}}) on the TV, for the
                                       Settings page (ADR 0029)
                                       The TV also says "controller": null while
@@ -48,8 +49,10 @@ RUNNER_HOST_PORT, for our own server on the host network):
   POST /inputs {pads, keys, screens}  how many of the host's own pads and
                                       keyboards padd holds, and the inputs
                                       playing on each screen ({screen:
-                                      [{kind, player, battery, charging}]},
-                                      ADR 0038 amendment): every home shows
+                                      [{kind, player, battery, charging,
+                                      family}]}, ADR 0038 amendment; a pad's
+                                      family labels its buttons, ADR 0046),
+                                      every home shows
                                       its own, and the TV's dim pad shows
                                       only while both counts are zero and
                                       nothing is paired over Bluetooth
@@ -67,8 +70,10 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       service): Settings shows Voice search
   POST /settings {joinable}           true | false: "Others can join this screen"
                                       (ADR 0027); off ends the joins there.
-                                      {group_by_kind}, {clock: "24h"|"12h"} and
-                                      {voice_languages: ["en", "pt"]} are the
+                                      {group_by_kind}, {clock: "24h"|"12h"},
+                                      {voice_languages: ["en", "pt"]} and
+                                      {button_labels: "auto"|"xbox"|
+                                      "playstation"|"nintendo"} are the
                                       household's, from any home (a device's
                                       change is toasted on the TV, ADR 0029);
                                       any of them answers that screen's home
@@ -168,7 +173,7 @@ A remote device's own screen (M6a, screens.py; the server calls these):
                                       own screen as its own Home would, and is
                                       told "<name> stopped sharing"; a watcher
                                       that already left changes nothing (M6c)
-  POST /screens/<device>/settings {joinable|group_by_kind|clock|voice_languages}
+  POST /screens/<device>/settings {joinable|group_by_kind|clock|voice_languages|button_labels}
                                       as the bare path, for that screen; a
                                       household change also toasts the TV
   POST /screens/<device>/notify       as the bare /notify, for that screen
@@ -653,6 +658,7 @@ def _non_negative_int(value) -> bool:
 
 
 INPUT_KINDS = ("pad", "remote", "keyboard", "mouse")
+PAD_FAMILIES = ("xbox", "playstation", "nintendo")
 
 
 def _inputs(screens) -> dict[str, list[dict]] | None:
@@ -675,6 +681,12 @@ def _inputs(screens) -> dict[str, list[dict]] | None:
                 return None
             entry = {"kind": item["kind"], "player": player, "battery": battery,
                      "charging": item.get("charging") is True}
+            # A pad's face-button family, for the shell's labels (ADR 0046).
+            family = item.get("family")
+            if family is not None:
+                if item["kind"] != "pad" or family not in PAD_FAMILIES:
+                    return None
+                entry["family"] = family
             # A host pad's Bluetooth address, for the BlueZ battery; the
             # registry drops it before any home is built.
             address = item.get("address")

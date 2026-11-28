@@ -10,6 +10,8 @@ or "12h", 24h by default, the header clock on every screen). For remote voice
 typing, `voice_languages` is the household's list of Whisper codes, empty for
 any language, and `voice_remote` is true once the voice service has had a
 remote with a mic ready (Settings shows its row only from then on).
+`button_labels` is "auto" (follow the pad in use), "xbox", "playstation" or
+"nintendo" (ADR 0046).
 
 Per screen too, for the one-time Controls hint (ADR 0033): `hinted`, the screens
 that have already been shown how the gestures work when an app first opened
@@ -38,6 +40,10 @@ DEFAULT_CLOCK = "24h"
 # The picture sizes the TV's row offers, smallest first: 1080p, 1440p and 4K.
 # A TV gets the ones its output lists (the screen writes them to tv-modes).
 PICTURE_SIZES = ("1920x1080", "2560x1440", "3840x2160")
+# The face-button labels the shell shows on a controller (ADR 0046): Automatic
+# follows the pad in use, the rest override a pad that reports the wrong maker.
+BUTTON_LABELS = ("auto", "xbox", "playstation", "nintendo")
+DEFAULT_BUTTON_LABELS = "auto"
 # The Whisper codes the voice service takes, in the Settings card's order. Empty
 # means any language; a list tells it which one to use (Task 7).
 VOICE_LANGUAGES = ("en", "pt", "es", "fr", "de", "it", "nl", "pl", "uk", "ru",
@@ -135,6 +141,17 @@ class Settings:
         """The header clock on every screen: "24h" or "12h"."""
         return self._value("clock", lambda v: v if v in CLOCKS else None,
                            DEFAULT_CLOCK, " or ".join(CLOCKS))
+
+    def button_labels(self) -> str:
+        """Which face-button labels the shell draws: "auto" (follow the pad in
+        use), "xbox", "playstation" or "nintendo" (ADR 0046)."""
+        return self._value("button_labels", lambda v: v if v in BUTTON_LABELS else None,
+                           DEFAULT_BUTTON_LABELS, " or ".join(BUTTON_LABELS))
+
+    def set_button_labels(self, labels) -> None:
+        if labels not in BUTTON_LABELS:
+            raise ValueError(f"button_labels must be one of {', '.join(BUTTON_LABELS)}")
+        self._set("button_labels", labels)
 
     def voice_languages(self) -> list[str]:
         """The household's Whisper codes, in its order; empty for any language."""

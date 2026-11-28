@@ -2,23 +2,23 @@
 
 ## Controls
 
-Everything works with a controller or a remote. The same buttons work on every screen.
+Everything works with a controller or a remote. The same buttons work on every screen. The pad's names follow the pad in your hands (Settings > **Button labels** changes them if a pad reports the wrong maker); a remote's OK, Back and Menu never change.
 
-| Button | What it does |
-|---|---|
-| A / OK | Open |
-| B / Back | Back |
-| Start / Menu | Options for the app you are on (stop it, uninstall it) |
-| Guide (hold) | Go home from any app. On a screen you joined, leave it. |
-| Select or Esc (hold 1 s, alone) | Same as holding Guide, for pads and keyboards without one |
+| Action | Xbox pad | PlayStation pad | Nintendo pad |
+|---|---|---|---|
+| Open | A / OK | cross / OK | B / OK |
+| Back | B / Back | circle / Back | A / Back |
+| Options for the app you are on (stop it, uninstall it) | Menu | Options | plus |
+| Go home from any app. On a screen you joined, leave it. | Guide (hold) | PS (hold) | Home (hold) |
+| The same as holding Guide, for pads and keyboards without one | View or Esc (hold 1 s, alone) | Create or Esc (hold 1 s, alone) | minus or Esc (hold 1 s, alone) |
 
-Settings > **Help & about** shows this list on the TV.
+Settings > **Controls** shows this list on the TV.
 
 ## Apps
 
 Pick an app's tile to open it. Going home does not close it: its tile says **Running**, and opening it again picks up where you were, from any screen.
 
-To close an app, highlight its tile, press Start and pick **Stop**. Anything you have not saved in the app is lost.
+To close an app, highlight its tile, press Menu (Options on a PlayStation pad) and pick **Stop**. Anything you have not saved in the app is lost.
 
 Each app runs once per household. If it is already open on another screen, Couchdogs offers to [join that screen](#join-another-screen) instead.
 
@@ -68,4 +68,5 @@ To sign in, open **Settings > Sign-in code** on any Couchdogs screen and type th
 | Clock | 12-hour or 24-hour |
 | Group apps by kind | Splits home and the store into Watch and Play |
 | Voice search | The languages voice typing listens for |
-| Help & about | Controls, the version, the LAN page address |
+| Controls | The gesture legend, in the names of the pad in your hands |
+| About | The version, the LAN page address and the image revision |

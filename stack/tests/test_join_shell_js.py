@@ -158,10 +158,18 @@ const probe = `
     out.appOptions = menu();
     calls.length = 0;
 
-    // The Settings page: the last tile, one column of rows.
+    // The Settings page: the last tile, rows in two columns of sections.
     openSettings();
-    const rowsNow = () => document.getElementById("apps").kids.slice(1)
-      .map((k) => [k.kids[0].textContent, k.kids[1] ? k.kids[1].textContent : ""]);
+    const rowsNow = () => {
+      const out = [];
+      const walk = (n) => {
+        if ((n.className || "").startsWith("wrow")) {
+          out.push([n.kids[0].textContent, n.kids[1] ? n.kids[1].textContent : ""]);
+        } else (n.kids || []).forEach(walk);
+      };
+      document.getElementById("apps").kids.forEach(walk);
+      return out;
+    };
     out.settings = { name: pageView().title, rows: rowsNow(), hints: hintList(),
                      lastTile: apps[apps.length - 1].id };
     settingsPage.row = settingsRows().findIndex((r) => r.key === "join");
@@ -301,7 +309,9 @@ def test_the_settings_page_holds_the_households_options(page):
         ["Others can join this screen", "On"],
         ["Clock", "24-hour"],
         ["Group apps by kind", "Off"],
-        ["Help & about", "v0.3.0"],  # every home, ADR 0033: explains, no value to switch
+        ["Button labels", "Automatic"],
+        ["Controls", "Xbox"],
+        ["About", "v0.3.0"],  # every home, ADR 0033: explains, no value to switch
     ]
     # The first row opens a card, so its hint says Open, not Change.
     assert page["settings"]["hints"] == ["ok:Open", "back:Home"]
@@ -321,14 +331,14 @@ def test_a_device_shell_gets_its_own_row_and_the_households(page):
     # Bluetooth is the TV's alone: a device screen has none of its own.
     assert [row[0] for row in page["deviceSettings"]["rows"]] == [
         "Devices", "Sign-in code", "Others can join this screen", "Clock", "Group apps by kind",
-        "Help & about"]
+        "Button labels", "Controls", "About"]
 
 
 def test_an_older_runner_leaves_the_page_with_no_rows(page):
     # A runner from before ADR 0029 sends no joinable and no settings: the page
     # shows what it has and nothing it would have to ask for, never an error.
     # Help needs no answer at all (ADR 0033): the gestures are the page's.
-    assert page["oldRunner"]["rows"] == [["Help & about", ""]]
+    assert page["oldRunner"]["rows"] == [["Controls", "Xbox"], ["About", ""]]
 
 
 def test_an_app_running_elsewhere_offers_join_and_close_only(page):

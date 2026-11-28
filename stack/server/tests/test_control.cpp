@@ -215,14 +215,15 @@ std::string controller_multi(int pad, std::uint32_t buttons, int left_trigger, i
   return {reinterpret_cast<const char *>(&packet), sizeof(packet)};
 }
 
-std::string controller_arrival(int pad) {
+std::string controller_arrival(int pad,
+                               pkts::CONTROLLER_TYPE type = pkts::CONTROLLER_TYPE::XBOX) {
   pkts::CONTROLLER_ARRIVAL_PACKET packet{};
   packet.packet_type = 0x0206;
   packet.packet_len = sizeof(packet);
   packet.data_size = sizeof(packet) - sizeof(pkts::INPUT_PKT);
   packet.type = pkts::CONTROLLER_ARRIVAL;
   packet.controller_number = static_cast<std::uint8_t>(pad);
-  packet.controller_type = pkts::CONTROLLER_TYPE::XBOX;
+  packet.controller_type = type;
   packet.capabilities = pkts::CONTROLLER_CAPABILITIES::ANALOG_TRIGGERS | pkts::CONTROLLER_CAPABILITIES::RUMBLE;
   return {reinterpret_cast<const char *>(&packet), sizeof(packet)};
 }
@@ -739,7 +740,8 @@ TEST_CASE("a controller multi becomes a padd state datagram", "[control]") {
   client.send(controller_arrival(1));
   const auto arrival = padd_socket.receive(5s);
   REQUIRE(arrival.has_value());
-  CHECK(json::parse(*arrival) == json::parse(R"({"op":"arrive","device":"dtest","pad":1})"));
+  CHECK(json::parse(*arrival) ==
+        json::parse(R"({"op":"arrive","device":"dtest","pad":1,"family":"xbox"})"));
 
   const auto buttons = pkts::CONTROLLER_BTN::A | pkts::CONTROLLER_BTN::LEFT_BUTTON;
   client.send(controller_multi(1, buttons, 7, 9, 100, -200, 3000, -4000, 1u << 1));
@@ -756,6 +758,30 @@ TEST_CASE("a controller multi becomes a padd state datagram", "[control]") {
   CHECK(object.at("ly").as_int64() == -200);
   CHECK(object.at("rx").as_int64() == 3000);
   CHECK(object.at("ry").as_int64() == -4000);
+}
+
+TEST_CASE("a controller arrival carries its family to padd", "[control]") {
+  // ADR 0046: the shell's labels follow the pad's maker. Moonlight already
+  // says which type the pad is, so padd gets "playstation" or "nintendo"
+  // instead of guessing Xbox.
+  Fixture fixture;
+  FakePadd padd_socket(fixture.dir.path);
+  const auto target = fixture.launch();
+
+  FakeClient client(fixture.control.port(), target.connect_data, launch_request().aes_key);
+  REQUIRE(client.wait_connected(5s));
+
+  client.send(controller_arrival(1, pkts::CONTROLLER_TYPE::PS));
+  const auto playstation = padd_socket.receive(5s);
+  REQUIRE(playstation.has_value());
+  CHECK(json::parse(*playstation) == json::parse(
+            R"({"op":"arrive","device":"dtest","pad":1,"family":"playstation"})"));
+
+  client.send(controller_arrival(2, pkts::CONTROLLER_TYPE::NINTENDO));
+  const auto nintendo = padd_socket.receive(5s);
+  REQUIRE(nintendo.has_value());
+  CHECK(json::parse(*nintendo) == json::parse(
+            R"({"op":"arrive","device":"dtest","pad":2,"family":"nintendo"})"));
 }
 
 TEST_CASE("a controller battery reaches padd for a pad it knows", "[control]") {
@@ -798,7 +824,8 @@ TEST_CASE("the first multi of a pad padd has not seen announces it", "[control]"
 
   const auto arrival = padd_socket.receive(5s);
   REQUIRE(arrival.has_value());
-  CHECK(json::parse(*arrival) == json::parse(R"({"op":"arrive","device":"dtest","pad":2})"));
+  CHECK(json::parse(*arrival) ==
+        json::parse(R"({"op":"arrive","device":"dtest","pad":2,"family":"xbox"})"));
   REQUIRE(padd_socket.receive(5s).has_value()); // the state
 }
 

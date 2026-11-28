@@ -147,17 +147,28 @@ main.grouped { display: block; }
 #apps.store .tile .away { position: absolute; left: 0; right: 0; bottom: 1.2vh; color: var(--dim);
                           font-size: 1.8vh; font-weight: 700; text-align: center; }
 
-/* The first-run wizard (M7c) and the Settings page (ADR 0029): one column of
-   big rows, a check box per pick in the wizard, a value on the right in
-   Settings. */
-#apps.wizard, #apps.settings { display: flex; flex-direction: column; align-items: center; gap: 1.6vh;
-                                padding-top: 3vh; }
+/* The first-run wizard (M7c) and the Settings page (ADR 0029): big rows, a
+   check box per pick in the wizard, a value on the right in Settings. The
+   wizard is one column; Settings is two columns of labelled sections, so the
+   page fits one screen even with a new row (ADR 0029). */
+#apps.wizard { display: flex; flex-direction: column; align-items: center; gap: 1.6vh;
+               padding-top: 3vh; }
+#apps.settings { display: grid; grid-template-columns: 1fr 1fr; align-content: start; align-items: start;
+                 gap: 0 4vw; padding: 1vh 6vw 0; }
 #apps.wizard .wtitle, #apps.settings .wtitle { margin: 0; font: 700 5vh Quicksand, system-ui, sans-serif; }
 #apps.wizard .wtext, #apps.wizard .wnote { margin: 0; color: var(--dim); font-size: 2.8vh;
                                            text-align: center; max-width: 80vw; }
 #apps.wizard .wrow, #apps.settings .wrow { display: flex; align-items: center; gap: 2vh; width: 70vw;
                                            padding: 1.4vh 3vh; border-radius: 1.5vh; background: var(--tile);
                                            outline: .6vh solid transparent; }
+/* A Settings column: its sections stacked, each heading like the home's group
+   headings (Watch, Play) and its rows in the page's own gap. */
+#apps.settings .scol { display: flex; flex-direction: column; }
+#apps.settings .scol.wide { grid-column: 1 / -1; }
+#apps.settings .ssect { display: flex; flex-direction: column; margin: 0 0 2.4vh; }
+#apps.settings .srow { margin: 0 0 1.6vh; }
+#apps.settings .srows { display: flex; flex-direction: column; gap: 1.2vh; }
+#apps.settings .wrow { width: auto; }
 /* Focus moves as a short transform and a colour change (ADR 0033): cheap to
    draw, nothing runs while the page is still. */
 #apps.wizard .wrow, #apps.settings .wrow { transition: outline-color .12s ease-out, transform .12s ease-out; }
@@ -171,9 +182,6 @@ main.grouped { display: block; }
                         border-right: .35vh solid var(--dim); transform: rotate(45deg); flex: none; }
 #apps.settings .wrow .wname + .wmore { margin-left: auto; }
 #apps.wizard .wabout, #apps.settings .wabout { margin-left: auto; color: var(--dim); font-size: 2vh; }
-/* The Settings page's own room: six rows and a heading fit above the bar. */
-#apps.settings { padding-top: 1vh; gap: 1.2vh; }
-#apps.settings .wtitle { font-size: 4vh; }
 /* The sign-in code (ADR 0031): six digits, read from the couch, spaced the way
    it is said out loud. */
 #card .code { margin: 0; font: 700 9vh Quicksand, system-ui, sans-serif; letter-spacing: .6vh;
@@ -206,6 +214,9 @@ h1 .dogs { color: var(--dogs); }
              position: relative; }
 .key .menu::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; margin-top: -.2vh;
                     border-top: .4vh solid; }
+/* A family's face-button glyph (ADR 0046): a small navy line icon in the chip,
+   the same size as the letters it replaces. */
+.key .glyph { display: inline-block; width: 2.7vh; height: 2.7vh; }
 
 /* Cards: the options menu, the start card, questions and errors. The page
    behind is dimmed with a plain translucent layer; the card centres on the

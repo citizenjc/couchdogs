@@ -47,7 +47,7 @@ cd ~/couchdogs
 docker compose pull && docker compose up -d --remove-orphans
 ```
 
-Your apps, saves and pairings are kept. Settings > Help & about shows the version you are on.
+Your apps, saves and pairings are kept. Settings > About shows the version you are on.
 
 ## Install by hand
 

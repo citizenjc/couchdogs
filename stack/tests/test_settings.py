@@ -95,6 +95,18 @@ def test_the_household_values_start_at_their_defaults(tmp_path):
     s = Settings(tmp_path / "settings.json")
     assert s.group_by_kind() is False
     assert s.clock() == "24h"
+    assert s.button_labels() == "auto"
+
+
+def test_the_button_labels_round_trip_and_refuse_unknown_families(tmp_path):
+    path = tmp_path / "settings.json"
+    s = Settings(path)
+    s.set_button_labels("playstation")
+    assert Settings(path).button_labels() == "playstation"
+    assert json.loads(path.read_text()) == {"button_labels": "playstation"}
+    with pytest.raises(ValueError):
+        s.set_button_labels("atari")
+    assert s.button_labels() == "playstation"
 
 
 def test_the_household_values_round_trip(tmp_path):
@@ -124,6 +136,8 @@ def test_the_settings_share_one_file(tmp_path):
     ('{"group_by_kind": 1}', "group_by_kind", "group_by_kind", False),
     ('{"clock": "13h"}', "clock", "clock", "24h"),
     ('{"clock": 12}', "clock", "clock", "24h"),
+    ('{"button_labels": "atari"}', "button_labels", "button_labels", "auto"),
+    ('{"button_labels": 1}', "button_labels", "button_labels", "auto"),
 ])
 def test_a_bad_household_value_falls_back_and_logs_once(tmp_path, capsys, text, name, getter, default):
     path = tmp_path / "settings.json"
