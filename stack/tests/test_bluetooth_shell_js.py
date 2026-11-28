@@ -20,7 +20,15 @@ const probe = `
   (() => {
     const out = {};
     const kids = () => document.getElementById("apps").kids;
-    const rowsNow = () => kids().slice(1).map((k) => k.kids[0].textContent);
+    const rowsNow = () => {
+      const out = [];
+      const walk = (n) => {
+        if ((n.className || "").startsWith("wrow")) out.push(n.kids[0].textContent);
+        else (n.kids || []).forEach(walk);
+      };
+      kids().forEach(walk);
+      return out;
+    };
     const labels = () => card ? card.items.map((i) => i.label) : null;
     const notes = () => card ? card.items.map((i) => i.note || "") : null;
     const posts = () => calls.filter(([path]) => path === "/api/bluetooth").map(([, body]) => body);

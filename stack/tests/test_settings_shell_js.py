@@ -25,8 +25,28 @@ const probe = `
     };
     const kids = () => document.getElementById("apps").kids;
     const labels = () => card ? card.items.map((i) => i.label) : null;
-    const rowsNow = () => kids().slice(1)
-      .map((k) => [k.kids[0].textContent, k.kids[1] ? k.kids[1].textContent : ""]);
+    // The page draws two columns of labelled sections, so its rows are two
+    // levels down (column > section > rows) and read top to bottom.
+    const rowsNow = () => {
+      const out = [];
+      const walk = (n) => {
+        if ((n.className || "").startsWith("wrow")) {
+          out.push([n.kids[0].textContent, n.kids[1] ? n.kids[1].textContent : ""]);
+        } else (n.kids || []).forEach(walk);
+      };
+      kids().forEach(walk);
+      return out;
+    };
+    const headingsNow = () => {
+      const out = [];
+      const walk = (n) => {
+        if (n.className === "srow") out.push(n.textContent);
+        else (n.kids || []).forEach(walk);
+      };
+      kids().forEach(walk);
+      return out;
+    };
+    const columnsNow = () => kids().map((col) => (col.kids || []).map((sec) => sec.kids[0].textContent));
 
     // A TV home with everything the runner sends (ADR 0029).
     update({ apps: [{ id: "es-de", title: "EmulationStation", running: false }], errors: [], join: [],
@@ -61,6 +81,7 @@ const probe = `
     out.tile = { id: tile.id, title: tile.title, icon: tile.icon, name: at(tile, "name") };
     play(tile);
     out.page = { name: pageView().title, icon: pageView().icon, rows: rowsNow() };
+    out.sections = { headings: headingsNow(), columns: columnsNow() };
     out.enter.settings = enter();
     render();
     out.enter.again = enter();
@@ -68,9 +89,31 @@ const probe = `
     out.enter.back = enter();
     openSettings(); // the rest of the probe works on the Settings page
 
+    // Up/Down walk a column across its sections, skipping headings, and stop at
+    // its ends; Left/Right change columns, landing on the row nearest the same
+    // height, and stop at the outer edges. No column wraps round.
+    const rowOf = (key) => settingsRows().findIndex((r) => r.key === key);
+    const keyNow = () => settingsRows()[settingsPage.row].key;
+    const move = (action) => { settingsInput(action); return keyNow(); };
+    settingsPage.row = rowOf("devices");
+    out.moves = {
+      down: [move("down"), move("down"), move("down")],     // Bluetooth, Sign-in code, This screen's row
+      downEnd: move("down"),                                // nothing below the column
+      up: [move("up"), move("up"), move("up"), move("up")], // back up, then nothing above
+      right: move("right"),                                 // Devices -> Clock, the nearest height
+      rightEnd: move("right"),                              // already the right column: stays
+      left: move("left"),                                   // Clock -> Devices
+    };
+    settingsPage.row = rowOf("join");
+    const joinRight = move("right");                        // the bottom of one column to the other's
+    settingsPage.row = rowOf("help");
+    const helpLeft = move("left");
+    settingsPage.row = rowOf("code");
+    const codeRight = move("right");
+    out.moves.deep = { joinRight, helpLeft, codeRight };
+
     // The household's values walk round: A on a row changes it (the runner
     // answers the TV's home, which carries them back).
-    const rowOf = (key) => settingsRows().findIndex((r) => r.key === key);
     calls.length = 0;
     settingsPage.row = rowOf("group");
     settingsPlay();
@@ -359,13 +402,34 @@ def test_the_page_has_the_rows_the_owner_asked_for(page):
     ]
 
 
+def test_the_page_is_sections_in_the_owners_order(page):
+    # The rows sit in labelled sections, each heading like the home's group
+    # headings, in two columns so the page fits one screen (ADR 0029).
+    assert page["sections"]["headings"] == ["Connect", "This screen", "Household", "Help"]
+    assert page["sections"]["columns"] == [["Connect", "This screen"], ["Household", "Help"]]
+
+
+def test_the_pad_walks_a_column_and_changes_columns_by_height(page):
+    moves = page["moves"]
+    # Down and Up cross a section (never a heading) and stop at the column's ends.
+    assert moves["down"] == ["bluetooth", "code", "join"]
+    assert moves["downEnd"] == "join"
+    assert moves["up"] == ["code", "bluetooth", "devices", "devices"]
+    # Left and Right land on the other column's nearest row, and the outer edges
+    # do not wrap round.
+    assert moves["right"] == "clock"
+    assert moves["rightEnd"] == "clock"
+    assert moves["left"] == "devices"
+    assert moves["deep"] == {"joinRight": "help", "helpLeft": "join", "codeRight": "voice"}
+
+
 def test_a_device_home_has_the_household_rows_and_its_own_name(page):
     # The owner: "handheld settings on couchdogs home is still nearly empty!?"
     # No Bluetooth row: a device screen has no Bluetooth of its own.
     assert page["deviceRows"] == [
-        ["This device", "Handheld"],
         ["Devices", ""],
         ["Sign-in code", ""],
+        ["This device", "Handheld"],
         ["Others can join this screen", "On"],
         ["Clock", "24-hour"],
         ["Group apps by kind", "Off"],

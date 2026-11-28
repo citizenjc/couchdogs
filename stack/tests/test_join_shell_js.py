@@ -158,10 +158,18 @@ const probe = `
     out.appOptions = menu();
     calls.length = 0;
 
-    // The Settings page: the last tile, one column of rows.
+    // The Settings page: the last tile, rows in two columns of sections.
     openSettings();
-    const rowsNow = () => document.getElementById("apps").kids.slice(1)
-      .map((k) => [k.kids[0].textContent, k.kids[1] ? k.kids[1].textContent : ""]);
+    const rowsNow = () => {
+      const out = [];
+      const walk = (n) => {
+        if ((n.className || "").startsWith("wrow")) {
+          out.push([n.kids[0].textContent, n.kids[1] ? n.kids[1].textContent : ""]);
+        } else (n.kids || []).forEach(walk);
+      };
+      document.getElementById("apps").kids.forEach(walk);
+      return out;
+    };
     out.settings = { name: pageView().title, rows: rowsNow(), hints: hintList(),
                      lastTile: apps[apps.length - 1].id };
     settingsPage.row = settingsRows().findIndex((r) => r.key === "join");
