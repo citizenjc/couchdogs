@@ -5,7 +5,8 @@ Thank you for helping. Couchdogs gets better when people fix what they hit on th
 ## Ways to help
 
 - **Test on hardware we do not have.** Other GPUs (Intel, NVIDIA), other TVs, surround sound, remotes, pads. A bug report with logs from a real box is worth more than a guess.
-- **Add or fix an app.** Apps are recipes in the [store repo](https://github.com/citizenjc/couchdogs-store) (MIT), not code here. Its README says how a recipe is laid out and how it is signed.
+- **Ask for an app.** [Open an app request](https://github.com/citizenjc/couchdogs-store/issues/new?template=app-request.yml) in the store repo: no code needed.
+- **Add or fix an app.** Apps are recipes in the [store repo](https://github.com/citizenjc/couchdogs-store) (MIT), not code here. Its README walks through adding one; open a pull request there, no issue needed first.
 - **Fix a bug or build a feature.** Small pull requests land fastest. For something big, open an issue first so we agree on the approach before you spend the time.
 - **Improve the docs.** If you had to work something out, write it down where the next person will look.
 

@@ -19,7 +19,7 @@ Couchdogs turns a Linux machine with a GPU into the thing under your TV: turn th
   <p align="center"><img src="docs/images/join.png" alt="The Join page: the TV playing Plex, a handheld in EmulationStation, a laptop on its home screen" width="760"></p>
 
 - **Come back where you left off.** Apps are programs running on the server, not a stream that ends when you disconnect. Close the laptop, come back hours later from any screen, resume.
-- **Install apps from the store.** It starts with EmulationStation (with emulators), Plex, Jellyfin, YouTube and Steam Big Picture. The home screen shows only what you installed. Apps are recipes in a signed [store repo](https://github.com/citizenjc/couchdogs-store), so the list grows as people add them.
+- **Install apps from the store.** It starts with EmulationStation (with emulators), Plex, Jellyfin, YouTube and Steam Big Picture. The home screen shows only what you installed. Apps are recipes in a signed [store repo](https://github.com/citizenjc/couchdogs-store), so the list grows as people add them. Missing one? [Ask for it](https://github.com/citizenjc/couchdogs-store/issues/new?template=app-request.yml).
 - **Quit anything without fear.** Quitting an app takes you home, a controller that drops reconnects, and every app has a memory limit, so a crashing game cannot take down the server or the other services on it.
 
 <table>
