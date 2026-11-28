@@ -34,6 +34,7 @@ const probe = `
     storeInput("right"); out.right = at();
     storeInput("up"); out.up = at();
     store.col = COLS - 1; storeInput("right"); out.rightAtEnd = at();
+    store.col = 3; storeInput("down"); out.downShort = at();
     return out;
   })()
 `;
@@ -65,12 +66,17 @@ def test_up_down_move_a_line_within_the_row(page):
     assert page["down"] == [0, cols]
     # The next line down would be past the last tile: stay put.
     assert page["downAgain"] == [0, cols]
-    # Left at the start of a line stays: lines do not wrap.
-    assert page["left"] == [0, cols]
-    assert page["right"] == [0, cols + 1]
-    assert page["up"] == [0, 1]
+    # Left at the start of a line goes to the end of the line above.
+    assert page["left"] == [0, cols - 1]
+    assert page["right"] == [0, cols]
+    assert page["up"] == [0, 0]
 
 
-def test_right_does_not_wrap_to_the_next_line(page):
+def test_right_at_the_end_of_a_line_goes_on_to_the_next(page):
     cols = page["cols"]
-    assert page["rightAtEnd"] == [0, cols - 1]
+    assert page["rightAtEnd"] == [0, cols]
+
+
+def test_down_onto_a_shorter_line_lands_on_its_last_tile(page):
+    # Nine tiles: the second line holds three, nothing is under column 3.
+    assert page["downShort"] == [0, 8]

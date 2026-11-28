@@ -110,6 +110,15 @@ const SETTINGS_TILE = { id: "settings", settingsPage: true, icon: "icons/setting
                         title: "Settings", running: false, paused: false, front: false, shown: false };
 // What a device may be, picked on the PIN card and when renaming one (ADR 0029).
 const DEVICE_KINDS = ["Handheld", "Phone", "Tablet", "Laptop", "PC"];
+// A screen's icon on the Join page. A device's name is its kind from the PIN
+// card ("Laptop", or "Laptop 2" when that is taken), so the name picks the
+// icon; a name that is not a kind (its DNS name, a rename) gets the neutral
+// one.
+function screenIcon(screen, title) {
+  if (screen === "tv") return "icons/join-tv.svg";
+  const m = /^(handheld|phone|tablet|laptop|pc)(?: \d+)?$/i.exec(String(title || "").trim());
+  return m ? `icons/join-${m[1].toLowerCase()}.svg` : "icons/join-device.svg";
+}
 // The one Join tile on every home (ADR 0025), just before the Store and only
 // while there is a screen to join or someone watching this screen; it is not
 // an app, it opens the Join page.
@@ -522,19 +531,25 @@ function placeOf(groups, item) {
 }
 
 // One step on a page of groups, each starting on a new line of COLS tiles.
-// Left/Right stay on a line (the end does not wrap); Up/Down move a line
-// within a group, then to the nearest line of the next group, keeping the
-// column where that line is long enough. Null: nowhere to go.
+// Left/Right walk the group in reading order, so the end of a line continues
+// on the next one (owner: with a second line, Right from the last tile did
+// nothing). Up/Down move a line within a group; Down onto a shorter last line
+// lands on its last tile rather than refusing (it did, from every tile with
+// nothing right under it). Past a group's first or last line they go to the
+// nearest line of the next group, keeping the column where that line is long
+// enough. Null: nowhere to go.
 function gridStep(groups, row, col, dx, dy) {
   const items = (groups[row] || { items: [] }).items;
   if (dx) {
     const c = col + dx;
-    if (c < 0 || c >= items.length || Math.floor(c / COLS) !== Math.floor(col / COLS)) return null;
+    if (c < 0 || c >= items.length) return null;
     return [row, c];
   }
   if (!dy) return null;
   const c = col + dy * COLS;
   if (c >= 0 && c < items.length) return [row, c];
+  const lastLine = Math.floor((items.length - 1) / COLS);
+  if (dy > 0 && lastLine > Math.floor(col / COLS)) return [row, items.length - 1];
   const r = row + dy;
   if (r < 0 || r >= groups.length) return null;
   const next = groups[r].items;
@@ -1113,7 +1128,7 @@ function joinGroups() {
 function joinTile(j, group, r, i) {
   const tile = el("div", "tile" + (r === joinPage.row && i === joinPage.col ? " focus" : ""));
   const img = el("img");
-  img.src = j.screen === "tv" ? "icons/join-tv.svg" : "icons/join-device.svg";
+  img.src = screenIcon(j.screen, j.title);
   img.alt = "";
   img.onerror = () => img.remove(); // the name still shows
   tile.append(img);

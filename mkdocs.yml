@@ -1,6 +1,6 @@
-# The website (ADR 0044): the README is the landing page, docs/ the docs.
+# The website (ADR 0044): a landing page (website/overrides/home.html), docs/ the docs.
 # Build: uvx --with mkdocs-material mkdocs build --strict (website/hooks.py
-# brings in the README, CONTRIBUTING.md, the client README and the logo).
+# brings in CONTRIBUTING.md, the logo and the font).
 site_name: Couchdogs
 site_description: A living-room console for your home server. The box under your TV, and a home on every screen in the house.
 site_url: https://couchdogs.com/

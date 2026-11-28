@@ -186,7 +186,7 @@ def test_the_page_has_a_section_for_who_watches_this_screen(page):
     assert page["page"]["headings"] == ["Screens", "Watching your screen"]
     assert [t["name"] for t in page["page"]["tiles"]] == ["The TV", "Phone", "Handheld"]
     assert page["page"]["tiles"][0]["icon"] == "icons/join-tv.svg"
-    assert page["page"]["tiles"][2]["icon"] == "icons/join-device.svg"
+    assert page["page"]["tiles"][2]["icon"] == "icons/join-handheld.svg"
     # A watcher is only who it is: no chip saying what plays there.
     assert page["page"]["tiles"][2]["badge"] is None
 

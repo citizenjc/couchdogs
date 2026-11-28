@@ -13,7 +13,7 @@ Couchdogs turns a Linux machine with a GPU into the thing under your TV: turn th
 ## What you can do with it
 
 - **Use it like a TV box.** The TV wakes to the home screen. Everything works with a controller or a remote: no keyboard, no mouse, no desktop. A remote's number pad types letters, and a remote with a mic types what you say into a search box.
-- **Give every screen a home.** Open the Couchdogs app on a phone, laptop or handheld and you get your own home screen, running on the server, with touch, mouse and keyboard. Each screen runs its own apps at the same time.
+- **Give every screen a home.** Open the Couchdogs app on a phone, laptop or handheld and you get your own home screen, running on the server, with touch, mouse and keyboard. Each screen runs its own apps at the same time. Pairing is a PIN typed on the TV, and the Moonlight app you may already have connects too.
 - **Join another screen.** Pick Join to see what the TV and every device are playing, then join one: you see its picture, hear its sound, and your controller becomes another player there. Watch the TV's Plex from the bedroom, or join a friend's game on the handheld. The TV can join a device too.
 
   <p align="center"><img src="docs/images/join.png" alt="The Join page: the TV playing Plex, a handheld in EmulationStation, a laptop on its home screen" width="760"></p>
@@ -21,6 +21,7 @@ Couchdogs turns a Linux machine with a GPU into the thing under your TV: turn th
 - **Come back where you left off.** Apps are programs running on the server, not a stream that ends when you disconnect. Close the laptop, come back hours later from any screen, resume.
 - **Install apps from the store.** It starts with EmulationStation (with emulators), Plex, Jellyfin, YouTube and Steam Big Picture. The home screen shows only what you installed. Apps are recipes in a signed [store repo](https://github.com/citizenjc/couchdogs-store), so the list grows as people add them. Missing one? [Ask for it](https://github.com/citizenjc/couchdogs-store/issues/new?template=app-request.yml).
 
+- **Run it from your phone.** A page on your home network pairs devices, installs apps and types into any screen, behind a six-digit code the TV shows.
 - **Quit anything without fear.** Quitting an app takes you home, a controller that drops reconnects, and every app has a memory limit, so a crashing game cannot take down the server or the other services on it.
 
 <table>

@@ -1,11 +1,14 @@
-{#- The home page's meta title ("Couchdogs", set in website/hooks.py so the
-    theme adds no "Home" heading) would read "Couchdogs - Couchdogs" in the
-    tab; the home page gets a short description instead. -#}
+{#- Docs pages: the theme's page, plus the tags a link preview reads (the
+    home page, home.html, has its own). -#}
 {% extends "base.html" %}
-{% block htmltitle %}
-  {% if page.is_homepage %}
-    <title>{{ config.site_name }}: a living-room console for your home server</title>
-  {% else %}
-    {{ super() }}
-  {% endif %}
+{% block extrahead %}
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Couchdogs">
+  <meta property="og:title" content="{{ page.title | striptags }} - Couchdogs">
+  <meta property="og:description" content="{{ config.site_description }}">
+  <meta property="og:url" content="{{ page.canonical_url }}">
+  <meta property="og:image" content="https://couchdogs.com/assets/couchdogs-social.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta name="twitter:card" content="summary_large_image">
 {% endblock %}

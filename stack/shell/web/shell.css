@@ -122,12 +122,13 @@ main.grouped { display: block; }
 #apps .ggrid { display: grid; grid-template-columns: repeat(var(--cols, 5), 1fr); gap: 3vh; margin: 0 0 3vh; }
 #apps .srow { grid-column: 1 / -1; margin: 1vh 0 0; color: var(--dim);
               font: 700 3vh Quicksand, system-ui, sans-serif; }
-#apps.grouped .srow, #apps.joinpage .srow { margin: 1vh 0 2vh; }
+#apps.grouped .srow, #apps.joinpage .srow { margin: 0 0 1.6vh; }
 /* Ungrouped, the home and the Store start straight with tiles: without a
    heading above them the first row sat 2vh under the header and the focused
-   tile's outline nearly touched it. They start where a heading's first row
-   would (the heading's 1vh margin, 3.6vh line and 2vh gap). */
-#apps[class=""], #apps[class="store"] { padding-top: 8.6vh; }
+   tile's outline nearly touched it. Every page's first item now starts at the
+   same height as Settings' first row (y=207 of 1080, measured on unfocused
+   tiles): a heading's 3.6vh line and 1.6vh gap on top of the page's 2vh. */
+#apps[class=""], #apps[class="store"] { padding-top: 7.2vh; }
 /* The store page: the home's tiles. An installed app has an "Installed" chip
    in the Running colour, one that is not has nothing; other chips (Update,
    Waiting, N%, Failed) need a look; a bar on the bottom edge while it installs. */

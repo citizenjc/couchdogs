@@ -18,3 +18,7 @@ A doc change shows on the site with no extra step; a broken link fails the site 
 ## Amendment (owner, 2026-11-28): the site is the user guide
 
 The first site published every doc, which read like design notes: ADRs, the roadmap and reference walls. The site now carries the user guide (install, the app, using it, your data, FAQ, server settings, moving from Wolf) and how to contribute (CONTRIBUTING, Development). Decisions, the roadmap, architecture, upstream notes and releasing stay in the repo for people working on it; the site links to them on GitHub. User pages are written as tasks and answers, without ADR references.
+
+## Amendment (owner, 2026-11-28): a landing page
+
+A docs page as the front page undersold Couchdogs to the households it is for. The home page is now a landing page (`website/overrides/home.html`, a standalone Material template that `website/hooks.py` selects for `index.md`): the pitch, real screenshots, what you need, the install command and the two actions (install, get the app). The docs pages are unchanged and keep their URLs; the README stays the repo's own page on GitHub and is no longer a site page.

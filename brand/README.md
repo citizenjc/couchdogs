@@ -25,8 +25,9 @@ Orange is for one thing per view: the focused tile, the main button. Never orang
 
 ## Shapes
 
-- **Rounded, never sharp.** Tiles and cards: 1.5vh on the TV, about 16 to 18 px on the web. Buttons on the web are full pills.
+- **Rounded, never sharp, two sizes.** Blocks (tiles, the header block, screenshots, the install box): 1.5vh on the TV, 16 px on the web. Small things (badges, chips, web buttons): 1vh on the TV, 11 px on the web. No full pills: they read as a second style next to the logo block. Dialog cards on the TV use 3vh.
 - **Flat.** No blurred shadows on the TV (its renderer, Servo, draws them as hard blobs); a soft shadow is fine on the web.
+- **Glow, on the web only:** a soft couch-orange glow behind dark objects that would melt into the charcoal page (device frames). Not behind flat crops of the interface: those sit on the page as they are. No bright full-width bands; light surfaces stay small (the logo block, the header). Long pages alternate full-width sections between Charcoal and Charcoal 2.
 - **Focus** is an orange outline and a slight scale-up (1.05 on tiles), never a colour change of the whole tile.
 
 ## The logo
@@ -41,7 +42,7 @@ Orange is for one thing per view: the focused tile, the main button. Never orang
 | `couchdogs-social.png` | 1280×640 preview card | GitHub social preview |
 
 - The navy dogs disappear on charcoal: on a dark background, use the banner or the icon (both bring their warm-white block), or the dark mark.
-- **On the TV** the banner's block sits flush with the top-left corner, as part of the header. **On the web** it is inset from the edge with all corners rounded.
+- **On the TV** the banner's block sits flush with the top-left corner, as part of the header, followed by the page's name. **On the web** the header is one warm-white block, inset and rounded, holding the logo, the links and the main button.
 - Never recolour, stretch or redraw the logo. `generate.py` makes every SVG (`uv run --no-project --with fonttools python brand/generate.py`); change the logo there.
 
 ## Icons
@@ -60,5 +61,6 @@ Plain and direct, as in the docs: say what it does for a household, in short sen
 ## Where these values live in code
 
 - The TV and device interface: `:root` in `stack/shell/web/shell.css`
-- The website: `website/site.css` and the landing page's styles
+- Device frames on the website (TV, laptop, handheld, phone) are drawn in CSS in the landing page, in near-black `#0a0b0f`; screenshots go inside them unchanged
+- The website: `website/site.css` (docs pages) and `website/overrides/home.html` (the landing page)
 - The logo: the constants at the top of `generate.py`
