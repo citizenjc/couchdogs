@@ -1111,6 +1111,13 @@ function storePlay() {
   const items = [];
   const build = { install: "Install", update: "Update", failed: "Retry" }[app.state];
   if (build) items.push({ label: build, run: () => installApp(app) });
+  // Two or more updates: one press queues every one. The runner already runs
+  // installs one at a time, so the page posts them in order and stops at the
+  // first refusal (which names that app), rather than a card per app.
+  const pending = storeUpdates();
+  if (app.state === "update" && pending.length > 1) {
+    items.push({ label: "Update all (" + pending.length + ")", run: updateAll });
+  }
   if (canRemove(app)) items.push({ label: "Uninstall", run: () => askUninstall(app) });
   items.push({ label: "Close", run: () => {} });
   open({
@@ -1126,6 +1133,29 @@ function installApp(app) {
   api("/api/store/install", { app_id: app.id }).then(() => {
     storePoll(); // the card shows Waiting, then Installing
   }, (e) => fail("Cannot install " + app.title, e, app));
+}
+
+// Every app the Store offers an update for, in the catalogue's order.
+function storeUpdates() {
+  return ((store && store.apps) || []).filter((app) => app.state === "update");
+}
+
+// Queue every pending update, one request after another (the runner runs
+// installs one at a time anyway). The first refusal stops the queue and names
+// that app: the ones already queued still install.
+function updateAll() {
+  const queue = storeUpdates();
+  const next = () => {
+    const app = queue.shift();
+    if (!app) {
+      if (store) storePoll(); // the tiles show Waiting, then Installing
+      else refreshSoon();
+      return;
+    }
+    api("/api/store/install", { app_id: app.id }).then(next,
+      (e) => fail("Cannot update " + app.title, e, app));
+  };
+  next();
 }
 
 function removeApp(app) {
