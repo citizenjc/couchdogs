@@ -129,6 +129,10 @@ Code copied or ported into this repo keeps its licence and says where it came fr
 | The Couchdogs client for desktop (`client/moonlight-qt/`: a patch series, our icons from `brand/`) | [moonlight-qt](https://github.com/moonlight-stream/moonlight-qt) (pinned in `client/moonlight-qt/UPSTREAM`), the Moonlight Game Streaming Project | GPLv3 |
 | The Couchdogs client for Android (`client/moonlight-android/`: a patch series, our icons from `brand/`) | [moonlight-android](https://github.com/moonlight-stream/moonlight-android) (pinned in `client/moonlight-android/UPSTREAM`), the Moonlight Game Streaming Project | GPLv3 |
 
+## Licence
+
+Couchdogs is free software under the [GNU GPL v3.0 or later](LICENSE) (ADR 0043). Code copied in from other projects keeps its own licence ([NOTICE](NOTICE)); the store repo is MIT.
+
 ## Docs
 
 | Path | What |
