@@ -8,7 +8,7 @@ Couchdogs: a living-room console (Shield / Fire TV replacement) built from good 
 2. **Decisions are recorded.** Anything that picks between real alternatives gets an ADR (`docs/decisions/NNNN-title.md`, status Proposed / Accepted / Superseded). Do not silently reverse an Accepted ADR.
 3. **Docs move with code.** If a change alters behaviour, architecture or setup, update the matching doc in the same commit.
 4. **No secrets in the repo.** No tokens, passwords, camera or stream URLs, SSH keys. Use placeholders and say where the real value lives.
-5. **No host details in tracked files.** This repo will be public. The owner's hardware, services, VM ids, paths and devices live in `AGENTS.local.md`, which is also the entry point for any other gitignored file (larger private files go in `local/`). Tracked files say "the host" and point there; scripts that need real values get a committed `*.example` beside the gitignored file.
+5. **No host details in tracked files.** This repo is public. The owner's hardware, services, VM ids, paths and devices live in `AGENTS.local.md`, which is also the entry point for any other gitignored file (larger private files go in `local/`). Tracked files say "the host" and point there; scripts that need real values get a committed `*.example` beside the gitignored file.
 6. **Upstream contact is outward-facing.** Never open issues or PRs on games-on-whales repos, or post anywhere public, without the owner's explicit OK. Drafts can live in `docs/upstream-drafts/`.
 
 ## Docs: lean

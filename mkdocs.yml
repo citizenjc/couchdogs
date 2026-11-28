@@ -41,6 +41,7 @@ exclude_docs: |
   decisions/
   architecture.md
   roadmap.md
+  milestones.md
   upstream.md
   releasing.md
 
