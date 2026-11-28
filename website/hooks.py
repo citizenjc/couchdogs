@@ -1,9 +1,8 @@
 """MkDocs hooks for the Couchdogs website (ADR 0044).
 
 The site is built from files that live where people working in the repo read
-them: the README is the home page, CONTRIBUTING.md is a
-page, the logo comes from brand/. Nothing is copied into docs/, so each thing
-is still said in one place. Links are written for GitHub (relative to the file
+them: CONTRIBUTING.md is a page, the logo and font come from brand/. Nothing is
+copied into docs/, so each thing is still said in one place. Links are written for GitHub (relative to the file
 in the repo); this rewrites them for the site, and sends links to anything
 that is not a page (code, compose files, LICENSE) to the file on GitHub.
 """
@@ -20,12 +19,12 @@ TREE = "https://github.com/citizenjc/couchdogs/tree/main/"
 
 # Site page (src_uri) -> file in the repo, for pages that live outside docs/.
 OUTSIDE = {
-    "index.md": "README.md",
     "contributing.md": "CONTRIBUTING.md",
     "assets/couchdogs-mark-dark.svg": "brand/couchdogs-mark-dark.svg",
     "assets/couchdogs-logo.svg": "brand/couchdogs-logo.svg",
     "assets/couchdogs-icon.svg": "brand/couchdogs-icon.svg",
     "assets/site.css": "website/site.css",
+    "assets/Quicksand-Bold.ttf": "brand/fonts/Quicksand-Bold.ttf",
 }
 TO_SITE = {repo: site for site, repo in OUTSIDE.items()}
 
@@ -40,15 +39,13 @@ def on_files(files, config):
     for site, repo in OUTSIDE.items():
         if site.endswith(".md"):
             content = (ROOT / repo).read_text(encoding="utf-8")
-            if site == "index.md":
-                # The README opens with the logo, not a heading, so the theme
-                # would add one ("Home"); the logo is the page's title.
-                content = ("---\ntitle: Couchdogs\n---\n"
-                           "<style>.md-content__inner > h1:first-child"
-                           "{display:none}</style>\n\n" + content)
         else:
             content = (ROOT / repo).read_bytes()
         files.append(File.generated(config, site, content=content))
+    # The home page is the landing page (website/overrides/home.html), which
+    # draws everything itself; this page only picks that template.
+    files.append(File.generated(config, "index.md",
+                                content="---\ntemplate: home.html\ntitle: Couchdogs\n---\n"))
     return files
 
 

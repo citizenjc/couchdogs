@@ -60,5 +60,5 @@ Plain and direct, as in the docs: say what it does for a household, in short sen
 ## Where these values live in code
 
 - The TV and device interface: `:root` in `stack/shell/web/shell.css`
-- The website: `website/site.css` and the landing page's styles
+- The website: `website/site.css` (docs pages) and `website/overrides/home.html` (the landing page)
 - The logo: the constants at the top of `generate.py`
