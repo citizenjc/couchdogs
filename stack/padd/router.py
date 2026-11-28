@@ -106,6 +106,10 @@ SCREEN_TV = "tv"  # the screen the TV's physical pads belong to
 PADS_MODES = ("all", "one")  # /front "pads": a pad per player, or one shared (ADR 0026)
 DEVICE_RE = re.compile(r"^d[0-9a-f]{12}$")  # a remote device's screen (runner's screens.py)
 VIEWER = "couchdogs-tv-watch"  # the runner's viewer of a device screen (viewer.py)
+# The most players a screen has. The runner draws at most this many and drops
+# anything above; a 17th pad shares the last number rather than blanking every
+# home's indicator.
+MAX_PLAYERS = 16
 
 # PadState.buttons bits: inputtino's Joypad::CONTROLLER_BTN (input.hpp, and the
 # Python bindings' ControllerButton) at inputtino d28ec79, so padd passes
@@ -181,7 +185,8 @@ class Router:
                  may_plug: Callable[[str], bool] = lambda container: True,
                  on_plugged: Callable[[int, str, float], None] = lambda player, container, took: None,
                  on_guide: Callable[[int, str], None] = lambda player, message: None,
-                 on_hold: Callable[[int | None, str, str, bool], None] = lambda player, screen, label, down: None):
+                 on_hold: Callable[[int | None, str, str, bool], None] = lambda player, screen, label, down: None,
+                 on_overflow: Callable[[str], None] = lambda screen: None):
         """spawn runs a plug job (default: a daemon thread). on_error gets a
         failed plug's message. may_plug(container) False skips plugging for
         now (padd's backoff after a failure); a later event or set_front
@@ -207,6 +212,7 @@ class Router:
         self.on_plugged = on_plugged
         self.on_guide = on_guide
         self.on_hold = on_hold
+        self.on_overflow = on_overflow
         self._lock = threading.Lock()
         self._reals: dict[str, _Real] = {}
         self._pads: dict[tuple[int, str], VirtualPad] = {}
@@ -373,6 +379,12 @@ class Router:
             if known is not None:
                 return known.player
             own = player if player is not None else self._free_home_player(screen)
+            if not 1 <= own <= MAX_PLAYERS:
+                # A remote's own number (Moonlight's pad index + 1) past the
+                # cap: share the last player rather than post one the runner
+                # drops.
+                self.on_overflow(screen)
+                own = min(max(own, 1), MAX_PLAYERS)
             # A guest (a joined device's pad) holding that number makes way: a
             # screen's own pad that slept and woke up is its old player again.
             guest = next((r for r in self._reals.values()
@@ -499,9 +511,22 @@ class Router:
     def _players_on(self, screen: str) -> list[int]:
         return sorted({r.player for r in self._reals.values() if r.screen == screen})
 
+    def _free_number(self, taken: set[int], screen: str) -> int:
+        """The lowest free player number at most MAX_PLAYERS, or the last one.
+
+        A screen with more than MAX_PLAYERS pads shares its last number, as a
+        pads="one" app shares one pad: the alternative is a number the runner
+        drops, which used to blank the whole screen's indicator.
+        """
+        for n in range(1, MAX_PLAYERS + 1):
+            if n not in taken:
+                return n
+        self.on_overflow(screen)
+        return MAX_PLAYERS
+
     def _free_player(self, screen: str) -> int:
         taken = {r.player for r in self._reals.values() if r.screen == screen}
-        return next(n for n in range(1, len(taken) + 2) if n not in taken)
+        return self._free_number(taken, screen)
 
     def _free_home_player(self, screen: str) -> int:
         """The lowest number no pad of this screen's own holds: guests do not
@@ -509,7 +534,7 @@ class Router:
         (the TV showing a device) still holds its number for when it comes
         back."""
         taken = {r.own_player for r in self._reals.values() if r.home == screen}
-        return next(n for n in range(1, len(taken) + 2) if n not in taken)
+        return self._free_number(taken, screen)
 
     def _renumber(self, guest: _Real) -> Callable[[], None] | None:
         """Gives a guest the lowest number free on its screen (the one it held
@@ -524,9 +549,9 @@ class Router:
                 pad.set(PadState())
         guest.tap_until = None
         guest.sent = PadState()
-        guest.player = next(n for n in range(1, len(self._reals) + 2)
-                            if n not in {r.player for r in self._reals.values()
-                                         if r is not guest and r.screen == guest.screen})
+        guest.player = self._free_number(
+            {r.player for r in self._reals.values()
+             if r is not guest and r.screen == guest.screen}, guest.screen)
         return (self._plug_job(self._slot(guest.screen, guest.player), front, at_rest=True)
                 if front is not None else None)
 

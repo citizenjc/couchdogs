@@ -987,16 +987,22 @@ def test_inputs_route_records_each_screen_and_refuses_junk(internal, fake):
     assert request(internal + "/inputs", "POST", body) == (200, {})
     assert ("set_inputs", 1, 0, {"tv": [pad, {"kind": "keyboard", "player": None,
                                               "battery": None, "charging": False}]}) in fake.calls
+    # Only the outer shape is refused: one bad entry is dropped, the rest
+    # kept, so a stray pad cannot blank every home's indicator.
     for junk in ({"pads": 1, "keys": 0}, {"pads": 1, "keys": 0, "screens": []},
-                 {"pads": 1, "keys": 0, "screens": {"tv": [{"kind": "joystick"}]}},
-                 {"pads": 1, "keys": 0, "screens": {"tv": [dict(pad, battery=101)]}},
-                 {"pads": 1, "keys": 0, "screens": {"tv": [dict(pad, player="1")]}},
-                 {"pads": 1, "keys": 0, "screens": {"tv": [dict(pad, address="aa:bb")]}},
-                 {"pads": 1, "keys": 0, "screens": {"tv": [dict(pad, family="atari")]}},
-                 {"pads": 1, "keys": 0, "screens": {"tv": [dict(pad, kind="remote",
-                                                              family="xbox")]}},
                  {"pads": -1, "keys": 0, "screens": {}}):
         assert request(internal + "/inputs", "POST", junk)[0] == 400, junk
+    for bad in ({"kind": "joystick"}, dict(pad, battery=101), dict(pad, player="1"),
+                dict(pad, player=17), dict(pad, address="aa:bb"),
+                dict(pad, family="atari"), dict(pad, kind="remote", family="xbox"),
+                "not an object"):
+        screens = {"tv": [pad, bad, {"kind": "keyboard", "player": None}]}
+        assert request(internal + "/inputs", "POST",
+                       {"pads": 1, "keys": 0, "screens": screens}) == (200, {}), bad
+        # The two good entries stay; only the bad one is gone.
+        assert fake.calls[-1] == ("set_inputs", 1, 0, {"tv": [
+            dict(pad), {"kind": "keyboard", "player": None, "battery": None,
+                        "charging": False}]}), bad
     # A Bluetooth pad's address goes through to the registry (which drops it).
     body["screens"]["tv"] = [dict(pad, address="AA:BB:CC:DD:EE:01")]
     assert request(internal + "/inputs", "POST", body) == (200, {})
@@ -1005,6 +1011,15 @@ def test_inputs_route_records_each_screen_and_refuses_junk(internal, fake):
     body["screens"]["tv"] = [dict(pad, family="nintendo")]
     assert request(internal + "/inputs", "POST", body) == (200, {})
     assert fake.calls[-1][3]["tv"][0]["family"] == "nintendo"
+
+
+def test_inputs_drops_over_cap_and_logs(capsys):
+    # Review: a 17th player used to reject the whole report. The cap is the
+    # same 16 padd now numbers at, and the dropped entry says so in the log.
+    good = {"kind": "pad", "player": 16, "battery": 40, "charging": False}
+    over = {"kind": "pad", "player": api.MAX_PLAYERS + 1, "battery": None, "charging": False}
+    assert api._inputs({"tv": [good, over]}) == {"tv": [good]}
+    assert "player 17" in capsys.readouterr().err
 
 
 def test_notify_draws_a_pill_and_answers_shown(internal, fake):

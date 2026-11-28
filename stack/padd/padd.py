@@ -60,8 +60,8 @@ from peripherals import Peripherals, Volume, voice_press
 from dockerapi import Docker, DockerError
 from hotplug import announce_cmd, clear_cmd, hwdb_remove_cmd, hwdb_write_cmd, plug_cmd, udev_events, unplug_cmd
 from router import (A, B, BACK, DEVICE_RE, DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT, DPAD_UP, HOME,
-                    LEFT_BUTTON, LEFT_STICK, LONG_HOLD, PADS_MODES, RIGHT_BUTTON, RIGHT_STICK,
-                    SCREEN_TV, START, X, Y, PadState, Router)
+                    LEFT_BUTTON, LEFT_STICK, LONG_HOLD, MAX_PLAYERS, PADS_MODES, RIGHT_BUTTON,
+                    RIGHT_STICK, SCREEN_TV, START, X, Y, PadState, Router)
 
 # Linux input event codes (linux/input-event-codes.h). Kept here so the tests
 # need neither the evdev module nor a kernel.
@@ -1270,7 +1270,9 @@ def main():
                     on_plugged=lambda player, container, took:
                         log(f"pad for player {player} plugged into {container} in {took * 1000:.0f} ms"),
                     on_guide=lambda player, message: log(f"pad player {player}: {message}"),
-                    on_hold=notices.hold)
+                    on_hold=notices.hold,
+                    on_overflow=lambda screen:
+                        log(f"more pads than players on {screen}: sharing player {MAX_PLAYERS}"))
     pads = Pads(router, sdl_db=load_sdl_db(env.get("PADD_SDL_DB") or "/app/gamecontrollerdb.txt"),
                 tv=tv_on(env))
     if not pads.tv:

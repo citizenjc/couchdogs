@@ -659,11 +659,49 @@ def _non_negative_int(value) -> bool:
 
 INPUT_KINDS = ("pad", "remote", "keyboard", "mouse")
 PAD_FAMILIES = ("xbox", "playstation", "nintendo")
+# The most players a screen draws. padd caps its own numbering at the same
+# number; a stray 17th entry must not blank every home's indicator.
+MAX_PLAYERS = 16
+
+
+def _input_item(item) -> tuple[dict | None, str]:
+    """One checked input for the shell, or None and why it was dropped."""
+    if not isinstance(item, dict):
+        return None, "not an object"
+    kind = item.get("kind")
+    if kind not in INPUT_KINDS:
+        return None, f"kind {kind!r}"
+    player, battery = item.get("player"), item.get("battery")
+    if player is not None and not (_non_negative_int(player) and player <= MAX_PLAYERS):
+        return None, f"player {player!r}"
+    if battery is not None and not (_non_negative_int(battery) and battery <= 100):
+        return None, f"battery {battery!r}"
+    entry = {"kind": kind, "player": player, "battery": battery,
+             "charging": item.get("charging") is True}
+    # A pad's face-button family, for the shell's labels (ADR 0046).
+    family = item.get("family")
+    if family is not None:
+        if kind != "pad" or family not in PAD_FAMILIES:
+            return None, f"family {family!r}"
+        entry["family"] = family
+    # A host pad's Bluetooth address, for the BlueZ battery; the registry
+    # drops it before any home is built.
+    address = item.get("address")
+    if address is not None:
+        if not (isinstance(address, str) and BT_ADDRESS.match(address)):
+            return None, f"address {address!r}"
+        entry["address"] = address
+    return entry, ""
 
 
 def _inputs(screens) -> dict[str, list[dict]] | None:
     """padd's per-screen inputs, checked and rebuilt field by field (the
-    shell draws them), or None when the shape is wrong."""
+    shell draws them), or None when the outer shape is wrong.
+
+    One bad or over-cap entry is dropped and logged, and the rest of the
+    report is kept: rejecting the whole body used to blank every home's
+    indicator and drop Automatic button labels to Xbox for one stray pad.
+    """
     if not isinstance(screens, dict) or len(screens) > 64:
         return None
     out: dict[str, list[dict]] = {}
@@ -672,28 +710,10 @@ def _inputs(screens) -> dict[str, list[dict]] | None:
             return None
         clean = []
         for item in items:
-            if not isinstance(item, dict) or item.get("kind") not in INPUT_KINDS:
-                return None
-            player, battery = item.get("player"), item.get("battery")
-            if player is not None and not (_non_negative_int(player) and player <= 16):
-                return None
-            if battery is not None and not (_non_negative_int(battery) and battery <= 100):
-                return None
-            entry = {"kind": item["kind"], "player": player, "battery": battery,
-                     "charging": item.get("charging") is True}
-            # A pad's face-button family, for the shell's labels (ADR 0046).
-            family = item.get("family")
-            if family is not None:
-                if item["kind"] != "pad" or family not in PAD_FAMILIES:
-                    return None
-                entry["family"] = family
-            # A host pad's Bluetooth address, for the BlueZ battery; the
-            # registry drops it before any home is built.
-            address = item.get("address")
-            if address is not None:
-                if not (isinstance(address, str) and BT_ADDRESS.match(address)):
-                    return None
-                entry["address"] = address
+            entry, why = _input_item(item)
+            if entry is None:
+                log(f"inputs: dropped a {screen} input ({why})")
+                continue
             clean.append(entry)
         out[screen] = clean
     return out
