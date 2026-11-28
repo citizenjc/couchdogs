@@ -427,28 +427,32 @@ def test_a_second_request_while_queued_adds_nothing(tmp_path):
     assert len(b.run.built("es-de")) == 1
 
 
-def test_low_disk_space_is_refused_with_the_numbers(tmp_path):
-    # 6 GB app: the build holds its own copy and the loaded image at once, so
-    # it needs about 12 GB, plus 5 GB for the rest of the disk (I2).
+def test_a_build_needs_one_copy_and_the_reserve(tmp_path):
+    # ADR 0020: the docker driver writes layers straight into the image store,
+    # so a build needs one copy of the app (6 GB) plus the 5 GB reserve, not
+    # the two copies a docker-container builder needed. Measured 2026-11-28.
+    assert install.BUILD_COPIES == 1 and install.PULL_COPIES == 1
+    assert install.RESERVE == 5 * GB
     b = bed(tmp_path, free=7 * GB)
     with pytest.raises(install.InstallError) as e:
         b.inst.request(recipe("es-de"))
-    assert str(e.value) == "not enough disk space: EmulationStation needs about 17 GB, 7 GB free"
+    assert str(e.value) == "not enough disk space: EmulationStation needs about 11 GB, 7 GB free"
     assert e.value.code == 507
     assert b.run.calls == []
 
 
-def test_space_for_one_copy_of_the_app_is_not_enough(tmp_path):
-    # 11 GB free: one copy of the app would fit, the build's second one not.
-    b = bed(tmp_path, free=11 * GB)
+def test_the_reserve_alone_is_not_enough(tmp_path):
+    # 10 GB free: one copy of the 6 GB app would fit, the 5 GB reserve on top
+    # of it does not.
+    b = bed(tmp_path, free=10 * GB)
     with pytest.raises(install.InstallError) as e:
         b.inst.request(recipe("es-de"))
-    assert "needs about 17 GB, 11 GB free" in str(e.value)
+    assert "needs about 11 GB, 10 GB free" in str(e.value)
     assert b.run.calls == []
 
 
 def test_enough_disk_space_lets_the_install_run(tmp_path):
-    b = bed(tmp_path, free=17 * GB)
+    b = bed(tmp_path, free=11 * GB)
     b.inst.request(recipe("es-de"))
     assert len(b.run.built("es-de")) == 1
 

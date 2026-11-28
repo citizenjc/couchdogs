@@ -776,9 +776,9 @@ def test_a_stray_password_key_is_ignored(hh):
 
 def test_wizard_refuses_everything_when_the_picks_do_not_fit_on_disk(tmp_path):
     # Final review I1: nothing is queued when a later pick hits the disk check.
-    # 12 GB free: Plex alone fits (2 x 2 + 5), both do not (2 x 6 + 5).
+    # 10 GB free: Plex alone fits (1 x 2 + 5), both do not (2 + 4 + 5).
     run = household_runner(tmp_path)
-    run.installer.statvfs = lambda path: SimpleNamespace(f_bavail=12 * 1024**2, f_frsize=1024)
+    run.installer.statvfs = lambda path: SimpleNamespace(f_bavail=10 * 1024**2, f_frsize=1024)
     with pytest.raises(install.InstallError) as e:
         run.household_wizard(["plex", "es-de"])
     assert e.value.code == install.DISK_CODE
