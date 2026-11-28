@@ -6,7 +6,7 @@ Versions stay `0.y.z` while Couchdogs is early: `y` for new features or anything
 
 ## Checklist
 
-1. **Main is green.** Run the tests (`pytest -q stack/tests`, the command is in [stack/tests](../stack/tests)) and a `workflow_dispatch` run of `images` (`gh workflow run images.yml --ref main`): it builds every image without pushing.
+1. **Main is green.** Run the tests (`pytest -q stack/tests`, the command is in [stack/tests](../stack/tests)) and a `workflow_dispatch` run of `images` (`gh workflow run images.yml --ref main`): it builds every image without pushing, and checks that each one carries its generated `/usr/share/licenses/couchdogs/THIRD-PARTY.md` (ADR 0045).
 2. **It ran on a real install.** The commit to tag, or one whose image code matches it, is what the host runs, and the checks on the TV that it needed are done. Say in the notes what was not checked.
 3. **Nothing private in it.** The host-detail grep (patterns in the maintainer's private notes) finds nothing, and `NOTICE` and the README credits name every part copied in since the last release.
 4. **Notes.** Write what changed for a household since the last tag (`git log --oneline <last tag>..main`): new things, fixes, and anything an install must do (a new `.env` line, a `setup` re-run). Put the actions first.

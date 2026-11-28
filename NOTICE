@@ -8,6 +8,10 @@ lists the third-party code that ships in this repository (copied sources and
 vendored libraries); the README's Credits table says where each came from and
 what it does. The apps Couchdogs installs stay under their own licences.
 
+Every image we publish also carries a generated list of everything it bundles,
+with each component's licence and source, at
+/usr/share/licenses/couchdogs/THIRD-PARTY.md (ADR 0045).
+
 Games on Whales (Wolf)
 ----------------------
 

@@ -71,7 +71,7 @@ If Couchdogs replaced the box under your TV, you can support it on [GitHub Spons
 
 ## Credits
 
-Code copied or ported into this repo keeps its licence and says where it came from in its header. [NOTICE](NOTICE) lists every third-party part that ships here.
+Code copied or ported into this repo keeps its licence and says where it came from in its header. [NOTICE](NOTICE) lists every third-party part that ships here. The images we publish carry a generated list of what each one bundles, with its licence and source, at `/usr/share/licenses/couchdogs/THIRD-PARTY.md` (ADR 0045).
 
 | Part | From | Licence |
 |---|---|---|
