@@ -194,12 +194,10 @@ section.start { padding: 130px 0; }
 .start .actions { display: flex; gap: 16px; justify-content: center; margin-top: 48px; flex-wrap: wrap; }
 
 /* Open source band */
-/* Open source: a navy card like the TV's cards, with the same soft glow as
-   the hero TV, so the page ends on its own colours instead of a bright band. */
-section.oss { padding: 20px 0 110px; }
-section.oss .row { display: grid; grid-template-columns: 1.4fr 1fr; gap: 56px; align-items: center;
-                   padding: 56px 60px; background: var(--navy); border-radius: var(--r);
-                   box-shadow: 0 0 0 1px var(--line), 0 40px 120px -40px rgba(252, 119, 73, .22); }
+/* Open source: the second background tone, like What you need; the
+   sections alternate between the two tones. */
+section.oss { padding: 100px 0; background: var(--bg-2); }
+section.oss .row { display: grid; grid-template-columns: 1.4fr 1fr; gap: 56px; align-items: center; }
 section.oss h2 { font-size: clamp(28px, 3.2vw, 40px); }
 section.oss p { margin: 16px 0 0; color: var(--dim); font-size: 18px; }
 section.oss .built { margin-top: 18px; font-size: 15px; }
@@ -216,7 +214,6 @@ footer a:hover { color: var(--text); }
 @media (prefers-reduced-motion: reduce) { .reveal { opacity: 1; transform: none; transition: none; } html { scroll-behavior: auto; } }
 
 @media (max-width: 900px) {
-  section.oss .row { padding: 36px 28px; }
   body { font-size: 17px; }
   .wrap { padding: 0 22px; }
   .top { width: calc(100% - 24px); top: 10px; margin-top: 10px; }
