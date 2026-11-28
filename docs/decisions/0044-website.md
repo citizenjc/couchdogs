@@ -14,3 +14,7 @@ The site is built from the repo with [MkDocs Material](https://squidfunk.github.
 ## Consequences
 
 A doc change shows on the site with no extra step; a broken link fails the site build. Material is in maintenance mode upstream (its authors moved to Zensical, which reads `mkdocs.yml`), so a move later is small. The site can take couchdogs.com as a Pages custom domain.
+
+## Amendment (owner, 2026-11-28): the site is the user guide
+
+The first site published every doc, which read like design notes: ADRs, the roadmap and reference walls. The site now carries the user guide (install, the app, using it, your data, FAQ, server settings, moving from Wolf) and how to contribute (CONTRIBUTING, Development). Decisions, the roadmap, architecture, upstream notes and releasing stay in the repo for people working on it; the site links to them on GitHub. User pages are written as tasks and answers, without ADR references.

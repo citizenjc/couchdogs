@@ -1,0 +1,71 @@
+# Using Couchdogs
+
+## Controls
+
+Everything works with a controller or a remote. The same buttons work on every screen.
+
+| Button | What it does |
+|---|---|
+| A / OK | Open |
+| B / Back | Back |
+| Start / Menu | Options for the app you are on (stop it, uninstall it) |
+| Guide (hold) | Go home from any app. On a screen you joined, leave it. |
+| Select or Esc (hold 1 s, alone) | Same as holding Guide, for pads and keyboards without one |
+
+Settings > **Help & about** shows this list on the TV.
+
+## Apps
+
+Pick an app's tile to open it. Going home does not close it: its tile says **Running**, and opening it again picks up where you were, from any screen.
+
+To close an app, highlight its tile, press Start and pick **Stop**. Anything you have not saved in the app is lost.
+
+Each app runs once per household. If it is already open on another screen, Couchdogs offers to [join that screen](#join-another-screen) instead.
+
+## The store
+
+Open **Store** on the home screen to add apps. Pick an app to see what it is and how much space it needs, then **Install**. It appears on the home screen when it is ready.
+
+- **Update:** an installed app with a newer version shows **Update** on its tile in the store.
+- **Uninstall:** pick the app in the store, or press Start on its home tile. Its settings and saves stay in your [data folder](data.md).
+- **Missing an app?** [Ask for it](https://github.com/citizenjc/couchdogs-store/issues/new?template=app-request.yml), or [add it yourself](https://github.com/citizenjc/couchdogs-store#add-or-change-an-app).
+
+Every app is checked against the store's signature before it installs, and each runs in its own container with a memory limit.
+
+## Join another screen
+
+Pick **Join** to see every screen in the house and what is on it. Join one and you see its picture, hear its sound, and your controller becomes another player there. Hold Guide to leave.
+
+Ideas: watch the TV's Plex from the bedroom, join a friend's game on the handheld, or join a device from the TV.
+
+On the screen being watched, Join lists who is watching, with **Stop sharing** to end it. To stop anyone joining a screen, turn off **Settings > Others can join this screen**.
+
+## Controllers and remotes
+
+**Pair one:** open **Settings > Bluetooth** on the TV. With nothing connected yet, a controller or remote in pairing mode pairs by itself within a few seconds. Plugging one into the server works too.
+
+**Remotes:** keys reach the app in front, and the volume keys change the box's sound. A number pad types letters like an old phone (press 2 twice for B). Couchdogs has no HDMI-CEC, so the TV's own power, volume and input need a remote that learns the TV's IR codes. We suggest the BOXPUT BPR3S: Bluetooth, a number pad, and IR learning for those keys. Learning copies most remotes that use the common NEC code reliably; with Samsung and LG TVs only power, volume and input are known to work. Check it with your TV within the return window.
+
+**Typing from your phone:** the [LAN page](#the-lan-page)'s **Type** box types into whatever screen you pick.
+
+**Voice:** on a remote with a mic button, open an app's search box, press the mic and speak. The words are typed in. **Settings > Voice search** picks the languages it listens for.
+
+## The LAN page
+
+A web page for your phone or laptop, at `http://<server address>:8970`. Use it to pair devices, manage the store and type into a screen.
+
+To sign in, open **Settings > Sign-in code** on any Couchdogs screen and type the six digits. The code changes every minute. Without a screen, run `./couchdogs code` in the install folder.
+
+## Settings
+
+| Setting | What it does |
+|---|---|
+| Devices | Paired devices: rename or forget them |
+| Bluetooth | Pair controllers, remotes and keyboards (TV only) |
+| Sign-in code | The code for the LAN page |
+| Resolution | The TV's picture size (TV only) |
+| Others can join this screen | Lets other screens join this one |
+| Clock | 12-hour or 24-hour |
+| Group apps by kind | Splits home and the store into Watch and Play |
+| Voice search | The languages voice typing listens for |
+| Help & about | Controls, the version, the LAN page address |

@@ -32,23 +32,33 @@ hooks:
   - website/hooks.py
 
 # Working notes, not for readers of the site.
+# The site is the user guide plus how to contribute. The working record
+# (decisions, roadmap, architecture, upstream notes, plans) stays in the repo;
+# links to it go to GitHub (website/hooks.py).
 exclude_docs: |
   superpowers/
   upstream-drafts/
+  decisions/
+  architecture.md
+  roadmap.md
+  upstream.md
+  releasing.md
 
 nav:
   - Home: index.md
-  - Install: install.md
-  - Host setup: host-setup.md
-  - The client: client.md
-  - How it works:
-      - Architecture: architecture.md
-      - Roadmap: roadmap.md
-      - Upstream: upstream.md
-      - Decisions: decisions/index.md
+  - Get started:
+      - Install: install.md
+      - Get the app: get-the-app.md
+  - Use it:
+      - Using Couchdogs: using.md
+      - Your data: data.md
+      - FAQ and troubleshooting: faq.md
+  - Your server:
+      - Recommended settings: host-setup.md
+      - Moving from Wolf: moving-from-wolf.md
   - Contribute:
       - Contributing: contributing.md
-      - Releasing: releasing.md
+      - Development: development.md
 
 markdown_extensions:
   - tables

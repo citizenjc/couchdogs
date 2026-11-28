@@ -1,8 +1,8 @@
 """MkDocs hooks for the Couchdogs website (ADR 0044).
 
 The site is built from files that live where people working in the repo read
-them: the README is the home page, CONTRIBUTING.md and client/README.md are
-pages, the logo comes from brand/. Nothing is copied into docs/, so each thing
+them: the README is the home page, CONTRIBUTING.md is a
+page, the logo comes from brand/. Nothing is copied into docs/, so each thing
 is still said in one place. Links are written for GitHub (relative to the file
 in the repo); this rewrites them for the site, and sends links to anything
 that is not a page (code, compose files, LICENSE) to the file on GitHub.
@@ -22,30 +22,18 @@ TREE = "https://github.com/citizenjc/couchdogs/tree/main/"
 OUTSIDE = {
     "index.md": "README.md",
     "contributing.md": "CONTRIBUTING.md",
-    "client.md": "client/README.md",
     "assets/couchdogs-mark-dark.svg": "brand/couchdogs-mark-dark.svg",
     "assets/couchdogs-logo.svg": "brand/couchdogs-logo.svg",
     "assets/couchdogs-icon.svg": "brand/couchdogs-icon.svg",
     "assets/site.css": "website/site.css",
 }
 TO_SITE = {repo: site for site, repo in OUTSIDE.items()}
-TO_SITE["docs/decisions"] = "decisions/index.md"
 
 LINK = re.compile(r'(\]\(|src=")([^)"#\s]+)(#[^)"\s]*)?')
 
 
 def _repo_path(src_uri):
     return OUTSIDE.get(src_uri, "docs/" + src_uri)
-
-
-def _decisions_index():
-    rows = []
-    for adr in sorted((ROOT / "docs/decisions").glob("[0-9]*.md")):
-        title = adr.read_text(encoding="utf-8").splitlines()[0].lstrip("# ")
-        rows.append(f"- [{title}]({adr.name})")
-    return ("# Decisions\n\nEvery choice between real alternatives is an "
-            "architecture decision record (ADR), numbered in order.\n\n"
-            + "\n".join(rows) + "\n")
 
 
 def on_files(files, config):
@@ -61,8 +49,6 @@ def on_files(files, config):
         else:
             content = (ROOT / repo).read_bytes()
         files.append(File.generated(config, site, content=content))
-    files.append(File.generated(config, "decisions/index.md",
-                                content=_decisions_index()))
     return files
 
 
