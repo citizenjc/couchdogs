@@ -33,7 +33,7 @@ Runs one household's TV every day: the home screen on the TV, a home on every pa
 ## Next
 
 - **More apps in the store.** Spotify joined in [store PR #2](https://github.com/citizenjc/couchdogs-store/pull/2); requests go through the store's [app request form](https://github.com/citizenjc/couchdogs-store/issues/new?template=app-request.yml).
-- **Emulator settings from the couch.** ES-DE starts emulators without their settings window, so settings such as Dolphin's dual core need SSH today. Options: good defaults per emulator, a hotkey that opens the emulator's own settings, or a settings page in the shell.
+- **Emulator settings from the couch.** ES-DE starts emulators without their settings window, so per-game emulator settings need SSH today. Options: good defaults per emulator, a hotkey that opens the emulator's own settings, or a settings page in the shell.
 - **Tests in CI.** The test suite runs locally only; pull requests here get no automatic check yet.
 - **Trademark check** of the name with the USPTO and EUIPO (ADR 0002).
 
@@ -45,7 +45,7 @@ Built, but never run on the hardware it needs:
 - **An install without a TV** (ADR 0032).
 - **Remotes** (ADR 0038): a real Bluetooth remote with a number pad and a mic.
 - **Other Moonlight clients** (iPhone, iPad, Apple TV) picking Couchdogs from the server's app list.
-- **A Windows server through WSL2** (devices only): parked on branch `wsl2` (ADR 0042 draft; encode works, Gamescope crashes at capture).
+- **A Windows server through WSL2** (devices only): parked on branch `wsl2`, no ADR yet (encode works, Gamescope crashes at capture).
 
 ## Open questions
 

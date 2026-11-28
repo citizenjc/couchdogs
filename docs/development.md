@@ -1,6 +1,6 @@
 # Development
 
-For working on Couchdogs itself. Start with [Contributing](contributing.md) and [Architecture](architecture.md).
+For working on Couchdogs itself. Start with [Contributing](../CONTRIBUTING.md) and [Architecture](architecture.md).
 
 ## Run from a clone
 
@@ -37,5 +37,5 @@ The Couchdogs app is Moonlight plus a small patch series. Building it, its CI an
 ## More
 
 - [Architecture](architecture.md): the layers and what each container does.
-- [Decisions](decisions/index.md): why things are the way they are, one record per choice.
+- [Decisions](decisions/): why things are the way they are, one record per choice.
 - [Roadmap](roadmap.md), [Releasing](releasing.md), [Upstream](upstream.md).

@@ -107,4 +107,3 @@ Dependencies built or fetched at build time (not in this repository)
   ENet             MIT             https://github.com/cgutman/enet, pinned 44c85e16 (Moonlight's control channel; Wolf's fork and commit)
   Boost            BSL-1.0         Debian's libboost-dev
   OpenSSL          Apache-2.0      Debian's libssl-dev
-  EFF short wordlist 1  CC-BY-3.0  https://www.eff.org/dice (stack/runner/words.txt, the household password words)

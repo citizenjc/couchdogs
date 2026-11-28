@@ -1,6 +1,6 @@
 # Releasing Couchdogs
 
-A release is a `vX.Y.Z` tag on `main`. Pushing it makes CI ([images.yml](../.github/workflows/images.yml)) publish every core image to `ghcr.io/citizenjc/couchdogs-<name>` as `X.Y.Z` and `latest`, and Settings > About then shows `X.Y.Z` (a build that is not a release shows its commit). A tag with a dash (`v0.2.0-rc.1`) publishes `0.2.0-rc.1` only and leaves `latest` alone. The client and the launcher have their own tags (`client-v*`, `launcher-v*`, see [client/README.md](../client/README.md)).
+A release is a `vX.Y.Z` tag on `main`. Pushing it makes CI ([images.yml](../.github/workflows/images.yml)) publish every core image to `ghcr.io/citizenjc/couchdogs-<name>` as `X.Y.Z` and `latest`, and Settings > About then shows `X.Y.Z` (a build that is not a release shows its commit). A tag with a dash (`v0.2.0-rc.1`) publishes `0.2.0-rc.1` only and leaves `latest` alone. The client has its own tags (`client-v*`, see [client/README.md](../client/README.md)).
 
 Versions stay `0.y.z` while Couchdogs is early: `y` for new features or anything an install has to act on, `z` for fixes only.
 
