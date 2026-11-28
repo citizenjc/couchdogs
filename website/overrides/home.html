@@ -127,6 +127,13 @@ section.feature + section.feature { padding-top: 40px; }
 .apps .app img { width: 46px; height: 46px; object-fit: contain; }
 .apps .app.more { background: transparent; box-shadow: inset 0 0 0 2px rgba(250, 247, 242, .12); color: var(--dim); text-align: center; line-height: 1.3; }
 
+/* The also strip: three small points, no pictures. */
+section.also { padding: 30px 0 110px; }
+.trio { display: grid; grid-template-columns: repeat(3, 1fr); gap: 48px; }
+.trio .icon { width: 44px; height: 44px; color: var(--orange); margin-bottom: 16px; }
+.trio h3 { font-size: 22px; }
+.trio p { color: var(--dim); margin: 10px 0 0; font-size: 17px; }
+
 /* What you need: tiles. */
 section.need { padding: 120px 0; background: var(--bg-2); }
 .center { text-align: center; }
@@ -191,6 +198,7 @@ footer a:hover { color: var(--text); }
   .feature.flip .text { order: 0; }
   .tiles { grid-template-columns: 1fr 1fr; }
   .steps { grid-template-columns: 1fr; }
+  .trio { grid-template-columns: 1fr; gap: 36px; }
   .phone { right: 0; }
   .handheld { left: 0; }
 }
@@ -253,7 +261,8 @@ footer a:hover { color: var(--text); }
         <ul>
           <li>Windows, macOS, Linux and Android</li>
           <li>Touch, mouse, keyboard and controllers</li>
-          <li>Finds your server by itself; pair once with a PIN</li>
+          <li>Pair once: type the PIN the TV shows</li>
+          <li>Already use Moonlight? It connects too</li>
         </ul>
       </div>
       <div class="devices reveal">
@@ -289,7 +298,7 @@ footer a:hover { color: var(--text); }
       <div class="text reveal">
         <span class="kicker">The store</span>
         <h2>Install what you use. Nothing else.</h2>
-        <p>Every app is signed, runs in its own container and has a memory limit, so a crashing game never takes the server down with it.</p>
+        <p>Every app is signed, runs in its own container and has a memory limit, so a crashing game never takes the server down with it. Its card says what it can use, and why.</p>
         <div class="apps">
           <div class="app"><img src="images/apps/es-de.svg" alt="">ES-DE</div>
           <div class="app"><img src="images/apps/plex.png" alt="">Plex</div>
@@ -299,7 +308,29 @@ footer a:hover { color: var(--text); }
           <a class="app more" href="https://github.com/citizenjc/couchdogs-store">More on<br>the way</a>
         </div>
       </div>
-      <div class="detail reveal" style="max-width: 520px; margin: 0 auto"><img src="images/store-card-detail.png" alt="An app's card in the store: Jellyfin, about 4 GB, Install"></div>
+      <div class="detail reveal"><img src="images/store-card-detail.png" alt="An app's card in the store: Jellyfin, what it can use and why, and Install"></div>
+    </div>
+  </section>
+
+  <section class="also">
+    <div class="wrap">
+      <div class="trio">
+        <div class="reveal">
+          <svg class="icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><rect x="13" y="5" width="22" height="38" rx="5"/><path d="M19 15h10M19 21h10M19 27h6"/></svg>
+          <h3>Run it from your phone</h3>
+          <p>A page on your home network pairs devices, installs apps and types into any screen. Sign in with the six-digit code the TV shows.</p>
+        </div>
+        <div class="reveal">
+          <svg class="icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="9" width="38" height="24" rx="4"/><path d="M16 41h16M24 33v8M20 17l8 4-8 4z"/></svg>
+          <h3>Works with Moonlight</h3>
+          <p>Couchdogs speaks Moonlight's protocol, so the Moonlight app you already use connects to it. Our app just opens straight into your home.</p>
+        </div>
+        <div class="reveal">
+          <svg class="icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="20" width="32" height="22" rx="4"/><path d="M15 20v-6a9 9 0 0 1 18 0v6M24 29v5"/></svg>
+          <h3>Pair once, with a PIN</h3>
+          <p>A new device shows a PIN, the TV asks whether to pair it, and you type the PIN with the controller. No TV? One command on the server does it.</p>
+        </div>
+      </div>
     </div>
   </section>
 
