@@ -1872,6 +1872,7 @@ class Screens:
             "HostConfig": {
                 "Memory": mem,
                 "MemorySwap": mem,
+                # Xwayland's MIT-SHM needs the client's IPC namespace (as the screen).
                 "IpcMode": "host",
                 "Devices": [_device(self._render_node())],
                 # Pad nodes padd creates inside (mknod).

@@ -67,6 +67,6 @@ To sign in, open **Settings > Sign-in code** on any Couchdogs screen and type th
 | Others can join this screen | Lets other screens join this one |
 | Clock | 12-hour or 24-hour |
 | Group apps by kind | Splits home and the store into Watch and Play |
-| Voice search | The languages voice typing listens for |
+| Voice search | The languages voice typing listens for (shown once a remote with a mic has been used) |
 | Controls | The **Button labels** choice (Automatic, Xbox, PlayStation, Nintendo) and the gesture legend, in the names of the pad in your hands |
 | About | The version, the LAN page address and the image revision |

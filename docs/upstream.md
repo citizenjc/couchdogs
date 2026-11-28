@@ -5,7 +5,7 @@ Everything here is MIT licensed except the two Moonlight forks at the end, which
 | Repo | What it is | Notes |
 |---|---|---|
 | [wolf](https://github.com/games-on-whales/wolf) | Moonlight streaming server, runs apps in containers | ~2.3k stars, active. Lead maintainer ABeltramo (~812 commits; next contributor ~41). About 20 outside contributors merged PRs in the last 6 months, so contributions are accepted, but review capacity is mostly one person |
-| [gst-wayland-display](https://github.com/games-on-whales/gst-wayland-display) | Micro Wayland compositor as a GStreamer source (Smithay based) | Where direct HDMI output would live |
+| [gst-wayland-display](https://github.com/games-on-whales/gst-wayland-display) | Micro Wayland compositor as a GStreamer source (Smithay based) | Where direct HDMI output would have lived; Gamescope on HDMI replaced this path (ADR 0009) |
 | [inputtino](https://github.com/games-on-whales/inputtino) | Virtual mouse, keyboard, joypads | |
 | [gow](https://github.com/games-on-whales/gow) + [Wildlife docs](https://games-on-whales.github.io/wildlife/) | App images: Plex HTPC, Kodi, Emby, YouTube, Firefox, Steam, ES-DE, RetroArch, Lutris, Heroic, Pegasus, Prism Launcher, Xfce | Credited reference for how our own images install apps (`stack/images/`); not pulled |
 | wolf-ui | The current in-session launcher | What our shell replaces for the TV |
@@ -15,7 +15,7 @@ Everything here is MIT licensed except the two Moonlight forks at the end, which
 ## Gaps we hit, with evidence
 
 1. **Sway as the default compositor for console apps.** Sway is a tiling desktop WM: its default is to split the screen into panes. Emulators (Dolphin) leave fullscreen while starting a game and sway tiles them next to ES-DE. We hit this three times. Upstream sway issues: wolf#519 (refresh rate 0, vsync capped), gst-wayland-display#77 (NVIDIA abort). Wolf already supports Gamescope (`RUN_GAMESCOPE`), a console compositor that shows one app full screen and ships XWayland; one user moved all apps to it (wolf#528). We moved ES-DE to Gamescope in M1 (ADR 0003); the ES-DE image's launch script needed a fix for it (ADR 0005, draft in `upstream-drafts/`).
-2. **No local display output.** Wolf only streams; no upstream issue or branch about HDMI output (searched 2026-11-13). Wolf's API already lets a caller run its own consumer pipeline, so we show the TV's game without a Wolf change (ADR 0008). gst-wayland-display renders every frame into one DMA-BUF, which a display sink would tear on (draft in `upstream-drafts/`).
+2. **No local display output.** Wolf only streams; no upstream issue or branch about HDMI output (searched 2026-11-13). Wolf's API already lets a caller run its own consumer pipeline, so we showed the TV's game without a Wolf change (ADR 0008, since superseded by Gamescope on HDMI, ADR 0009). gst-wayland-display renders every frame into one DMA-BUF, which a display sink would tear on (draft in `upstream-drafts/`).
 3. **No HDR.** Open feature requests wolf#222, gst-wayland-display#5.
 4. **Launcher built for a server, not a TV.** Wolf UI can quit itself and leave the HDMI client dead; it shows every supported app up front; no controller pairing screen.
 5. **Robustness.**

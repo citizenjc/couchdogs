@@ -13,7 +13,7 @@ From the [latest client release](https://github.com/citizenjc/couchdogs/releases
 | Linux | `Couchdogs-linux-x86_64.AppImage` |
 | Android (phones, tablets, handhelds, Android TV boxes) | `Couchdogs-android.apk` |
 
-The LAN page's **Get the app** card links the same files.
+The LAN page's **Get the app** card links the latest release, where these files are attached; an install can point it at another build with `CLIENT_RELEASES_URL`.
 
 ## First open
 
