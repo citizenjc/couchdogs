@@ -21,16 +21,16 @@ Couchdogs turns a Linux machine with a GPU into the thing under your TV: turn th
 - **Come back where you left off.** Apps are programs running on the server, not a stream that ends when you disconnect. Close the laptop, come back hours later from any screen, resume.
 - **Install apps from the store.** It starts with EmulationStation (with emulators), Plex, Jellyfin, YouTube and Steam Big Picture. The home screen shows only what you installed. Apps are recipes in a signed [store repo](https://github.com/citizenjc/couchdogs-store), so the list grows as people add them. Missing one? [Ask for it](https://github.com/citizenjc/couchdogs-store/issues/new?template=app-request.yml).
 
-  <p align="center"><img src="docs/images/es-de.png" alt="EmulationStation open on the TV, on its arcade system" width="760"></p>
-
 - **Quit anything without fear.** Quitting an app takes you home, a controller that drops reconnects, and every app has a memory limit, so a crashing game cannot take down the server or the other services on it.
 
 <table>
 <tr>
-<td><img src="docs/images/store-card.png" alt="The store, with an app's card open"></td>
-<td><img src="docs/images/settings.png" alt="Settings"></td>
+<td width="33%"><img src="docs/images/es-de.png" alt="EmulationStation open full screen on the TV"></td>
+<td width="33%"><img src="docs/images/store-card.png" alt="The store, with an app's card open"></td>
+<td width="33%"><img src="docs/images/settings.png" alt="Settings"></td>
 </tr>
 <tr>
+<td align="center">An app on the TV</td>
 <td align="center">The store</td>
 <td align="center">Settings</td>
 </tr>
