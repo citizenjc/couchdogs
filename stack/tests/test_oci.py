@@ -147,6 +147,24 @@ def test_one_retry_only_then_the_error():
     assert [call["path"] for call in opener.calls] == [MANIFEST_PATH, "/token", MANIFEST_PATH]
 
 
+@pytest.mark.parametrize("routes", [
+    {"/token": (403, b"{}", {}), MANIFEST_PATH: (401, b"{}", {"WWW-Authenticate": CHALLENGE})},
+    {"/token": (200, TOKEN_BODY, {}), MANIFEST_PATH: (401, b"{}", {"WWW-Authenticate": CHALLENGE})},
+    {MANIFEST_PATH: (403, b"{}", {})},
+])
+def test_a_registry_that_says_no_is_a_refusal(routes):
+    # How a private store answers an anonymous pull: the store tells this
+    # apart from a registry that is down, to ask for a token.
+    with pytest.raises(oci.RefusedError):
+        oci.Registry(HOST, REPO, opener=Fake(routes)).manifest("latest")
+
+
+def test_a_server_error_is_not_a_refusal():
+    with pytest.raises(oci.RegistryError) as e:
+        oci.Registry(HOST, REPO, opener=Fake({MANIFEST_PATH: (500, b"", {})})).manifest("latest")
+    assert not isinstance(e.value, oci.RefusedError)
+
+
 def test_anonymous_login_when_there_is_no_pat():
     opener = Fake(challenged())
     oci.Registry(HOST, REPO, opener=opener).manifest("latest")

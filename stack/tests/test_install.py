@@ -637,11 +637,13 @@ def test_a_pull_without_the_index_source_is_refused(tmp_path):
     assert b.docker.pulled == [] and b.cosign.calls == []
 
 
-def test_a_pull_without_a_token_is_the_household_line(tmp_path):
+def test_a_pull_without_a_token_is_anonymous_and_still_verified(tmp_path):
+    # The store's packages are public: no token, no login, the same check.
     b = pulled(tmp_path, token=None, labels={install.SOURCE_LABEL: SOURCE})
     b.inst.request(pull_app())
-    assert b.inst.status(pull_app())[2] == storeindex.TOKEN_ERROR
-    assert b.docker.pulled == [] and b.cosign.calls == []
+    assert len(b.cosign.calls) == 1 and b.cosign.calls[0][-1] == PULL_IMAGE
+    assert b.docker.pulled == [(PULL_IMAGE, None)]
+    assert b.inst.status(pull_app())[0] == "installed"
 
 
 def test_a_pull_app_is_an_update_when_its_source_differs(tmp_path):

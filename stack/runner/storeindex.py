@@ -1,7 +1,7 @@
 """The store's index: fetch it, verify it, cache it, read it (ADR 0030).
 
 The runner reads its apps from a cache that only a verified index can write.
-Every failure (no token, no network, a bad signature, an index that does not
+Every failure (no network, a bad signature, an index that does not
 validate, a hostile layer, a lower serial) leaves the cache exactly as it
 was, and the household sees one of three fixed lines. There is no unverified
 fallback: an empty cache means an empty store.
@@ -12,9 +12,12 @@ are named by the `org.opencontainers.image.title` annotation, which is what
 `oras push` sets from the file name. The cache is built in `store.new` and
 renamed into `store` in one step, so a half-written index is never visible.
 
-The store token is a `read:packages` PAT in `store-token` beside the cache.
-It reaches the registry in a header and cosign in a temporary DOCKER_CONFIG
-folder; it is never in argv, an environment value or a log line.
+The store's packages are public, so no token is needed: the index and the
+images are pulled anonymously and the signature check is the same either way.
+A token is only for a private store (a fork's): a `read:packages` PAT in
+`store-token` beside the cache. It reaches the registry in a header and
+cosign in a temporary DOCKER_CONFIG folder; it is never in argv, an
+environment value or a log line.
 """
 from __future__ import annotations
 
@@ -93,7 +96,7 @@ class StoreError(Exception):
 
 def verify(ref: str, token: str | None, run: Callable = subprocess.run,
            pubkey: str = DEFAULT_PUBKEY, config_root: str | None = None) -> None:
-    """cosign verify a `host/repo@sha256:<digest>`, authenticated by the PAT.
+    """cosign verify a `host/repo@sha256:<digest>`, with the PAT if there is one.
 
     cosign reads the registry login from DOCKER_CONFIG, so the token goes in
     a 0600 config.json inside a 0700 folder of its own, removed in a finally:
@@ -384,13 +387,11 @@ class StoreIndex:
         return self._error
 
     def offline_error(self) -> str | None:
-        """The line for a fetch that cannot even start (no token, no index).
+        """The line for a fetch that cannot even start (no index).
 
         Local and cheap, so a page can say it at once instead of waiting for
         the background fetch to reach the same conclusion.
         """
-        if self.token() is None:
-            return TOKEN_ERROR
         if not self.repo:
             return NOT_SETUP
         return None
@@ -419,8 +420,9 @@ class StoreIndex:
     def _due(self, now: float, force: bool) -> bool:
         if force:
             return True
-        # A token saved after a failed fetch (./couchdogs store-token) is used
-        # at once: the retry loop sees it within seconds instead of ten minutes.
+        # A token saved after a private store refused us (./couchdogs
+        # store-token) is used at once: the retry loop sees it within seconds
+        # instead of ten minutes.
         if self._error == TOKEN_ERROR and self.token() is not None:
             return True
         if self._next_attempt is not None:
@@ -464,10 +466,6 @@ class StoreIndex:
 
     def _refresh(self) -> None:
         token = self.token()
-        if token is None:
-            self._error = TOKEN_ERROR
-            log("no store token: run ./couchdogs store-token on the host")
-            return
         if not self.repo:
             self._error = NOT_SETUP
             log("STORE_INDEX is not set, so there is no index to fetch")
@@ -484,6 +482,12 @@ class StoreIndex:
         except StoreError as e:
             self._error = SIGNATURE
             log(f"refused the index: {e}")
+        except oci.RefusedError as e:
+            # A public store never refuses an anonymous pull; a private one
+            # does, and then the line that helps is the one about the token.
+            self._error = TOKEN_ERROR if token is None else UNREACHABLE
+            log(f"the registry refused the index: {e}"
+                + ("; a private store needs ./couchdogs store-token" if token is None else ""))
         except oci.RegistryError as e:
             self._error = UNREACHABLE
             log(f"could not fetch the index: {e}")
@@ -503,7 +507,7 @@ class StoreIndex:
                              f"not the {layer['size']} the manifest says")
         return data
 
-    def _fetch(self, token: str) -> None:
+    def _fetch(self, token: str | None) -> None:
         registry = self.registry(self.host, self.repo, token)
         digest, raw, _media = registry.manifest(INDEX_TAG)
         # Verify the digest of the bytes just read. The tag is never used

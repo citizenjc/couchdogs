@@ -338,25 +338,48 @@ def test_an_index_that_breaks_the_rules_is_refused(tmp_path, case):
     assert not list(store.state_dir.glob("store.*"))
 
 
-def test_a_missing_token_is_the_household_line_and_no_fetch(tmp_path):
-    store = make(tmp_path, None, token=None)
-    store.registry = lambda *a: (_ for _ in ()).throw(AssertionError("fetched without a token"))
-    assert store.refresh(force=True) == storeindex.TOKEN_ERROR
-    assert not (store.state_dir / "store").exists()
+def anonymous(registry, tokens):
+    """A registry factory that records the token each fetch logged in with."""
+    def factory(host, repo, token):
+        tokens.append(token)
+        return registry
+    return factory
 
 
-def test_an_empty_token_file_means_no_token(tmp_path):
-    store = make(tmp_path, None, token="")
-    store.registry = lambda *a: (_ for _ in ()).throw(AssertionError("fetched without a token"))
-    assert store.refresh(force=True) == storeindex.TOKEN_ERROR
+@pytest.mark.parametrize("token", [None, ""])
+def test_no_token_fetches_the_public_store_anonymously(tmp_path, token):
+    # The store's packages are public: no token file (or an empty one) is
+    # an anonymous fetch, verified exactly like one with a token.
+    registry, _ = artifact([pull_app()])
+    store = make(tmp_path, registry, token=token)
+    tokens = []
+    store.registry = anonymous(registry, tokens)
+    assert store.refresh(force=True) is None
+    assert tokens == [None]
+    assert len(store.run.calls) == 1
+    assert "jellyfin" in store.entries()
+
+
+def test_a_private_store_refusing_an_anonymous_fetch_asks_for_a_token(tmp_path):
+    registry, _ = artifact([pull_app()])
+    registry.fail_manifest = oci.RefusedError("registry answered 401")
+    assert make(tmp_path, registry, token=None).refresh(force=True) == storeindex.TOKEN_ERROR
+    # With a token the same refusal is not a token problem the household can
+    # fix by typing one: it is the store being out of reach.
+    registry.fail_manifest = oci.RefusedError("registry answered 403")
+    assert make(tmp_path / "t", registry).refresh(force=True) == storeindex.UNREACHABLE
 
 
 def test_a_token_saved_after_a_failed_fetch_is_used_at_once(tmp_path):
-    # The owner runs ./couchdogs store-token after the first fetch already
-    # failed: the next look must fetch, not wait out the ten-minute retry.
+    # A private store refused the anonymous fetch and the owner then runs
+    # ./couchdogs store-token: the next look must fetch, not wait out the
+    # ten-minute retry.
     clock = [1000.0]
     registry, _ = artifact([pull_app()])
+    refusing, _ = artifact([pull_app()])
+    refusing.fail_manifest = oci.RefusedError("registry answered 401")
     store = make(tmp_path, registry, token=None, clock=lambda: clock[0])
+    store.registry = lambda host, repo, token: registry if token else refusing
     assert store.refresh(force=True) == storeindex.TOKEN_ERROR
     clock[0] += storeindex.RETRY_SECONDS + 1
     assert store.refresh() == storeindex.TOKEN_ERROR  # second miss: ten minutes now

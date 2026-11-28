@@ -399,7 +399,7 @@ def test_a_device_store_needs_no_open_screen(tmp_path):
                             "kind": "watch", "uses": [], "size": 2 * 1024**3,
                             "measured": False, "state": "install",
                             "progress": None, "error": None}],
-                  "store_error": "Store needs a token: run ./couchdogs store-token on the host"})
+                  "store_error": "Store not set up"})
         assert request(url + "/screens/d0123456789ab/store/install", "POST",
                        {"app_id": "plex"}) == (202, {"queued": "plex"})
         assert run.store()["apps"][0]["state"] == "waiting"
@@ -887,9 +887,9 @@ def test_the_store_icon_is_the_cached_file_with_its_type(tmp_path):
 
 def test_the_store_says_which_household_line_applies(tmp_path):
     run = household_runner(tmp_path)
-    assert run.store()["store_error"] == "Store needs a token: run ./couchdogs store-token on the host"
-    # With a token but no STORE_INDEX there is nothing to fetch. The fetch is
-    # rate limited, so this one is forced.
+    # No STORE_INDEX: nothing to fetch, token or not. The fetch is rate
+    # limited, so the second look is forced.
+    assert run.store()["store_error"] == "Store not set up"
     (Path(run.env["STATE_DIR"]) / "store-token").write_text("a-token\n")
     run.storeindex.refresh(force=True)
     assert run.store()["store_error"] == "Store not set up"
@@ -922,7 +922,7 @@ def test_the_household_view_carries_the_store_line_when_the_wizard_is_due(tmp_pa
     run = household_runner(tmp_path)
     view = run.household_view()
     assert view["wizard"] is True
-    assert view["store_error"] == "Store needs a token: run ./couchdogs store-token on the host"
+    assert view["store_error"] == "Store not set up"
 
 
 def test_home_answers_while_a_store_fetch_is_blocked(tmp_path):

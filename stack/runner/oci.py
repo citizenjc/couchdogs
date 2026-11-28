@@ -7,9 +7,10 @@ dockerapi.py, because the runner image carries no registry client.
 The login follows the registry's own challenge: a request goes out bare, and
 a 401 with `WWW-Authenticate: Bearer realm=...` is answered by a token from
 that realm (Basic with the PAT when there is one, anonymous otherwise), then
-one retry. A registry that takes anonymous reads (plain `registry:2`, or a
-public store later) never asks, so it never gets a token. A realm on another
-host is refused: the PAT may only ever go to the registry's own host.
+one retry. A registry that takes anonymous reads (plain `registry:2`) never
+asks, so it never gets a token; GHCR asks even for a public package and
+gives an anonymous token. A realm on another host is refused: the PAT may
+only ever go to the registry's own host.
 
 The digest of a manifest is always computed from the bytes this client read,
 and a blob's bytes are always hashed before they are returned: a store is
@@ -63,6 +64,18 @@ class RegistryError(Exception):
     The text never holds the token: it goes in a header, never in a URL, and
     nothing here logs.
     """
+
+
+class RefusedError(RegistryError):
+    """The registry said no (401 or 403) even after its login challenge.
+
+    Its own class so the store can tell "this store wants a token" from an
+    unreachable registry: an anonymous pull of a private store ends here.
+    """
+
+
+def _refused(status: int, text: str) -> RegistryError:
+    return (RefusedError if status in (401, 403) else RegistryError)(text)
 
 
 class DigestError(RegistryError):
@@ -126,7 +139,7 @@ class Registry:
                 # it back as a response so _get can read WWW-Authenticate.
                 return e
             e.close()
-            raise RegistryError(f"registry answered {e.code}") from None
+            raise _refused(e.code, f"registry answered {e.code}") from None
         except (urllib.error.URLError, OSError) as e:
             raise RegistryError(f"registry not reachable ({e.__class__.__name__})") from None
 
@@ -134,7 +147,8 @@ class Registry:
         response = self._open(url, headers)
         try:
             if getattr(response, "status", 200) != 200:
-                raise RegistryError(f"registry answered {response.status} for the {what}")
+                raise _refused(response.status,
+                               f"registry answered {response.status} for the {what}")
             raw = response.read()
         finally:
             _close(response)
@@ -196,7 +210,7 @@ class Registry:
             return response
         if status != 401:
             _close(response)
-            raise RegistryError(f"registry answered {status}")
+            raise _refused(status, f"registry answered {status}")
         challenge = _header(getattr(response, "headers", None), "WWW-Authenticate")
         _close(response)
         bearer = self._challenge_token(challenge)
@@ -205,7 +219,7 @@ class Registry:
         status = getattr(response, "status", 200)
         if status != 200:
             _close(response)
-            raise RegistryError(f"registry answered {status}")
+            raise _refused(status, f"registry answered {status}")
         return response
 
     def manifest(self, ref: str) -> tuple[str, bytes, str]:

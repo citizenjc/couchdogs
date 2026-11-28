@@ -464,9 +464,7 @@ class Installer:
         recipe = app.recipe
         pull = app.pull_ref  # the digest the index names, never the recipe's name
         local = recipe.image  # couchdogs-<id>:local, what a launch starts
-        token = self.store.token()
-        if token is None:
-            raise _Failed("the store has no token", storeindex.TOKEN_ERROR)
+        token = self.store.token()  # None for the public store: pulled anonymously
         self._progress(recipe.id, {"stage": "pull", "step": 0, "steps": 0, "line": ""})
         try:
             storeindex.verify(pull, token, run=self.store.run, pubkey=self.store.pubkey)
@@ -474,7 +472,7 @@ class Installer:
             # Nothing is pulled and the old tag stays: no unverified fallback.
             raise _Failed("checking the image's signature", e.text) from None
         try:
-            self.docker.pull(pull, auth=self._auth(pull, token),
+            self.docker.pull(pull, auth=self._auth(pull, token) if token else None,
                              on_event=self._pull_progress(recipe.id))
         except DockerError as e:
             raise _Failed("pulling the image", str(e)) from None

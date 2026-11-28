@@ -13,8 +13,9 @@
 # `rename` and `forget` do what the TV's Settings > Devices page does (ADR 0029).
 # `./couchdogs code` prints the sign-in code for the LAN page (ADR 0031), for a
 # household with no screen in front of it.
-# `./couchdogs store-token` saves the store's read-only registry token, typed at
-# the prompt (ADR 0030): never an argument, so it stays out of history.
+# `./couchdogs store-token` saves a private store's read-only registry token
+# (the public store needs none), typed at the prompt (ADR 0030): never an
+# argument, so it stays out of history.
 # `./couchdogs import-wolf DIR` copies a Wolf install's pairings and shared app
 # profiles into the data folder (dry run unless DRY=0).
 set -euo pipefail
@@ -43,7 +44,7 @@ usage() {
     echo "       ./couchdogs rename ID NAME   rename a paired device (Phone, Handheld, ... or any text)" >&2
     echo "       ./couchdogs forget ID [--yes] forget a paired device, so it must pair again" >&2
     echo "       ./couchdogs code             print the sign-in code for the LAN page" >&2
-    echo "       ./couchdogs store-token      save the store's registry token (typed, never on the command line)" >&2
+    echo "       ./couchdogs store-token      save a private store's registry token (typed, never on the command line)" >&2
     echo "       ./couchdogs import-wolf DIR  copy a Wolf data folder's pairings and app profiles (DRY=0 to act)" >&2
     exit 2
 }
@@ -396,7 +397,7 @@ SERVER_BASE_PORT=$(keep SERVER_BASE_PORT 47989)
 COUCHDOGS_MEM_BUDGET=$(keep COUCHDOGS_MEM_BUDGET 8g)
 INSTALL_CACHE=$(keep INSTALL_CACHE 10g)
 DOCKER_ROOT=$(keep DOCKER_ROOT /var/lib/docker)
-STORE_INDEX=$(keep STORE_INDEX "")
+STORE_INDEX=$(keep STORE_INDEX ghcr.io/citizenjc/couchdogs-store-index)
 SHELL_MEM_LIMIT=$(keep SHELL_MEM_LIMIT 2g)
 SCREEN_IDLE_MINUTES=$(keep SCREEN_IDLE_MINUTES 30)
 BLUETOOTH_AUTOPAIR=$(keep BLUETOOTH_AUTOPAIR 1)

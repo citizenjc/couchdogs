@@ -893,8 +893,8 @@ def test_store_lists_the_catalogue_with_its_state(r):
              "uses": [], "size": 6 * GB, "measured": False, "state": "installed",
              "progress": None, "error": None},
         ],
-        # No token in this test's state folder: said once, with the list kept.
-        "store_error": "Store needs a token: run ./couchdogs store-token on the host",
+        # No STORE_INDEX in this test's env: said once, with the list kept.
+        "store_error": "Store not set up",
     }
 
 

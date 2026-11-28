@@ -15,3 +15,5 @@ The runner fetches the index, verifies it with cosign against `stack/runner/stor
 ## Consequences
 
 Installs become pulls; adding an app is a reviewed PR, not a Couchdogs release. Couchdogs keeps no app recipes: without a token or a reachable registry the store shows the last good index, or is empty on a fresh install while the repo is private. Supersedes ADR 0020's "a registry stays open" line; its builder stays for `redistribute: false` apps. Going public means keyless signing and no token, same code otherwise.
+
+Amended 2026-11-28: the store and its packages are public, so the token is optional. Without one the runner fetches the index and pulls images anonymously, with the same cosign check; `STORE_INDEX` defaults to the official index. A registry that refuses an anonymous fetch (a fork's private store) is `Store needs a token`, and `./couchdogs store-token` is only for that case. Signing stays on the key pair: keyless was not needed to go public.
