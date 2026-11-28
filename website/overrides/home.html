@@ -109,7 +109,7 @@ section.feature + section.feature { padding-top: 40px; }
 
 /* Every screen: a laptop with a handheld and a phone in front of it, on the
    hero TV's glow: their dark screens would otherwise melt into the page. */
-.devices { position: relative; padding: 0 0 26% 0; isolation: isolate; }
+.devices { position: relative; padding: 0 0 22% 0; isolation: isolate; }
 .devices::before { content: ""; position: absolute; inset: -6% -10% -8%; z-index: -1;
                    background: radial-gradient(closest-side, rgba(252, 119, 73, .2), transparent); }
 .laptop { width: 86%; margin-left: 7%; }
@@ -118,7 +118,10 @@ section.feature + section.feature { padding-top: 40px; }
 .laptop .lid img { border-radius: 4px; }
 .laptop .base { height: 14px; margin: 0 -7%; background: linear-gradient(#2a2e3a, #15171e); border-radius: 0 0 14px 14px; }
 .laptop .base::after { content: ""; display: block; width: 16%; height: 5px; margin: 0 auto; background: #0e1015; border-radius: 0 0 6px 6px; }
-.handheld { position: absolute; left: -2%; bottom: 0; width: 60%; display: flex; align-items: center; gap: 2.2%;
+/* The handheld and the phone sit in one row in front of the laptop, centred
+   on each other. */
+.front { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: space-between; }
+.handheld { position: relative; width: 56%; display: flex; align-items: center; gap: 2.2%;
             padding: 1.6% 1.8%; background: linear-gradient(#1e212c, #12141b); border-radius: 30px;
             box-shadow: inset 0 0 0 1px rgba(250, 247, 242, .08), 0 30px 60px -20px rgba(0, 0, 0, .9); }
 .handheld .screen { flex: 1; padding: 3px; background: #000; border-radius: 10px; }
@@ -135,10 +138,12 @@ section.feature + section.feature { padding-top: 40px; }
                               radial-gradient(circle at 16% 50%, #0f1117 15%, transparent 16%),
                               radial-gradient(circle at 84% 50%, #0f1117 15%, transparent 16%); }
 .handheld .top-ctl { top: 4%; } .handheld .bottom-ctl { bottom: 4%; }
-.phone { position: absolute; right: -2%; bottom: 6%; width: 40%; padding: 7px; background: var(--device); border-radius: 22px;
-         box-shadow: inset 0 0 0 1px rgba(250, 247, 242, .09), 0 30px 60px -20px rgba(0, 0, 0, .9); }
-.phone img { border-radius: 16px; aspect-ratio: 19.5 / 9; object-fit: cover; object-position: left top; }
-.phone::after { content: ""; position: absolute; left: 11px; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: #1d2029; }
+.phone { position: relative; width: 38%; padding: 4px; background: #000; border-radius: 26px;
+         box-shadow: 0 0 0 2px #2a2e3a, 0 30px 60px -20px rgba(0, 0, 0, .9); }
+/* home-phone.png is the shell drawn at a phone's 19.5:9, so nothing is cropped. */
+.phone img { border-radius: 22px; }
+/* The front camera as a hole in the screen, as on current phones. */
+.phone::after { content: ""; position: absolute; left: 2.8%; top: 50%; width: 9px; height: 9px; margin-top: -4.5px; border-radius: 50%; background: #000; }
 
 /* Detail shots: a crop of the TV interface, on the same charcoal, so it sits
    on the page with no frame. */
@@ -226,7 +231,6 @@ footer a:hover { color: var(--text); }
   .steps { grid-template-columns: 1fr; }
   .trio { grid-template-columns: 1fr; gap: 36px; }
   .phone { right: 0; }
-  .handheld { left: 0; }
 }
 @media (max-width: 560px) { .tiles { grid-template-columns: 1fr; } }
 </style>
@@ -301,12 +305,14 @@ footer a:hover { color: var(--text); }
       </div>
       <div class="devices reveal">
         <div class="laptop"><div class="lid"><img src="images/home.png" alt="Couchdogs on a laptop"></div><div class="base"></div></div>
-        <div class="handheld">
-          <div class="side"><span class="stick top-ctl"></span><span class="dpad bottom-ctl"></span></div>
-          <div class="screen"><img src="images/es-de.png" alt="A game on a handheld"></div>
-          <div class="side"><span class="abxy top-ctl"></span><span class="stick bottom-ctl"></span></div>
+        <div class="front">
+          <div class="handheld">
+            <div class="side"><span class="stick top-ctl"></span><span class="dpad bottom-ctl"></span></div>
+            <div class="screen"><img src="images/es-de.png" alt="A game on a handheld"></div>
+            <div class="side"><span class="abxy top-ctl"></span><span class="stick bottom-ctl"></span></div>
+          </div>
+          <div class="phone"><img src="images/home-phone.png" alt="Couchdogs on a phone"></div>
         </div>
-        <div class="phone"><img src="images/home.png" alt="Couchdogs on a phone"></div>
       </div>
     </div>
   </section>
