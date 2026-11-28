@@ -31,11 +31,11 @@ read-only), not a copy.
   GET  /api/household, POST /api/household/wizard             as the runner answers
   GET  /api/typing, POST /api/type {screen, text | key}       as the runner answers:
                                   type into the app in front on a screen (ADR 0038)
-  GET  /api/bluetooth, POST /api/bluetooth {op: scan|pair|forget, address?}
+  GET  /api/bluetooth, POST /api/bluetooth {op: scan|pair|disconnect|forget, address?}
                                   as the runner answers: the household's Bluetooth
                                   (ADR 0038), so a phone pairs a remote that
-                                  auto-pair skipped. MAC addresses are request
-                                  keys only, never text
+                                  auto-pair skipped and disconnects a connected
+                                  one. MAC addresses are request keys only, never text
 
 Every POST needs Content-Type: application/json: with SameSite=Strict that
 keeps another site's form from acting. Every request needs a Host that is an
@@ -403,8 +403,8 @@ def make_server(shell: RunnerShell, static: Path, host: str, port: int,
                 return self.api(lambda: shell._runner("POST", "/type", fields, relay_all=True))
             if path == "/api/bluetooth":
                 op, address = body.get("op"), body.get("address")
-                if op not in ("scan", "pair", "forget"):
-                    return self.reply(400, {"error": 'expected {"op": "scan" | "pair" | "forget"}'})
+                if op not in ("scan", "pair", "disconnect", "forget"):
+                    return self.reply(400, {"error": 'expected {"op": "scan" | "pair" | "disconnect" | "forget"}'})
                 fields = {"op": op}
                 if isinstance(address, str) and address:
                     fields["address"] = address

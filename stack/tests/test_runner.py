@@ -415,6 +415,56 @@ def test_front_app_exit_returns_home(r):
     assert remove == ("remove", "couchdogs-tv-es-de", {})
 
 
+def test_a_launched_app_that_never_shows_goes_home_and_stops(r, capsys):
+    # Review: Spotify started, the baselayer pointed at it, but Gamescope
+    # stayed focused on the shell: a frozen TV and no input. After the
+    # generous wait, stop it (not leave it behind the home) and say so.
+    r._start = lambda fn: fn()
+    notices = []
+    r.notify = notices.append
+    r.launch("es-de")
+    r.screen.focus = SHELL_APPID
+    r.clock.now += runner_mod.UNSHOWN_AFTER - 1
+    r.reconcile()
+    assert r.front() == "es-de"
+    assert r.docker.containers["couchdogs-tv-es-de"]["state"] == "running"
+    r.clock.now += 1
+    r.reconcile()
+    assert r.front() is None and r.screen.base == SHELL_APPID
+    assert "couchdogs-tv-es-de" not in r.docker.containers
+    assert ("stop", "couchdogs-tv-es-de", 15) in r.docker.calls
+    assert ("forget", "couchdogs-tv-es-de") in r.padd.calls
+    assert notices == ["EmulationStation did not open"]
+    assert "without its window" in capsys.readouterr().err
+
+
+def test_an_app_that_showed_once_is_not_stopped_by_the_watchdog(r):
+    # A slow app that did come up must never be killed if focus leaves it
+    # later: only a launch that never showed is the bug.
+    r._start = lambda fn: fn()
+    r.launch("es-de")
+    r.screen.focus = 1000
+    r.reconcile()
+    r.clock.now += runner_mod.UNSHOWN_AFTER + 10
+    r.screen.focus = SHELL_APPID
+    r.reconcile()
+    assert r.front() == "es-de"
+    assert r.docker.containers["couchdogs-tv-es-de"]["state"] == "running"
+
+
+def test_a_screen_that_is_down_does_not_stop_the_front_app(r):
+    # No answer from the screen is not "the window never showed": the app may
+    # be fine and the screen on its way back.
+    r._start = lambda fn: fn()
+    r.launch("es-de")
+    r.screen.focus = SHELL_APPID
+    r.screen.up = False
+    r.clock.now += runner_mod.UNSHOWN_AFTER + 1
+    r.reconcile()
+    assert r.front() == "es-de"
+    assert r.docker.containers["couchdogs-tv-es-de"]["state"] == "running"
+
+
 def test_needs_stop_when_over_budget(r):
     r.launch("es-de")
     before = list(r.docker.calls)
@@ -1420,7 +1470,9 @@ def test_blank_timer_resets_when_the_home_shows(r):
 def test_an_app_in_front_is_not_a_blank_home(r):
     blank_tv(r)
     r.launch("es-de")  # focus stays None: the app has no window yet
-    passes(r, 200)
+    # Inside the unshown grace an app in front is not the blank home: the
+    # watchdog stops it (and its notice says why) before BLANK_AFTER x 2.
+    passes(r, runner_mod.UNSHOWN_AFTER - 5)
     assert r.docker.named("restart") == []
 
 

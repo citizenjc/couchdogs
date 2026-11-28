@@ -633,12 +633,16 @@ function homeTile(app, i) {
 // maps buttons by position, so only the printed letters change. A name that
 // starts with "@" is a small line glyph in icons/ (Servo draws SVGs as <img>,
 // never inline). The remote's own key comes second and never changes.
+// The menu chip names the button as each family prints it, like Settings >
+// Controls and the manual (ADR 0046): Xbox draws its menu glyph, PlayStation
+// says Options, Nintendo draws plus. Only the remote's "Menu" key is generic,
+// and it follows the pad chip.
 const KEYS_BY_FAMILY = {
   xbox: { ok: ["A", "OK"], back: ["B", "Back"], menu: ["menu"],
           cancel: ["Guide", "Back"], alt: ["X"] },
-  playstation: { ok: ["@ps-cross", "OK"], back: ["@ps-circle", "Back"], menu: ["menu"],
+  playstation: { ok: ["@ps-cross", "OK"], back: ["@ps-circle", "Back"], menu: ["Options"],
                  cancel: ["PS", "Back"], alt: ["@ps-square"] },
-  nintendo: { ok: ["B", "OK"], back: ["A", "Back"], menu: ["menu"],
+  nintendo: { ok: ["B", "OK"], back: ["A", "Back"], menu: ["@pad-plus"],
               cancel: ["Home", "Back"], alt: ["Y"] },
 };
 const PAD_FAMILIES = ["xbox", "playstation", "nintendo"];
@@ -1107,6 +1111,13 @@ function storePlay() {
   const items = [];
   const build = { install: "Install", update: "Update", failed: "Retry" }[app.state];
   if (build) items.push({ label: build, run: () => installApp(app) });
+  // Two or more updates: one press queues every one. The runner already runs
+  // installs one at a time, so the page posts them in order and stops at the
+  // first refusal (which names that app), rather than a card per app.
+  const pending = storeUpdates();
+  if (app.state === "update" && pending.length > 1) {
+    items.push({ label: "Update all (" + pending.length + ")", run: updateAll });
+  }
   if (canRemove(app)) items.push({ label: "Uninstall", run: () => askUninstall(app) });
   items.push({ label: "Close", run: () => {} });
   open({
@@ -1122,6 +1133,29 @@ function installApp(app) {
   api("/api/store/install", { app_id: app.id }).then(() => {
     storePoll(); // the card shows Waiting, then Installing
   }, (e) => fail("Cannot install " + app.title, e, app));
+}
+
+// Every app the Store offers an update for, in the catalogue's order.
+function storeUpdates() {
+  return ((store && store.apps) || []).filter((app) => app.state === "update");
+}
+
+// Queue every pending update, one request after another (the runner runs
+// installs one at a time anyway). The first refusal stops the queue and names
+// that app: the ones already queued still install.
+function updateAll() {
+  const queue = storeUpdates();
+  const next = () => {
+    const app = queue.shift();
+    if (!app) {
+      if (store) storePoll(); // the tiles show Waiting, then Installing
+      else refreshSoon();
+      return;
+    }
+    api("/api/store/install", { app_id: app.id }).then(next,
+      (e) => fail("Cannot update " + app.title, e, app));
+  };
+  next();
 }
 
 function removeApp(app) {

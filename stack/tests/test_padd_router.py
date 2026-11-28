@@ -93,6 +93,24 @@ def test_players_numbered_in_order_and_reused(rig):
     assert r.real_added("/dev/input/event22") == 1
 
 
+def test_a_seventeenth_player_shares_the_last_number_and_is_logged(rig):
+    # The runner has 16 player slots; padd must never post a 17th, or every
+    # home's indicator would be dropped with it (review finding 2).
+    r = rig.router
+    overflow = []
+    r.on_overflow = overflow.append
+    for i in range(1, 17):
+        assert r.real_added(f"/dev/input/event{20 + i}") == i
+    assert r.real_added("/dev/input/event99") == 16
+    assert overflow == ["tv"]
+    assert max(player for _, _, player in r.players()) == 16
+    # A remote's own number past the cap is clamped and logged too.
+    dev = "d0123456789ab"
+    overflow.clear()
+    assert r.real_added("remote:d0123456789ab:0", screen=dev, player=20) == 16
+    assert overflow == [dev]
+
+
 def test_input_goes_only_to_front(rig):
     r = rig.router
     r.real_added(PAD1)

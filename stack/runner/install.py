@@ -71,12 +71,16 @@ OLD_CACHE_ENTRIES = ("base-oci", "base-oci.new", "base-oci.source")
 BASE_CONTEXT = "couchdogs-base:local"  # the name the app Dockerfiles say in FROM
 SOURCE_LABEL = "couchdogs.source"
 GB = 1024**3
-# Room to install into: a build holds its own copy of the app (BuildKit's
-# snapshots) and the loaded image at the same time, so the app costs about
-# twice its size; the reserve is what the rest of the disk needs on top, or a
-# full disk breaks more than the store.
+# Room to install into: with the host's default builder (the docker driver)
+# the build's layers go straight into Docker's image store, so a build needs
+# about one copy of the app; the reserve is what the rest of the disk needs on
+# top, or a full disk breaks more than the store. Measured on the real host,
+# 2026-11-28: updating Plex (3.4 GB) peaked about 1.5 GB above the starting
+# disk use, not a second copy. A docker-container builder would still need
+# two (its snapshots plus the loaded image), which is why this follows the
+# builder in ADR 0020's amendment.
 RESERVE = 5 * GB
-BUILD_COPIES = 2
+BUILD_COPIES = 1
 # A pull keeps one copy of the app: nothing is built on the host.
 PULL_COPIES = 1
 BUILD_TIMEOUT = 3600  # s per build; a stuck build must not hold the queue for ever
@@ -222,8 +226,9 @@ class Installer:
             self._disk_ok(need + RESERVE, " and ".join(titles))
 
     def _copies(self, app: StoreApp) -> int:
-        # A build holds its own copy and the loaded image at once, on the one
-        # filesystem this check measures; a pull keeps only the image.
+        # The docker driver writes a build's layers straight into the image
+        # store (ADR 0020's amendment), so a build needs one copy, measured on
+        # 2026-11-28; a pull keeps only the image too.
         return PULL_COPIES if _is_pull(app) else BUILD_COPIES
 
     def _check_build(self, app: StoreApp) -> str | None:

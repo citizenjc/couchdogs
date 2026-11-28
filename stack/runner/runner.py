@@ -80,6 +80,12 @@ RUNNING_STATES = ("running", PAUSED_STATE)
 # An app out of sight this long is frozen. Long enough that Home and straight
 # back into an app costs nothing.
 FREEZE_AFTER = 10
+# A launched app put in front whose window Gamescope never focuses this long
+# is stuck: the baselayer shows the app while the screen still shows the
+# shell, so the TV freezes and no input reaches anything. 45 s is generous on
+# purpose: Steam and ES-DE can take many seconds to open, and stopping a slow
+# app that would have shown shortly after is worse than the dead picture.
+UNSHOWN_AFTER = 45
 # Containers being stopped now, by any screen's runner or a device screen's
 # idle stop (screens.py): a stop waits up to its 15 s grace while the app
 # writes its config on the way out (Steam takes seconds), and freezing it
@@ -312,6 +318,11 @@ class Runner:
         # front just before a switch cannot send the old one after the new.
         self._padd_lock = threading.Lock()
         self._launched: tuple[int, float] | None = None  # (appid, when)
+        # Whether the app launched last was ever focused on this screen, and
+        # whether the unshown watchdog already acted on it: together they stop
+        # a slow launch from being killed after it did show, or twice.
+        self._launch_shown = False
+        self._unshown_stopped: str | None = None
         # Gamescope's focused appid as of the last reconcile pass. The page
         # polls state() and must not cost an X call per poll; a second old is
         # fine for "is the app's window up yet".
@@ -350,6 +361,9 @@ class Runner:
         # a hint sent at the launch ran out, so it read as a flash (ADR 0033).
         self.on_shown = lambda: None
         self._shown_app: str | None = None  # the app on_shown was last called for
+        # A short notice on this screen's pill, set by screens.py (a toast).
+        # No-op for a bare Runner and for tests that do not look at it.
+        self.notify = lambda text: None
         self._recover()
 
     # --- Reading state ---------------------------------------------------
@@ -1009,8 +1023,14 @@ class Runner:
         running = self._running(apps)
 
         if app_id in running:
-            self._show(app_id, name, _int(running[app_id]["Labels"]["couchdogs.appid"]),
-                       recipe.home_gesture, recipe.pads)
+            appid = _int(running[app_id]["Labels"]["couchdogs.appid"])
+            # Opening a running app again is a fresh wait for its window: the
+            # unshown watchdog must time this attempt, not the first launch.
+            with self._lock:
+                self._launched = (appid, self.clock())
+                self._launch_shown = False
+                self._unshown_stopped = None
+            self._show(app_id, name, appid, recipe.home_gesture, recipe.pads)
             return {"front": app_id}
 
         # Running on another screen: say where (the shell offers to join it).
@@ -1070,6 +1090,8 @@ class Runner:
             log(f"started {app_id} as {name}, appid {appid}")
             with self._lock:
                 self._launched = (appid, self.clock())
+                self._launch_shown = False
+                self._unshown_stopped = None
         self._show(app_id, name, appid, recipe.home_gesture, recipe.pads)
         return {"started": app_id}
 
@@ -1155,6 +1177,8 @@ class Runner:
             log(f"showing {device}'s screen, appid {appid}")
             with self._lock:
                 self._launched = (appid, self.clock())
+                self._launch_shown = False
+                self._unshown_stopped = None
         self._show(VIEWER_APP, name, appid, "short")
 
     def _stop_locked(self, name: str, app_id: str):
@@ -1328,10 +1352,19 @@ class Runner:
             # base None is a fresh Gamescope (set just now) or no answer: not blank yet.
             blank = self._front is None and base == SHELL_APPID and self._focused is None
             shown = self._front if self._front is not None and self._focused == self._front_appid else None
+            if shown is not None:
+                # It did come up: the unshown watchdog must never stop it now.
+                self._launch_shown = True
+            # A screen with no baselayer has just started: its apps may have
+            # outlived the old one and _stop_stale reopens them on a later
+            # pass. Do not read that as "the launch never showed".
+            have_baselayer = base is not None
         if shown is not None and shown != self._shown_app:
             self.on_shown()
         self._shown_app = shown
         self._watch_blank(blank)
+        if have_baselayer:
+            self._watch_unshown(shown)
         self._reopen_if_due()
 
     def _watch_blank(self, blank: bool):
@@ -1356,6 +1389,52 @@ class Runner:
         else:
             log(f"home not on screen for {int(gone)} s, the screen was already restarted "
                 f"{BLANK_SCREEN_MAX} times in {BLANK_SCREEN_EVERY // 60} min, waiting; {self.screen.describe()}")
+
+    def _watch_unshown(self, shown: str | None):
+        """Stops a launched app stuck in front without its window, and goes Home.
+
+        The bug this heals: the runner sets the baselayer to the app and padd
+        routes its pads there, but Gamescope stays focused on the shell, so the
+        TV shows a frozen frame and nothing takes input. Once UNSHOWN_AFTER
+        passes without the app ever being focused, stop it the normal way and
+        name it in a notice, rather than leave a dead picture (and never leave
+        it running behind the home).
+        """
+        if shown is not None or not self._screen_up:
+            return
+        with self._lock:
+            front = self._front
+            if front is None or self._launch_shown or self._unshown_stopped == front:
+                return
+            launched = self._launched
+            if launched is None or launched[0] != self._front_appid:
+                return
+            if self.clock() - launched[1] < UNSHOWN_AFTER:
+                return
+            self._unshown_stopped = front
+            appid = self._front_appid
+        # Stop on the launch lock (a stop may wait out its 15 s grace): the 1 s
+        # pass must not hold on it.
+        self._start(lambda: self._stop_unshown(front, appid))
+
+    def _stop_unshown(self, app_id: str, appid: int):
+        """Stop the app the unshown watchdog caught, if it is still in front."""
+        with self._launch_lock:
+            with self._lock:
+                if self._front != app_id or self._front_appid != appid or self._launch_shown:
+                    return  # it showed, or the player picked something else meanwhile
+            recipes, _ = self._recipes()
+            recipe = recipes.get(app_id)
+            title = recipe.title if recipe is not None else app_id
+            log(f"{app_id} in front for {UNSHOWN_AFTER} s without its window, stopping it")
+            try:
+                self._stop_locked(self._container(app_id), app_id)
+            except DockerError as e:
+                log(f"could not stop {app_id}: {e}")
+                with self._lock:
+                    self._unshown_stopped = None  # a later pass tries again
+                return
+            self.notify(f"{title} did not open")
 
     def _dump_focus(self):
         """Has Gamescope write its own focus state (focus window, input focus,

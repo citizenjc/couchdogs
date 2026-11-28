@@ -453,6 +453,7 @@ class Screens:
         self.tv = tv
         if tv is not None:
             tv.on_shown = lambda: self.hint("tv")
+            tv.notify = lambda text: self.toast("tv", text)
         self.tv_present = tv_on(env)
         # One installer for the whole household: an image belongs to the house,
         # not to a screen, so a device's store sees the TV's queue. The TV's
@@ -1252,6 +1253,7 @@ class Screens:
                         installer=self.installer)
         runner.join_ok = lambda on, d=device: self._join_ok(d, on)
         runner.on_shown = lambda d=device: self.hint(d)
+        runner.notify = lambda text, d=device: self.toast(d, text)
         runner.someone_looks = lambda d=device: self._looked_at(d)
         with self._lock:
             # Two opens at once may both build one: they read the same Docker
