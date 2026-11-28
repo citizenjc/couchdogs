@@ -27,7 +27,7 @@ BTN_SOUTH, the bottom face button printed B: the OK chip reads B and Back A.
 
 ## Consequences
 
-The bottom bar, Help & about, the wizard and the Home-hold notice name the
+The bottom bar, Settings > Controls, the wizard and the Home-hold notice name the
 pad in the person's hands; a remote's OK, Back and Menu stay as they were.
 The glyphs are small navy line SVGs drawn as images (Servo has no inline SVG).
 Alternatives turned down: Xbox labels only (the owner's complaint), and asking
