@@ -50,7 +50,7 @@
   - `test_frame_bytes_menu_has_items`: `frame_bytes` of a settled menu notice decodes with the same ids as `menu_boxes`; of a toast, with `items == []`.
   - `test_menu_clear`: `apply(menu_notice, parse(encode({"op":"clear"})), now)` shows nothing.
 
-- [ ] **Step 2: Run** `cd stack && TMPDIR=/home/paseo/.tmp timeout 600 uv run --no-project --with pytest --with pycairo python -m pytest -q tests/test_overlay.py`. Expected: the new tests FAIL.
+- [ ] **Step 2: Run** `cd stack && TMPDIR=$HOME/.tmp timeout 600 uv run --no-project --with pytest --with pycairo python -m pytest -q tests/test_overlay.py`. Expected: the new tests FAIL.
 
 - [ ] **Step 3: Implement.** `message` validates `items` for op `menu` (constants `MENU_IDS = ("leave", "close")`, `MAX_MENU_ITEMS = 4`, text ≤ 40). `Notice` gets slot `items`. `draw_pill` gets a `menu` branch calling new `draw_menu(cr, notice, scale, dx)`: `fill_pill` on the block, ring glyph at `BADGE_CX/BADGE_CY` like `draw_pick`, then one chip per item across the block from `TEXT_X` to the block's right inset, equal widths with a gap, chip = rounded box in `pill.track_color` darker/lighter than the pill (builder picks from `pill.py`), word fitted with `fit_words` in white. `menu_boxes` is the same geometry with `dx = 0`, pure arithmetic (no cairo), and `draw_menu` must use it so drawing and hit areas cannot drift. Pointer note: boxes are where the chip sits once settled; during the slide-in they lag by at most `SLIDE`, accepted. Frame trailer struct: `FRAME_ITEM = struct.Struct("<16siiII")`, count `struct.Struct("<I")`. `CDNOTE01` stays readable by `decode_frame`.
 
@@ -99,11 +99,11 @@
   - `test_notice_menu_validation`: `_notice` passes a good menu, drops bad ids, >4 items, empty text.
   - API: `POST /screens/<d>/menu` with `{"item": 3}` answers 400.
 
-- [ ] **Step 2: Run** `cd stack && TMPDIR=/home/paseo/.tmp timeout 900 uv run --no-project --with pytest --with pyyaml python -m pytest -q tests/test_runner_screens.py tests/test_runner_api.py`. Expected: new tests FAIL.
+- [ ] **Step 2: Run** `cd stack && TMPDIR=$HOME/.tmp timeout 900 uv run --no-project --with pytest --with pyyaml python -m pytest -q tests/test_runner_screens.py tests/test_runner_api.py`. Expected: new tests FAIL.
 
 - [ ] **Step 3: Implement.** `_notice` learns `menu` with the same rules as `overlay.message`. `Screens.menu`: open reads `self._joins`, the joined screen's runner `front()`/`front_title()` (skip `VIEWER_APP`), stores `self._menus[device] = {"screen", "app_id"}` under `self._lock`, notifies. `leave` = notify clear + `go_home(device)`; `close` = notify clear + `_screen_runner(screen).stop(app_id)` when `app_id in runner.running()`; `dismiss` = notify clear. An item pops the note. A leave or join also drops the note. Title in `Close <title>` cut so the text stays ≤ 40.
 
-- [ ] **Step 4: Run** the Step 2 command, then the full suite (`cd stack && TMPDIR=/home/paseo/.tmp timeout 900 uv run --no-project --with pytest --with pyyaml python -m pytest -q tests`). Expected: all pass.
+- [ ] **Step 4: Run** the Step 2 command, then the full suite (`cd stack && TMPDIR=$HOME/.tmp timeout 900 uv run --no-project --with pytest --with pyyaml python -m pytest -q tests`). Expected: all pass.
 
 - [ ] **Step 5: Commit** `runner: join ring menu (Leave, Close <App>)`. `api.py` is one of the mode-only files: stage the content change, keep HEAD's mode.
 
@@ -144,4 +144,4 @@
 
 ### Rollout (after the final review)
 
-Build and switch server, runner and screen images with a rollout script in the usual shape (DRY=1 default, `.status/.build-1/0/.switch-1/0` variants, work folder under `/root/.cache/couchdogs/work/menu/`, no rollback tags). Server ctest stage runs in the build. Switch refuses while a device streams; recreates server, runner, web, screen-tv, then the TV shell; device screens take the new overlay at their next start. Then ask the owner to try it on the laptop and the handheld.
+Build and switch server, runner and screen images with a rollout script in the usual shape (DRY=1 default, `.status/.build-1/0/.switch-1/0` variants, work folder under `$HOME/.cache/couchdogs/work/menu/`, no rollback tags). Server ctest stage runs in the build. Switch refuses while a device streams; recreates server, runner, web, screen-tv, then the TV shell; device screens take the new overlay at their next start. Then ask the owner to try it on the laptop and the handheld.

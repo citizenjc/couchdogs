@@ -400,7 +400,7 @@ Compose/workflow tests: `voice` in `RUNTIME_SERVICES` with the padd image `${IMA
 ### Task 8: On the host
 
 **Files:**
-- Create (not committed): `~/.tmp/couchdogs/voice/roll.sh` and variants, from `~/.tmp/couchdogs/hdr2/hd2.sh` (MODE=status|build|switch, DRY=1 by default); host scratch only in `/root/.cache/couchdogs/work/voice/`, removed after.
+- Create (not committed): `~/.tmp/couchdogs/voice/roll.sh` and variants, from `~/.tmp/couchdogs/hdr2/hd2.sh` (MODE=status|build|switch, DRY=1 by default); host scratch only in `$HOME/.cache/couchdogs/work/voice/`, removed after.
 - Modify (gitignored): `local/history.md`, `local/tv-checks.md`
 
 - [ ] **Step 1: Build** `couchdogs-padd:local` (now with voice; and runner, padd, shell, screen images that changed) on the host with the buildx builder `couchdogs-builder` from a commit archive (stage parts under the 1 MiB stdin limit).
