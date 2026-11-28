@@ -79,8 +79,18 @@ h1, h2, h3 { font-family: Quicksand, system-ui, sans-serif; font-weight: 700; ma
 .tv .screen { padding: 12px; background: var(--device); border-radius: 20px;
               box-shadow: inset 0 0 0 1px rgba(250, 247, 242, .07), 0 40px 120px -30px rgba(252, 119, 73, .22); }
 .tv .screen img { border-radius: 6px; }
-.tv .stand { width: 5%; height: 26px; margin: 0 auto; background: linear-gradient(90deg, #0e1015, #1b1e28, #0e1015); }
-.tv .base { width: 30%; height: 8px; margin: 0 auto; background: linear-gradient(#1f2330, #0e1015); border-radius: 8px 8px 3px 3px; }
+.tv .stand { width: 7%; height: 0; padding-top: 1.4%; margin: 0 auto; background: linear-gradient(90deg, #0e1015, #1b1e28, #0e1015); }
+.tv .base { width: 38%; height: 0; padding-top: .8%; margin: 0 auto; background: linear-gradient(#1f2330, #0e1015); border-radius: 6px 6px 2px 2px; }
+
+/* The flow on the TV: the home row, A, the app full screen. */
+.flow { display: flex; flex-direction: column; align-items: center; }
+.flow .row-shot { width: 100%; }
+.flow .step-key { display: flex; align-items: center; gap: 12px; margin: 18px 0; color: var(--dim);
+                  font: 700 15px Quicksand, system-ui, sans-serif; }
+.flow .step-key .chip { padding: 2px 10px; border-radius: var(--r-chip); background: var(--band); color: var(--navy); }
+.flow .step-key svg { width: 18px; height: 18px; }
+.flow .tv { margin: 0; width: 100%; }
+.flow .tv .screen { padding: 8px; border-radius: 14px; }
 
 /* Feature rows: one message, one picture. */
 section.feature { padding: 110px 0; }
@@ -264,7 +274,15 @@ footer a:hover { color: var(--text); }
           <li>Remotes type, and a mic button types what you say</li>
         </ul>
       </div>
-      <div class="shot reveal"><img src="images/es-de.png" alt="EmulationStation open full screen on the TV"></div>
+      <div class="flow reveal">
+        <div class="row-shot"><img src="images/home-row.png" alt="The home screen's apps, EmulationStation highlighted"></div>
+        <div class="step-key"><span class="chip">A</span> opens it
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16M5 13l7 7 7-7"/></svg></div>
+        <div class="tv">
+          <div class="screen"><img src="images/es-de.png" alt="EmulationStation open full screen on the TV"></div>
+          <div class="stand"></div><div class="base"></div>
+        </div>
+      </div>
     </div>
   </section>
 
