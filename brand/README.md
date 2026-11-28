@@ -25,7 +25,7 @@ Orange is for one thing per view: the focused tile, the main button. Never orang
 
 ## Shapes
 
-- **Rounded, never sharp.** Tiles and cards: 1.5vh on the TV, about 16 to 18 px on the web. Buttons on the web are full pills.
+- **Rounded, never sharp.** Tiles and cards: 1.5vh on the TV, about 16 to 18 px on the web. Buttons share that look (about 14 px), not full pills, so they match the logo banner and the tiles beside them.
 - **Flat.** No blurred shadows on the TV (its renderer, Servo, draws them as hard blobs); a soft shadow is fine on the web.
 - **Focus** is an orange outline and a slight scale-up (1.05 on tiles), never a colour change of the whole tile.
 
