@@ -214,6 +214,9 @@ h1 .dogs { color: var(--dogs); }
              position: relative; }
 .key .menu::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; margin-top: -.2vh;
                     border-top: .4vh solid; }
+/* A family's face-button glyph (ADR 0046): a small navy line icon in the chip,
+   the same size as the letters it replaces. */
+.key .glyph { display: inline-block; width: 2.7vh; height: 2.7vh; }
 
 /* Cards: the options menu, the start card, questions and errors. The page
    behind is dimmed with a plain translucent layer; the card centres on the

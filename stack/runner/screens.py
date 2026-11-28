@@ -65,7 +65,7 @@ from sizes import ConfigError, parse_size
 from runner import (NAME_LABEL, RUNNING_STATES, TV_SCREEN, Runner, RunnerError,
                     _web_address, _web_port, closing, is_paused, log, tv_on)
 from images import core_image
-from settings import CLOCKS, PICTURE_SIZES, Settings, valid_voice_languages
+from settings import BUTTON_LABELS, CLOCKS, PICTURE_SIZES, Settings, valid_voice_languages
 from spec import PAIR_DIR, PAIR_VOLUME, RUN_DIR, SCREENS_VOLUME, gpu_requests, volume_mount
 from viewer import VIEWER_APP
 
@@ -186,9 +186,23 @@ def _title(device: str, labels: dict) -> str:
     return labels.get(NAME_LABEL) or f"Device {device[-4:]}"
 
 
-def hint_text(screen: str) -> str:
-    """The one-time Controls hint for `screen`: only what its pads and keys do."""
-    return TV_HINT_TEXT if screen == "tv" else HINT_TEXT
+# The pad names the one-time hint uses (ADR 0046). "Back" is the position, not
+# the printed letter: a PlayStation pad calls it circle and a Switch Pro A.
+HINT_WORDS = {
+    "xbox": ("Guide", "Back"),
+    "playstation": ("PS", "circle"),
+    "nintendo": ("Home", "A"),
+}
+
+
+def hint_text(screen: str, family: str = "xbox") -> str:
+    """The one-time Controls hint for `screen`: only what its pads and keys do.
+    The pad's names follow the family in use (ADR 0046); the Xbox wording is
+    the one from before, so a screen with no pad reads the same."""
+    home, back = HINT_WORDS.get(family, HINT_WORDS["xbox"])
+    if screen == "tv":
+        return "Hold " + home + " for Home"
+    return "Hold " + home + ", " + back + " or Esc for Home"
 
 
 def close_text(title: str) -> str:
@@ -619,6 +633,20 @@ class Screens:
         runner = self._household_runner() if screen == "tv" else self.runner(screen)
         return runner.launch(app_id, confirm_stop=confirm_stop, own=own)
 
+    def _pad_family(self, screen: str) -> str:
+        """Which face-button family this screen's labels should follow (ADR
+        0046): the household's pick, or Automatic's lowest-numbered pad in its
+        inputs; Xbox with no pad or an older padd that sends no family."""
+        picked = self.settings.button_labels()
+        if picked != "auto":
+            return picked
+        pads = [item for item in self._screen_inputs(screen)
+                if item.get("kind") == "pad" and isinstance(item.get("player"), int)]
+        if not pads:
+            return "xbox"
+        family = min(pads, key=lambda item: item["player"]).get("family")
+        return family if family in BUTTON_LABELS else "xbox"
+
     def hint(self, screen: str):
         """The one-time Controls hint on `screen`, once ever (ADR 0033), on its
         own thread like every notice. Never raises: a hint is a courtesy."""
@@ -631,7 +659,8 @@ class Screens:
         except OSError as e:
             log(f"{screen}: cannot remember the controls hint: {e}")
             return
-        self.spawn(lambda: self.notify(screen, {"op": "toast", "text": hint_text(screen),
+        family = self._pad_family(screen)
+        self.spawn(lambda: self.notify(screen, {"op": "toast", "text": hint_text(screen, family),
                                                 "seconds": HINT_SECONDS}))
 
     def go_home(self, device: str) -> dict:
@@ -758,7 +787,8 @@ class Screens:
         its apps by kind and draws the clock from these."""
         return {"group_by_kind": self.settings.group_by_kind(), "clock": self.settings.clock(),
                 "voice_languages": self.settings.voice_languages(),
-                "voice_remote": self.settings.voice_remote()}
+                "voice_remote": self.settings.voice_remote(),
+                "button_labels": self.settings.button_labels()}
 
     def _about(self) -> dict:
         """Settings > About (ADR 0029), read only: the version this install runs
@@ -1317,21 +1347,22 @@ class Screens:
     def set_settings(self, screen: str, body: dict) -> dict:
         """POST /settings on one screen's home (ADR 0029).
 
-        "joinable" is that screen's own (ADR 0027). "group_by_kind", "clock"
-        and "voice_languages" are the household's and any home sets them
-        (ADR 0029 as amended): a paired device is the household's too. A change
-        is toasted on every other home, so each sees why it changed. Answers
-        that screen's home, so the page redraws from the runner.
+        "joinable" is that screen's own (ADR 0027). "group_by_kind", "clock",
+        "voice_languages" and "button_labels" are the household's and any home
+        sets them (ADR 0029 as amended): a paired device is the household's too.
+        A change is toasted on every other home, so each sees why it changed.
+        Answers that screen's home, so the page redraws from the runner.
         """
         if screen != "tv":
             _check(screen)
         else:
             self._no_tv()
         keys = [key for key in ("joinable", "group_by_kind", "clock", "voice_languages",
-                                "picture_size") if key in body]
+                                "button_labels", "picture_size") if key in body]
         if not keys:
             raise ScreenError('expected {"joinable": true|false}, {"group_by_kind": true|false}, '
-                              '{"clock": "24h"|"12h"}, {"voice_languages": [...]} or '
+                              '{"clock": "24h"|"12h"}, {"voice_languages": [...]}, '
+                              '{"button_labels": "auto"|"xbox"|"playstation"|"nintendo"} or '
                               '{"picture_size": "1920x1080"}')
         if "picture_size" in body:
             # The TV's own, alone: it restarts the TV's screen, which nothing
@@ -1343,7 +1374,8 @@ class Screens:
                 raise ScreenError("picture_size goes alone")
             self.set_picture_size(body["picture_size"])
             return self.tv_home()
-        household = [key for key in ("group_by_kind", "clock", "voice_languages") if key in body]
+        household = [key for key in ("group_by_kind", "clock", "voice_languages",
+                                     "button_labels") if key in body]
         # Every value is checked before anything is written: a body that is wrong
         # in one place must change nothing, or the page and the file disagree
         # (the shell checks too; the runner is the one that has to hold).
@@ -1355,11 +1387,13 @@ class Screens:
             raise ScreenError(f"clock must be {CLOCKS[0]!r} or {CLOCKS[1]!r}")
         if "voice_languages" in body and valid_voice_languages(body["voice_languages"]) is None:
             raise ScreenError("voice_languages must be up to 5 different codes from the list")
+        if "button_labels" in body and body["button_labels"] not in BUTTON_LABELS:
+            raise ScreenError("button_labels must be " + ", ".join(BUTTON_LABELS))
         if "joinable" in body:
             self.set_joinable(screen, body["joinable"])
         if household:
             before = (self.settings.group_by_kind(), self.settings.clock(),
-                      tuple(self.settings.voice_languages()))
+                      tuple(self.settings.voice_languages()), self.settings.button_labels())
             try:
                 if "group_by_kind" in body:
                     self.settings.set_group_by_kind(body["group_by_kind"])
@@ -1367,6 +1401,8 @@ class Screens:
                     self.settings.set_clock(body["clock"])
                 if "voice_languages" in body:
                     self.settings.set_voice_languages(body["voice_languages"])
+                if "button_labels" in body:
+                    self.settings.set_button_labels(body["button_labels"])
             except ValueError as e:  # the setters' own check, kept as a backstop
                 raise ScreenError(str(e)) from None
             except OSError as e:
@@ -1381,6 +1417,8 @@ class Screens:
                 said.append("set the clock to " + ("12-hour" if self.settings.clock() == "12h" else "24-hour"))
             if tuple(self.settings.voice_languages()) != before[2]:
                 said.append("set the voice languages")
+            if self.settings.button_labels() != before[3]:
+                said.append("changed the button labels")
             if said:
                 # Every other home hears of it, not only the TV: all homes are
                 # equal, and a household may have no TV at all.

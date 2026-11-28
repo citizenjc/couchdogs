@@ -65,8 +65,9 @@ public:
   void on_hold(Hold handler);
 
   /// The pad appeared: Moonlight's CONTROLLER_ARRIVAL, or the first state of a
-  /// client that sends none.
-  void arrive(const std::string &device, int pad);
+  /// client that sends none. `family` is the pad's face-button family
+  /// ("xbox", "playstation" or "nintendo"), for the shell's labels (ADR 0046).
+  void arrive(const std::string &device, int pad, const std::string &family = "xbox");
 
   /// One Moonlight controller state for `pad`.
   void state(const std::string &device, int pad,

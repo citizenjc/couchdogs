@@ -1839,14 +1839,15 @@ def test_the_household_settings_ride_on_every_home(server, screens, env):
     code, home = request(server + "/home")
     assert code == 200
     assert home["settings"] == {"group_by_kind": False, "clock": "24h", "voice_languages": [],
-                                "voice_remote": False}
+                                "voice_remote": False, "button_labels": "auto"}
     # The runner image's tag is the version here (a clone: ADR 0029); the LAN
     # page's port comes from WEB_PORT, and WEB_URL names the address when set.
     assert home["about"] == {"version": "local", "web": {"port": 8970, "address": None}}
 
     code, device_home = request(server + f"/screens/{DEVICE}/home")
     assert code == 200 and device_home["settings"] == {"group_by_kind": False, "clock": "24h",
-                                                       "voice_languages": [], "voice_remote": False}
+                                                       "voice_languages": [], "voice_remote": False,
+                                                       "button_labels": "auto"}
     assert device_home["about"] == home["about"]
     # The device's own name for its Settings page; the TV-only rows key on "tv".
     assert device_home["name"] == "Handheld" and "tv" not in device_home
@@ -1858,7 +1859,8 @@ def test_any_home_sets_the_household_settings_and_every_other_home_hears(server,
     screens.open(DEVICE, 1280, 720, 60, name="Handheld")
     code, home = request(server + "/settings", "POST", {"group_by_kind": True, "clock": "12h"})
     assert code == 200 and home["settings"] == {"group_by_kind": True, "clock": "12h",
-                                                 "voice_languages": [], "voice_remote": False}
+                                                 "voice_languages": [], "voice_remote": False,
+                                                 "button_labels": "auto"}
     # Written where a restart finds them, like the join setting.
     assert screens.settings.group_by_kind() is True and screens.settings.clock() == "12h"
     fresh = screens_mod.Screens(env, docker, screens.padd, clock=screens.clock, tv=screens.tv)
@@ -1888,6 +1890,23 @@ def test_any_home_sets_the_household_settings_and_every_other_home_hears(server,
     assert request(server + "/settings", "POST", {"group_by_kind": "yes"})[0] == 400
     assert request(server + "/settings", "POST", {"joinable": None})[0] == 400
     assert screens.settings.clock() == "24h" and screens.settings.group_by_kind() is False
+
+
+def test_a_home_sets_the_button_labels_and_a_bad_family_is_refused(server, screens, env, pills):
+    # ADR 0046: the labels are the household's, like the clock, so one home's
+    # change reaches every screen and survives a restart.
+    screens.open(DEVICE, 1280, 720, 60, name="Handheld")
+    code, home = request(server + "/settings", "POST", {"button_labels": "playstation"})
+    assert code == 200 and home["settings"]["button_labels"] == "playstation"
+    assert screens.settings.button_labels() == "playstation"
+    fresh = screens_mod.Screens(env, screens.docker, screens.padd, clock=screens.clock, tv=screens.tv)
+    assert fresh.settings.button_labels() == "playstation"
+    assert toasts(pills) == [(DEVICE, "The TV changed the button labels", 4)]
+    pills.clear()
+    # A value outside the four is refused and changes nothing.
+    assert request(server + "/settings", "POST", {"button_labels": "atari"})[0] == 400
+    assert screens.settings.button_labels() == "playstation"
+    assert request(server + "/settings", "POST", {"button_labels": 1})[0] == 400
 
 
 def test_the_room_card_names_where_each_app_runs(screens, tv):
@@ -2338,6 +2357,9 @@ def test_the_tv_hint_names_only_what_its_pads_do():
     assert "Esc" not in screens_mod.hint_text("tv")
     assert "Back" in screens_mod.hint_text(DEVICE)
     assert "Esc" in screens_mod.hint_text(DEVICE)
+    # The names follow the family in use (ADR 0046).
+    assert screens_mod.hint_text("tv", "playstation") == "Hold PS for Home"
+    assert screens_mod.hint_text(DEVICE, "nintendo") == "Hold Home, A or Esc for Home"
 
 
 # --- Settings > Resolution (ADR 0034) ---------------------------------------

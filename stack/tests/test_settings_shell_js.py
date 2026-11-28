@@ -367,7 +367,7 @@ def test_help_and_about_explains_the_gestures(page):
     assert controls["title"] == "Help & about"
     assert controls["kind"] == "controls"  # a legend of key chips, not a text block
     keys = {key for chips, _ in controls["gestures"] for key in chips}
-    assert {"Guide", "Select", "Esc", "A", "B", "Start"} <= keys
+    assert {"Guide", "View", "Esc", "A", "B", "Menu"} <= keys
     # Leaving a joined screen is a gesture row like the rest (the owner: a note
     # under the legend read as disjointed), and the text below is only About.
     words = " ".join(w for _, w in controls["gestures"])
@@ -397,6 +397,7 @@ def test_the_page_has_the_rows_the_owner_asked_for(page):
         ["Others can join this screen", "On"],
         ["Clock", "24-hour"],
         ["Group apps by kind", "Off"],
+        ["Button labels", "Automatic"],
         ["Voice search", "Any language"],
         ["Help & about", "v0.3.0"],
     ]
@@ -420,7 +421,7 @@ def test_the_pad_walks_a_column_and_changes_columns_by_height(page):
     assert moves["right"] == "clock"
     assert moves["rightEnd"] == "clock"
     assert moves["left"] == "devices"
-    assert moves["deep"] == {"joinRight": "help", "helpLeft": "join", "codeRight": "voice"}
+    assert moves["deep"] == {"joinRight": "help", "helpLeft": "join", "codeRight": "labels"}
 
 
 def test_a_device_home_has_the_household_rows_and_its_own_name(page):
@@ -433,6 +434,7 @@ def test_a_device_home_has_the_household_rows_and_its_own_name(page):
         ["Others can join this screen", "On"],
         ["Clock", "24-hour"],
         ["Group apps by kind", "Off"],
+        ["Button labels", "Automatic"],
         ["Help & about", "v0.3.0"],
     ]
     assert page["devicePosts"] == [{"clock": "12h"}]

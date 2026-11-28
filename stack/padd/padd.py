@@ -93,6 +93,17 @@ SCAN_EVERY = 1.0   # s
 TICK_EVERY = 0.02  # s, router.tick(): Guide holds and taps
 INPUTS_EVERY = 1.0  # s: how often padd tells the runner which inputs play where
 MAC = re.compile(r"^[0-9A-F]{2}(?::[0-9A-F]{2}){5}$")  # a Bluetooth pad's HID uniq
+# A pad's face-button family, for the shell's labels (ADR 0046). The mapping is
+# by maker, not by how a particular pad numbers its buttons: padd maps positions
+# (the bottom face button is OK), so only the printed letters change.
+PAD_FAMILIES = ("xbox", "playstation", "nintendo")
+VENDOR_FAMILIES = {0x054C: "playstation", 0x057E: "nintendo"}  # Sony, Nintendo
+
+
+def pad_family(vendor: int | None) -> str:
+    """The family of a host pad from its USB/Bluetooth vendor id; anything
+    unknown (and a device with no id) reads as Xbox."""
+    return VENDOR_FAMILIES.get(vendor, "xbox")
 INPUTS_REPEAT = 30.0  # s: the same inputs go again, for a restarted runner
 EXEC_TIMEOUT = 5   # s per Docker API call
 RETRY_AFTER = 2.0  # s before a container whose pad plug failed is tried again
@@ -287,12 +298,14 @@ def _rumble_effect(effect_id: int, strong: int, weak: int):
 
 
 class _RealPad:
-    def __init__(self, device, player: int, axes: set[int], ff: bool, mapping=None):
+    def __init__(self, device, player: int, axes: set[int], ff: bool, mapping=None,
+                 family: str = "xbox"):
         self.mapping = mapping  # sdlmap.Mapping, or None: read as xpad (read_state)
         self.device = device
         self.player = player
         self.axes = axes
         self.ff = ff
+        self.family = family  # "xbox", "playstation" or "nintendo" (ADR 0046)
         self.effect: int | None = None
         self.lock = threading.Lock()
 
@@ -377,7 +390,10 @@ class Pads:
             return
         mapping = _mapping_for(device, caps, self.sdl_db)
         player = self.router.real_added(path)
-        pad = _RealPad(device, player, set(caps.get(EV_ABS, [])), FF_RUMBLE in caps.get(EV_FF, []), mapping)
+        info = getattr(device, "info", None)
+        family = pad_family(getattr(info, "vendor", None))
+        pad = _RealPad(device, player, set(caps.get(EV_ABS, [])), FF_RUMBLE in caps.get(EV_FF, []),
+                       mapping, family)
         with self._lock:
             self._pads[path] = pad
         name = getattr(device, "name", "?")
@@ -459,6 +475,13 @@ class Pads:
         except OSError:
             return None
         return uniq if MAC.match(uniq) else None
+
+    def family(self, path: str) -> str:
+        """The pad's face-button family, from the maker its kernel info names
+        (ADR 0046). A path padd does not hold reads as Xbox."""
+        with self._lock:
+            pad = self._pads.get(path)
+        return pad.family if pad is not None else "xbox"
 
     def rumble(self, player: int, low: int, high: int):
         """inputtino's rumble callback for a virtual pad, forwarded to the
@@ -718,10 +741,22 @@ class Remote:
         self.send = send or (lambda message: False)
         self._logged: set[str] = set()
         self._battery: dict[str, tuple[int | None, bool]] = {}  # real -> (percent, charging)
+        self._family: dict[str, str] = {}  # real -> "xbox" | "playstation" | "nintendo"
 
     def battery(self, key: str) -> tuple[int | None, bool]:
         """The last battery a device's Moonlight reported for this pad."""
         return self._battery.get(key, (None, False))
+
+    def family(self, key: str) -> str:
+        """The family of a device's pad, from Moonlight's controller type when
+        the server passes it (ADR 0046); a pad the server knew nothing about
+        reads as Xbox."""
+        return self._family.get(key, "xbox")
+
+    def _remember_family(self, key: str, msg: dict):
+        family = msg.get("family")
+        if family in PAD_FAMILIES:
+            self._family[key] = family
 
     def remote_message(self, msg: dict):
         op, device, pad = msg.get("op"), msg.get("device"), msg.get("pad")
@@ -739,13 +774,16 @@ class Remote:
             return
         key = remote_key(device, pad)
         if op == "arrive":
+            self._remember_family(key, msg)
             self.router.real_added(key, screen=device, player=pad + 1)
         elif op == "state":
             # Older Moonlight clients send no arrival: a pad's first state adds it.
+            self._remember_family(key, msg)
             self.router.real_added(key, screen=device, player=pad + 1)
             self.router.update(key, _remote_state(msg))
         elif op == "leave":
             self._battery.pop(key, None)
+            self._family.pop(key, None)
             self.router.real_removed(key)
         elif op == "battery":
             # Moonlight's CONTROLLER_BATTERY, for the controller indicator. The
@@ -845,17 +883,20 @@ class Notices:
 def screen_inputs(router, pad_battery: Callable[[str], tuple[int | None, bool]],
                   host_kinds: list[str],
                   pad_address: Callable[[str], str | None] = lambda path: None,
+                  pad_family: Callable[[str], str] = lambda path: "xbox",
                   ) -> dict[str, list[dict]]:
     """Each screen's inputs now, for its controller indicator: every pad where
     it plays (a joined device's pad on the screen it joined, as the player it
     plays as) and the host's keyboards, remotes and mice on the screen they
     type into (the TV's, or the one it joined). A host pad's Bluetooth
     address goes along when known, for the runner's BlueZ battery; the runner
-    drops it before any page sees it."""
+    drops it before any page sees it. A pad's face-button family goes along for
+    the shell's labels (ADR 0046)."""
     screens: dict[str, list[dict]] = {}
     for path, screen, player in sorted(router.players(), key=lambda p: (p[1], p[2], p[0])):
         percent, charging = pad_battery(path)
-        entry = {"kind": "pad", "player": player, "battery": percent, "charging": charging}
+        entry = {"kind": "pad", "player": player, "battery": percent, "charging": charging,
+                 "family": pad_family(path)}
         address = pad_address(path)
         if address:
             entry["address"] = address
@@ -1266,13 +1307,18 @@ def main():
     def pad_address(path: str) -> str | None:
         return None if path.startswith("remote:") else pads.address(path)
 
+    def pad_family_of(path: str) -> str:
+        if path.startswith("remote:"):
+            return link.remote.family(path) if link is not None else "xbox"
+        return pads.family(path)
+
     def scan():
         pads.scan()
         keys.scan()
 
     def post_inputs():
         inputs.update(pads.count(), keys.count(), screen_inputs(router, pad_battery, keys.kinds(),
-                                                                 pad_address))
+                                                                 pad_address, pad_family_of))
 
     signal.signal(signal.SIGTERM, lambda signum, frame: _stop(router))
     scan()

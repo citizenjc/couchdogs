@@ -309,6 +309,7 @@ def test_the_settings_page_holds_the_households_options(page):
         ["Others can join this screen", "On"],
         ["Clock", "24-hour"],
         ["Group apps by kind", "Off"],
+        ["Button labels", "Automatic"],
         ["Help & about", "v0.3.0"],  # every home, ADR 0033: explains, no value to switch
     ]
     # The first row opens a card, so its hint says Open, not Change.
@@ -329,7 +330,7 @@ def test_a_device_shell_gets_its_own_row_and_the_households(page):
     # Bluetooth is the TV's alone: a device screen has none of its own.
     assert [row[0] for row in page["deviceSettings"]["rows"]] == [
         "Devices", "Sign-in code", "Others can join this screen", "Clock", "Group apps by kind",
-        "Help & about"]
+        "Button labels", "Help & about"]
 
 
 def test_an_older_runner_leaves_the_page_with_no_rows(page):

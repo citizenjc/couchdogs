@@ -71,6 +71,19 @@ std::optional<ControlPacket> packet_header(const void *data, std::size_t size) {
   return header;
 }
 
+/// Moonlight's controller type as padd's face-button family (ADR 0046). An
+/// unknown type, and a client that sends no arrival, reads as Xbox.
+std::string controller_family(pkts::CONTROLLER_TYPE type) {
+  switch (type) {
+  case pkts::PS:
+    return "playstation";
+  case pkts::NINTENDO:
+    return "nintendo";
+  default:
+    return "xbox";
+  }
+}
+
 void init_enet() {
   static std::once_flag once;
   std::call_once(once, [] {
@@ -560,7 +573,7 @@ struct Control::Impl {
         return;
       }
       if ((state.known & (1u << pad)) == 0) {
-        padd.arrive(state.device, pad);
+        padd.arrive(state.device, pad, controller_family(arrival.controller_type));
         state.known |= static_cast<std::uint8_t>(1u << pad);
       }
       break;
