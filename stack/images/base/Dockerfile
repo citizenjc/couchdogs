@@ -41,6 +41,10 @@ COPY --chmod=644 20-couchdogs-devices.sh /etc/cont-init.d/20-couchdogs-devices.s
 # Every app: padd hot-plugs virtual pads into it, and libudev in the app only
 # sees fake-udev's events once this hook has made /run/udev.
 COPY --chmod=644 40-couchdogs-udev.sh /etc/cont-init.d/40-couchdogs-udev.sh
+# The third-party notice (ADR 0045). Every image built on this one runs it again
+# as its own last step, so its notice lists what that image added.
+COPY --chmod=755 couchdogs-notice /usr/local/bin/couchdogs-notice
+RUN couchdogs-notice
 WORKDIR /home/retro
 ENTRYPOINT ["/usr/local/bin/couchdogs-entry"]
 CMD ["bash"]

@@ -1,0 +1,8 @@
+# ADR 0045: what the screen image bundles beyond its Fedora packages.
+# Gamescope is Fedora 45's 3.16.29 source RPM rebuilt with the patches in
+# screen/gamescope/ (ADRs 0035 and 0036), so its source is that SRPM plus them.
+- name: Gamescope
+  version: 3.16.29 (Fedora 45, patched)
+  licence: BSD-2-Clause
+  source: https://kojipkgs.fedoraproject.org/packages/gamescope/3.16.29/1.fc45/src/gamescope-3.16.29-1.fc45.src.rpm
+  licence_file: /usr/share/licenses/couchdogs/gamescope-LICENSE

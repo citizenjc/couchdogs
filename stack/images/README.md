@@ -44,13 +44,13 @@ The build services live in `stack/compose.build.yml`, not in `compose.yml` (an i
 ```bash
 cd stack
 b="docker buildx build --builder couchdogs-builder --load"
-$b -t couchdogs-runner:local -f runner/Dockerfile --label org.opencontainers.image.revision="$(git rev-parse HEAD)" .
-$b -t couchdogs-padd:local -f padd/Dockerfile .
-$b -t couchdogs-server:local server
+$b -t couchdogs-runner:local -f runner/Dockerfile --label org.opencontainers.image.revision="$(git rev-parse HEAD)" --build-context hooks=images/base .
+$b -t couchdogs-padd:local -f padd/Dockerfile --build-context hooks=images/base .
+$b -t couchdogs-server:local --build-context hooks=images/base server
 $b -t couchdogs-shell:local -f shell/kiosk/Dockerfile --build-context hooks=images/base shell
 ```
 
-The runner and padd copy files from several `stack/` folders, so their context is `stack/` itself; `stack/.dockerignore` sends only what their Dockerfiles copy (never app profiles or saves). The runner image carries the base image folder (a `redistribute: false` app builds on it), the household page (`web`) and the shell's code; the recipes, app folders and icons come from the store repo's signed index. The shell builds from `stack/shell` (backend, page and Servo kiosk in one image) and takes the udev hook from `stack/images/base` as the named context `hooks`. The server builds from its own folder (`stack/server`, C++ with Wolf's vendored protocol library); its `test` stage runs the C++ tests through `stack/server/test.sh`. After updating Couchdogs, rebuild the images whose folders changed, then `docker compose up -d --remove-orphans` (it stops containers of removed services, such as Wolf and the old `tv` client).
+The runner and padd copy files from several `stack/` folders, so their context is `stack/` itself; `stack/.dockerignore` sends only what their Dockerfiles copy (never app profiles or saves). The runner image carries the base image folder (a `redistribute: false` app builds on it), the household page (`web`) and the shell's code; the recipes, app folders and icons come from the store repo's signed index. The shell builds from `stack/shell` (backend, page and Servo kiosk in one image) and takes the udev hook from `stack/images/base` as the named context `hooks`. The server builds from its own folder (`stack/server`, C++ with Wolf's vendored protocol library); its `test` stage runs the C++ tests through `stack/server/test.sh`. The runner, padd, server and shell are not built on `couchdogs-base`, so they take the third-party notice tool from that same `hooks` context (ADR 0045). After updating Couchdogs, rebuild the images whose folders changed, then `docker compose up -d --remove-orphans` (it stops containers of removed services, such as Wolf and the old `tv` client).
 
 ## Credits
 

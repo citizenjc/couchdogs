@@ -1,0 +1,179 @@
+#!/bin/bash
+# couchdogs-notice: write /usr/share/licenses/couchdogs/THIRD-PARTY.md, the
+# list of everything this image bundles, its licence and where its source is
+# (ADR 0045). Run as the last step of every published image's Dockerfile, so
+# the list is made from what was actually installed and cannot drift.
+#
+# It lists, in this order:
+#   - packages: Fedora (rpm) with a link to the exact source RPM on Fedora's
+#     Koji, or Debian (dpkg) with its copyright file and the exact source on
+#     snapshot.debian.org;
+#   - Python distributions (pip), with their PyPI release page;
+#   - Flatpak apps and runtimes, with their commit and Flathub manifest;
+#   - everything else, declared by the image in third-party.yaml (copied to
+#     $DECLARED before this runs): name, version, licence, source, path,
+#     licence_file. Only flat "key: value" lines under "- " items.
+#
+# It fails (exit 1, one line per problem) when a declared licence file is
+# missing, an entry lacks a field, or a folder in /opt is not declared: an
+# AppImage or tarball added without a line here would ship with no notice.
+#
+# ROOT (default /) prefixes /opt, the declared file and the output, for tests.
+set -euo pipefail
+
+ROOT=${ROOT:-}
+OUT_DIR="$ROOT/usr/share/licenses/couchdogs"
+DECLARED=${DECLARED:-$OUT_DIR/third-party.yaml}
+OUT="$OUT_DIR/THIRD-PARTY.md"
+problems=()
+
+mkdir -p "$OUT_DIR"
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+
+{
+echo "# Third-party software in this image"
+echo
+echo "This image is published by Couchdogs (https://github.com/citizenjc/couchdogs)."
+echo "Couchdogs' own code is GPL-3.0-or-later; each program below keeps its own licence."
+echo "Generated at build time by couchdogs-notice (ADR 0045)."
+
+# --- Declared components (third-party.yaml) ---------------------------------
+declared_paths=()
+declare -A declared_names=()
+if [[ -f $DECLARED ]]; then
+    echo
+    echo "## Bundled programs"
+    echo
+    echo "| Name | Version | Licence | Source | Licence text |"
+    echo "|---|---|---|---|---|"
+    # One record per "- " item: name, version, licence, source, licence_file, path.
+    # The unit separator, not a tab: read merges runs of whitespace separators,
+    # so an empty field would shift the ones after it.
+    while IFS=$'\x1f' read -r name version licence source licence_file path; do
+        for pair in "name=$name" "version=$version" "licence=$licence" "source=$source" "licence_file=$licence_file"; do
+            [[ -n ${pair#*=} ]] || problems+=("third-party.yaml: ${name:-an entry} has no ${pair%%=*}")
+        done
+        if [[ -n $licence_file && ! -e "$ROOT$licence_file" ]]; then
+            problems+=("third-party.yaml: $name: licence file $licence_file is not in the image")
+        fi
+        [[ -n $path ]] && declared_paths+=("$path")
+        # A declared component replaces its package-manager row: our patched
+        # Gamescope and the inputtino wheel are not the builds Koji or PyPI
+        # hold, so the declared source is the true one.
+        [[ -n $name ]] && declared_names[${name,,}]=1
+        echo "| $name | $version | $licence | $source | \`$licence_file\` |"
+    done < <(awk '
+        function flush() { if (n) print f["name"] "\037" f["version"] "\037" f["licence"] "\037" f["source"] "\037" f["licence_file"] "\037" f["path"]; delete f; n = 0 }
+        /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+        /^- / { flush(); sub(/^- /, "") }
+        {
+            line = $0; sub(/^[[:space:]]+/, "", line)
+            k = line; sub(/:.*/, "", k)
+            v = line; sub(/^[^:]*:[[:space:]]*/, "", v); gsub(/^"|"$/, "", v)
+            f[k] = v; n = 1
+        }
+        END { flush() }' "$DECLARED")
+fi
+
+# Every folder in /opt must be declared by its path.
+if [[ -d "$ROOT/opt" ]]; then
+    for dir in "$ROOT"/opt/*; do
+        [[ -e $dir ]] || continue
+        rel=${dir#"$ROOT"}
+        found=0
+        for p in "${declared_paths[@]}"; do [[ $p == "$rel" ]] && found=1; done
+        (( found )) || problems+=("$rel is not declared in third-party.yaml")
+    done
+fi
+
+# --- Packages ----------------------------------------------------------------
+if command -v rpm > /dev/null 2>&1 && rpm -qa > /dev/null 2>&1 && [[ -n $(rpm -qa) ]]; then
+    echo
+    echo "## Fedora packages"
+    echo
+    echo "Licence texts are in /usr/share/licenses/<package>. Each source link is the exact source RPM on Fedora's Koji, which keeps every build."
+    echo
+    echo "| Package | Version | Licence | Source |"
+    echo "|---|---|---|---|"
+    rpm -qa --qf '%{NAME}\t%{VERSION}-%{RELEASE}\t%{LICENSE}\t%{SOURCERPM}\n' | LC_ALL=C sort | \
+    while IFS=$'\t' read -r name ver lic srpm; do
+        [[ -n ${declared_names[${name,,}]:-} ]] && continue
+        link=""
+        if [[ $srpm == *.src.rpm ]]; then
+            base=${srpm%.src.rpm}; rel=${base##*-}; rest=${base%-*}; sver=${rest##*-}; sname=${rest%-*}
+            link="https://kojipkgs.fedoraproject.org/packages/$sname/$sver/$rel/src/$srpm"
+        fi
+        echo "| $name | $ver | $lic | $link |"
+    done
+fi
+if command -v dpkg-query > /dev/null 2>&1; then
+    echo
+    echo "## Debian packages"
+    echo
+    echo "Licence texts are in /usr/share/doc/<package>/copyright. Each source link is the exact source on snapshot.debian.org."
+    echo
+    echo "| Package | Version | Source |"
+    echo "|---|---|---|"
+    dpkg-query -W -f '${Package}\t${Version}\t${source:Package}\t${source:Version}\n' | LC_ALL=C sort | \
+    while IFS=$'\t' read -r name ver src srcver; do
+        [[ -n ${declared_names[${name,,}]:-} ]] && continue
+        echo "| $name | $ver | https://snapshot.debian.org/package/$src/$srcver/ |"
+    done
+fi
+
+# --- Python distributions ----------------------------------------------------
+if command -v python3 > /dev/null 2>&1; then
+    python3 - "${!declared_names[@]}" <<'PY' || true
+import importlib.metadata as md
+import sys
+skip = {name.lower() for name in sys.argv[1:]}
+rows = []
+for d in md.distributions():
+    m = d.metadata
+    name = m.get("Name") or "?"
+    if name.lower() in skip:
+        continue
+    lic = m.get("License-Expression") or ""
+    if not lic:
+        raw = (m.get("License") or "").strip().splitlines()
+        lic = raw[0][:60] if raw else ""
+    if not lic:
+        lic = "; ".join(c.split("::")[-1].strip() for c in (m.get_all("Classifier") or []) if c.startswith("License ::"))
+    rows.append((name.lower(), name, d.version, lic or "see the package"))
+if rows:
+    print("\n## Python packages\n")
+    print("Each source link is the release on PyPI, which keeps its source archive.\n")
+    print("| Package | Version | Licence | Source |")
+    print("|---|---|---|---|")
+    for _, name, ver, lic in sorted(set(rows)):
+        print(f"| {name} | {ver} | {lic.replace('|', '/')} | https://pypi.org/project/{name}/{ver}/ |")
+PY
+fi
+
+# --- Flatpak -----------------------------------------------------------------
+if command -v flatpak > /dev/null 2>&1 && [[ -n $(flatpak list --system --columns=ref 2>/dev/null) ]]; then
+    echo
+    echo "## Flatpak apps and runtimes"
+    echo
+    echo "Installed from Flathub. Each one's build manifest, which names every source it was built from, is in the linked repository; flatpak keeps the licence texts in the app's own files."
+    echo
+    echo "| Ref | Commit | Licence | Manifest |"
+    echo "|---|---|---|---|"
+    flatpak list --system --columns=ref,active 2>/dev/null | LC_ALL=C sort | \
+    while IFS=$'\t' read -r ref commit; do
+        id=${ref%%/*}
+        lic=$(flatpak info --system "$ref" 2>/dev/null | sed -n 's/^ *License: *//p' | head -n 1)
+        echo "| $ref | $commit | ${lic:-see the app} | https://github.com/flathub/$id |"
+    done
+fi
+} > "$tmp"
+
+if (( ${#problems[@]} )); then
+    printf 'couchdogs-notice: %s\n' "${problems[@]}" >&2
+    exit 1
+fi
+mv "$tmp" "$OUT"
+chmod 644 "$OUT"
+trap - EXIT
+echo "couchdogs-notice: wrote $OUT ($(grep -c '^| ' "$OUT") rows)"

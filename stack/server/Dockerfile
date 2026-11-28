@@ -85,4 +85,13 @@ COPY pair_cli.py /usr/local/lib/couchdogs/pair_cli.py
 # `./couchdogs import-wolf` runs this here (it imports import_wolf.py beside it).
 COPY wolf_profiles.py /usr/local/lib/couchdogs/wolf_profiles.py
 COPY entry.sh /usr/local/bin/couchdogs-server-entry
+# The third-party notice (ADR 0045). This image is Debian, not built on
+# couchdogs-base, so it takes the one tool through the `hooks` named context
+# (stack/images/base). Wolf's licence is the vendored one; mdns.h carries its
+# own Unlicense text.
+COPY --from=hooks --chmod=755 couchdogs-notice /usr/local/bin/couchdogs-notice
+COPY --chmod=644 third-party.yaml /usr/share/licenses/couchdogs/third-party.yaml
+COPY --chmod=644 third_party/wolf/LICENSE /usr/share/licenses/couchdogs/wolf-LICENSE
+ADD --checksum=sha256:e4ea21d627178f6b5501a608aceccd0cd6ac4e9f20922d42c0de140468479405 https://raw.githubusercontent.com/mjansson/mdns/a569c4759bd47e0f2a7bfc4d4c19620445782806/mdns.h /usr/share/licenses/couchdogs/mdns.h
+RUN couchdogs-notice
 ENTRYPOINT ["/usr/local/bin/couchdogs-server-entry"]
