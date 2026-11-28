@@ -123,6 +123,7 @@ services:
     init: true
     mem_limit: ${SHELL_MEM_LIMIT:-2g}
     memswap_limit: ${SHELL_MEM_LIMIT:-2g}
+    # Xwayland's MIT-SHM needs the client's IPC namespace (as screen-tv).
     ipc: host
     depends_on: [screen-tv, runner]
     devices: ["${RENDER_NODE:?run ./couchdogs setup}"]
@@ -294,6 +295,9 @@ services:
     volumes:
       # A bind, not a device: pads come and go while padd runs.
       - /dev/input:/dev/input
+      # padd `docker exec`s into the app in front to put the virtual pad's
+      # node and uevent there (hotplug.py, fake-udev), as Wolf did; that is the
+      # socket's only use (ADR 0013).
       - /var/run/docker.sock:/var/run/docker.sock
       - tools:/opt/couchdogs-tools
       # Shared with the server (M6a): its control channel's remote pads.
