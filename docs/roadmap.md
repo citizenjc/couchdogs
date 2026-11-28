@@ -1,6 +1,30 @@
 # Roadmap
 
-Rough order. Each milestone ends with something the owner can use on the TV.
+What Couchdogs is for, then the milestones in rough order. Each milestone ends with something the owner can use on the TV.
+
+## Goals
+
+1. **TV-box experience on HDMI.** Turn on the TV, pick up the controller, you are on the home screen. Nothing on screen should ever require a keyboard.
+2. **Same session everywhere.** Any Moonlight client sees the same home screen and can join or resume the running session.
+3. **Your apps, not every app.** The home screen shows only what you installed. A store lists what is available (Plex, Jellyfin, YouTube, Steam, ES-DE, ...); pick once to install, then it lives on the home screen.
+4. **Controller-first.** A pairing screen for Bluetooth controllers; controllers that connect mid-session just work.
+5. **Unbreakable session.** No button on the TV leaves the box in a dead state (in the prototype, quitting Wolf UI on the TV left HDMI dead).
+6. **Console defaults.** One app full screen at a time; memory limits so one runaway app cannot freeze the host.
+7. **Direct HDMI output.** When the GPU has the TV attached, show frames directly instead of encode then decode on the same machine (better picture, less GPU load, a path to HDR and audio passthrough).
+
+## Non-goals
+
+- Writing our own video encoder or the apps' own code; we use libavcodec and upstream apps, installed the way the Wildlife images do.
+- Multi-host or Kubernetes deployments (Games on Whales' Fenrir covers that).
+- A general desktop. Couchdogs is a console.
+
+## Anti-goals (a failure even if it technically works)
+
+- A pile of host hacks only the author can maintain. Everything must be reproducible from this repo.
+- Code copied without credit or against its licence.
+- A rewrite that never reaches the TV: each replacement is checked on the TV before it ships (rollback is the host's backup, not a second path kept in the stack).
+- Needing SSH to recover from a normal TV action (quitting an app, a controller disconnecting).
+- Freezing the host's other services because a game misbehaved.
 
 ## M0: The prototype as a stack
 

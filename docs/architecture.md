@@ -58,7 +58,7 @@ Internal, for the shell, padd and the server (port 8980, no token; published on 
 
 ### Install folder and state
 
-An install is a folder with `compose.yml`, `.env`, `couchdogs`, `data/` and `library/` (ADR 0024; layout and moving folders in the [README](../README.md#install-folder)). Images are pulled from ghcr.io, published by `.github/workflows/images.yml` on `v*` tags; a clone builds them with `compose.build.yml`. All state is plain folders under `DATA_DIR` and is bind-mounted:
+An install is a folder with `compose.yml`, `.env`, `couchdogs`, `data/` and `library/` (ADR 0024; layout and moving folders in the [install guide](install.md#install-folder)). Images are pulled from ghcr.io, published by `.github/workflows/images.yml` on `v*` tags; a clone builds them with `compose.build.yml`. All state is plain folders under `DATA_DIR` and is bind-mounted:
 
 | State | Where | Notes |
 |---|---|---|
