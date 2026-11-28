@@ -433,6 +433,12 @@ def test_bluetooth_relays_the_runners_answer_and_passes_op_and_address(lan, runn
     # A scan needs no address; a junk op never reaches the runner.
     assert lan.json("POST", "/api/bluetooth", {"op": "scan"}, {**JSON, **COOKIE})[0] == 200
     assert ("POST", "/bluetooth", {"op": "scan"}) in runner["calls"]
+    # A connected paired device can be disconnected, as on the TV (review).
+    assert lan.json("POST", "/api/bluetooth",
+                    {"op": "disconnect", "address": "AA:BB:CC:DD:EE:02"},
+                    {**JSON, **COOKIE})[0] == 200
+    assert ("POST", "/bluetooth", {"op": "disconnect",
+                                   "address": "AA:BB:CC:DD:EE:02"}) in runner["calls"]
     assert lan.json("POST", "/api/bluetooth", {"op": "toggle"}, {**JSON, **COOKIE})[0] == 400
 
 

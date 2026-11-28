@@ -88,7 +88,8 @@ const Bluetooth = {
   fetch(path, opts) {
     const body = opts && opts.body ? JSON.parse(opts.body) : null;
     this.calls.push([path, body]);
-    if (body && (body.op === "scan" || body.op === "pair" || body.op === "forget")) {
+    if (body && (body.op === "scan" || body.op === "pair" || body.op === "disconnect"
+        || body.op === "forget")) {
       return reply(200, { available: true, problem: null, scanning: false, devices: this.devices });
     }
     return reply(200, { available: !this.problem, problem: this.problem, scanning: false,
@@ -188,6 +189,11 @@ const out = {};
   await tick(); await tick();
   out.bluetoothOps = Bluetooth.calls.filter((c) => c[1] && c[1].op)
     .map((c) => [c[0], c[1]]);
+  Bluetooth.calls.length = 0;
+  run('btDisconnect({ address: "AA:BB:CC:DD:EE:02", name: "Remote" })');
+  await tick(); await tick();
+  out.bluetoothDisconnect = Bluetooth.calls.filter((c) => c[1] && c[1].op)
+    .map((c) => [c[0], c[1]]);
   // No adapter: the runner's problem line instead of a list.
   Bluetooth.problem = "no Bluetooth adapter";
   Bluetooth.devices = [];
@@ -282,6 +288,9 @@ def test_the_bluetooth_section_scans_then_lists_name_kind_and_state(seen):
     assert bt["note"] == ""
     assert "Pad" in bt["rows"][0] and "Controller" in bt["rows"][0]
     assert "Remote" in bt["rows"][1] and "connected" in bt["rows"][1]
+    # A paired, connected device can be disconnected; an unpaired one cannot.
+    assert "Disconnect" in bt["rows"][1]
+    assert "Disconnect" not in bt["rows"][0]
     # An address is the request's key, never text on the page.
     assert all("AA:BB" not in row for row in bt["rows"])
 
@@ -290,6 +299,13 @@ def test_bluetooth_pair_and_forget_send_the_address_only_in_the_body(seen):
     assert seen["bluetoothOps"] == [
         ["/api/bluetooth", {"op": "pair", "address": "AA:BB:CC:DD:EE:01"}],
         ["/api/bluetooth", {"op": "forget", "address": "AA:BB:CC:DD:EE:02"}],
+    ]
+
+
+def test_bluetooth_disconnect_sends_the_op_and_address(seen):
+    # The phone page offers what the TV's card does (review finding 5).
+    assert seen["bluetoothDisconnect"] == [
+        ["/api/bluetooth", {"op": "disconnect", "address": "AA:BB:CC:DD:EE:02"}],
     ]
 
 

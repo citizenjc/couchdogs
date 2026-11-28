@@ -236,6 +236,10 @@ async function drawBluetooth() {
     who.appendChild(el("small", btState(device)));
     const controls = el("div", undefined, "controls");
     if (device.state !== "pairing") {
+      if (device.paired && device.connected) {
+        // The pairing stays; it comes back from its own button.
+        controls.appendChild(button("Disconnect", () => btDisconnect(device), "quiet"));
+      }
       controls.appendChild(device.paired
         ? button("Forget", () => btForget(device), "quiet")
         : button("Pair", () => btPair(device)));
@@ -249,6 +253,15 @@ async function btPair(device) {
   try {
     await api("POST", "/api/bluetooth", { op: "pair", address: device.address });
     say("Pairing " + btName(device) + "...", true);
+    btDrawn = "";
+    await drawBluetooth();
+  } catch (e) { say(e.message); }
+}
+
+async function btDisconnect(device) {
+  try {
+    await api("POST", "/api/bluetooth", { op: "disconnect", address: device.address });
+    say("Disconnected.", true);
     btDrawn = "";
     await drawBluetooth();
   } catch (e) { say(e.message); }
