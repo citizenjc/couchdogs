@@ -34,6 +34,19 @@ DOLPHIN = """- name: Dolphin
   licence_file: /opt/dolphin/LICENSE
 """
 
+GAMESCOPE_RPM = """#!/bin/sh
+[ "$1" = -qa ] || exit 1
+if [ $# -eq 1 ]; then echo gamescope; exit 0; fi
+printf 'gamescope\\t3.16.29-1.fc45.couchdogs3\\tBSD-2-Clause\\tgamescope-3.16.29-1.fc45.couchdogs3.src.rpm\\n'
+"""
+
+GAMESCOPE = """- name: Gamescope
+  version: 3.16.29
+  licence: BSD-2-Clause
+  source: https://kojipkgs.fedoraproject.org/packages/gamescope/3.16.29/1.fc45/src/gamescope-3.16.29-1.fc45.src.rpm
+  licence_file: /usr/share/licenses/couchdogs/gamescope-LICENSE
+"""
+
 
 @pytest.fixture
 def env(tmp_path):
@@ -78,6 +91,18 @@ def test_declared_components_are_listed(env):
     r = run(env, DOLPHIN)
     assert r.returncode == 0, r.stderr
     assert "| Dolphin | 2609a | GPL-2.0-or-later | https://github.com/dolphin-emu/dolphin/archive/refs/tags/2609a.tar.gz | `/opt/dolphin/LICENSE` |" in notice(env)
+
+
+def test_a_declared_component_replaces_its_package_row(env):
+    # Our Gamescope is rebuilt from Fedora's source with our patches, so the
+    # installed RPM's Koji link is not its source: the declared row stands in.
+    fake(env, "rpm", GAMESCOPE_RPM)
+    (env["root"] / "usr/share/licenses/couchdogs/gamescope-LICENSE").write_text("BSD")
+    r = run(env, GAMESCOPE)
+    assert r.returncode == 0, r.stderr
+    text = notice(env)
+    assert "| Gamescope | 3.16.29 | BSD-2-Clause |" in text
+    assert "| gamescope |" not in text
 
 
 def test_an_undeclared_opt_folder_fails_the_build(env):

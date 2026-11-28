@@ -40,6 +40,7 @@ echo "Generated at build time by couchdogs-notice (ADR 0045)."
 
 # --- Declared components (third-party.yaml) ---------------------------------
 declared_paths=()
+declare -A declared_names=()
 if [[ -f $DECLARED ]]; then
     echo
     echo "## Bundled programs"
@@ -57,6 +58,10 @@ if [[ -f $DECLARED ]]; then
             problems+=("third-party.yaml: $name: licence file $licence_file is not in the image")
         fi
         [[ -n $path ]] && declared_paths+=("$path")
+        # A declared component replaces its package-manager row: our patched
+        # Gamescope and the inputtino wheel are not the builds Koji or PyPI
+        # hold, so the declared source is the true one.
+        [[ -n $name ]] && declared_names[${name,,}]=1
         echo "| $name | $version | $licence | $source | \`$licence_file\` |"
     done < <(awk '
         function flush() { if (n) print f["name"] "\037" f["version"] "\037" f["licence"] "\037" f["source"] "\037" f["licence_file"] "\037" f["path"]; delete f; n = 0 }
@@ -93,6 +98,7 @@ if command -v rpm > /dev/null 2>&1 && rpm -qa > /dev/null 2>&1 && [[ -n $(rpm -q
     echo "|---|---|---|---|"
     rpm -qa --qf '%{NAME}\t%{VERSION}-%{RELEASE}\t%{LICENSE}\t%{SOURCERPM}\n' | LC_ALL=C sort | \
     while IFS=$'\t' read -r name ver lic srpm; do
+        [[ -n ${declared_names[${name,,}]:-} ]] && continue
         link=""
         if [[ $srpm == *.src.rpm ]]; then
             base=${srpm%.src.rpm}; rel=${base##*-}; rest=${base%-*}; sver=${rest##*-}; sname=${rest%-*}
@@ -111,18 +117,23 @@ if command -v dpkg-query > /dev/null 2>&1; then
     echo "|---|---|---|"
     dpkg-query -W -f '${Package}\t${Version}\t${source:Package}\t${source:Version}\n' | LC_ALL=C sort | \
     while IFS=$'\t' read -r name ver src srcver; do
+        [[ -n ${declared_names[${name,,}]:-} ]] && continue
         echo "| $name | $ver | https://snapshot.debian.org/package/$src/$srcver/ |"
     done
 fi
 
 # --- Python distributions ----------------------------------------------------
 if command -v python3 > /dev/null 2>&1; then
-    python3 - <<'PY' || true
+    python3 - "${!declared_names[@]}" <<'PY' || true
 import importlib.metadata as md
+import sys
+skip = {name.lower() for name in sys.argv[1:]}
 rows = []
 for d in md.distributions():
     m = d.metadata
     name = m.get("Name") or "?"
+    if name.lower() in skip:
+        continue
     lic = m.get("License-Expression") or ""
     if not lic:
         raw = (m.get("License") or "").strip().splitlines()
