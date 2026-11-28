@@ -34,6 +34,9 @@
   --device: #0a0b0f; --max: 1180px;
 }
 * { box-sizing: border-box; }
+/* clip, not hidden: a glow or a frame edge past the screen must not make a
+   phone scroll sideways, and hidden would stop the header sticking. */
+html, body { overflow-x: clip; }
 html { scroll-behavior: smooth; }
 body { margin: 0; background: var(--bg); color: var(--text);
        font: 18px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
@@ -110,7 +113,7 @@ section.feature + section.feature { padding-top: 40px; }
 /* Every screen: a laptop, and below it a handheld and a phone, none overlapping, on the
    hero TV's glow: their dark screens would otherwise melt into the page. */
 .devices { position: relative; isolation: isolate; }
-.devices::before { content: ""; position: absolute; inset: -6% -10% -8%; z-index: -1;
+.devices::before { content: ""; position: absolute; inset: -6% 0 -8%; z-index: -1;
                    background: radial-gradient(closest-side, rgba(252, 119, 73, .2), transparent); }
 .laptop { width: 78%; margin: 0 auto; }
 .laptop .lid { padding: 10px 10px 12px; background: var(--device); border-radius: 14px 14px 4px 4px;
