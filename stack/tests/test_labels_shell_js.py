@@ -124,7 +124,7 @@ def test_no_pad_is_automatic_xbox(page):
 def test_playstation_uses_its_glyphs_and_its_names(page):
     assert page["playstation"]["family"] == "playstation"
     assert page["playstation"]["hints"] == [
-        [["icon:ps-cross.svg", "OK"], "Open"], [["menu"], "Options"],
+        [["icon:ps-cross.svg", "OK"], "Open"], [["Options"], "Options"],
         [["PS", "Back"], "Cancel"], [["icon:ps-cross.svg", "OK"], "Close"],
         [["icon:ps-square.svg"], "Sign out every browser"],
         [["icon:ps-circle.svg", "Back"], "Close"]]
@@ -139,7 +139,7 @@ def test_nintendo_uses_the_printed_letters_and_its_marks(page):
     # (Back); Home and minus/plus sit where Guide/View do on Xbox.
     assert page["nintendo"]["family"] == "nintendo"
     assert page["nintendo"]["hints"] == [
-        [["B", "OK"], "Open"], [["menu"], "Options"], [["Home", "Back"], "Cancel"],
+        [["B", "OK"], "Open"], [["icon:pad-plus.svg"], "Options"], [["Home", "Back"], "Cancel"],
         [["B", "OK"], "Close"], [["Y"], "Sign out every browser"], [["A", "Back"], "Close"]]
     gestures = page["nintendo"]["gestures"]
     assert gestures[0][0] == ["Home"] and "same as Home" in gestures[1][1]
@@ -156,7 +156,7 @@ def test_xbox_keeps_the_old_labels_with_the_current_names(page):
 
 def test_automatic_picks_the_lowest_numbered_pad(page):
     assert page["autoLowest"]["family"] == "nintendo"
-    assert page["autoLowest"]["hints"] == [[["B", "OK"], "Open"], [["menu"], "Options"]]
+    assert page["autoLowest"]["hints"] == [[["B", "OK"], "Open"], [["icon:pad-plus.svg"], "Options"]]
 
 
 def test_controls_holds_the_button_labels_choice(page):

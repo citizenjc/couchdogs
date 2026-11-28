@@ -633,12 +633,16 @@ function homeTile(app, i) {
 // maps buttons by position, so only the printed letters change. A name that
 // starts with "@" is a small line glyph in icons/ (Servo draws SVGs as <img>,
 // never inline). The remote's own key comes second and never changes.
+// The menu chip names the button as each family prints it, like Settings >
+// Controls and the manual (ADR 0046): Xbox draws its menu glyph, PlayStation
+// says Options, Nintendo draws plus. Only the remote's "Menu" key is generic,
+// and it follows the pad chip.
 const KEYS_BY_FAMILY = {
   xbox: { ok: ["A", "OK"], back: ["B", "Back"], menu: ["menu"],
           cancel: ["Guide", "Back"], alt: ["X"] },
-  playstation: { ok: ["@ps-cross", "OK"], back: ["@ps-circle", "Back"], menu: ["menu"],
+  playstation: { ok: ["@ps-cross", "OK"], back: ["@ps-circle", "Back"], menu: ["Options"],
                  cancel: ["PS", "Back"], alt: ["@ps-square"] },
-  nintendo: { ok: ["B", "OK"], back: ["A", "Back"], menu: ["menu"],
+  nintendo: { ok: ["B", "OK"], back: ["A", "Back"], menu: ["@pad-plus"],
               cancel: ["Home", "Back"], alt: ["Y"] },
 };
 const PAD_FAMILIES = ["xbox", "playstation", "nintendo"];
