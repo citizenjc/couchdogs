@@ -29,7 +29,7 @@ ARTIFACT = STACK / "tests" / "fixtures" / "store-artifact"
 IMAGES = STACK / "images"
 INDEX_IMAGE = "ghcr.io/citizenjc/couchdogs-store-index"
 PULLED = {"es-de", "jellyfin", "vacuumtube"}
-BUILT = {"plex", "steam"}
+BUILT = {"plex", "spotify", "steam"}
 
 
 class Registry:
@@ -169,8 +169,8 @@ def test_the_cache_holds_the_build_folders_as_the_runner_expects(tmp_path):
         # <id>/... in the layer, so the cache folder is build/<id>/.
         assert (store.store / "build" / rid / "Dockerfile").is_file()
         assert apps[rid].build_folder == store.store / "build" / rid
-    for rid in apps:
-        assert (store.store / "icons" / rid / f"{rid}.{'png' if rid in ('plex', 'steam') else 'svg'}").is_file()
+    for rid, app in apps.items():
+        assert (store.store / "icons" / rid / app.recipe.icon).is_file()
 
 
 def test_ready_and_install_paths_follow_the_index(tmp_path):
@@ -188,8 +188,8 @@ def test_ready_and_install_paths_follow_the_index(tmp_path):
 def test_todays_sources_show_every_app_as_installed(tmp_path, rid):
     store = fetched(tmp_path)
     apps = store_apps(store)
-    # The host's images carry today's source labels: the five app images the
-    # owner has (Plex, Steam and YouTube built here, the rest pulled).
+    # The host's images carry today's source labels: the six app images the
+    # owner has (Plex, Spotify and Steam built here, the rest pulled).
     labels = {app.recipe.image: app.source for app in apps.values()}
     runner = runner_on(store, labels)
     listed = {a["id"]: a for a in runner.store()["apps"]}
