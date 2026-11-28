@@ -50,8 +50,17 @@ jobs:
       # want here).
       - name: Setup environment
         run: |
-          wget -qO - https://packages.lunarg.com/lunarg-signing-key-pub.asc | sudo apt-key add -
-          sudo wget -qO /etc/apt/sources.list.d/lunarg-vulkan-1.4.313-jammy.list https://packages.lunarg.com/vulkan/1.4.313/lunarg-vulkan-1.4.313-jammy.list
+          # The key and the apt list are fetched at build time. Pin each by
+          # sha256 so a changed byte fails the build instead of entering root's
+          # keyring or apt sources unchecked.
+          key=$RUNNER_TEMP/lunarg-signing-key-pub.asc
+          wget -qO "$key" https://packages.lunarg.com/lunarg-signing-key-pub.asc
+          echo "aa1c3c29673140e77f0d6a9aaeed5d9b5621e305ead51c59fae4458bbb4df92b  $key" | sha256sum -c -
+          sudo apt-key add "$key"
+          list=$RUNNER_TEMP/lunarg-vulkan-1.4.313-jammy.list
+          wget -qO "$list" https://packages.lunarg.com/vulkan/1.4.313/lunarg-vulkan-1.4.313-jammy.list
+          echo "61f6a6b3d593151c396ec4e92c55191a3e3f572dca4daf0a9be7dd2c898b8108  $list" | sha256sum -c -
+          sudo cp "$list" /etc/apt/sources.list.d/lunarg-vulkan-1.4.313-jammy.list
           sudo apt update
           # libtool: upstream's recipe assumed the runner image ships it; it no
           # longer does, and libva's autoreconf fails without ./ltmain.sh.
@@ -166,8 +175,13 @@ jobs:
       - name: Install linuxdeploy
         working-directory: dep_root/bin
         run: |
+          # The `continuous` assets move. Pin each download by sha256 so a
+          # changed AppImage fails here instead of running in the build; bump
+          # the hash when the tools are deliberately updated.
           wget https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          echo "df908b19f1ed1cdafa79508d415aa12d6c56ce4d56d4149aa8c09286718706e5  linuxdeploy-x86_64.AppImage" | sha256sum -c -
           wget https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
+          echo "cfc1055b2b9dbc08412b579f20990b7b41a17b61beaa5847dc9477c96c9e9617  linuxdeploy-plugin-qt-x86_64.AppImage" | sha256sum -c -
           chmod +x linuxdeploy*.AppImage
       - name: Build AppImage
         working-directory: src
