@@ -25,6 +25,7 @@ OUTSIDE = {
     "assets/couchdogs-icon.svg": "brand/couchdogs-icon.svg",
     "assets/site.css": "website/site.css",
     "assets/Quicksand-Bold.ttf": "brand/fonts/Quicksand-Bold.ttf",
+    "assets/couchdogs-social.png": "brand/couchdogs-social.png",
 }
 TO_SITE = {repo: site for site, repo in OUTSIDE.items()}
 
