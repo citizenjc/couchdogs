@@ -123,6 +123,11 @@ main.grouped { display: block; }
 #apps .srow { grid-column: 1 / -1; margin: 1vh 0 0; color: var(--dim);
               font: 700 3vh Quicksand, system-ui, sans-serif; }
 #apps.grouped .srow, #apps.joinpage .srow { margin: 1vh 0 2vh; }
+/* Ungrouped, the home and the Store start straight with tiles: without a
+   heading above them the first row sat 2vh under the header and the focused
+   tile's outline nearly touched it. They start where a heading's first row
+   would (the heading's 1vh margin, 3.6vh line and 2vh gap). */
+#apps[class=""], #apps[class="store"] { padding-top: 8.6vh; }
 /* The store page: the home's tiles. An installed app has an "Installed" chip
    in the Running colour, one that is not has nothing; other chips (Update,
    Waiting, N%, Failed) need a look; a bar on the bottom edge while it installs. */
