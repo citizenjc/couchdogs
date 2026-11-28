@@ -378,6 +378,16 @@ function noteHousehold(home) {
       card.picked = languages.slice();
       drawLanguages();
     }
+    // The Controls card shows the same household pick, so another home's
+    // change reaches it too (its legend follows the family in use).
+    if (card && card.kind === "controls") {
+      const pick = Math.max(0, BUTTON_LABELS.indexOf(prefs.buttonLabels));
+      if (card.pick !== pick) {
+        card.pick = pick;
+        card.sel = pick;
+        drawControls();
+      }
+    }
     if (changed) tick(); // at once, not up to a tick later
   }
   if (home.about) shared.about = home.about; // this install's, on every home
@@ -663,7 +673,8 @@ function hints() {
   let list = [];
   if (card && card.kind === "menu") list = [["ok", "Select"], ["back", card.back ? "Back" : "Close"]];
   else if (card && card.kind === "start") list = [["cancel", "Cancel"]];
-  else if (card && (card.kind === "message" || card.kind === "controls")) list = [["ok", "OK"]];
+  else if (card && card.kind === "message") list = [["ok", "OK"]];
+  else if (card && card.kind === "controls") list = [["ok", "Choose"], ["back", "Close"]];
   else if (card && card.kind === "pair") list = [["ok", "Send"], ["back", "Close"]];
   else if (card && card.kind === "languages") list = [["ok", "Toggle"], ["back", "Close"]];
   else if (card && card.kind === "code") {
@@ -769,18 +780,24 @@ function open(next) {
     parts.push(code, qr, line, bar);
   }
   if (card.kind === "controls") {
+    // The button labels first (ADR 0046): the same four picks the household
+    // row used to cycle, as chips like the PIN card's, focused when it opens.
+    // A pick redraws the legend below in that family's names straight away.
+    parts.push(el("p", "what", "Button labels"));
+    const chips = el("div", "kinds");
+    card.chips = [];
+    BUTTON_LABELS.forEach((code, i) => {
+      const chip = el("span", controlsChipClass(i), BUTTON_LABEL_NAMES[code]);
+      chip.onclick = () => { card.sel = i; chooseControls(i); };
+      card.chips.push(chip);
+      chips.append(chip);
+    });
+    parts.push(chips);
     // One line per gesture: the keys as the bottom bar's chips, then what
     // they do, so it reads as a legend and not as settings.
     const list = el("div", "gestures");
-    card.gestures.forEach(([keys, words]) => {
-      const chips = el("span", "gkeys");
-      keys.forEach((name) => {
-        const chip = el("span", "key");
-        chip.append(keyChip(name));
-        chips.append(chip);
-      });
-      list.append(chips, el("span", "gwords", words));
-    });
+    card.gestureBox = list;
+    list.append(...gestureRows(card.gestures));
     parts.push(list);
     if (card.after) parts.push(el("p", "text", card.after));
   }
@@ -898,6 +915,7 @@ function cardInput(action) {
   if (card.kind === "pair") return pairInput(action);
   if (card.kind === "code") return codeInput(action);
   if (card.kind === "languages") return languagesInput(action);
+  if (card.kind === "controls") return controlsInput(action);
   if (action === "up" || action === "down") {
     const sel = nextItem(card.sel, action === "up" ? -1 : 1);
     if (sel >= 0) {
@@ -1302,10 +1320,10 @@ function joinInput(action) {
 // Every home's options live here, not in an app's Options menu: the last tile on
 // every home opens this page, rows in labelled sections in the wizard's own
 // shape. Every home shows its own row ("Others can join this screen"), the
-// household's grouping, clock and sign-in code (a paired device is the
-// household's too; the runner toasts a device's change on the TV), the paired
-// devices and About. A household may have no TV, so none of these wait for one;
-// a device's home also names the device.
+// household's grouping, clock, button labels and sign-in code (a paired device
+// is the household's too; the runner toasts a device's change on the TV), the
+// paired devices, Controls and About. A household may have no TV, so none of
+// these wait for one; a device's home also names the device.
 // A language's name from its Whisper code, or the code itself for a runner
 // that sends one this page does not offer (the row must still say something).
 function languageName(code) {
@@ -1327,8 +1345,8 @@ function languageNames(codes) {
 const SETTINGS_SECTIONS = [
   { title: "Connect", col: 0, keys: ["devices", "bluetooth", "code"] },
   { title: "This screen", col: 0, keys: ["name", "picture", "join"] },
-  { title: "Household", col: 1, keys: ["clock", "group", "labels", "voice"] },
-  { title: "Help", col: 1, keys: ["controls", "about"] },
+  { title: "Household", col: 1, keys: ["clock", "group", "controls", "voice"] },
+  { title: "Help", col: 1, keys: ["about"] },
 ];
 
 function settingsSectionOf(key) {
@@ -1361,10 +1379,13 @@ function settingsRows() {
   if (shared.household) {
     buckets.household.push({ key: "clock", label: "Clock", value: prefs.clock === "12h" ? "12-hour" : "24-hour" });
     buckets.household.push({ key: "group", label: "Group apps by kind", value: onOff(prefs.groupByKind) });
-    // The letters on the pad in your hands (ADR 0046): Automatic follows the
-    // pad in use; a pad that reports the wrong maker can be overridden here.
-    buckets.household.push({ key: "labels", label: "Button labels",
-                             value: BUTTON_LABEL_NAMES[prefs.buttonLabels] });
+  }
+  // Every home, whether or not it has a household: the gestures and the
+  // button labels are the same on every screen (ADR 0033, 0046). Controls
+  // takes the slot Button labels had, since it is where the choice lives now.
+  buckets.household.push({ key: "controls", label: "Controls",
+                           value: BUTTON_LABEL_NAMES[padFamily()], more: true });
+  if (shared.household) {
     // Only once the household has a remote with a mic (the voice service told
     // the runner): without one the row would explain a feature nobody can use.
     // A pick made before stays visible, so it can still be changed.
@@ -1373,11 +1394,7 @@ function settingsRows() {
                                more: true });
     }
   }
-  // Every home, whether or not it has a household: the gestures are the same
-  // on every screen (ADR 0033), and About names the build. Both only explain,
-  // so they sit in Help, as two rows (the owner: separate them again).
-  buckets.help.push({ key: "controls", label: "Controls",
-                      value: BUTTON_LABEL_NAMES[padFamily()], more: true });
+  // Help only explains now: About names the build and nothing else is left.
   buckets.help.push({ key: "about", label: "About",
                       value: shared.household ? (shared.about || {}).version || "" : "",
                       more: true });
@@ -1522,10 +1539,6 @@ function settingsPlay() {
   if (row.key === "code") return openCode();
   if (row.key === "group") return setHousehold({ group_by_kind: !prefs.groupByKind }, "Cannot change it");
   if (row.key === "clock") return setHousehold({ clock: prefs.clock === "12h" ? "24h" : "12h" }, "Cannot change it");
-  if (row.key === "labels") {
-    const next = BUTTON_LABELS[(BUTTON_LABELS.indexOf(prefs.buttonLabels) + 1) % BUTTON_LABELS.length];
-    return setHousehold({ button_labels: next }, "Cannot change it");
-  }
   if (row.key === "voice") return openVoiceLanguages();
   if (row.key === "picture") return askPictureSize();
   if (row.key === "name") return message(shared.name, "Rename it in Devices, just below.");
@@ -2063,12 +2076,13 @@ function wizardDone(installing) {
   refreshSoon();
 }
 
-// Settings > Controls (ADR 0033): the gestures as a legend, for the person
-// who never had them told. Every home gets the same list and it names no
-// device kinds: a pad is a pad, on the TV too. Leaving a joined screen is what
-// Home does there, so it sits on the Home row, not in a note under the legend.
-// The pad's names follow the family in use (ADR 0046); Esc is a keyboard's.
-// About is its own row and card now, so this one only explains the controls.
+// Settings > Controls (ADR 0033, 0046): the button labels at the top, the
+// gestures as a legend below, for the person who never had them told. The
+// choice posts button_labels like the household row used to, and the legend is
+// redrawn at once in the family picked. Every home gets the same list and it
+// names no device kinds: a pad is a pad, on the TV too. Leaving a joined screen
+// is what Home does there, so it sits on the Home row, not in a note under the
+// legend. Esc is a keyboard's. About is its own row and card.
 const GESTURES_BY_FAMILY = {
   xbox: { home: ["Guide"], select: ["View"], okback: ["A", "B"], start: ["Menu"], word: "Guide" },
   playstation: { home: ["PS"], select: ["Create"], okback: ["@ps-cross", "@ps-circle"],
@@ -2086,9 +2100,63 @@ function gesturesNow() {
     [g.start, "Options"],
   ];
 }
+function gestureRows(gestures) {
+  const rows = [];
+  gestures.forEach(([keys, words]) => {
+    const chips = el("span", "gkeys");
+    keys.forEach((name) => {
+      const chip = el("span", "key");
+      chip.append(keyChip(name));
+      chips.append(chip);
+    });
+    rows.push(chips, el("span", "gwords", words));
+  });
+  return rows;
+}
+// The chips' look: the chosen family filled, the focused one ringed.
+function controlsChipClass(i) {
+  return "kind" + (i === card.pick ? " on" : "") + (i === card.sel ? " sel" : "");
+}
+function drawControls() {
+  if (!card || card.kind !== "controls") return;
+  card.gestures = gesturesNow();
+  if (card.chips) card.chips.forEach((chip, i) => { chip.className = controlsChipClass(i); });
+  if (card.gestureBox) card.gestureBox.replaceChildren(...gestureRows(card.gestures));
+}
+// A pick changes the household's button_labels and the legend in the same
+// breath; a refusal puts both back and says so.
+function chooseControls(index) {
+  const code = BUTTON_LABELS[index];
+  if (!code) return;
+  const before = prefs.buttonLabels;
+  card.pick = index;
+  prefs.buttonLabels = code;
+  drawControls();
+  api("/api/settings", { button_labels: code }).then(update, (e) => {
+    if (card && card.kind === "controls") {
+      card.pick = Math.max(0, BUTTON_LABELS.indexOf(before));
+      prefs.buttonLabels = before;
+      drawControls();
+    }
+    fail("Cannot change the button labels", e);
+  });
+}
+function controlsInput(action) {
+  if (action === "back" || action === "menu") return close();
+  if (action === "ok") return chooseControls(card.sel);
+  // The chips sit in a row, but every arrow walks it: a TV remote that only
+  // sends one direction still reaches them all.
+  const step = { left: -1, up: -1, right: 1, down: 1 }[action];
+  if (!step) return;
+  const sel = card.sel + step;
+  if (sel < 0 || sel >= BUTTON_LABELS.length) return;
+  card.sel = sel;
+  drawControls();
+}
 function openControls() {
+  const pick = Math.max(0, BUTTON_LABELS.indexOf(prefs.buttonLabels));
   open({ kind: "controls", title: "Controls", gestures: gesturesNow(),
-         items: [{ label: "OK", run: () => {} }], sel: 0 });
+         pick, sel: pick });
 }
 
 // Settings > About: the version this install runs, the LAN page's address and

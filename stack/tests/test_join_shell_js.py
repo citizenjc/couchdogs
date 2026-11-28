@@ -41,7 +41,9 @@ function stub(id) {
 }
 function node() {
   return { className: "", textContent: "", kids: [], style: {},
-           append(...kids) { this.kids.push(...kids); }, remove() {}, onclick: null };
+           append(...kids) { this.kids.push(...kids); },
+           replaceChildren(...kids) { this.kids = kids; },
+           remove() {}, onclick: null };
 }
 
 const sandbox = {
@@ -309,8 +311,7 @@ def test_the_settings_page_holds_the_households_options(page):
         ["Others can join this screen", "On"],
         ["Clock", "24-hour"],
         ["Group apps by kind", "Off"],
-        ["Button labels", "Automatic"],
-        ["Controls", "Xbox"],
+        ["Controls", "Xbox"],  # the gestures and the button labels (ADR 0046)
         ["About", "v0.3.0"],  # every home, ADR 0033: explains, no value to switch
     ]
     # The first row opens a card, so its hint says Open, not Change.
@@ -331,13 +332,14 @@ def test_a_device_shell_gets_its_own_row_and_the_households(page):
     # Bluetooth is the TV's alone: a device screen has none of its own.
     assert [row[0] for row in page["deviceSettings"]["rows"]] == [
         "Devices", "Sign-in code", "Others can join this screen", "Clock", "Group apps by kind",
-        "Button labels", "Controls", "About"]
+        "Controls", "About"]
 
 
 def test_an_older_runner_leaves_the_page_with_no_rows(page):
     # A runner from before ADR 0029 sends no joinable and no settings: the page
     # shows what it has and nothing it would have to ask for, never an error.
-    # Help needs no answer at all (ADR 0033): the gestures are the page's.
+    # Controls needs no answer at all (ADR 0033, 0046): the gestures and the
+    # button labels are the page's own, so it still sits in Household.
     assert page["oldRunner"]["rows"] == [["Controls", "Xbox"], ["About", ""]]
 
 

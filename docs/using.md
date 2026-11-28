@@ -2,7 +2,7 @@
 
 ## Controls
 
-Everything works with a controller or a remote. The same buttons work on every screen. The pad's names follow the pad in your hands (Settings > **Button labels** changes them if a pad reports the wrong maker); a remote's OK, Back and Menu never change.
+Everything works with a controller or a remote. The same buttons work on every screen. The pad's names follow the pad in your hands (the **Button labels** choice at the top of Settings > **Controls** changes them if a pad reports the wrong maker); a remote's OK, Back and Menu never change.
 
 | Action | Xbox pad | PlayStation pad | Nintendo pad |
 |---|---|---|---|
@@ -12,7 +12,7 @@ Everything works with a controller or a remote. The same buttons work on every s
 | Go home from any app. On a screen you joined, leave it. | Guide (hold) | PS (hold) | Home (hold) |
 | The same as holding Guide, for pads and keyboards without one | View or Esc (hold 1 s, alone) | Create or Esc (hold 1 s, alone) | minus or Esc (hold 1 s, alone) |
 
-Settings > **Controls** shows this list on the TV.
+Settings > **Controls** shows this list on the TV, with the **Button labels** choice above it.
 
 ## Apps
 
@@ -68,5 +68,5 @@ To sign in, open **Settings > Sign-in code** on any Couchdogs screen and type th
 | Clock | 12-hour or 24-hour |
 | Group apps by kind | Splits home and the store into Watch and Play |
 | Voice search | The languages voice typing listens for |
-| Controls | The gesture legend, in the names of the pad in your hands |
+| Controls | The **Button labels** choice (Automatic, Xbox, PlayStation, Nintendo) and the gesture legend, in the names of the pad in your hands |
 | About | The version, the LAN page address and the image revision |

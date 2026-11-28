@@ -2,8 +2,8 @@
 
 Couchdogs maps pads by position, so the bottom face button is always OK and the
 right one Back; only the printed names change with the pad. Automatic follows
-the lowest-numbered pad on the screen, and Settings > Button labels overrides a
-pad that reports the wrong maker. There is no DOM here, so the page runs in
+the lowest-numbered pad on the screen, and Settings > Controls (ADR 0046
+amendment) holds the choice that overrides a pad reporting the wrong maker. There is no DOM here, so the page runs in
 Node with the Join test's harness.
 """
 import json
@@ -70,20 +70,25 @@ const probe = `
     update(home({ inputs: [{ kind: "pad", player: 2, battery: null, charging: false }] }));
     out.autoOld = padFamily();
 
-    // Settings: the Household section has the row, and A cycles Automatic,
-    // Xbox, PlayStation, Nintendo and back. Each press posts the next value
-    // (the runner answers the home, which sets prefs).
+    // Settings: Household has one Controls row (the old Button labels row is
+    // gone), its value is the family in use, and choosing a chip inside posts
+    // that family. The choice starts on the one in use.
     update(home({ settings: { group_by_kind: false, clock: "24h", button_labels: "auto" } }));
     openSettings();
     const row = (key) => settingsRows().findIndex((r) => r.key === key);
-    out.labelsRow = settingsRows().find((r) => r.key === "labels");
-    out.labelsValue = settingsRows()[row("labels")].value;
-    settingsPage.row = row("labels");
+    out.controlsRow = settingsRows().find((r) => r.key === "controls");
+    out.controlsValue = settingsRows()[row("controls")].value;
+    out.labelsRow = settingsRows().find((r) => r.key === "labels") || null;
+    settingsPage.row = row("controls");
+    settingsPlay();
+    out.opened = { kind: card.kind, pick: card.pick, sel: card.sel,
+                   chips: card.chips.map((chip) => chip.textContent) };
     calls.length = 0;
     const posts = [];
-    for (const label of ["auto", "xbox", "playstation", "nintendo"]) {
-      prefs.buttonLabels = label;
-      settingsPlay();
+    for (const index of [1, 2, 3, 0]) {
+      card.sel = index;
+      lastPress = { action: "", at: 0 };
+      input("ok");
       posts.push(calls.filter(([path]) => path === "/api/settings").map(([, body]) => body).pop());
     }
     out.cycle = posts;
@@ -154,10 +159,17 @@ def test_automatic_picks_the_lowest_numbered_pad(page):
     assert page["autoLowest"]["hints"] == [[["B", "OK"], "Open"], [["menu"], "Options"]]
 
 
-def test_the_settings_row_cycles_the_families(page):
-    assert page["labelsRow"] == {"key": "labels", "label": "Button labels",
-                                 "value": "Automatic"}
-    assert page["labelsValue"] == "Automatic"
+def test_controls_holds_the_button_labels_choice(page):
+    # The owner expected to change the scheme in Controls, so the separate
+    # Button labels row is gone and the choice is the first thing in Controls.
+    assert page["labelsRow"] is None
+    # Its value is the label in use, not the pick's name: Automatic with no
+    # pad is Xbox, which is what the row says (the old row said Automatic).
+    assert page["controlsRow"] == {"key": "controls", "label": "Controls",
+                                   "value": "Xbox", "more": True}
+    assert page["controlsValue"] == "Xbox"
+    assert page["opened"] == {"kind": "controls", "pick": 0, "sel": 0,
+                              "chips": ["Automatic", "Xbox", "PlayStation", "Nintendo"]}
     assert page["cycle"] == [{"button_labels": "xbox"}, {"button_labels": "playstation"},
                              {"button_labels": "nintendo"}, {"button_labels": "auto"}]
     assert page["values"] == ["Automatic", "Xbox", "PlayStation", "Nintendo"]
