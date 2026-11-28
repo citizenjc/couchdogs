@@ -103,3 +103,5 @@ Couchdogs is free software under the [GNU GPL v3.0 or later](LICENSE) (ADR 0043)
 | [docs/decisions/](docs/decisions/) | Decisions (ADRs) |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to help |
 | [AGENTS.md](AGENTS.md) | How to work in this repo (people and AI agents) |
+
+The same docs become a website ([mkdocs.yml](mkdocs.yml), ADR 0044) once the repo is public.

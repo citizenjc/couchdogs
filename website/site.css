@@ -1,0 +1,8 @@
+/* Couchdogs colours (stack/shell/web/shell.css). */
+[data-md-color-scheme="slate"] {
+  --md-default-bg-color: #121318;
+  --md-primary-fg-color: #13203D;
+  --md-primary-bg-color: #FAF7F2;
+  --md-accent-fg-color: #FC7749;
+  --md-typeset-a-color: #F46A3A;
+}

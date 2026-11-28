@@ -113,7 +113,9 @@ Built (ADR 0040, [design](superpowers/specs/2026-11-22-m8b-couchdogs-client-desi
 ## Before going public
 
 - couchdogs.com registered (2026-11-24). Still to do: check the name in USPTO and EUIPO (ADR 0002).
-- Pick a license (open question 5).
+- ~~Pick a license~~: GPL-3.0-or-later here, MIT for the store (ADR 0043).
+- Turn on the website: Settings > Pages > Source "GitHub Actions", then `site.yml` publishes it (ADR 0044); point couchdogs.com at it.
+- Set up the GitHub Sponsors profile that `.github/FUNDING.yml` names.
 - Grep tracked files and history for host details (see AGENTS.md rule 5).
 
 ## Needs a tester (not blocking)
@@ -129,5 +131,5 @@ Built (ADR 0040, [design](superpowers/specs/2026-11-22-m8b-couchdogs-client-desi
 2. ~~Gamescope with ES-DE launching emulators as child processes~~: yes, verified in M1.
 3. How does Plex HTPC look through the current encode/decode path vs a Shield (HDR, audio passthrough)?
 4. ~~Shell tech~~: our Servo kiosk (ADR 0010).
-5. License for Couchdogs itself (upstream is MIT; MIT keeps it simple).
+5. ~~License for Couchdogs itself~~: GPL-3.0-or-later (ADR 0043).
 6. Emulator settings with a controller only. ES-DE starts emulators without their settings window (Dolphin with `-b`), so settings such as Dolphin's dual core cannot be changed from the couch; today they need SSH and a config edit while the emulator is closed. Options: ship good defaults per emulator in the overlays, a controller hotkey that opens the emulator's own settings, or a settings page in the shell (M3).

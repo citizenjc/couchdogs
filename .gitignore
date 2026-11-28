@@ -19,3 +19,6 @@ __pycache__/
 stack/library/
 stack/library-none/
 stack/wolf-none/
+
+# the website build (mkdocs.yml)
+website/build/
