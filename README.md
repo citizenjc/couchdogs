@@ -114,4 +114,4 @@ Couchdogs is free software under the [GNU GPL v3.0 or later](LICENSE) (ADR 0043)
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to help |
 | [AGENTS.md](AGENTS.md) | How to work in this repo (people and AI agents) |
 
-The same docs are the website at [citizenjc.github.io/couchdogs](https://citizenjc.github.io/couchdogs/) ([mkdocs.yml](mkdocs.yml), ADR 0044).
+The same docs are the website at [couchdogs.com](https://couchdogs.com/) ([mkdocs.yml](mkdocs.yml), ADR 0044).
