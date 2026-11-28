@@ -12,6 +12,7 @@ site_dir: website/build
 
 theme:
   name: material
+  custom_dir: website/overrides
   logo: assets/couchdogs-mark-dark.svg
   favicon: assets/couchdogs-icon.svg
   palette:
