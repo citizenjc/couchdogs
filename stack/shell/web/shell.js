@@ -1328,7 +1328,7 @@ const SETTINGS_SECTIONS = [
   { title: "Connect", col: 0, keys: ["devices", "bluetooth", "code"] },
   { title: "This screen", col: 0, keys: ["name", "picture", "join"] },
   { title: "Household", col: 1, keys: ["clock", "group", "labels", "voice"] },
-  { title: "Help", col: 1, keys: ["help"] },
+  { title: "Help", col: 1, keys: ["controls", "about"] },
 ];
 
 function settingsSectionOf(key) {
@@ -1374,9 +1374,11 @@ function settingsRows() {
     }
   }
   // Every home, whether or not it has a household: the gestures are the same
-  // on every screen (ADR 0033), with the version and the household page's
-  // address below them. Both only explain, so they share one row.
-  buckets.help.push({ key: "help", label: "Help & about",
+  // on every screen (ADR 0033), and About names the build. Both only explain,
+  // so they sit in Help, as two rows (the owner: separate them again).
+  buckets.help.push({ key: "controls", label: "Controls",
+                      value: BUTTON_LABEL_NAMES[padFamily()], more: true });
+  buckets.help.push({ key: "about", label: "About",
                       value: shared.household ? (shared.about || {}).version || "" : "",
                       more: true });
   return [...buckets.connect, ...buckets.screen, ...buckets.household, ...buckets.help];
@@ -1514,7 +1516,8 @@ function settingsPlay() {
   // yet (a press right after opening Settings showed "Loading..." for ever).
   if (row.key === "devices") return loadDevices(true);
   if (row.key === "join") return setJoinable(!shared.joinable);
-  if (row.key === "help") return openHelp();
+  if (row.key === "controls") return openControls();
+  if (row.key === "about") return openAbout();
   if (row.key === "bluetooth") return openBluetooth();
   if (row.key === "code") return openCode();
   if (row.key === "group") return setHousehold({ group_by_kind: !prefs.groupByKind }, "Cannot change it");
@@ -1635,14 +1638,16 @@ function webAddress(web) {
   return web.address + ":" + web.port;
 }
 
-// The version and the household page's address, for Help & about: none on a
-// runner from before ADR 0029, which sends no `about`.
+// The version, the household page's address and the image revision when the
+// runner sends one, for About: none on a runner from before ADR 0029, which
+// sends no `about`.
 function aboutLines() {
   const about = shared.about;
   if (!about) return [];
   const address = webAddress(about.web || {});
   return [about.version ? "Version " + about.version : "Version unknown",
-          address && "LAN page: " + address].filter(Boolean);
+          address && "LAN page: " + address,
+          about.revision && "Image revision " + about.revision].filter(Boolean);
 }
 
 // --- The paired devices (ADR 0029) -------------------------------------------
@@ -2058,11 +2063,12 @@ function wizardDone(installing) {
   refreshSoon();
 }
 
-// Settings > Help & about (ADR 0033): the gestures as a legend, for the person
+// Settings > Controls (ADR 0033): the gestures as a legend, for the person
 // who never had them told. Every home gets the same list and it names no
 // device kinds: a pad is a pad, on the TV too. Leaving a joined screen is what
 // Home does there, so it sits on the Home row, not in a note under the legend.
 // The pad's names follow the family in use (ADR 0046); Esc is a keyboard's.
+// About is its own row and card now, so this one only explains the controls.
 const GESTURES_BY_FAMILY = {
   xbox: { home: ["Guide"], select: ["View"], okback: ["A", "B"], start: ["Menu"], word: "Guide" },
   playstation: { home: ["PS"], select: ["Create"], okback: ["@ps-cross", "@ps-circle"],
@@ -2080,9 +2086,15 @@ function gesturesNow() {
     [g.start, "Options"],
   ];
 }
-function openHelp() {
-  open({ kind: "controls", title: "Help & about", gestures: gesturesNow(),
-         after: aboutLines().join("\n"),
+function openControls() {
+  open({ kind: "controls", title: "Controls", gestures: gesturesNow(),
+         items: [{ label: "OK", run: () => {} }], sel: 0 });
+}
+
+// Settings > About: the version this install runs, the LAN page's address and
+// the image revision when the runner knows it. A plain OK card, like errors.
+function openAbout() {
+  open({ kind: "message", title: "About", text: aboutLines().join("\n"),
          items: [{ label: "OK", run: () => {} }], sel: 0 });
 }
 

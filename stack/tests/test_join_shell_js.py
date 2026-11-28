@@ -310,7 +310,8 @@ def test_the_settings_page_holds_the_households_options(page):
         ["Clock", "24-hour"],
         ["Group apps by kind", "Off"],
         ["Button labels", "Automatic"],
-        ["Help & about", "v0.3.0"],  # every home, ADR 0033: explains, no value to switch
+        ["Controls", "Xbox"],
+        ["About", "v0.3.0"],  # every home, ADR 0033: explains, no value to switch
     ]
     # The first row opens a card, so its hint says Open, not Change.
     assert page["settings"]["hints"] == ["ok:Open", "back:Home"]
@@ -330,14 +331,14 @@ def test_a_device_shell_gets_its_own_row_and_the_households(page):
     # Bluetooth is the TV's alone: a device screen has none of its own.
     assert [row[0] for row in page["deviceSettings"]["rows"]] == [
         "Devices", "Sign-in code", "Others can join this screen", "Clock", "Group apps by kind",
-        "Button labels", "Help & about"]
+        "Button labels", "Controls", "About"]
 
 
 def test_an_older_runner_leaves_the_page_with_no_rows(page):
     # A runner from before ADR 0029 sends no joinable and no settings: the page
     # shows what it has and nothing it would have to ask for, never an error.
     # Help needs no answer at all (ADR 0033): the gestures are the page's.
-    assert page["oldRunner"]["rows"] == [["Help & about", ""]]
+    assert page["oldRunner"]["rows"] == [["Controls", "Xbox"], ["About", ""]]
 
 
 def test_an_app_running_elsewhere_offers_join_and_close_only(page):

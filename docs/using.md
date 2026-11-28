@@ -12,7 +12,7 @@ Everything works with a controller or a remote. The same buttons work on every s
 | Go home from any app. On a screen you joined, leave it. | Guide (hold) | PS (hold) | Home (hold) |
 | The same as holding Guide, for pads and keyboards without one | View or Esc (hold 1 s, alone) | Create or Esc (hold 1 s, alone) | minus or Esc (hold 1 s, alone) |
 
-Settings > **Help & about** shows this list on the TV.
+Settings > **Controls** shows this list on the TV.
 
 ## Apps
 
@@ -68,4 +68,5 @@ To sign in, open **Settings > Sign-in code** on any Couchdogs screen and type th
 | Clock | 12-hour or 24-hour |
 | Group apps by kind | Splits home and the store into Watch and Play |
 | Voice search | The languages voice typing listens for |
-| Help & about | Controls, the version, the LAN page address |
+| Controls | The gesture legend, in the names of the pad in your hands |
+| About | The version, the LAN page address and the image revision |

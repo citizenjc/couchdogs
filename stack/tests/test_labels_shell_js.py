@@ -42,7 +42,7 @@ const probe = `
       open({ kind: "code" }); rows.push(...hintRows()); close();   // Close and alt
       return rows;
     };
-    const gestures = () => { openHelp(); const g = card.gestures.slice(); close(); return g; };
+    const gestures = () => { openControls(); const g = card.gestures.slice(); close(); return g; };
 
     // No pad: Automatic is Xbox, the old look.
     update(home({ inputs: [] }));

@@ -32,3 +32,6 @@ pad in the person's hands; a remote's OK, Back and Menu stay as they were.
 The glyphs are small navy line SVGs drawn as images (Servo has no inline SVG).
 Alternatives turned down: Xbox labels only (the owner's complaint), and asking
 which pad at setup (the maker already says, and Settings covers the rest).
+
+Note (2026-11-28): Settings now has separate Controls and About rows; "Help &
+about" above means that Help section.

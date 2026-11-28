@@ -803,39 +803,45 @@ class Screens:
             cached = self._about_view
         if cached is not None:
             return cached
-        version = self._version()
+        version, revision = self._image_version()
         view = {"version": version or "unknown",
                 "web": {"port": _web_port(self.env),
                         "address": _web_address(self.env)}}
+        if revision:
+            view["revision"] = revision
         if version is not None:
             with self._lock:
                 self._about_view = view
         return view
 
-    def _version(self) -> str | None:
-        """What Settings calls this install's version; None when Docker cannot
+    def _image_version(self) -> tuple[str | None, str | None]:
+        """What Settings calls this install's version, and the image's short
+        revision when it is a different thing; None for both when Docker cannot
         be asked (the caller then caches nothing).
 
         A release image says its version (`org.opencontainers.image.version`,
-        set by CI's metadata-action, e.g. "1.2.0"); an image built from a clone
-        or by a host rollout says the commit it came from (`...revision`, which
-        CI also sets, so the version wins), shortened as git does. Without
-        either, the tag this install runs ("local" or "latest") is all there is.
-        Only a number counts as a version: a manual CI run labels the branch name.
+        set by CI's metadata-action, e.g. "1.2.0") and still carries the commit
+        it was built from (`...revision`), so About can name both. An image
+        built from a clone or by a host rollout shows the commit as its version
+        (`...revision`, shortened as git does), with no separate revision line.
+        Without either, the tag this install runs ("local" or "latest") is all
+        there is. Only a number counts as a version: a manual CI run labels the
+        branch name.
         """
         try:
             info = self.docker.image_inspect(core_image("runner", self.env)) or {}
         except DockerError as e:
             log(f"about: {e}")
-            return None
+            return None, None
         labels = (info.get("Config") or {}).get("Labels") or {}
         version = str(labels.get("org.opencontainers.image.version") or "").strip()
-        if re.fullmatch(r"\d+\.\d+\.\d+\S*", version):
-            return version
         revision = str(labels.get("org.opencontainers.image.revision") or "").strip()
-        if revision:
-            return revision[:7]
-        return (self.env.get("IMAGE_TAG") or "").strip() or "unknown"
+        short = revision[:7] if revision else None
+        if re.fullmatch(r"\d+\.\d+\.\d+\S*", version):
+            return version, short
+        if short:
+            return short, None
+        return (self.env.get("IMAGE_TAG") or "").strip() or "unknown", None
 
     def _device_joins(self, device: str) -> list[dict]:
         """The screens this home offers, in one shape: the TV first while it

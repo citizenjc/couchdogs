@@ -106,7 +106,7 @@ const probe = `
     };
     settingsPage.row = rowOf("join");
     const joinRight = move("right");                        // the bottom of one column to the other's
-    settingsPage.row = rowOf("help");
+    settingsPage.row = rowOf("about");
     const helpLeft = move("left");
     settingsPage.row = rowOf("code");
     const codeRight = move("right");
@@ -178,22 +178,24 @@ const probe = `
     };
     input("back");
 
-    // Help & about (ADR 0033): the gestures in plain words, on every home, and
-    // no device kinds in them; then the version and where the household page is.
-    settingsPage.row = rowOf("help");
+    // Controls (ADR 0033): the gestures in plain words, on every home, and no
+    // device kinds in them. About is its own row and card now.
+    settingsPage.row = rowOf("controls");
     settingsPlay();
-    out.controls = { title: card.title, kind: card.kind, gestures: card.gestures, after: card.after,
+    out.controls = { title: card.title, kind: card.kind, gestures: card.gestures,
                      hint: hinted, items: labels() };
     close();
-    shared.about = { version: "v0.3.0", web: { port: 8970, address: "http://media.lan" } };
-    openHelp();
-    out.aboutUrl = card.after;
+    shared.about = { version: "v0.3.0", revision: "de3998f",
+                     web: { port: 8970, address: "http://media.lan" } };
+    openAbout();
+    out.about = { title: card.title, kind: card.kind, text: card.text, items: labels(),
+                  hint: hinted };
     close();
     // WEB_URL is a full URL with its port (.env.example), so the port is not
     // appended a second time.
     shared.about = { version: "v0.3.0", web: { port: 8970, address: "http://media.lan:8970" } };
-    openHelp();
-    out.aboutFullUrl = card.after;
+    openAbout();
+    out.aboutFullUrl = card.text;
     close();
 
     // Devices: the row asks for the list first, and the card opens from that
@@ -362,17 +364,17 @@ def test_the_settings_tile_is_the_last_one_on_every_home(page):
     assert page["page"]["icon"] == "icons/header-settings.svg"
 
 
-def test_help_and_about_explains_the_gestures(page):
+def test_controls_explains_the_gestures(page):
     controls = page["controls"]
-    assert controls["title"] == "Help & about"
+    assert controls["title"] == "Controls"
     assert controls["kind"] == "controls"  # a legend of key chips, not a text block
     keys = {key for chips, _ in controls["gestures"] for key in chips}
     assert {"Guide", "View", "Esc", "A", "B", "Menu"} <= keys
     # Leaving a joined screen is a gesture row like the rest (the owner: a note
-    # under the legend read as disjointed), and the text below is only About.
+    # under the legend read as disjointed), and no About text sits below it now.
     words = " ".join(w for _, w in controls["gestures"])
     assert "1 s" in words and "Home" in words and "joined" in words
-    assert "joined" not in controls["after"]
+    assert "Version" not in words and "LAN page" not in words
     # All homes are equal: the same gestures everywhere, so neither a device kind
     # nor the TV is named (ADR 0029, 0032, 0033).
     for word in ("handheld", "phone", "tablet", "laptop", "PC", "TV"):
@@ -399,7 +401,8 @@ def test_the_page_has_the_rows_the_owner_asked_for(page):
         ["Group apps by kind", "Off"],
         ["Button labels", "Automatic"],
         ["Voice search", "Any language"],
-        ["Help & about", "v0.3.0"],
+        ["Controls", "Xbox"],
+        ["About", "v0.3.0"],
     ]
 
 
@@ -421,7 +424,8 @@ def test_the_pad_walks_a_column_and_changes_columns_by_height(page):
     assert moves["right"] == "clock"
     assert moves["rightEnd"] == "clock"
     assert moves["left"] == "devices"
-    assert moves["deep"] == {"joinRight": "help", "helpLeft": "join", "codeRight": "labels"}
+    assert moves["deep"] == {"joinRight": "controls", "helpLeft": "join",
+                             "codeRight": "labels"}
 
 
 def test_a_device_home_has_the_household_rows_and_its_own_name(page):
@@ -435,7 +439,8 @@ def test_a_device_home_has_the_household_rows_and_its_own_name(page):
         ["Clock", "24-hour"],
         ["Group apps by kind", "Off"],
         ["Button labels", "Automatic"],
-        ["Help & about", "v0.3.0"],
+        ["Controls", "Xbox"],
+        ["About", "v0.3.0"],
     ]
     assert page["devicePosts"] == [{"clock": "12h"}]
     # Every home's shell has the pair socket: Devices asks for the list.
@@ -509,12 +514,16 @@ def test_the_clock_uses_hour_cycle_and_redraws_at_once():
     assert "hour12:" not in source
 
 
-def test_help_and_about_names_the_version_and_the_household_page(page):
-    # The owner: Controls and About only explain, so they are one row.
-    assert page["controls"]["after"] == "Version v0.3.0\nLAN page: this machine's address, port 8970"
-    assert page["controls"]["items"] == ["OK"]
+def test_about_names_the_version_the_household_page_and_the_image_revision(page):
+    # The owner: Controls and About are separate rows again. About is a plain
+    # OK card with the version, the LAN page address and, when the runner
+    # knows it, the image revision.
+    about = page["about"]
+    assert about["title"] == "About" and about["kind"] == "message"
+    assert about["text"] == "Version v0.3.0\nLAN page: http://media.lan:8970\nImage revision de3998f"
+    assert about["items"] == ["OK"]
     # WEB_URL, when the household set one, is the address it can be opened at.
-    assert page["aboutUrl"].endswith("Version v0.3.0\nLAN page: http://media.lan:8970")
+    assert page["aboutFullUrl"] == "Version v0.3.0\nLAN page: http://media.lan:8970"
 
 
 def test_a_device_card_offers_rename_and_forget(page):

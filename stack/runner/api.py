@@ -15,7 +15,7 @@ RUNNER_HOST_PORT, for our own server on the host network):
                                       join the TV; "tv": true;
                                       "settings" ({group_by_kind, clock,
                                       voice_languages, button_labels}) and
-                                      "about" ({version,
+                                      "about" ({version, revision?,
                                       web: {port, address}}) on the TV, for the
                                       Settings page (ADR 0029)
                                       The TV also says "controller": null while

@@ -74,7 +74,7 @@ services:
     build:
       context: .
       dockerfile: runner/Dockerfile
-      # Settings > Help & about shows this commit as the version; set
+      # Settings > About shows this commit as the version; set
       # COUCHDOGS_REVISION=$(git rev-parse HEAD) when building, else it says "local".
       labels:
         org.opencontainers.image.revision: ${COUCHDOGS_REVISION:-}

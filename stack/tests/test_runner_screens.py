@@ -1784,18 +1784,21 @@ def test_about_names_a_release_by_number_and_a_build_by_its_commit(server, scree
     runner = "couchdogs-runner:local"
     docker.images.add(runner)
     cases = [
-        ({"org.opencontainers.image.revision": "de3998f1c2a4b5d6e7f8"}, "de3998f"),
+        ({"org.opencontainers.image.revision": "de3998f1c2a4b5d6e7f8"}, "de3998f", None),
         ({"org.opencontainers.image.version": "1.2.0",
-          "org.opencontainers.image.revision": "de3998f1c2a4b5d6e7f8"}, "1.2.0"),
+          "org.opencontainers.image.revision": "de3998f1c2a4b5d6e7f8"}, "1.2.0", "de3998f"),
         ({"org.opencontainers.image.version": "main",
-          "org.opencontainers.image.revision": "de3998f1c2a4b5d6e7f8"}, "de3998f"),
-        ({}, "local"),
+          "org.opencontainers.image.revision": "de3998f1c2a4b5d6e7f8"}, "de3998f", None),
+        ({}, "local", None),
     ]
-    for labels, shown in cases:
+    for labels, shown, revision in cases:
         docker.image_labels[runner] = labels
         screens._about_view = None
         code, home = request(server + "/home")
         assert code == 200 and home["about"]["version"] == shown, labels
+        # A release names its version and still says which commit it is; a
+        # build's version is already the commit, so it gets no second line.
+        assert home["about"].get("revision") == revision, labels
 
 
 def test_about_does_not_hold_the_screens_lock_across_the_inspect(screens, docker):
