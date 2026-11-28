@@ -18,6 +18,8 @@ For working on Couchdogs itself. Start with [Contributing](contributing.md) and 
 uv run --no-project --with pytest --with pyyaml --with tomlkit --with numpy --with jeepney pytest -q stack/tests
 ```
 
+CI runs these on every pull request that touches `stack/`, `install.sh` or `couchdogs` (and on `main`), through [tests.yml](../.github/workflows/tests.yml): the server's `test` stage (`ctest`), the Python suite and shellcheck on the tracked shell scripts. Every pull request, whatever it touches, also runs [leaks.yml](../.github/workflows/leaks.yml): a scan of tracked files for private addresses and host paths. The client builds separately, on its own tags.
+
 ## Run your own store
 
 The store is a [separate repository](https://github.com/citizenjc/couchdogs-store) whose CI builds and signs each app image and one signed index. A fork can run its own:

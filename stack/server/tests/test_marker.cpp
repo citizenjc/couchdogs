@@ -492,7 +492,7 @@ TEST_CASE("a PNG that is not one is refused", "[marker]") {
 // own layout), so they can be turned into PNGs and looked at. Hidden, so a plain
 // ctest run skips it:
 //
-//   MARKER_PREVIEW_DIR=/home/paseo/.tmp/couchdogs/marker-preview server_tests "[.preview]"
+//   MARKER_PREVIEW_DIR=$HOME/.tmp/couchdogs/marker-preview server_tests "[.preview]"
 TEST_CASE("renders preview frames", "[.preview]") {
   const auto directory = std::getenv("MARKER_PREVIEW_DIR");
   if (directory == nullptr) {

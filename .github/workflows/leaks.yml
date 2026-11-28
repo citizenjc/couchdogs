@@ -1,0 +1,39 @@
+# Fails a change that adds a private address or a host path to any tracked
+# file. It runs on every pull request, with no path filter: docs and notes are
+# where such details used to slip in (AGENTS.md ground rule 5).
+name: leaks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  leaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check tracked files for private addresses and host paths
+        run: |
+          set -euo pipefail
+          allow=.github/leaks-allowlist
+          pattern='(^|[^0-9.])(10\.[0-9]+\.[0-9]+\.[0-9]+|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+|192\.168\.[0-9]+\.[0-9]+)([^0-9.]|$)|(^|[^A-Za-z0-9._-])(/root/|/home/[A-Za-z0-9._-]+/)'
+          # The checker's own files define the patterns and allowlist, so they
+          # would always match themselves; every other tracked file is scanned.
+          hits=$(git grep -nEI -e "$pattern" -- . \
+              ':!.github/leaks-allowlist' ':!.github/workflows/leaks.yml' || true)
+          if [[ -f "$allow" ]]; then
+              while IFS= read -r line; do
+                  [[ -z "$line" || "$line" == \#* ]] && continue
+                  hits=$(printf '%s\n' "$hits" | grep -Ev -- "$line" || true)
+              done < "$allow"
+          fi
+          if [[ -n "$hits" ]]; then
+              printf '%s\n' "$hits"
+              echo "::error::private addresses or host paths in tracked files (see $allow)"
+              exit 1
+          fi

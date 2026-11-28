@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Upstreams: moonlight-qt `https://github.com/moonlight-stream/moonlight-qt` (pin latest release tag, v6.2.0 or newer; head checked 2026-11-22 `2dc63d1`), moonlight-android `https://github.com/moonlight-stream/moonlight-android` (pin latest release tag, v12.2 or newer; head `b48494c`). Clones in `/home/paseo/.tmp/couchdogs/mlq/src` and `mla/src` for reading.
+- Upstreams: moonlight-qt `https://github.com/moonlight-stream/moonlight-qt` (pin latest release tag, v6.2.0 or newer; head checked 2026-11-22 `2dc63d1`), moonlight-android `https://github.com/moonlight-stream/moonlight-android` (pin latest release tag, v12.2 or newer; head `b48494c`). Clones in `$HOME/.tmp/couchdogs/mlq/src` and `mla/src` for reading.
 - GPLv3: every patch, asset folder and release says so and credits "the Moonlight Game Streaming Project".
 - Name "Couchdogs" everywhere the user sees the app name. About: "Couchdogs client, based on Moonlight <version> by the Moonlight Game Streaming Project", links to both repos.
 - Qt identity: organisation "Couchdogs", domain "couchdogs.org", application "Couchdogs" (replaces `main.cpp:435-437`), so settings and pairing identity live apart from stock Moonlight. Auto update check off.

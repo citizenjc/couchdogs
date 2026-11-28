@@ -24,7 +24,7 @@
 - Errors the household sees (exact): `Store signature check failed`, `Store needs a token: run ./couchdogs store-token on the host`, `Store not reachable, showing the last list` (network, cosign, or a missing image), `Store not set up` (no `STORE_INDEX`; no last list exists, so the other text would lie).
 - Disk rule: a pull needs size + 5 GiB free (one copy); a build keeps 2 x size + 5 GiB (ADR 0020).
 - No unverified fallback anywhere. No Wolf. Every container keeps a memory limit. Bash shellcheck-clean. Docs move with code. No em dashes.
-- Full suite: `cd stack && TMPDIR=/home/paseo/.tmp timeout 900 uv run --no-project --with pytest --with pyyaml python -m pytest -q tests`.
+- Full suite: `cd stack && TMPDIR=$HOME/.tmp timeout 900 uv run --no-project --with pytest --with pyyaml python -m pytest -q tests`.
 
 ## Review Focus
 
