@@ -1,0 +1,17 @@
+# ADR 0045: what the shell image bundles beyond its Fedora packages (the
+# Wildlife Firefox image is Fedora, so Firefox and its packages are listed from
+# rpm). Servo is compiled into the kiosk from crates.io (Cargo.lock); the full
+# crate list is a follow-up, declared here as Servo itself.
+- name: Servo
+  version: 0.8.0
+  licence: MPL-2.0
+  source: https://crates.io/crates/servo/0.8.0
+  licence_file: /usr/share/licenses/couchdogs/MPL-2.0.txt
+# The Wildlife image's own scripts and launchers live in /opt/gow; the games
+# and libraries they start are its Fedora packages, listed from rpm.
+- name: Wildlife image files (/opt/gow)
+  version: c6f3f3d (Games on Whales)
+  licence: MIT
+  source: https://github.com/games-on-whales/gow/tree/c6f3f3df9b89ddce5d283e9c73f5d4e6c95b3dfe
+  path: /opt/gow
+  licence_file: /usr/share/licenses/couchdogs/gow-LICENSE

@@ -9,6 +9,7 @@
 !padd/Dockerfile
 !voice/*.py
 !server/brand/make_marker.py
+!server/third_party/wolf/LICENSE
 !rom-aliases
 !images
 !web

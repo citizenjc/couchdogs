@@ -1,0 +1,11 @@
+# ADR 0045: what the server image bundles beyond its Debian packages.
+- name: Wolf
+  version: dfbcda0
+  licence: MIT
+  source: https://github.com/games-on-whales/wolf/tree/dfbcda0
+  licence_file: /usr/share/licenses/couchdogs/wolf-LICENSE
+- name: mdns.h (mjansson/mdns)
+  version: a569c47
+  licence: Unlicense
+  source: https://github.com/mjansson/mdns/tree/a569c4759bd47e0f2a7bfc4d4c19620445782806
+  licence_file: /usr/share/licenses/couchdogs/mdns.h

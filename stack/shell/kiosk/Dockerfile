@@ -46,3 +46,13 @@ COPY --chmod=644 server.py /couchdogs/shell/server.py
 COPY --chmod=755 screen-entry.sh /couchdogs/shell/screen-entry.sh
 COPY web/ /couchdogs/shell/web/
 COPY --from=hooks --chmod=644 40-couchdogs-udev.sh /etc/cont-init.d/40-couchdogs-udev.sh
+# The third-party notice (ADR 0045). This image is not built on couchdogs-base,
+# so it takes the one tool through the same `hooks` named context as the udev
+# hook (stack/images/base). Servo is compiled from crates, declared as itself
+# with the MPL-2.0 text (the crate list is a follow-up).
+COPY --from=hooks --chmod=755 couchdogs-notice /usr/local/bin/couchdogs-notice
+COPY --chmod=644 kiosk/third-party.yaml /usr/share/licenses/couchdogs/third-party.yaml
+ADD --checksum=sha256:fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85 https://www.mozilla.org/media/MPL/2.0/index.815ca599c9df.txt /usr/share/licenses/couchdogs/MPL-2.0.txt
+# /opt/gow is the Wildlife image's own folder, declared with GOW's MIT text.
+ADD --checksum=sha256:7ca5caa979e9a8f15b46c6b48682dcdd3c68854740f7001d12ee0eda1b3c544a https://raw.githubusercontent.com/games-on-whales/gow/c6f3f3df9b89ddce5d283e9c73f5d4e6c95b3dfe/LICENSE /usr/share/licenses/couchdogs/gow-LICENSE
+RUN couchdogs-notice

@@ -289,7 +289,8 @@ def test_runner_and_padd_images_build_from_stack():
     for name in ("runner", "padd"):
         build = dict(SERVICES[f"{name}-image"]["build"])
         labels = build.pop("labels", {})
-        assert build == {"context": ".", "dockerfile": f"{name}/Dockerfile"}, name
+        assert build == {"context": ".", "dockerfile": f"{name}/Dockerfile",
+                         "additional_contexts": {"hooks": "./images/base"}}, name
     # Settings shows the runner's commit as the version of a built install.
     assert labels == {} and SERVICES["runner-image"]["build"]["labels"] == {
         "org.opencontainers.image.revision": "${COUCHDOGS_REVISION:-}"}

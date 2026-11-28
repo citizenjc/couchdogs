@@ -81,3 +81,10 @@ COPY --chmod=644 pill.py /usr/local/bin/pill.py
 # Touch, mouse and keys into this screen's X apps (ADR 0028); the child
 # Gamescope runs starts it. It needs libXtst (XTest).
 COPY --chmod=755 input.py /usr/local/bin/couchdogs-input
+
+# The third-party notice (ADR 0045). Gamescope is rebuilt here from Fedora's
+# source with our patches, so it is declared and its own licence text is fetched
+# at the same upstream tag.
+COPY --chmod=644 third-party.yaml /usr/share/licenses/couchdogs/third-party.yaml
+ADD --checksum=sha256:907dd845489cd09c25f18b6819f476805285e2adcad8c099e3506260023e9e5f https://raw.githubusercontent.com/ValveSoftware/gamescope/3.16.29/LICENSE /usr/share/licenses/couchdogs/gamescope-LICENSE
+RUN couchdogs-notice

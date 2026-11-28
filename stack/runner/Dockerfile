@@ -37,5 +37,13 @@ COPY images /couchdogs/images
 # imports for RunnerShell.
 COPY web /couchdogs/web
 COPY shell /couchdogs/shell
+# The third-party notice (ADR 0045): this image is Debian, not built on
+# couchdogs-base, so it takes the one tool through the `hooks` named context
+# (stack/images/base). cosign's licence is fetched at the same pinned release
+# as the binary above; pip packages are listed by the tool.
+COPY --from=hooks --chmod=755 couchdogs-notice /usr/local/bin/couchdogs-notice
+COPY --chmod=644 runner/third-party.yaml /usr/share/licenses/couchdogs/third-party.yaml
+ADD --checksum=sha256:c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4 https://raw.githubusercontent.com/sigstore/cosign/v3.1.4/LICENSE /usr/share/licenses/couchdogs/cosign-LICENSE
+RUN couchdogs-notice
 ENV PYTHONUNBUFFERED=1
 ENTRYPOINT ["python", "/app/api.py"]

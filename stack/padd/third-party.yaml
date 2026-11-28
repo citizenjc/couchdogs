@@ -1,0 +1,23 @@
+# ADR 0045: what the padd image bundles beyond its Debian and pip packages.
+# inputtino is built from a pinned commit, not installed from PyPI, so it is
+# declared here instead of the tool's pip row.
+- name: inputtino
+  version: d28ec79
+  licence: MIT
+  source: https://github.com/games-on-whales/inputtino/tree/d28ec79eb63324e68d73a7de22bcb5ff0a6f6bf8
+  licence_file: /usr/share/licenses/couchdogs/inputtino-LICENSE
+- name: fake-udev (Wolf)
+  version: 47ce7a0 (pinned Wolf image)
+  licence: MIT
+  source: https://github.com/games-on-whales/wolf
+  licence_file: /usr/share/licenses/couchdogs/wolf-LICENSE
+- name: SDL_GameControllerDB
+  version: 9d63598
+  licence: zlib
+  source: https://github.com/mdqinc/SDL_GameControllerDB/tree/9d63598d49a62b19580fc63aed6cdf906be8e1d6
+  licence_file: /usr/share/licenses/couchdogs/SDL_GameControllerDB-LICENSE
+- name: faster-whisper base model (Systran)
+  version: ebe41f70
+  licence: MIT
+  source: https://huggingface.co/Systran/faster-whisper-base/tree/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66
+  licence_file: /usr/share/licenses/couchdogs/whisper-base-LICENSE

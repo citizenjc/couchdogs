@@ -58,6 +58,18 @@ COPY runner/dockerapi.py padd/router.py padd/hotplug.py padd/sdlmap.py padd/peri
 # Voice's modules are a layer of their own, after padd's: a voice change does
 # not touch padd's code, and neither re-runs the model download above.
 COPY voice/adpcm.py voice/endpoint.py voice/atvv.py voice/stt.py voice/bluez.py voice/voice.py /app/
+# The third-party notice (ADR 0045). This image is Debian, not built on
+# couchdogs-base, so it takes the one tool through the `hooks` named context
+# (stack/images/base). The wheel and model built above have no PyPI or
+# package-manager row, so they are declared with their own licence texts;
+# fake-udev comes from the pinned Wolf image and keeps Wolf's MIT text.
+COPY --from=hooks --chmod=755 couchdogs-notice /usr/local/bin/couchdogs-notice
+COPY --chmod=644 padd/third-party.yaml /usr/share/licenses/couchdogs/third-party.yaml
+ADD --checksum=sha256:bded399c768b6010c8dc70c5e5b4740ee10d9a2ef23773df8c215ab986bf12ac https://raw.githubusercontent.com/games-on-whales/inputtino/d28ec79eb63324e68d73a7de22bcb5ff0a6f6bf8/LICENSE /usr/share/licenses/couchdogs/inputtino-LICENSE
+COPY --chmod=644 server/third_party/wolf/LICENSE /usr/share/licenses/couchdogs/wolf-LICENSE
+ADD --checksum=sha256:97f35b302b361680ec1e891e95d2d52097bb95abff361434916d99dc1305f127 https://raw.githubusercontent.com/mdqinc/SDL_GameControllerDB/9d63598d49a62b19580fc63aed6cdf906be8e1d6/LICENSE /usr/share/licenses/couchdogs/SDL_GameControllerDB-LICENSE
+ADD --checksum=sha256:b5d65a59060e68c4ff940e1eddfa6f94b2d68fdf58ed7f4dd57721c997e35e9d https://raw.githubusercontent.com/openai/whisper/v20240930/LICENSE /usr/share/licenses/couchdogs/whisper-base-LICENSE
+RUN couchdogs-notice
 # The model is on disk: never ask Hugging Face at run time.
 ENV PYTHONUNBUFFERED=1 HF_HUB_OFFLINE=1
 ENTRYPOINT ["python", "/app/padd.py"]
