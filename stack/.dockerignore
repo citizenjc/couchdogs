@@ -5,8 +5,10 @@
 !runner/*.py
 !runner/store.pub
 !runner/Dockerfile
+!runner/third-party.yaml
 !padd/*.py
 !padd/Dockerfile
+!padd/third-party.yaml
 !voice/*.py
 !server/brand/make_marker.py
 !server/third_party/wolf/LICENSE
