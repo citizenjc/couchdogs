@@ -1,6 +1,6 @@
-# The website (ADR 0044): builds the docs site on every change to it and, once
-# the repository is public, publishes it to GitHub Pages. While it is private,
-# Pages would need a paid plan, so the deploy job is skipped.
+# The website (ADR 0044): builds the docs site on every change to it and
+# publishes it to GitHub Pages from main. The deploy job skips itself if the
+# repository is ever private again (Pages would then need a paid plan).
 name: site
 
 on:

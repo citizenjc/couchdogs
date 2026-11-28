@@ -13,6 +13,6 @@ Versions stay `0.y.z` while Couchdogs is early: `y` for new features or anything
 5. **Tag and publish.** `git tag -a vX.Y.Z -m "Couchdogs X.Y.Z"`, `git push origin vX.Y.Z`, then `gh release create vX.Y.Z --notes-file <notes>` once the `images` run for the tag is green.
 6. **Check the result.** `docker buildx imagetools inspect ghcr.io/citizenjc/couchdogs-runner:X.Y.Z` lists the image, and an install with `IMAGE_TAG=X.Y.Z` shows `X.Y.Z` in Help & about.
 
-While the repository is private its packages are private too: pulling them needs `docker login ghcr.io` with a token that can read packages, and `install.sh` cannot fetch its files. Nothing in the checklist waits for it to go public.
+The images are public packages: a new image name pushed by `images` starts private on GHCR, so make it public once (package settings > Change visibility) or installs cannot pull it.
 
 A broken release is not re-tagged: fix it on `main` and release `X.Y.Z+1`.

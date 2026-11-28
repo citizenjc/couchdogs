@@ -12,9 +12,6 @@
 # (used by the test). COUCHDOGS_SETUP overrides the setup command and
 # COUCHDOGS_TTY the terminal setup reads from (default /dev/tty); both are
 # test hooks.
-#
-# Note: while the repository and its packages are private, the raw.githubusercontent.com
-# downloads and the ghcr.io image pulls fail; both work once they are public.
 set -euo pipefail
 
 DRY=${DRY:-1}
