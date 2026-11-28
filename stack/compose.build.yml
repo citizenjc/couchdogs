@@ -74,6 +74,10 @@ services:
     build:
       context: .
       dockerfile: runner/Dockerfile
+      # The third-party notice tool comes from the base folder (ADR 0045), the
+      # same one-tool named context the shell uses.
+      additional_contexts:
+        hooks: ./images/base
       # Settings > About shows this commit as the version; set
       # COUCHDOGS_REVISION=$(git rev-parse HEAD) when building, else it says "local".
       labels:
@@ -89,6 +93,9 @@ services:
     build:
       context: .
       dockerfile: padd/Dockerfile
+      # The third-party notice tool comes from the base folder (ADR 0045).
+      additional_contexts:
+        hooks: ./images/base
     image: couchdogs-padd:local
     profiles: [build]
     restart: "no"
@@ -100,7 +107,12 @@ services:
   # protocol library. Its Dockerfile also holds the `test` stage that
   # server/test.sh runs; compose only needs the runtime image.
   server-image:
-    build: ./server
+    build:
+      context: ./server
+      # The third-party notice tool comes from the base folder (ADR 0045), the
+      # same one-tool named context the shell uses.
+      additional_contexts:
+        hooks: ./images/base
     image: couchdogs-server:local
     profiles: [build]
     restart: "no"

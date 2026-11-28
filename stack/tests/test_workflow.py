@@ -68,6 +68,19 @@ def test_dispatch_base_layout_is_tagged_and_referenced_by_tag():
     assert "base-oci:dispatch" in text
 
 
+def test_every_built_image_is_checked_for_its_notice():
+    # ADR 0045: the base and every core image are run after the build and
+    # must carry the generated notice. The images not built on the base take
+    # the tool through the same `hooks` context as the shell.
+    text = WORKFLOW.read_text()
+    assert text.count("Check the third-party notice (ADR 0045)") == 2
+    assert text.count("/usr/share/licenses/couchdogs/THIRD-PARTY.md") == 2
+    assert "load: ${{ github.event_name != 'push' }}" in text
+    inc = {e["name"]: e for e in load()["jobs"]["images"]["strategy"]["matrix"]["include"]}
+    for name in ("shell", "runner", "padd", "server"):
+        assert inc[name].get("hooks") is True, name
+
+
 def test_latest_not_for_prerelease_tags():
     text = WORKFLOW.read_text()
     lines = [ln for ln in text.splitlines() if "value=latest" in ln]

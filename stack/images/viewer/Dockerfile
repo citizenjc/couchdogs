@@ -27,4 +27,6 @@ COPY server/brand/make_marker.py images/screen/pill.py images/viewer/view.py /us
 # Quicksand Bold, SIL OFL 1.1 (its licence travels with it).
 COPY shell/web/brand/Quicksand-Bold.ttf shell/web/brand/OFL.txt /usr/local/share/couchdogs/
 COPY images/viewer/view.sh /usr/local/bin/couchdogs-view
+# The third-party notice (ADR 0045): packages and our own code, so it only runs.
+RUN couchdogs-notice
 CMD ["/usr/local/bin/couchdogs-view"]

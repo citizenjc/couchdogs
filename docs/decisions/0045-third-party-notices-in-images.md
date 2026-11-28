@@ -1,6 +1,6 @@
 # 0045: Every published image says what it bundles, and where its source is
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-11-28)
 - Date: 2026-11-28
 
 ## Context
