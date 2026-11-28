@@ -6,7 +6,7 @@ What Couchdogs is for, where it stands, and what is next. How it got here, miles
 
 1. **TV-box experience on HDMI.** Turn on the TV, pick up the controller, you are on the home screen. Nothing on screen should ever require a keyboard.
 2. **Same session everywhere.** Any Moonlight client sees the same home screen and can join or resume the running session.
-3. **Your apps, not every app.** The home screen shows only what you installed. A store lists what is available (Plex, Jellyfin, YouTube, Steam, ES-DE, ...); pick once to install, then it lives on the home screen.
+3. **Your apps, not every app.** The home screen shows only what you installed. A store lists what is available (Plex, Jellyfin, YouTube, Spotify, Steam, ES-DE, ...); pick once to install, then it lives on the home screen.
 4. **Controller-first.** A pairing screen for Bluetooth controllers; controllers that connect mid-session just work.
 5. **Unbreakable session.** No button on the TV leaves the box in a dead state (in the prototype, quitting Wolf UI on the TV left HDMI dead).
 6. **Console defaults.** One app full screen at a time; memory limits so one runaway app cannot freeze the host.
@@ -32,7 +32,7 @@ Runs one household's TV every day: the home screen on the TV, a home on every pa
 
 ## Next
 
-- **More apps in the store.** Spotify is proposed ([store PR #2](https://github.com/citizenjc/couchdogs-store/pull/2)); requests go through the store's [app request form](https://github.com/citizenjc/couchdogs-store/issues/new?template=app-request.yml).
+- **More apps in the store.** Spotify joined in [store PR #2](https://github.com/citizenjc/couchdogs-store/pull/2); requests go through the store's [app request form](https://github.com/citizenjc/couchdogs-store/issues/new?template=app-request.yml).
 - **Emulator settings from the couch.** ES-DE starts emulators without their settings window, so settings such as Dolphin's dual core need SSH today. Options: good defaults per emulator, a hotkey that opens the emulator's own settings, or a settings page in the shell.
 - **Tests in CI.** The test suite runs locally only; pull requests here get no automatic check yet.
 - **Trademark check** of the name with the USPTO and EUIPO (ADR 0002).

@@ -116,8 +116,8 @@ MAX_ICON = 2 * 1024 * 1024
 # The two clock forms the household may pick (ADR 0029).
 CLOCKS = ("24h", "12h")
 SETTINGS_HINT = ('expected {"joinable": true|false}, {"group_by_kind": true|false}, '
-                 '{"clock": "24h"|"12h"}, {"voice_languages": ["en", ...]} or '
-                 '{"picture_size": "1920x1080"}')
+                 '{"clock": "24h"|"12h"}, {"voice_languages": ["en", ...]}, '
+                 '{"picture_size": "1920x1080"} or {"button_labels": "auto"}')
 # Python's table has no font types; the brand font is .ttf.
 mimetypes.add_type("font/ttf", ".ttf")
 
@@ -529,7 +529,8 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
                 # ADR 0027's per-screen value and ADR 0029's household ones, as the
                 # page sent them; the runner decides who may set which.
                 wanted = ({key: body[key] for key in ("joinable", "group_by_kind", "clock",
-                                                      "voice_languages", "picture_size")
+                                                      "voice_languages", "picture_size",
+                                                      "button_labels")
                            if key in body} if isinstance(body, dict) else {})
                 if not wanted:
                     return self.reply(400, {"error": SETTINGS_HINT})
@@ -542,6 +543,9 @@ def make_server(shell: RunnerShell, web: Path, host: str, port: int) -> Threadin
                     return self.reply(400, {"error": SETTINGS_HINT})
                 # Which sizes this TV shows is the runner's to say (ADR 0034).
                 if not isinstance(wanted.get("picture_size", ""), str):
+                    return self.reply(400, {"error": SETTINGS_HINT})
+                # Which families there are is the runner's to say (ADR 0046).
+                if not isinstance(wanted.get("button_labels", ""), str):
                     return self.reply(400, {"error": SETTINGS_HINT})
                 return self.api(lambda: shell.settings(wanted))
             if self.path in ("/api/store/install", "/api/store/remove"):
