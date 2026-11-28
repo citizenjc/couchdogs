@@ -1,0 +1,90 @@
+# Tests on every pull request, and on main when the stack changes: the server's
+# C++ suite (stack/server/Dockerfile's `test` stage), the Python suite, a
+# shellcheck pass and a scan for private addresses or host paths. Image building
+# stays on release tags in images.yml; the client has its own workflow.
+name: tests
+
+on:
+  pull_request:
+    paths:
+      - stack/**
+      - install.sh
+      - couchdogs
+      - .github/workflows/tests.yml
+  push:
+    branches: [main]
+    paths:
+      - stack/**
+      - install.sh
+      - couchdogs
+      - .github/workflows/tests.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Builds the Dockerfile's `test` stage, which derives from `build` and runs
+  # ctest against that tree with no network. Nothing is pushed or loaded: the
+  # RUN in the stage is what matters, and target: test selects it.
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: stack/server
+          target: test
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # Tests that need Docker, Compose or PIL already skip themselves.
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: uv run --no-project --with pytest --with pyyaml --with tomlkit --with numpy --with jeepney pytest -q stack/tests
+
+  # install.sh is already among the tracked *.sh; it is named again so the job
+  # keeps checking it if that glob ever changes. couchdogs has no extension.
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: ShellCheck
+        run: |
+          set -euo pipefail
+          mapfile -t scripts < <(git ls-files '*.sh')
+          shellcheck "${scripts[@]}" couchdogs install.sh
+
+  # The generic patterns only: RFC 1918 addresses and absolute /root/ or
+  # /home/<user>/ paths in tracked files. Deliberately not the maintainer's
+  # private pattern list; this catches the common accident, not every detail.
+  leaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check tracked files for private addresses and host paths
+        run: |
+          set -euo pipefail
+          allow=.github/leaks-allowlist
+          pattern='(^|[^0-9.])(10\.[0-9]+\.[0-9]+\.[0-9]+|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+|192\.168\.[0-9]+\.[0-9]+)([^0-9.]|$)|(^|[^A-Za-z0-9._-])(/root/|/home/[A-Za-z0-9._-]+/)'
+          hits=$(git grep -nEI -e "$pattern" -- . ':!.github/leaks-allowlist' || true)
+          if [[ -f "$allow" ]]; then
+              while IFS= read -r line; do
+                  [[ -z "$line" || "$line" == \#* ]] && continue
+                  hits=$(printf '%s\n' "$hits" | grep -Ev -- "$line" || true)
+              done < "$allow"
+          fi
+          if [[ -n "$hits" ]]; then
+              printf '%s\n' "$hits"
+              echo "::error::private addresses or host paths in tracked files (see $allow)"
+              exit 1
+          fi

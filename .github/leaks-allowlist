@@ -1,0 +1,10 @@
+# grep -E patterns for lines the leaks job should not fail on. Keep each entry
+# short and explained: it is a reason a hit is expected, not a hiding place.
+#
+# The images run as the `retro` user, so docs and tests legitimately name its
+# home (for example Steam's default library path).
+/home/retro/
+#
+# Tests use placeholder RFC 1918 addresses for the server and its clients.
+^stack/server/tests/
+^stack/tests/
