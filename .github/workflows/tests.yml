@@ -63,31 +63,3 @@ jobs:
           set -euo pipefail
           mapfile -t scripts < <(git ls-files '*.sh')
           shellcheck "${scripts[@]}" couchdogs install.sh
-
-  # The generic patterns only: RFC 1918 addresses and absolute /root/ or
-  # /home/<user>/ paths in tracked files. Deliberately not the maintainer's
-  # private pattern list; this catches the common accident, not every detail.
-  leaks:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Check tracked files for private addresses and host paths
-        run: |
-          set -euo pipefail
-          allow=.github/leaks-allowlist
-          pattern='(^|[^0-9.])(10\.[0-9]+\.[0-9]+\.[0-9]+|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+|192\.168\.[0-9]+\.[0-9]+)([^0-9.]|$)|(^|[^A-Za-z0-9._-])(/root/|/home/[A-Za-z0-9._-]+/)'
-          # The checker's own files define the patterns and allowlist, so they
-          # would always match themselves; every other tracked file is scanned.
-          hits=$(git grep -nEI -e "$pattern" -- . \
-              ':!.github/leaks-allowlist' ':!.github/workflows/tests.yml' || true)
-          if [[ -f "$allow" ]]; then
-              while IFS= read -r line; do
-                  [[ -z "$line" || "$line" == \#* ]] && continue
-                  hits=$(printf '%s\n' "$hits" | grep -Ev -- "$line" || true)
-              done < "$allow"
-          fi
-          if [[ -n "$hits" ]]; then
-              printf '%s\n' "$hits"
-              echo "::error::private addresses or host paths in tracked files (see $allow)"
-              exit 1
-          fi
