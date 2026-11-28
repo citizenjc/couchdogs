@@ -251,8 +251,17 @@ def wordmark(x=210, base=98, xh=33.0, track=-1.0, stroke=1.6, width_only=False):
 files = {
  "couchdogs-mark.svg": f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 140">{mark()}</svg>',
  "couchdogs-icon.svg": f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><rect width="240" height="240" rx="52" fill="{BG}"/><g transform="translate(20,40)">{mark()}</g></svg>',
- "couchdogs-logo.svg": f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 140"><rect width="640" height="140" fill="{BG}"/><g transform="translate(0,4)">{mark()}</g>{wordmark()}</svg>',
-}
+ }
+# The banner is cut to the word's real width (it used to be a fixed 640 wide,
+# which left a blank strip on the right) with the same margin on both sides,
+# and rounded like the icon so it sits as a card on any page.
+LOGO_PAD = 30
+logo_w = round(LOGO_PAD - 12 + 210 + wordmark(width_only=True) + LOGO_PAD)
+files["couchdogs-logo.svg"] = (
+    f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {logo_w} 140">'
+    f'<rect width="{logo_w}" height="140" rx="28" fill="{BG}"/>'
+    f'<g transform="translate({LOGO_PAD - 12},4)">{mark()}</g>'
+    f'<g transform="translate({LOGO_PAD - 12},0)">{wordmark()}</g></svg>')
 # Moonlight's app list stretches every picture to 3:4 (200x267 in AppView.qml)
 # and shows the app's name only under its own placeholder, so the box art is
 # 3:4 with the word under the dogs.

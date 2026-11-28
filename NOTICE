@@ -3,7 +3,7 @@ Couchdogs
 
 Couchdogs is free software under the GNU General Public License, version 3 or
 (at your option) any later version; the full text is in LICENSE. It is built
-from good parts, each kept under its own licence. This file
+on open-source projects, each kept under its own licence. This file
 lists the third-party code that ships in this repository (copied sources and
 vendored libraries); the README's Credits table says where each came from and
 what it does. The apps Couchdogs installs stay under their own licences.

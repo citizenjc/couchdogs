@@ -1,6 +1,6 @@
 # Architecture
 
-Couchdogs is built from good parts (ADR 0011). Gamescope drives the TV, our runner starts the apps, our pad daemon owns the pads, and our own Moonlight server, built from Wolf's protocol code, streams a screen of its own to each remote device (ADR 0012, [design](superpowers/specs/2026-11-14-own-core-design.md)). Closest comparison: LibreELEC (Kodi plus a minimal system, built to be a TV box). It ships as a Docker Compose stack the user runs; fixes are applied inside our containers, never by editing the host (ADR 0004).
+Couchdogs is built on open-source projects, each picked on merit and credited (ADR 0011). Gamescope drives the TV, our runner starts the apps, our pad daemon owns the pads, and our own Moonlight server, built from Wolf's protocol code, streams a screen of its own to each remote device (ADR 0012, [design](superpowers/specs/2026-11-14-own-core-design.md)). Closest comparison: LibreELEC (Kodi plus a minimal system, built to be a TV box). It ships as a Docker Compose stack the user runs; fixes are applied inside our containers, never by editing the host (ADR 0004).
 
 ## Layers
 

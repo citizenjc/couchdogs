@@ -2,8 +2,8 @@
 # Build: uvx --with mkdocs-material mkdocs build --strict (website/hooks.py
 # brings in the README, CONTRIBUTING.md, the client README and the logo).
 site_name: Couchdogs
-site_description: The box under your TV, on the server you already have.
-site_url: https://citizenjc.github.io/couchdogs/
+site_description: A living-room console for your home server. The box under your TV, and a home on every screen in the house.
+site_url: https://couchdogs.com/
 repo_url: https://github.com/citizenjc/couchdogs
 repo_name: citizenjc/couchdogs
 edit_uri: edit/main/docs/

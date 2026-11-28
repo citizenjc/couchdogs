@@ -1,22 +1,26 @@
-<p align="center"><img src="brand/couchdogs-logo.svg" alt="Couchdogs" width="420"></p>
+<p align="center"><img src="brand/couchdogs-logo.svg" alt="Couchdogs" width="440"></p>
 
-<p align="center"><b>The box under your TV, on the server you already have. Every other screen in the house gets the same home.</b></p>
+<h3 align="center">A living-room console for your home server.<br>The box under your TV, and a home on every screen in the house.</h3>
 
-<p align="center"><img src="docs/images/home.png" alt="The Couchdogs home screen: EmulationStation, Steam, Plex and YouTube, with a controller hint bar" width="860"></p>
+<br>
 
-Couchdogs turns a Linux home server with a GPU into a living-room console that replaces a TV box (Nvidia Shield, Fire TV). Wire the GPU to the TV over HDMI and it is the box under the TV: a home screen, your apps, your games, a controller. Open the Couchdogs client (or stock Moonlight) on a phone, a handheld or a laptop and you get a home of your own on that screen, or join the one on the TV. Leave a game for hours, come back from another screen, resume. Apps keep running like apps on an OS, not like a stream that ends when you disconnect.
+Couchdogs turns a Linux machine with a GPU into the thing under your TV: turn the TV on, pick up a controller or a remote, and you are on a home screen with your games, Plex, YouTube and the rest. The same machine gives every phone, tablet, laptop and handheld in the house a home of its own over Moonlight, and any screen can join another one. Apps keep running when you walk away: start a game on the TV, pick it up later on the handheld.
 
-The name says both halves: the **couch** (it is a TV box first) and the **dogs** (a pack: many apps, many screens, one home).
+<p align="center"><img src="docs/images/home.png" alt="The Couchdogs home screen: EmulationStation, Steam, Plex and YouTube, then Store and Settings" width="860"></p>
 
-> **Status: early, private.** It runs one household's TV every day. Version 0.1.0 is the first release; see the [roadmap](docs/roadmap.md) for what is done and what is not checked yet.
+> **Status: early.** Couchdogs runs one household's TV every day and 0.1.0 is its first release. Some hardware has never been tried (see [What you need](#what-you-need)); the [roadmap](docs/roadmap.md) lists what is done and what is not.
 
-## What it does
+## What you can do with it
 
-- **A TV box with no keyboard.** Turn on the TV, pick up a controller or remote, you are home. Every screen works with a pad; a remote's number pad types letters, and a remote with a mic types what you say into the search box.
-- **Every screen in the house.** Phones, tablets, laptops, handhelds and other TV boxes get their own Couchdogs home over Moonlight, with touch, mouse and keyboard, or join the screen someone else is using. No TV attached? It runs as a household server for those screens alone.
-- **Your apps, from a store.** Install EmulationStation, Plex, Jellyfin, YouTube (VacuumTube) or Steam Big Picture once from the built-in store; then they live on the home screen. Apps come from a signed store repo, so anyone can add one.
-- **Hard to break.** No action on the TV leaves it dead: quitting an app goes home, a pad that drops reconnects, every app has a memory limit so the server's other services keep running.
-- **Your data in plain folders.** One install folder holds settings, saves and pairings; back up `data/` and you have everything. ROMs, media and games stay where they are.
+- **Use it like a TV box.** The TV wakes to the home screen. Everything works with a controller or a remote: no keyboard, no mouse, no desktop. A remote's number pad types letters, and a remote with a mic types what you say into a search box.
+- **Give every screen a home.** Open the Couchdogs app on a phone, laptop or handheld and you get your own home screen, running on the server, with touch, mouse and keyboard. Each screen runs its own apps at the same time.
+- **Join another screen.** Pick Join to see what the TV and every device are playing, then join one: you see its picture, hear its sound, and your controller becomes another player there. Watch the TV's Plex from the bedroom, or join a friend's game on the handheld. The TV can join a device too.
+
+  <p align="center"><img src="docs/images/join.png" alt="The Join page: the TV playing Plex, a handheld in EmulationStation, a laptop on its home screen" width="760"></p>
+
+- **Come back where you left off.** Apps are programs running on the server, not a stream that ends when you disconnect. Close the laptop, come back hours later from any screen, resume.
+- **Install apps from the store.** It starts with EmulationStation (with emulators), Plex, Jellyfin, YouTube and Steam Big Picture. The home screen shows only what you installed. Apps are recipes in a signed [store repo](https://github.com/citizenjc/couchdogs-store), so the list grows as people add them.
+- **Quit anything without fear.** Quitting an app takes you home, a controller that drops reconnects, and every app has a memory limit, so a crashing game cannot take down the server or the other services on it.
 
 <table>
 <tr>
@@ -29,30 +33,37 @@ The name says both halves: the **couch** (it is a TV box first) and the **dogs**
 </tr>
 </table>
 
-## Get started
+## What you need
 
-You need a Linux machine with Docker Compose and a GPU (AMD, Intel or NVIDIA). A TV on that GPU is optional.
+| | |
+|---|---|
+| **Server** | A Linux machine with Docker Compose and a GPU: AMD is what it runs on today; Intel and NVIDIA are supported but not yet tried. It can share the machine with your other services. Windows and macOS servers are not supported yet. |
+| **A TV (optional)** | Wired to that GPU over HDMI or DisplayPort, the TV shows Couchdogs directly, with no streaming in between. With no TV attached, Couchdogs runs as a household server for your other screens only (built, not yet tried on a real install). |
+| **Other screens** | The Couchdogs app for Windows, macOS, Linux and Android finds the server on your network and opens straight into its home. Other [Moonlight](https://moonlight-stream.org) clients (iPhone, iPad, Apple TV, ...) speak the same protocol and should connect too, picking Couchdogs from the server's app list; they are not tried yet. |
+| **Controllers and remotes** | Bluetooth and USB game controllers, paired from Settings or plugged into the server. Bluetooth remotes, keyboards and mice; a remote that learns your TV's IR codes for its power and volume (HDMI-CEC is not used). A phone can type into any screen from Couchdogs' web page. |
+
+## Get started
 
 ```
 curl -fsSL https://raw.githubusercontent.com/citizenjc/couchdogs/main/install.sh | DRY=0 bash -s -- ~/couchdogs
 cd ~/couchdogs && docker compose up -d
 ```
 
-Setup finds the GPU, the TV and its sound, and asks where your data and library go. Then pair your devices: the TV shows a "Pair <name>?" card, you type the PIN with the pad. The full guide, with the install folder, building from a clone, remotes and moving from Wolf, is in [docs/install.md](docs/install.md). Recommended host settings: [docs/host-setup.md](docs/host-setup.md).
+Setup finds the GPU, the TV and its sound, and asks where your data and your library (ROMs, media, games) go. Your settings, saves and pairings stay in one plain folder: back it up and you have everything. Then pair your devices: the TV shows a "Pair <name>?" card and you type the PIN with the controller; without a TV, `./couchdogs pair` does it.
 
-On other screens, install the [Couchdogs client](client/README.md) (Windows, macOS, Linux, Android): it finds the server on the LAN and opens straight into its home.
+The full guide (building from a clone, remotes, moving from Wolf) is [docs/install.md](docs/install.md); recommended server settings are in [docs/host-setup.md](docs/host-setup.md).
 
-## How it is built
+## Built on open source
 
-Couchdogs is built from good parts, each credited: [Gamescope](https://github.com/ValveSoftware/gamescope) drives the TV, [Servo](https://servo.org/) shows the home screen, our own Moonlight server is built on [Wolf](https://github.com/games-on-whales/wolf)'s protocol code, [inputtino](https://github.com/games-on-whales/inputtino) makes the virtual pads, and the [Games on Whales](https://games-on-whales.github.io/) Wildlife images are the recipes for installing each app on our own base image. The [architecture](docs/architecture.md) shows how they fit.
+[Gamescope](https://github.com/ValveSoftware/gamescope) drives the TV and every screen, [Servo](https://servo.org/) draws the home screen, [Moonlight](https://moonlight-stream.org) is the app on your devices, and the [Games on Whales](https://games-on-whales.github.io/) project supplies the streaming protocol code from [Wolf](https://github.com/games-on-whales/wolf), the virtual controllers ([inputtino](https://github.com/games-on-whales/inputtino)) and the app recipes the store builds on. Every part is credited [below](#credits); [docs/architecture.md](docs/architecture.md) shows how they fit.
 
 ## Contributing
 
-Couchdogs welcomes help: code, testing on hardware we do not have (other GPUs, TVs, remotes, surround sound), and new apps for the store. Start with [CONTRIBUTING.md](CONTRIBUTING.md). An app is a recipe in the [store repo](https://github.com/citizenjc/couchdogs-store) (private for now), not a change here.
+Help is welcome: code, docs, testing on hardware we do not have (Intel and NVIDIA GPUs, other TVs, remotes, surround sound), and new apps for the store. Start with [CONTRIBUTING.md](CONTRIBUTING.md). A new app is a recipe in the [store repo](https://github.com/citizenjc/couchdogs-store), not a change here.
 
 ## Support the project
 
-If Couchdogs replaced a box under your TV, you can sponsor it with [GitHub Sponsors](https://github.com/sponsors/citizenjc). Couchdogs stands on Games on Whales, Moonlight, Gamescope and Servo: supporting them helps too.
+If Couchdogs replaced the box under your TV, you can support it on [GitHub Sponsors](https://github.com/sponsors/citizenjc). The projects it is built on deserve support too.
 
 ## Credits
 

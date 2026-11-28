@@ -52,6 +52,12 @@ def on_files(files, config):
     for site, repo in OUTSIDE.items():
         if site.endswith(".md"):
             content = (ROOT / repo).read_text(encoding="utf-8")
+            if site == "index.md":
+                # The README opens with the logo, not a heading, so the theme
+                # would add one ("Home"); the logo is the page's title.
+                content = ("---\ntitle: Couchdogs\n---\n"
+                           "<style>.md-content__inner > h1:first-child"
+                           "{display:none}</style>\n\n" + content)
         else:
             content = (ROOT / repo).read_bytes()
         files.append(File.generated(config, site, content=content))

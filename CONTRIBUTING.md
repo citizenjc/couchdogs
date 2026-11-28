@@ -1,6 +1,6 @@
 # Contributing to Couchdogs
 
-Thank you for helping. Couchdogs is built from good parts, and it gets better the same way: people fixing what they hit on their own TV.
+Thank you for helping. Couchdogs gets better when people fix what they hit on their own TV and share it.
 
 ## Ways to help
 
