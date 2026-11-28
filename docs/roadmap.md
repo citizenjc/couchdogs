@@ -115,7 +115,8 @@ Built (ADR 0040, [design](superpowers/specs/2026-11-22-m8b-couchdogs-client-desi
 - couchdogs.com registered (2026-11-24). Still to do: check the name in USPTO and EUIPO (ADR 0002).
 - ~~Pick a license~~: GPL-3.0-or-later here, MIT for the store (ADR 0043).
 - Turn on the website: Settings > Pages > Source "GitHub Actions", then `site.yml` publishes it (ADR 0044); point couchdogs.com at it.
-- Set up the GitHub Sponsors profile that `.github/FUNDING.yml` names.
+- Set up the GitHub Sponsors profile that `.github/FUNDING.yml` names, then tick Settings > Features > Sponsorships in both repos so the Sponsor button shows.
+- Upload the social previews once each repo is public (GitHub only offers it then, and has no API for it): `brand/couchdogs-social.png` here, `.github/social-preview.png` in the store, under Settings > General > Social preview.
 - Grep tracked files and history for host details (see AGENTS.md rule 5).
 
 ## Needs a tester (not blocking)
