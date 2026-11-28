@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke="#FAF7F2" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Couchdogs' own: a phone, for the Join page (ADR 0029 kinds). Line style: a feature, not an app. -->
+  <rect x="19" y="6" width="26" height="52" rx="6"/>
+  <circle cx="32" cy="13" r="2.3" fill="#FAF7F2" stroke="none"/>
+</svg>

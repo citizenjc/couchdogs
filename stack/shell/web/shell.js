@@ -110,6 +110,15 @@ const SETTINGS_TILE = { id: "settings", settingsPage: true, icon: "icons/setting
                         title: "Settings", running: false, paused: false, front: false, shown: false };
 // What a device may be, picked on the PIN card and when renaming one (ADR 0029).
 const DEVICE_KINDS = ["Handheld", "Phone", "Tablet", "Laptop", "PC"];
+// A screen's icon on the Join page. A device's name is its kind from the PIN
+// card ("Laptop", or "Laptop 2" when that is taken), so the name picks the
+// icon; a name that is not a kind (its DNS name, a rename) gets the neutral
+// one.
+function screenIcon(screen, title) {
+  if (screen === "tv") return "icons/join-tv.svg";
+  const m = /^(handheld|phone|tablet|laptop|pc)(?: \d+)?$/i.exec(String(title || "").trim());
+  return m ? `icons/join-${m[1].toLowerCase()}.svg` : "icons/join-device.svg";
+}
 // The one Join tile on every home (ADR 0025), just before the Store and only
 // while there is a screen to join or someone watching this screen; it is not
 // an app, it opens the Join page.
@@ -1113,7 +1122,7 @@ function joinGroups() {
 function joinTile(j, group, r, i) {
   const tile = el("div", "tile" + (r === joinPage.row && i === joinPage.col ? " focus" : ""));
   const img = el("img");
-  img.src = j.screen === "tv" ? "icons/join-tv.svg" : "icons/join-device.svg";
+  img.src = screenIcon(j.screen, j.title);
   img.alt = "";
   img.onerror = () => img.remove(); // the name still shows
   tile.append(img);

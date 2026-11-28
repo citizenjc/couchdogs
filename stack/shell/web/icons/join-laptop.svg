@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke="#FAF7F2" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Couchdogs' own: a laptop, for the Join page (ADR 0029 kinds). Line style: a feature, not an app. -->
+  <rect x="12" y="14" width="40" height="27" rx="3"/>
+  <path d="M5 47h54"/>
+</svg>

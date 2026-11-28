@@ -1,7 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke="#FAF7F2" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
-  <!-- Couchdogs' own: a handheld, for the Join page (M6c2). Line style: a feature, not an app. -->
-  <rect x="4" y="16" width="56" height="32" rx="10"/>
-  <rect x="20" y="23" width="24" height="18" rx="2"/>
-  <path d="M9 32h6M12 29v6"/>
-  <path d="M52 29v0M52 35v0"/>
+  <!-- Couchdogs' own: any device whose name is not one of the kinds (a DNS
+       name, a rename): a monitor with a phone in front, for the Join page.
+       The phone is filled with the tile's navy so the monitor's line stops behind it. -->
+  <rect x="4" y="10" width="42" height="28" rx="3"/>
+  <path d="M18 48h12M24 38v10"/>
+  <rect x="38" y="22" width="20" height="34" rx="4" fill="#13203D"/>
+  <circle cx="48" cy="28" r="2" fill="#FAF7F2" stroke="none"/>
 </svg>

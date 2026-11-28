@@ -234,7 +234,10 @@ def test_a_on_the_join_tile_opens_the_page_in_the_stores_tiles(page):
     assert page["page"]["name"] == "Join"  # the header says where we are
     assert [t["name"] for t in page["page"]["tiles"]] == ["The TV", "Phone", "Alarm clock"]
     assert page["page"]["tiles"][0]["icon"] == "icons/join-tv.svg"
-    assert page["page"]["tiles"][1]["icon"] == "icons/join-device.svg"
+    # A device's name is its kind from the PIN card, so it picks the icon; any
+    # other name (here "Alarm clock") gets the neutral one.
+    assert page["page"]["tiles"][1]["icon"] == "icons/join-phone.svg"
+    assert page["page"]["tiles"][2]["icon"] == "icons/join-device.svg"
     # B goes home again, like the Store.
     assert page["page"]["hints"] == ["ok:Open", "back:Home"]
 
