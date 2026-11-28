@@ -27,6 +27,7 @@ Orange is for one thing per view: the focused tile, the main button. Never orang
 
 - **Rounded, never sharp, two sizes.** Blocks (tiles, the header block, screenshots, the install box): 1.5vh on the TV, 16 px on the web. Small things (badges, chips, web buttons): 1vh on the TV, 11 px on the web. No full pills: they read as a second style next to the logo block. Dialog cards on the TV use 3vh.
 - **Flat.** No blurred shadows on the TV (its renderer, Servo, draws them as hard blobs); a soft shadow is fine on the web.
+- **Glow, on the web only:** a soft couch-orange glow behind dark objects that would melt into the charcoal page (device frames, the closing card). Not behind flat crops of the interface: those sit on the page as they are. No bright full-width bands; light surfaces stay small (the logo block, the header).
 - **Focus** is an orange outline and a slight scale-up (1.05 on tiles), never a colour change of the whole tile.
 
 ## The logo
