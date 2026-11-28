@@ -107,20 +107,19 @@ section.feature + section.feature { padding-top: 40px; }
 .feature li::before { content: ""; position: absolute; left: 0; top: .55em; width: 12px; height: 12px; border-radius: 4px; background: var(--orange); }
 .shot { border-radius: var(--r); overflow: hidden; box-shadow: 0 0 0 1px var(--line), 0 30px 80px -40px rgba(0, 0, 0, .8); }
 
-/* Every screen: a laptop with a handheld and a phone in front of it, on the
+/* Every screen: a laptop, and below it a handheld and a phone, none overlapping, on the
    hero TV's glow: their dark screens would otherwise melt into the page. */
-.devices { position: relative; padding: 0 0 22% 0; isolation: isolate; }
+.devices { position: relative; isolation: isolate; }
 .devices::before { content: ""; position: absolute; inset: -6% -10% -8%; z-index: -1;
                    background: radial-gradient(closest-side, rgba(252, 119, 73, .2), transparent); }
-.laptop { width: 86%; margin-left: 7%; }
+.laptop { width: 78%; margin: 0 auto; }
 .laptop .lid { padding: 10px 10px 12px; background: var(--device); border-radius: 14px 14px 4px 4px;
                box-shadow: inset 0 0 0 1px rgba(250, 247, 242, .07); }
 .laptop .lid img { border-radius: 4px; }
 .laptop .base { height: 14px; margin: 0 -7%; background: linear-gradient(#2a2e3a, #15171e); border-radius: 0 0 14px 14px; }
 .laptop .base::after { content: ""; display: block; width: 16%; height: 5px; margin: 0 auto; background: #0e1015; border-radius: 0 0 6px 6px; }
-/* The handheld and the phone sit in one row in front of the laptop, centred
-   on each other. */
-.front { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: space-between; }
+/* The handheld and the phone share one row under the laptop, centred on each other. */
+.front { display: flex; align-items: center; justify-content: center; gap: 5%; margin-top: 40px; }
 .handheld { position: relative; width: 56%; display: flex; align-items: center; gap: 2.2%;
             padding: 1.6% 1.8%; background: linear-gradient(#1e212c, #12141b); border-radius: 30px;
             box-shadow: inset 0 0 0 1px rgba(250, 247, 242, .08), 0 30px 60px -20px rgba(0, 0, 0, .9); }
