@@ -39,5 +39,6 @@ The prototype runs on the owner's home server, which also runs other services th
 ## Style
 
 - Plain, direct writing in docs. No em dashes.
+- Anything visual (colours, type, the logo, icons, motion) follows [brand/README.md](brand/README.md).
 - Shell: bash, `set -euo pipefail`, shellcheck-clean.
 - Explain *why* in comments where the reason is not obvious from the code (most of this project's bugs were non-obvious interactions).
