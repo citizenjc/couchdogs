@@ -178,13 +178,29 @@ const probe = `
     };
     input("back");
 
-    // Controls (ADR 0033): the gestures in plain words, on every home, and no
-    // device kinds in them. About is its own row and card now.
+    // Controls (ADR 0033, 0046): the button labels first, then the gestures in
+    // plain words, on every home, and no device kinds in them. About is its
+    // own row and card, now Help's only one.
     settingsPage.row = rowOf("controls");
     settingsPlay();
     out.controls = { title: card.title, kind: card.kind, gestures: card.gestures,
-                     hint: hinted, items: labels() };
+                     hint: hinted, pick: card.pick, sel: card.sel,
+                     chips: card.chips.map((chip) => chip.textContent) };
+    // Picking PlayStation posts the family and redraws the legend at once, in
+    // its glyphs, without waiting for the runner's answer.
+    calls.length = 0;
+    lastPress = { action: "", at: 0 };
+    card.sel = BUTTON_LABELS.indexOf("playstation");
+    input("ok");
+    out.controlsPick = {
+      pick: card.pick, sel: card.sel,
+      gestures: card.gestures,
+      box: card.gestureBox.kids.filter((k) => k.className === "gkeys")
+        .map((k) => k.kids.map((chip) => chip.kids.map((g) => g.text || g.src || "").join(""))),
+      posts: calls.filter(([path]) => path === "/api/settings").map(([, body]) => body),
+    };
     close();
+    lastPress = { action: "", at: 0 };  // an OK press opened the card's choice
     shared.about = { version: "v0.3.0", revision: "de3998f",
                      web: { port: 8970, address: "http://media.lan" } };
     openAbout();
@@ -379,7 +395,23 @@ def test_controls_explains_the_gestures(page):
     # nor the TV is named (ADR 0029, 0032, 0033).
     for word in ("handheld", "phone", "tablet", "laptop", "PC", "TV"):
         assert word not in words
-    assert '"ok","OK"' in controls["hint"]
+    assert controls["pick"] == 0 and controls["sel"] == 0  # focus starts on the choice
+    assert controls["chips"] == ["Automatic", "Xbox", "PlayStation", "Nintendo"]
+    assert '"ok","Choose"' in controls["hint"] and '"back","Close"' in controls["hint"]
+
+
+def test_picking_a_family_in_controls_posts_it_and_redraws_the_legend(page):
+    # ADR 0046: the choice lives inside Controls now. Picking PlayStation
+    # posts the same button_labels the old household row did and the legend
+    # below is redrawn in PlayStation's names without waiting for the answer.
+    pick = page["controlsPick"]
+    assert pick["posts"] == [{"button_labels": "playstation"}]
+    assert pick["pick"] == 2  # PlayStation's place in the four picks
+    assert pick["gestures"][3][0] == ["@ps-cross", "@ps-circle"]
+    assert pick["gestures"][1][0] == ["Create"]
+    # What the card drew: the glyph icons and the printed names, not Xbox's.
+    assert pick["box"][3] == ["icons/ps-cross.svg", "icons/ps-circle.svg"]
+    assert pick["box"][4] == ["Options"]
 
 
 def test_a_page_change_comes_in_once_and_a_redraw_does_not(page):
@@ -399,9 +431,8 @@ def test_the_page_has_the_rows_the_owner_asked_for(page):
         ["Others can join this screen", "On"],
         ["Clock", "24-hour"],
         ["Group apps by kind", "Off"],
-        ["Button labels", "Automatic"],
-        ["Voice search", "Any language"],
         ["Controls", "Xbox"],
+        ["Voice search", "Any language"],
         ["About", "v0.3.0"],
     ]
 
@@ -424,8 +455,8 @@ def test_the_pad_walks_a_column_and_changes_columns_by_height(page):
     assert moves["right"] == "clock"
     assert moves["rightEnd"] == "clock"
     assert moves["left"] == "devices"
-    assert moves["deep"] == {"joinRight": "controls", "helpLeft": "join",
-                             "codeRight": "labels"}
+    assert moves["deep"] == {"joinRight": "about", "helpLeft": "join",
+                             "codeRight": "controls"}
 
 
 def test_a_device_home_has_the_household_rows_and_its_own_name(page):
@@ -438,7 +469,6 @@ def test_a_device_home_has_the_household_rows_and_its_own_name(page):
         ["Others can join this screen", "On"],
         ["Clock", "24-hour"],
         ["Group apps by kind", "Off"],
-        ["Button labels", "Automatic"],
         ["Controls", "Xbox"],
         ["About", "v0.3.0"],
     ]

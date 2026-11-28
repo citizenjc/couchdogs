@@ -727,6 +727,7 @@ def test_a_refused_rename_shows_the_servers_sentence(pair_http):
 @pytest.mark.parametrize("body", [
     {"group_by_kind": True}, {"clock": "12h"}, {"group_by_kind": False, "clock": "24h"},
     {"picture_size": "3840x2160"}, {"voice_languages": ["en", "pt"]}, {"voice_languages": []},
+    {"button_labels": "nintendo"}, {"button_labels": "auto"},
 ])
 def test_the_household_settings_reach_the_runner(shell_url, runner_api, body):
     runner_api["replies"][("POST", "/settings")] = (200, {"settings": {"group_by_kind": True, "clock": "12h"}})
@@ -737,7 +738,7 @@ def test_the_household_settings_reach_the_runner(shell_url, runner_api, body):
 @pytest.mark.parametrize("body", [
     {"clock": "13h"}, {"clock": 12}, {"group_by_kind": "yes"}, {"group_by_kind": 1}, {},
     {"picture_size": 2160}, {"picture_size": None}, {"voice_languages": "en"},
-    {"voice_languages": ["en", 7]},
+    {"voice_languages": ["en", 7]}, {"button_labels": 2}, {"button_labels": None},
 ])
 def test_a_household_setting_that_is_not_a_value_is_refused(shell_url, runner_api, body):
     assert post(shell_url + "/api/settings", body)[0] == 400
