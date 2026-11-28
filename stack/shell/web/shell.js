@@ -531,19 +531,25 @@ function placeOf(groups, item) {
 }
 
 // One step on a page of groups, each starting on a new line of COLS tiles.
-// Left/Right stay on a line (the end does not wrap); Up/Down move a line
-// within a group, then to the nearest line of the next group, keeping the
-// column where that line is long enough. Null: nowhere to go.
+// Left/Right walk the group in reading order, so the end of a line continues
+// on the next one (owner: with a second line, Right from the last tile did
+// nothing). Up/Down move a line within a group; Down onto a shorter last line
+// lands on its last tile rather than refusing (it did, from every tile with
+// nothing right under it). Past a group's first or last line they go to the
+// nearest line of the next group, keeping the column where that line is long
+// enough. Null: nowhere to go.
 function gridStep(groups, row, col, dx, dy) {
   const items = (groups[row] || { items: [] }).items;
   if (dx) {
     const c = col + dx;
-    if (c < 0 || c >= items.length || Math.floor(c / COLS) !== Math.floor(col / COLS)) return null;
+    if (c < 0 || c >= items.length) return null;
     return [row, c];
   }
   if (!dy) return null;
   const c = col + dy * COLS;
   if (c >= 0 && c < items.length) return [row, c];
+  const lastLine = Math.floor((items.length - 1) / COLS);
+  if (dy > 0 && lastLine > Math.floor(col / COLS)) return [row, items.length - 1];
   const r = row + dy;
   if (r < 0 || r >= groups.length) return null;
   const next = groups[r].items;
