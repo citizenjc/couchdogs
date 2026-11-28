@@ -1,7 +1,7 @@
 {
   "version": 1,
   "serial": 5,
-  "base_ref": "0df2de650d091cefcfc9209cf76a94b926672dfd",
+  "base_ref": "e6a5b38b28f7677fd7c916c8d09b8edf4e962d28",
   "apps": [
     {
       "id": "es-de",
@@ -36,7 +36,7 @@
       },
       "icon": "es-de.svg",
       "redistribute": true,
-      "source": "b7578e26f8565200fcc41ed6f3f8abc480616f5140012925e8e59974e88fc16c",
+      "source": "1602865ce1ab29bbd463dd9831d275737e2c31f30a2192953060ec9232bfafc1",
       "image": "ghcr.io/citizenjc/couchdogs-app-es-de@sha256:1111111111111111111111111111111111111111111111111111111111111111",
       "size": 1000
     },
@@ -77,7 +77,7 @@
       },
       "icon": "jellyfin.svg",
       "redistribute": true,
-      "source": "188413ebfeea8302326adc50cfe1eeabde04bcb4385e0369ee8f132f08c05e82",
+      "source": "2eaec78ac504639cd4546165476ca75cf247dd86233c672ca96209996cc6c2db",
       "image": "ghcr.io/citizenjc/couchdogs-app-jellyfin@sha256:2222222222222222222222222222222222222222222222222222222222222222",
       "size": 2000
     },
@@ -119,7 +119,42 @@
       },
       "icon": "plex.png",
       "redistribute": false,
-      "source": "6f7c05dd9ae1683aa114f3947a0b90a1a4f7ce6c23a58cd4a3e8d33085e4d7cf",
+      "source": "d0b55baada2e7fb651ddebca67f6bae072b0a4e58aaf84fe19577cfc3b5a07e5",
+      "image": null,
+      "size": null
+    },
+    {
+      "id": "spotify",
+      "recipe": {
+        "id": "spotify",
+        "title": "Spotify",
+        "icon": "spotify.svg",
+        "image": "couchdogs-spotify:local",
+        "mem_limit": "2g",
+        "devices": [
+          "gpu",
+          "sound"
+        ],
+        "copies": "one",
+        "security": {
+          "security_opt": [
+            "seccomp=unconfined",
+            "apparmor=unconfined",
+            "systempaths=unconfined"
+          ],
+          "why": "Spotify runs in Flatpak's bwrap sandbox, which needs user namespaces and its own /proc"
+        },
+        "store": {
+          "about": "Spotify: music and podcasts, and a Spotify Connect speaker for your phone",
+          "kind": "watch",
+          "size": "2g",
+          "build": "spotify",
+          "redistribute": false
+        }
+      },
+      "icon": "spotify.svg",
+      "redistribute": false,
+      "source": "0284c7810495e8b0d780d6aa4e2023d57c05b5b4d34b823eecf1f1f2fc580fc0",
       "image": null,
       "size": null
     },
@@ -163,7 +198,7 @@
       },
       "icon": "steam.png",
       "redistribute": false,
-      "source": "c4b1596ae3ca86aa1f0bba448ca02b07d93e9f9a787d0967c7c323de32c6231a",
+      "source": "7704f779b0d3b596802128e760c8ca5d7c181e922b7b4a6e44a1b4f31973ead5",
       "image": null,
       "size": null
     },
@@ -172,7 +207,7 @@
       "recipe": {
         "id": "vacuumtube",
         "title": "YouTube",
-        "icon": "vacuumtube.svg",
+        "icon": "youtube.svg",
         "image": "couchdogs-vacuumtube:local",
         "mem_limit": "2g",
         "devices": [
@@ -188,9 +223,9 @@
           "build": "vacuumtube"
         }
       },
-      "icon": "vacuumtube.svg",
+      "icon": "youtube.svg",
       "redistribute": true,
-      "source": "5320ebedba2ef6490af63f6d02279cb335cd43fe5eccd5792d0bbd825b806219",
+      "source": "be56d3ae428f6ce90fbf48d56d977c1f2fcb16bfbf011acbce3f6615aa8acf21",
       "image": "ghcr.io/citizenjc/couchdogs-app-vacuumtube@sha256:3333333333333333333333333333333333333333333333333333333333333333",
       "size": 3000
     }
