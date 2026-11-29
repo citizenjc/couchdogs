@@ -150,11 +150,12 @@ TV_HINT_TEXT = "Hold Guide for Home"
 HINT_SECONDS = 6
 # The notice's own bound, as the daemon checks it too.
 NOTICE_SECONDS = 60
-# The join ring's menu on a joined device's own stream (ADR 0033): the same
-# bounds the daemon takes in overlay.message. The runner sends at most two
-# items for now (Leave, Close <App>), but the format leaves room for four.
+# The pill's menu on a device's own stream (ADR 0033, 0048): the same bounds
+# the daemon takes in overlay.message. A joined device gets Leave then Close
+# <App>; a touch-only one on its own screen gets Home then Close <App>. The
+# format leaves room for four.
 MENU_SECONDS = 6
-MENU_IDS = ("leave", "close")
+MENU_IDS = ("leave", "close", "home")
 MAX_MENU_ITEMS = 4
 MAX_MENU_TEXT = 40
 CLOSE_PREFIX = "Close "
@@ -302,8 +303,8 @@ def _notice(message) -> dict | None:
             return None
         return {"op": "listen", "label": label.strip()[:40], "seconds": float(seconds)}
     if op == "menu":
-        # The same rules overlay.message holds: one to four items, each one of
-        # the two ids, its text one to 40 characters, or the daemon drops it.
+        # The same rules overlay.message holds: one to four items, each with a
+        # known id, its text one to 40 characters, or the daemon drops it.
         items = message.get("items")
         if not isinstance(items, (list, tuple)) or not 0 < len(items) <= MAX_MENU_ITEMS:
             return None
@@ -621,6 +622,10 @@ class Screens:
             answer = {"screen": "tv", "pipewire": TV_PIPEWIRE}
         elif joined is not None:
             answer = {"screen": joined, "pipewire": f"{SCREENS_DIR}/{joined}/run/pipewire-0"}
+        # What is in front of the device's own screen (ADR 0048): the server
+        # shows a touch-only device the menu badge only while an app is, since
+        # its own Home already takes taps. None (the shell) means no badge.
+        answer["front"] = self.runner(device).front()
         return answer
 
     def home(self, device: str) -> dict:
@@ -681,8 +686,14 @@ class Screens:
         return result
 
     def menu(self, device: str, item: str | None = None) -> dict:
-        """The join ring's menu on a joined device's own stream (ADR 0033):
-        open it, or carry out the item the server sends back.
+        """The pill's menu on a device's own stream: open it, or carry out the
+        item the server sends back.
+
+        Joined, it is the join ring's menu (ADR 0033): Leave, then Close the
+        app in front when there is one. On its own screen with an app in front
+        and no pad (ADR 0048), it is the touch-only way out: Home, which is the
+        same go_home a Guide press gives and leaves the app running, then Close
+        the app. A Home on its own screen needs no menu: the shell takes taps.
 
         The note of what was in front when it opened is why Close stops only
         that app: the front may change while the menu shows, and whatever is in
@@ -695,7 +706,22 @@ class Screens:
             with self._lock:
                 screen = self._joins.get(device)
             if screen is None:
-                raise ScreenError("this device has not joined a screen")
+                # Its own screen: the touch menu (ADR 0048). Only while an app
+                # is in front, which is the only time the badge shows.
+                runner = self.runner(device)
+                try:
+                    app_id, title = runner.front(), runner.front_title()
+                except DockerError as e:
+                    log(f"{device}: cannot say what is in front: {e}")
+                    app_id, title = None, None
+                if app_id is None or app_id == VIEWER_APP:
+                    raise ScreenError("nothing is in front of this device's screen")
+                items = [{"id": "home", "text": "Home"},
+                         {"id": "close", "text": close_text(title or app_id)}]
+                with self._lock:
+                    self._menus[device] = {"screen": device, "app_id": app_id}
+                self.notify(device, {"op": "menu", "items": items, "seconds": MENU_SECONDS})
+                return self.home(device)
             app_id, title = None, None
             runner = self._screen_runner(screen)
             if runner is not None:
@@ -713,8 +739,8 @@ class Screens:
                 self._menus[device] = {"screen": screen, "app_id": app_id}
             self.notify(device, {"op": "menu", "items": items, "seconds": MENU_SECONDS})
             return self.home(device)
-        if item not in ("leave", "close", "dismiss"):
-            raise ScreenError('item must be "leave", "close" or "dismiss"')
+        if item not in ("leave", "close", "home", "dismiss"):
+            raise ScreenError('item must be "leave", "close", "home" or "dismiss"')
         with self._lock:
             note = self._menus.pop(device, None)
             joined = self._joins.get(device)
@@ -725,6 +751,10 @@ class Screens:
         if item == "leave":
             # Leave still means leave when the note is gone (runner restart).
             return self.go_home(device) if joined is not None else self.home(device)
+        if item == "home":
+            # ADR 0048: exactly a Guide press on the device's own screen, so the
+            # app keeps running and only the shell comes back.
+            return self.go_home(device)
         if note is None:
             return self.home(device)
         if item == "close" and note["app_id"] is not None:

@@ -51,7 +51,9 @@ def test_every_state_has_the_words_or_the_glyph_it_shows():
     assert pill.LEAVE_WORDS == "Leave"
     assert pill.HOME_WORDS == "Home"
     assert pill.BADGE_GLYPH == "ring"
-    assert set(pill.GLYPH_SHAPES) >= {"screen", "handheld", "ring", "mic"}
+    assert pill.MENU_GLYPH == "menu"
+    assert pill.MENU_WORDS == "Menu"
+    assert set(pill.GLYPH_SHAPES) >= {"screen", "handheld", "ring", "mic", "menu"}
 
 
 def test_mic_glyph_fits_the_box():
@@ -86,6 +88,9 @@ def test_the_baked_art_is_the_states_the_server_draws():
     assert (BRAND / "on-tv-pill.png").is_file()
     assert (BRAND / "on-screen-pill.png").is_file()
     assert (BRAND / "join-badge.png").is_file()
+    # The touch-only menu's words and badge (ADR 0048), baked like the ring.
+    assert (BRAND / "menu-pill.png").is_file()
+    assert (BRAND / "menu-badge.png").is_file()
     frames = sorted(BRAND.glob("leave-*.png"))
     assert len(frames) == pill.PROGRESS_STEPS
     assert frames[0].name == "leave-00.png"

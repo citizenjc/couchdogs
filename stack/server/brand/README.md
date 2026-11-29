@@ -29,6 +29,9 @@ What the server blends into one guest's stream (ADR 0033):
 - `join-badge.png` (82x89): the join ring alone, while a device keeps watching
   another screen: a 48 px ring that fades down to about 40% opacity ten seconds
   after it appears and stays there (a hold shows it at full opacity).
+- `menu-pill.png`: "Menu" with the three-bar glyph, and `menu-badge.png`: the
+  same bars alone, for a touch-only device on its own screen with an app in
+  front (ADR 0048). They fade and dim like the join art.
 - `leave-00.png` ... `leave-29.png`: a hold's progress, one frame per step from
   the ring to "Leave" with its meter full. The stream picks the frame that
   matches the hold's elapsed time, so the animation is the drawer's own.

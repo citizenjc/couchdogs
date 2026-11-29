@@ -23,7 +23,7 @@ Nothing. Couchdogs is free software ([GPL-3.0-or-later](https://github.com/citiz
 ## Everyday use
 
 **How do I get back home?**
-Hold Guide (PS on a PlayStation pad, Home on a Nintendo pad). On pads without one, hold the button beside it (View, Create, minus) for a second; on a keyboard, Esc. See [Controls](using.md#controls).
+Hold Guide (PS on a PlayStation pad, Home on a Nintendo pad). On pads without one, hold the button beside it (View, Create, minus) for a second; on a keyboard, Esc. A phone with no controller can tap the menu badge at the top left of an app and pick **Home** or **Close <app>**. See [Controls](using.md#controls).
 
 **How do I close an app?**
 Highlight its tile on the home screen, press Menu (Options on a PlayStation pad), pick **Stop**.

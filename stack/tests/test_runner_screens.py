@@ -658,12 +658,26 @@ def joins_sent(padd):
 
 def test_a_device_joins_the_tv(screens, padd):
     screens.open(DEVICE, 1280, 720, 60)
-    assert screens.source(DEVICE) == {"screen": DEVICE, "pipewire": f"{SOCKET}/{DEVICE}/run/pipewire-0"}
+    assert screens.source(DEVICE) == {"screen": DEVICE, "pipewire": f"{SOCKET}/{DEVICE}/run/pipewire-0",
+                                      "front": None}
     state = screens.join(DEVICE, "tv")
     assert state["joined"] == "tv"
-    assert screens.source(DEVICE) == {"screen": "tv", "pipewire": TV_PIPEWIRE}
+    assert screens.source(DEVICE) == {"screen": "tv", "pipewire": TV_PIPEWIRE, "front": None}
     # padd hears the whole map, so a padd restart converges on the next send.
     assert joins_sent(padd)[-1] == {DEVICE: "tv"}
+
+
+def test_source_says_whether_an_app_is_in_front(screens, docker):
+    # ADR 0048: the server shows the touch menu's badge only while an app is in
+    # front of the device's own screen; its home needs none.
+    screens.open(DEVICE, 1280, 720, 60)
+    assert screens.source(DEVICE)["front"] is None
+    screens.runner(DEVICE).launch("es-de")
+    assert screens.source(DEVICE) == {"screen": DEVICE,
+                                      "pipewire": f"{SOCKET}/{DEVICE}/run/pipewire-0",
+                                      "front": "es-de"}
+    screens.runner(DEVICE).stop("es-de")
+    assert screens.source(DEVICE)["front"] is None
 
 
 def test_a_device_home_offers_the_tv_and_the_tv_home_does_not(screens, tv):
@@ -753,10 +767,11 @@ def test_join_over_http(server, screens):
     assert request(server + f"/screens/{DEVICE}/join", "POST", {"screen": "tv"})[0] == 404
     request(server + "/screens", "POST", {"device": DEVICE, "width": 1280, "height": 720, "fps": 60})
     assert request(server + f"/screens/{DEVICE}/source") == (
-        200, {"screen": DEVICE, "pipewire": f"{SOCKET}/{DEVICE}/run/pipewire-0"})
+        200, {"screen": DEVICE, "pipewire": f"{SOCKET}/{DEVICE}/run/pipewire-0", "front": None})
     code, state = request(server + f"/screens/{DEVICE}/join", "POST", {"screen": "tv"})
     assert code == 200 and state["joined"] == "tv"
-    assert request(server + f"/screens/{DEVICE}/source") == (200, {"screen": "tv", "pipewire": TV_PIPEWIRE})
+    assert request(server + f"/screens/{DEVICE}/source") == (
+        200, {"screen": "tv", "pipewire": TV_PIPEWIRE, "front": None})
     assert request(server + f"/screens/{DEVICE}/home")[1]["joined"] == "tv"
     assert request(server + f"/screens/{DEVICE}/join", "POST", {"screen": "kitchen"}) == (
         400, {"error": "unknown screen: 'kitchen'"})
@@ -777,7 +792,8 @@ def test_a_device_joins_another_device(screens, docker, padd, pills):
     assert state["joined"] == OTHER
     # The server swaps the stream to that screen's own PipeWire socket.
     assert screens.source(DEVICE) == {"screen": OTHER,
-                                      "pipewire": f"{SOCKET}/{OTHER}/run/pipewire-0"}
+                                      "pipewire": f"{SOCKET}/{OTHER}/run/pipewire-0",
+                                      "front": None}
     assert joins_sent(padd)[-1] == {DEVICE: OTHER}
     # The players on that screen are told who came in.
     assert toasts(pills) == [(OTHER, "Handheld joined", 4)]
@@ -812,7 +828,7 @@ def test_a_device_join_over_http(screens, server):
     code, home = request(server + f"/screens/{DEVICE}/join", "POST", {"screen": OTHER})
     assert code == 200 and home["joined"] == OTHER
     assert request(server + f"/screens/{DEVICE}/source") == (
-        200, {"screen": OTHER, "pipewire": f"{SOCKET}/{OTHER}/run/pipewire-0"})
+        200, {"screen": OTHER, "pipewire": f"{SOCKET}/{OTHER}/run/pipewire-0", "front": None})
     assert request(server + f"/screens/{DEVICE}/join", "POST", {"screen": DEVICE}) == (
         400, {"error": "a device cannot join its own screen"})
 
@@ -2887,6 +2903,46 @@ def test_menu_not_joined(screens, pills):
     with pytest.raises(screens_mod.ScreenError):
         screens.menu(DEVICE)
     assert pills.wait(DEVICE, count=0, timeout=0.1) == []
+
+
+def test_touch_menu_on_its_own_screen_offers_home_and_close(screens, pills):
+    # ADR 0048: no pad, not joined, an app in front: the menu is the way out,
+    # the same one a Guide press or the join ring's menu gives.
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.runner(DEVICE).launch("es-de")
+    pills.clear()
+    screens.menu(DEVICE)
+    assert pills.wait(DEVICE)[-1] == (
+        DEVICE, {"op": "menu",
+                 "items": [{"id": "home", "text": "Home"},
+                           {"id": "close", "text": "Close EmulationStation"}],
+                 "seconds": screens_mod.MENU_SECONDS})
+    assert screens._menus[DEVICE] == {"screen": DEVICE, "app_id": "es-de"}
+
+
+def test_touch_menu_home_leaves_the_app_running(screens, docker, pills):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.runner(DEVICE).launch("es-de")
+    screens.menu(DEVICE)
+    pills.clear()
+    home = screens.menu(DEVICE, "home")
+    assert screens.runner(DEVICE).front() is None
+    assert docker.containers[f"couchdogs-{DEVICE}-es-de"]["state"] == "running"
+    assert DEVICE not in screens._menus
+    assert pills.wait(DEVICE)[-1] == (DEVICE, {"op": "clear"})
+    assert home["joined"] is None
+
+
+def test_touch_menu_close_stops_the_app_in_front(screens, docker, pills):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.runner(DEVICE).launch("es-de")
+    screens.menu(DEVICE)
+    pills.clear()
+    screens.menu(DEVICE, "close")
+    assert f"couchdogs-{DEVICE}-es-de" not in docker.containers
+    assert screens.runner(DEVICE).front() is None
+    assert DEVICE not in screens._menus
+    assert pills.wait(DEVICE)[-1] == (DEVICE, {"op": "clear"})
 
 
 def test_menu_leave(screens, pills):

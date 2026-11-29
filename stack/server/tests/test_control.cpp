@@ -1262,6 +1262,45 @@ TEST_CASE("a hold from padd reaches its handler, and nothing else does", "[contr
   padd.stop();
 }
 
+// --- the touch menu's badge (ADR 0048) --------------------------------------
+
+TEST_CASE("a touch on the touch menu's badge opens its menu and a pad hides it on the control channel",
+          "[control][input]") {
+  Fixture fixture;
+  FakePadd padd_socket(fixture.dir.path);
+  const auto target = fixture.launch();
+  const auto stream = start_stream(fixture, target);
+  // An app in front of the device's own screen, no pad: the badge shows.
+  fixture.runner.set_source(couchdogs::ScreenInfo{"dtest", fixture.screen_socket("dtest"), true});
+  REQUIRE(wait_until([&] { return stream->tap_at(0.01, 0.01).kind == couchdogs::Tap::Kind::open_menu; }));
+  FakeInput device(fixture.screen_socket("dtest"));
+  FakeClient client(fixture.control.port(), target.connect_data, launch_request().aes_key);
+  REQUIRE(client.wait_connected(5s));
+
+  // A touch on the badge opens the menu and is eaten: the app never hears it.
+  client.send(touch(pkts::TOUCH_EVENT_DOWN, 3, 0.01f, 0.01f));
+  REQUIRE(wait_until([&] { return !fixture.runner.menus().empty(); }));
+  CHECK(fixture.runner.menus().front() ==
+        std::make_pair(std::string("dtest"), std::string()));
+  CHECK_FALSE(receive_json(device, 300ms).has_value());
+  client.send(touch(pkts::TOUCH_EVENT_UP, 3, 0.01f, 0.01f));
+  CHECK_FALSE(receive_json(device, 300ms).has_value());
+
+  // A pad arrives: no badge, so the same tap is the app's own again.
+  client.send(controller_arrival(0));
+  REQUIRE(wait_until([&] { return stream->tap_at(0.01, 0.01).kind == couchdogs::Tap::Kind::pass; }));
+  client.send(touch(pkts::TOUCH_EVENT_DOWN, 4, 0.01f, 0.01f));
+  const auto app_touch = receive_json(device, 5s);
+  REQUIRE(app_touch.has_value());
+  CHECK(app_touch->as_object().at("op") == "touch");
+  CHECK(app_touch->as_object().at("id").as_int64() == 4);
+
+  // The pad leaves: the badge comes back for its next tap.
+  client.send(controller_multi(0, 0, 0, 0, 0, 0, 0, 0, 0));
+  REQUIRE(wait_until([&] { return stream->tap_at(0.01, 0.01).kind == couchdogs::Tap::Kind::open_menu; }));
+  CHECK_FALSE(stream->failed());
+}
+
 // --- the join ring's menu (ADR 0033) ----------------------------------------
 
 TEST_CASE("a left click on the join ring opens its menu on the control channel", "[control][input]") {

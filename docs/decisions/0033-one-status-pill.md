@@ -253,3 +253,8 @@ else "Left <screen>". The runner's note, `/left` and the page's card are gone.
 What the card offered stays one step away: the Join page row joins again, and
 the home tile's "On <screen>" badge opens the busy card (Join / Close). This
 supersedes the 2026-11-21 card above.
+
+## See also
+
+ADR 0048 adds a touch-only device's menu badge to the same pill and art module,
+and the menu's Home item next to the join menu's Leave and Close.

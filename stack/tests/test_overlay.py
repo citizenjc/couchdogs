@@ -486,6 +486,13 @@ def test_a_menu_datagram_keeps_its_items():
     assert overlay.parse(data)["items"] == [{"id": "leave", "text": "Leave"}]
 
 
+def test_the_touch_menu_takes_home_then_close():
+    # ADR 0048: on its own screen the menu is Home (a Guide press) and Close.
+    items = [{"id": "home", "text": "Home"},
+             {"id": "close", "text": "Close YouTube"}]
+    assert overlay.message("menu", seconds=6, items=items)["items"] == items
+
+
 @pytest.mark.parametrize("items,seconds", [
     ([], 6),                                             # nothing to tap
     ([{"id": "leave", "text": "Leave"}] * 5, 6),         # more than the frame allows

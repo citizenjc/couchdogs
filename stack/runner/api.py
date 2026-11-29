@@ -177,14 +177,18 @@ A remote device's own screen (M6a, screens.py; the server calls these):
                                       as the bare path, for that screen; a
                                       household change also toasts the TV
   POST /screens/<device>/notify       as the bare /notify, for that screen
-  POST /screens/<device>/menu         {} opens the join ring's menu on that
-                                      device (Leave, then Close <App> when the
-                                      joined screen has one in front);
-                                      {"item": "leave"|"close"|"dismiss"}
+  POST /screens/<device>/menu         {} opens the menu on that device: the
+                                      join ring's (Leave, then Close <App>
+                                      when the joined screen has one in front),
+                                      or on its own screen the touch-only one
+                                      (Home, then Close <App>; ADR 0048);
+                                      {"item": "leave"|"close"|"home"|"dismiss"}
                                       does that item or clears the menu, and
                                       answers that device's home (ADR 0033)
-  GET  /screens/<device>/source       {"screen", "pipewire"} the device's
-                                      stream shows; the server polls it
+  GET  /screens/<device>/source       {"screen", "pipewire", "front"} the
+                                      device's stream shows, and the app in
+                                      front of its own screen or null; the
+                                      server polls it
   GET  /screens/<device>/store        the household's store, from any screen
   GET  /screens/<device>/store/icon/<id>  the same icon as /store/icon/<id>
   POST /screens/<device>/store/install|remove
