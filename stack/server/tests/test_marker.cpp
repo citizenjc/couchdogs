@@ -387,10 +387,14 @@ TEST_CASE("the baked art is the logo block's pills, ring and hold frames", "[mar
   CHECK(art.menu_words.height == art.on_tv.height);
   CHECK(art.menu_badge.width == art.badge.width);
   CHECK(art.menu_badge.height == art.badge.height);
-  const auto *bar = art.menu_badge.row(65) + 57 * 4;
-  CHECK(bar[0] == 73);
-  CHECK(bar[1] == 119);
-  CHECK(bar[2] == 252);
+  // The bottom bar's middle row (the bars are about 3.5 px at 37 px, so their
+  // edges blend into the fill): orange, give or take the anti-aliasing.
+  const auto *bar = art.menu_badge.row(70) + 57 * 4;  // BGRA
+  CHECK(bar[0] >= 60);
+  CHECK(bar[0] <= 85);
+  CHECK(bar[1] >= 105);
+  CHECK(bar[1] <= 130);
+  CHECK(bar[2] >= 230);
   CHECK(bar[3] == 255);
   // One frame per step of a hold, the first the badge itself.
   REQUIRE(art.leave.size() == static_cast<std::size_t>(couchdogs::kLeaveFrames));
