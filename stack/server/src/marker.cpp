@@ -19,6 +19,8 @@
 // The baked art (see CMakeLists.txt's make_includable).
 #include <brand/leave-frames.include.hpp>
 #include <brand/marker-badge.include.hpp>
+#include <brand/marker-menu-badge.include.hpp>
+#include <brand/marker-menu-words.include.hpp>
 #include <brand/marker-on-screen.include.hpp>
 #include <brand/marker-on-tv.include.hpp>
 #include <brand/pointer.include.hpp>
@@ -231,7 +233,11 @@ void blend_bgra(std::span<std::uint8_t> pixels, int stride, int width, int heigh
 }
 
 MarkerState marker_state(bool joined, bool on_tv, std::chrono::milliseconds since_switch,
-                         std::chrono::milliseconds words) {
+                         std::chrono::milliseconds words, bool menu) {
+  if (menu) {
+    // A touch-only device's own screen (ADR 0048): "Menu" first, then the bars.
+    return since_switch < words ? MarkerState::menu_words : MarkerState::menu_badge;
+  }
   if (!joined) {
     return MarkerState::none;
   }
@@ -301,6 +307,10 @@ const MarkerArt &marker_art() {
     made.on_screen =
         decode_png_bgra(std::span<const std::uint8_t>(kMarkerOnScreenPng, kMarkerOnScreenPngSize));
     made.badge = decode_png_bgra(std::span<const std::uint8_t>(kMarkerBadgePng, kMarkerBadgePngSize));
+    made.menu_words =
+        decode_png_bgra(std::span<const std::uint8_t>(kMarkerMenuWordsPng, kMarkerMenuWordsPngSize));
+    made.menu_badge =
+        decode_png_bgra(std::span<const std::uint8_t>(kMarkerMenuBadgePng, kMarkerMenuBadgePngSize));
     made.leave.reserve(kLeaveFrames);
     for (const auto &[bytes, size] : kLeavePngFrames) {
       made.leave.push_back(decode_png_bgra(std::span<const std::uint8_t>(bytes, size)));
@@ -315,11 +325,15 @@ const MarkerImage *Marker::art_for(MarkerState state, int frame_height) {
   if (state == MarkerState::none || frame_height <= 0) {
     return nullptr;
   }
-  const MarkerImage &original = state == MarkerState::on_tv    ? art_.on_tv
+  const MarkerImage &original = state == MarkerState::on_tv      ? art_.on_tv
                                 : state == MarkerState::on_screen ? art_.on_screen
+                                : state == MarkerState::menu_words ? art_.menu_words
+                                : state == MarkerState::menu_badge ? art_.menu_badge
                                                                    : art_.badge;
-  Scaled &scaled = state == MarkerState::on_tv    ? on_tv_
-                   : state == MarkerState::on_screen ? on_screen_
+  Scaled &scaled = state == MarkerState::on_tv        ? on_tv_
+                   : state == MarkerState::on_screen  ? on_screen_
+                   : state == MarkerState::menu_words ? menu_words_
+                   : state == MarkerState::menu_badge ? menu_badge_
                                                       : badge_;
   if (scaled.height == frame_height) {
     return &scaled.image;
@@ -369,15 +383,18 @@ void Marker::draw(std::span<std::uint8_t> pixels, int width, int height, int str
   if (opacity == 0) {
     return;
   }
-  const bool words = state == MarkerState::on_tv || state == MarkerState::on_screen;
+  const bool words = state == MarkerState::on_tv || state == MarkerState::on_screen ||
+                     state == MarkerState::menu_words;
   if (progress_frame < 0 && words && fade_step >= 0) {
     // Step 0 is a little faded already and the last step a little short of
     // the badge alone, which is the frame after the fade.
     const double share = static_cast<double>(std::min(fade_step, kMarkerFadeSteps - 1) + 1) / (kMarkerFadeSteps + 1);
     const int badge = static_cast<int>(std::lround(255.0 * share));
     blend_bgra(pixels, stride, width, height, *image, 0, 0, at(255 - badge));
-    // art_for keeps a copy per state, so the words' pointer stays valid.
-    if (const auto *ring = art_for(MarkerState::badge, height)) {
+    // art_for keeps a copy per state, so the words' pointer stays valid. The
+    // touch menu fades into its own badge, a join into the ring.
+    const auto target = state == MarkerState::menu_words ? MarkerState::menu_badge : MarkerState::badge;
+    if (const auto *ring = art_for(target, height)) {
       blend_bgra(pixels, stride, width, height, *ring, 0, 0, at(badge));
     }
     return;

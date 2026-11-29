@@ -8,6 +8,9 @@ script is its command line, and writes:
       on-tv-pill.png        "On the TV"
       on-screen-pill.png    "On another screen"
       join-badge.png        the ring alone, while joined
+      menu-pill.png         "Menu", a touch-only device's words before its badge
+      menu-badge.png        the menu bars alone, while an app is in front and no
+                            pad is (ADR 0048)
       leave-00.png ... leave-29.png   a hold filling up: the ring growing into
                                       "Leave" with its meter
       pointer.png           the mouse pointer a device's stream draws
@@ -88,6 +91,12 @@ def server_art(out):
     badge = pill.render_badge()
     badge.save(os.path.join(out, "join-badge.png"))
     made.append(("join-badge.png", badge.size))
+    menu_words = pill.render_words(pill.MENU_WORDS, glyph=pill.MENU_GLYPH)
+    menu_words.save(os.path.join(out, "menu-pill.png"))
+    made.append(("menu-pill.png", menu_words.size))
+    menu_badge = pill.render_badge(pill.MENU_GLYPH)
+    menu_badge.save(os.path.join(out, "menu-badge.png"))
+    made.append(("menu-badge.png", menu_badge.size))
     frames = pill.render_progress_frames()
     for i, image in enumerate(frames):
         name = f"leave-{i:02d}.png"

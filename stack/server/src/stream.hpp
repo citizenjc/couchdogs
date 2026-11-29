@@ -214,8 +214,11 @@ public:
   /// (marker.hpp, ADR 0033). Both are set even when the socket did not change
   /// (the answer above is only about captures), and only once the captures are
   /// in place, so a failed switch cannot mark a device's own picture.
+  /// `app_front` is whether an app (not the shell) is in front of the device's
+  /// own screen: with no pad and no join, it shows the touch menu's badge
+  /// (ADR 0048).
   bool switch_source(const std::filesystem::path &pipewire_socket, bool joined = false,
-                     bool on_tv = false);
+                     bool on_tv = false, bool app_front = false);
 
   /// Whether this stream shows the TV, and so marks its frames. For a test, and
   /// for the log line a join writes.
@@ -240,6 +243,11 @@ public:
   /// joined: nothing fills on a device's own screen, where its own screen's
   /// overlay draws the Home progress instead.
   void set_leave_hold(bool down, std::chrono::milliseconds duration);
+
+  /// A Moonlight pad appeared (`present`) or left the device whose stream this
+  /// is (ADR 0048). The touch menu's badge shows only while no pad is known,
+  /// so a pad hides it and a pad leaving brings it back.
+  void set_pad(int pad, bool present);
 
   /// The device's mouse, as the control channel forwards it to the screen
   /// (ADR 0028), so this stream can draw the pointer Gamescope's capture leaves
@@ -311,7 +319,13 @@ private:
   Frame marked(const Frame &frame, std::chrono::steady_clock::time_point now);
 
   /// Records what the stream shows, dating the switch for the pill's words.
-  void set_shown(bool joined, bool on_tv);
+  void set_shown(bool joined, bool on_tv, bool app_front = false);
+  /// Whether the touch menu's badge belongs on the picture right now. Under
+  /// marker_mutex_.
+  bool touch_menu_locked() const;
+  /// RESTARTS the words and the ring's dim wait after a visibility change.
+  /// Under marker_mutex_.
+  void restart_marker_clock_locked();
   /// Marks the pointer used now. Under marker_mutex_.
   void show_pointer_locked();
 
@@ -386,6 +400,12 @@ private:
   mutable std::mutex marker_mutex_;
   bool joined_ = false;
   bool on_tv_ = false;
+  /// Whether an app is in front of the device's own screen (the source poll's
+  /// answer), and the Moonlight pads the control channel has told this stream
+  /// about, one bit each. Together with `joined_` they decide the touch menu's
+  /// badge (ADR 0048).
+  bool app_front_ = false;
+  std::uint8_t pads_ = 0;
   std::chrono::steady_clock::time_point shown_at_{};
   bool leave_hold_ = false;
   std::chrono::steady_clock::time_point leave_at_{};

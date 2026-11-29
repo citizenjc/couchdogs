@@ -709,7 +709,7 @@ TEST_CASE("the runner client opens and releases a screen over HTTP", "[sessions]
     const auto device = request->path_match[1].str();
     if (device == "dtest") {
       response->write(SimpleWeb::StatusCode::success_ok,
-                      R"({"screen":"tv","pipewire":"/run/couchdogs-tv/pipewire-0"})",
+                      R"({"screen":"tv","pipewire":"/run/couchdogs-tv/pipewire-0","front":"es-de"})",
                       {{"Content-Type", "application/json"}});
     } else if (device == "dgone") {
       response->write(SimpleWeb::StatusCode::client_error_not_found, R"({"error":"unknown screen"})");
@@ -755,12 +755,14 @@ TEST_CASE("the runner client opens and releases a screen over HTTP", "[sessions]
   REQUIRE(screen.has_value());
   CHECK(screen->screen == "dtest");
   CHECK(screen->pipewire_socket == "/run/couchdogs-screens/dtest/run/pipewire-0");
+  CHECK_FALSE(screen->app_front); // an answer without the optional field
   client.release_screen("dtest");
 
   const auto joined = client.source("dtest");
   REQUIRE(joined.has_value());
   CHECK(joined->screen == "tv");
   CHECK(joined->pipewire_socket == "/run/couchdogs-tv/pipewire-0");
+  CHECK(joined->app_front); // ADR 0048: an app is in front of its own screen
   CHECK_FALSE(client.source("dgone").has_value());
   CHECK_THROWS_AS(client.source("dbad"), std::runtime_error);
 

@@ -120,11 +120,14 @@ set(BRAND_ICON ${CMAKE_CURRENT_SOURCE_DIR}/brand/couchdogs-boxart.png)
 set(MARKER_ON_TV ${CMAKE_CURRENT_SOURCE_DIR}/brand/on-tv-pill.png)
 set(MARKER_ON_SCREEN ${CMAKE_CURRENT_SOURCE_DIR}/brand/on-screen-pill.png)
 set(MARKER_BADGE ${CMAKE_CURRENT_SOURCE_DIR}/brand/join-badge.png)
+set(MARKER_MENU_WORDS ${CMAKE_CURRENT_SOURCE_DIR}/brand/menu-pill.png)
+set(MARKER_MENU_BADGE ${CMAKE_CURRENT_SOURCE_DIR}/brand/menu-badge.png)
 set(MARKER_POINTER ${CMAKE_CURRENT_SOURCE_DIR}/brand/pointer.png)
 file(GLOB MARKER_LEAVE ${CMAKE_CURRENT_SOURCE_DIR}/brand/leave-*.png)
 list(SORT MARKER_LEAVE)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-             ${BRAND_ICON} ${MARKER_ON_TV} ${MARKER_ON_SCREEN} ${MARKER_BADGE} ${MARKER_POINTER} ${MARKER_LEAVE})
+             ${BRAND_ICON} ${MARKER_ON_TV} ${MARKER_ON_SCREEN} ${MARKER_BADGE}
+             ${MARKER_MENU_WORDS} ${MARKER_MENU_BADGE} ${MARKER_POINTER} ${MARKER_LEAVE})
 function(make_includable input_file output_file symbol)
     # HEX first: the bytes are a PNG, and a raw string literal in C++ source
     # cannot hold arbitrary binary safely.
@@ -160,6 +163,8 @@ make_includable(${BRAND_ICON} ${CMAKE_CURRENT_BINARY_DIR}/brand/icon.include.hpp
 make_includable(${MARKER_ON_TV} ${CMAKE_CURRENT_BINARY_DIR}/brand/marker-on-tv.include.hpp kMarkerOnTvPng)
 make_includable(${MARKER_ON_SCREEN} ${CMAKE_CURRENT_BINARY_DIR}/brand/marker-on-screen.include.hpp kMarkerOnScreenPng)
 make_includable(${MARKER_BADGE} ${CMAKE_CURRENT_BINARY_DIR}/brand/marker-badge.include.hpp kMarkerBadgePng)
+make_includable(${MARKER_MENU_WORDS} ${CMAKE_CURRENT_BINARY_DIR}/brand/marker-menu-words.include.hpp kMarkerMenuWordsPng)
+make_includable(${MARKER_MENU_BADGE} ${CMAKE_CURRENT_BINARY_DIR}/brand/marker-menu-badge.include.hpp kMarkerMenuBadgePng)
 make_includable(${MARKER_POINTER} ${CMAKE_CURRENT_BINARY_DIR}/brand/pointer.include.hpp kPointerPng)
 make_frames_includable(${CMAKE_CURRENT_BINARY_DIR}/brand/leave-frames.include.hpp kLeavePng "${MARKER_LEAVE}")
 

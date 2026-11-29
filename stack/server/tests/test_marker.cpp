@@ -219,6 +219,19 @@ TEST_CASE("the pill shows its words, then the join ring, and nothing on its own 
   // The three seconds are the stream's setting, so a test does not wait for them.
   CHECK(couchdogs::marker_state(true, true, 200ms, 150ms) == couchdogs::MarkerState::badge);
   CHECK(couchdogs::marker_state(true, true, 100ms, 150ms) == couchdogs::MarkerState::on_tv);
+  // A touch-only device on its own screen (ADR 0048): "Menu" for the same
+  // three seconds, then the menu badge; it never shows the join ring.
+  CHECK(couchdogs::marker_state(false, false, 0ms, couchdogs::kMarkerWords, true) ==
+        couchdogs::MarkerState::menu_words);
+  CHECK(couchdogs::marker_state(false, false, 2999ms, couchdogs::kMarkerWords, true) ==
+        couchdogs::MarkerState::menu_words);
+  CHECK(couchdogs::marker_state(false, false, 3000ms, couchdogs::kMarkerWords, true) ==
+        couchdogs::MarkerState::menu_badge);
+  CHECK(couchdogs::marker_state(false, false, 3600s, couchdogs::kMarkerWords, true) ==
+        couchdogs::MarkerState::menu_badge);
+  // No app in front, or joined: the menu flag is not asked at all.
+  CHECK(couchdogs::marker_state(false, false, 0ms, couchdogs::kMarkerWords, false) ==
+        couchdogs::MarkerState::none);
 }
 
 TEST_CASE("the words fade into the ring in their last moments", "[marker]") {
@@ -368,6 +381,17 @@ TEST_CASE("the baked art is the logo block's pills, ring and hold frames", "[mar
   CHECK(art.on_screen.width == art.on_tv.width);
   CHECK(art.badge.width == 82);
   CHECK(art.badge.height == 89);
+  // The touch menu's words are the same block, and its badge the same circle
+  // (ADR 0048): three orange bars fill its middle where the ring's hole is.
+  CHECK(art.menu_words.width == art.on_tv.width);
+  CHECK(art.menu_words.height == art.on_tv.height);
+  CHECK(art.menu_badge.width == art.badge.width);
+  CHECK(art.menu_badge.height == art.badge.height);
+  const auto *bar = art.menu_badge.row(65) + 57 * 4;
+  CHECK(bar[0] == 73);
+  CHECK(bar[1] == 119);
+  CHECK(bar[2] == 252);
+  CHECK(bar[3] == 255);
   // One frame per step of a hold, the first the badge itself.
   REQUIRE(art.leave.size() == static_cast<std::size_t>(couchdogs::kLeaveFrames));
   CHECK(art.leave.front().width == art.badge.width);

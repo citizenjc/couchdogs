@@ -25,6 +25,10 @@ struct ScreenInfo {
   /// The screen's own PipeWire daemon socket, in the runtime dir the runner
   /// mounted for it.
   std::filesystem::path pipewire_socket;
+  /// Whether an app (not the shell) is in front of that screen: the runner's
+  /// optional `front` field. A touch-only device on its own screen gets the
+  /// touch menu's badge only while it is true (ADR 0048).
+  bool app_front = false;
 };
 
 /// The runner's screen API, behind an interface so the session layer's tests run

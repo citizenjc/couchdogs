@@ -623,7 +623,7 @@ void SessionManager::poll_sources_once() {
       // 0033): the guest needs to know whose picture it sees.
       const bool on_tv = info && info->screen == "tv";
       const bool joined = info && info->screen != entry.device;
-      if (entry.stream->switch_source(shown, joined, on_tv)) {
+      if (entry.stream->switch_source(shown, joined, on_tv, info && info->app_front)) {
         logs::log(logs::info, "[session {}] the stream now shows screen {}", entry.device,
                   info ? info->screen : entry.device);
       }

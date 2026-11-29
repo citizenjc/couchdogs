@@ -255,6 +255,7 @@ struct Control::Impl {
       if ((state.known & (1u << pad)) != 0) {
         padd.leave(state.device, pad);
         state.known &= static_cast<std::uint8_t>(~(1u << pad));
+        on_stream(state, [&](Stream &stream) { stream.set_pad(pad, false); });
       }
     }
   }
@@ -575,6 +576,7 @@ struct Control::Impl {
       if ((state.known & (1u << pad)) == 0) {
         padd.arrive(state.device, pad, controller_family(arrival.controller_type));
         state.known |= static_cast<std::uint8_t>(1u << pad);
+        on_stream(state, [&](Stream &stream) { stream.set_pad(pad, true); });
       }
       break;
     }
@@ -596,6 +598,7 @@ struct Control::Impl {
         if ((state.known & bit) != 0) {
           padd.leave(state.device, pad);
           state.known &= static_cast<std::uint8_t>(~bit);
+          on_stream(state, [&](Stream &stream) { stream.set_pad(pad, false); });
         }
         return;
       }
@@ -604,6 +607,7 @@ struct Control::Impl {
       if ((state.known & bit) == 0) {
         padd.arrive(state.device, pad);
         state.known |= bit;
+        on_stream(state, [&](Stream &stream) { stream.set_pad(pad, true); });
       }
       padd.state(state.device, pad, multi);
       break;

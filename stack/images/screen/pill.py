@@ -144,6 +144,14 @@ GLYPH_SHAPES = {
     "ring": [
         ("ring", 32, 32, 18, 7, "orange"),
     ],
+    # A touch-only device's way out of an app (ADR 0048): the three bars a menu
+    # is drawn with everywhere, orange like the ring. Its box is 16..48 by
+    # 19..45, centred on 32, so it reads at the badge's 37 px.
+    "menu": [
+        ("rect", 16, 19, 48, 25, 3, "orange"),
+        ("rect", 16, 29, 48, 35, 3, "orange"),
+        ("rect", 16, 39, 48, 45, 3, "orange"),
+    ],
     # A voice take: a microphone, capsule, stand and base, centred on 32.
     "mic": [
         ("rect", 24, 8, 40, 38, 8, "white"),
@@ -153,6 +161,10 @@ GLYPH_SHAPES = {
 }
 COLORS = {"white": WHITE, "orange": ORANGE}
 BADGE_GLYPH = "ring"
+# The touch menu's badge (ADR 0048): its own glyph, because the ring means
+# "joined" and the dog is the brand. Its words fade into it like a join's.
+MENU_GLYPH = "menu"
+MENU_WORDS = "Menu"
 JOINED_WORDS = "On another screen"
 TV_WORDS = "On the TV"
 LEAVE_WORDS = "Leave"
@@ -428,7 +440,7 @@ __all__ = [
     "TEXT_PX", "PROGRESS_TEXT_PX", "MIN_TEXT_PX", "WORDS_W", "PAD_BOTTOM", "TRACK_H", "PROGRESS_STEPS",
     "DIM_AFTER_MS", "DIM_SHARE",
     "SS", "WHITE", "ORANGE", "BG", "TRACK", "FONT_FAMILY", "FONT_WEIGHT", "FONT_FILE",
-    "GLYPH_SHAPES", "BADGE_GLYPH", "JOINED_WORDS", "TV_WORDS", "LEAVE_WORDS", "HOME_WORDS",
+    "GLYPH_SHAPES", "BADGE_GLYPH", "MENU_GLYPH", "MENU_WORDS", "JOINED_WORDS", "TV_WORDS", "LEAVE_WORDS", "HOME_WORDS",
     "font_file", "glyph_shapes", "glyph_color", "layout", "badge_box", "tab_box", "glyph_px", "fit",
     "between", "inset", "track_color", "progress_shape", "render_words", "render_badge",
     "render_progress", "render_progress_frames", "at_height", "pen_offset",

@@ -47,6 +47,11 @@ ScreenInfo parse_screen(const std::string &body) {
   ScreenInfo screen;
   screen.screen = required_string(object, "screen");
   screen.pipewire_socket = required_string(object, "pipewire");
+  // Optional: a runner older than ADR 0048 answers without it, and a shell (no
+  // app) answers null. Anything but a non-empty string is "no app".
+  if (const auto *front = object.if_contains("front"); front && front->is_string()) {
+    screen.app_front = !front->as_string().empty();
+  }
   return screen;
 }
 

@@ -548,6 +548,71 @@ TEST_CASE("the marker's pill becomes the glyph after its words' time", "[stream]
   stream.stop();
 }
 
+TEST_CASE("a touch-only device's own screen shows the menu badge and hides it for a pad",
+          "[stream][marker]") {
+  // ADR 0048: not joined, no pad, an app in front: "Menu" then the bars, and a
+  // tap opens the menu. A pad arriving hides it; a pad leaving brings it back.
+  couchdogs::RtpPorts ports(0, 0);
+  fake::Parts parts;
+  parts.frame_width = 640;
+  parts.frame_height = 360;
+  couchdogs::StreamSettings stream_settings = settings();
+  stream_settings.marker_words = 200ms;
+  const auto own = stream_settings.pipewire_socket;
+  couchdogs::Stream stream(stream_settings, ports, parts.factory());
+  fake::ClientSocket client;
+
+  stream.start();
+  stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
+  require_first_idr(client);
+  REQUIRE(parts.video->wait_for_calls(2, 2s));
+  const auto fill = std::array<std::uint8_t, 4>{0x20, 0x20, 0x20, 0x20};
+  // Its own home: no badge, and a tap is the home page's.
+  REQUIRE(parts.video->picture().has_value());
+  CHECK(parts.video->picture()->pixel(60, 12) == fill);
+  CHECK(stream.tap_at(0.01, 0.01).kind == couchdogs::Tap::Kind::pass);
+
+  // An app in front: the words pill first.
+  auto calls = parts.video->calls();
+  stream.switch_source(own, false, false, true);
+  REQUIRE(parts.video->wait_for_calls(calls + 2, 2s));
+  REQUIRE(parts.video->picture().has_value());
+  CHECK(parts.video->picture()->pixel(60, 12) != fill);
+  CHECK(stream.tap_at(0.01, 0.01).kind == couchdogs::Tap::Kind::open_menu);
+
+  // After the words, the badge alone: the block is the picture again, the bars
+  // stay where the join ring's hole would be.
+  std::this_thread::sleep_for(300ms);
+  calls = parts.video->calls();
+  REQUIRE(parts.video->wait_for_calls(calls + 2, 2s));
+  REQUIRE(parts.video->picture().has_value());
+  CHECK(parts.video->picture()->pixel(60, 12) == fill);
+  CHECK(parts.video->picture()->pixel(20, 22) != fill);
+
+  // A pad arrives: the badge goes, and a tap is the app's again.
+  calls = parts.video->calls();
+  stream.set_pad(0, true);
+  REQUIRE(parts.video->wait_for_calls(calls + 2, 2s));
+  CHECK(parts.video->picture()->pixel(20, 22) == fill);
+  CHECK(stream.tap_at(0.01, 0.01).kind == couchdogs::Tap::Kind::pass);
+
+  // The pad leaves: the badge comes back, words and all.
+  calls = parts.video->calls();
+  stream.set_pad(0, false);
+  REQUIRE(parts.video->wait_for_calls(calls + 2, 2s));
+  CHECK(parts.video->picture()->pixel(60, 12) != fill);
+  CHECK(stream.tap_at(0.01, 0.01).kind == couchdogs::Tap::Kind::open_menu);
+
+  // Its home comes back in front: nothing to leave, so no badge.
+  calls = parts.video->calls();
+  stream.switch_source(own, false, false, false);
+  REQUIRE(parts.video->wait_for_calls(calls + 2, 2s));
+  CHECK(parts.video->picture()->pixel(60, 12) == fill);
+  CHECK(stream.tap_at(0.01, 0.01).kind == couchdogs::Tap::Kind::pass);
+  CHECK_FALSE(stream.failed());
+  stream.stop();
+}
+
 TEST_CASE("a hold grows the join ring into Leave in the guest's stream", "[stream][marker]") {
   couchdogs::RtpPorts ports(0, 0);
   fake::Parts parts;

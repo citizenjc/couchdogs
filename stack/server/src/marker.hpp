@@ -21,9 +21,15 @@
 //               fills. The frames are baked by the art module (kLeaveFrames);
 //               the stream picks the one matching the hold's elapsed time, so
 //               the animation is the drawer's own and no message drives it.
+//   menu        a touch-only device's way out of an app (ADR 0048): the words
+//               "Menu" fade into a small badge of three bars while its own
+//               screen has an app in front and Moonlight reported no pad. Its
+//               round badge sits where the join ring does, so a tap opens the
+//               menu the overlay draws, with Home and Close <App>.
 //
 // Only the guest's stream is marked: nothing is ever drawn on a screen's own
-// picture, and a stream on its own screen passes its frames through untouched.
+// picture, and a stream on its own screen passes its frames through untouched,
+// except for the touch menu's badge, which exists only on that screen.
 //
 // The art is baked into the binary from brand/*.png (drawn at a 1080p frame
 // height from the frame's top left corner, see brand/make_marker.py) and scaled
@@ -104,14 +110,16 @@ void blend_bgra(std::span<std::uint8_t> pixels, int stride, int width, int heigh
 
 /// What the stream shows of the pill, without a hold. `progress` is separate:
 /// it comes from the hold the stream was told about, not from the screen.
-enum class MarkerState { none, on_tv, on_screen, badge };
+enum class MarkerState { none, on_tv, on_screen, badge, menu_words, menu_badge };
 
 /// The state for a joined device: `on_tv` says whether the screen it watches is
 /// the TV, `since_switch` how long ago its stream switched, `words` the time the
 /// words stay up. Not joined is `none`; joined with the words over is `badge`.
-/// Pure, so the timing is tested without a clock or a wait.
+/// `menu` overrides both for a touch-only device on its own screen (ADR 0048):
+/// "Menu" for `words`, then the menu badge. Pure, so the timing is tested
+/// without a clock or a wait.
 MarkerState marker_state(bool joined, bool on_tv, std::chrono::milliseconds since_switch,
-                         std::chrono::milliseconds words = kMarkerWords);
+                         std::chrono::milliseconds words = kMarkerWords, bool menu = false);
 
 /// The step of the crossfade from the words to the badge, `since_switch` after
 /// the switch: -1 outside it (the words alone before, the badge alone after),
@@ -145,19 +153,22 @@ inline constexpr std::chrono::milliseconds kPointerIdle{3000};
 /// the pointer's position.
 inline constexpr int kPointerHotspot = 2;
 
-/// The art as decoded from the baked PNGs: the two words pills, the badge, the
+/// The art as decoded from the baked PNGs: the words pills, the two badges, the
 /// progress frames and the mouse pointer.
 struct MarkerArt {
   MarkerImage on_tv;
   MarkerImage on_screen;
   MarkerImage badge;
+  MarkerImage menu_words;
+  MarkerImage menu_badge;
   std::vector<MarkerImage> leave;
   MarkerImage pointer;
 };
 
 /// Decodes and caches the baked art (brand/on-tv-pill.png, on-screen-pill.png,
-/// join-badge.png, leave-*.png, pointer.png) once for the process; throws std::runtime_error
-/// when the baked bytes do not decode. Thread-safe.
+/// join-badge.png, menu-pill.png, menu-badge.png, leave-*.png, pointer.png) once
+/// for the process; throws std::runtime_error when the baked bytes do not
+/// decode. Thread-safe.
 const MarkerArt &marker_art();
 
 /// Blends the pill into a stream's frames, scaling the art to the frame's height
@@ -203,6 +214,8 @@ private:
   Scaled on_tv_;
   Scaled on_screen_;
   Scaled badge_;
+  Scaled menu_words_;
+  Scaled menu_badge_;
   std::vector<Scaled> leave_;
   Scaled pointer_;
 };

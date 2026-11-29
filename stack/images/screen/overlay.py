@@ -28,9 +28,10 @@ window updates.
                               a remote's multi-tap key: the letters it
                               cycles through, the one it would type marked
     {"op": "menu", "items": [{"id": "leave", "text": "Leave"}], "seconds": 6}
-                              the join ring's menu: a chip per item, and each
-                              chip's box in the frame file for the server to
-                              hit-test
+                              the join ring's menu, or the touch-only one on a
+                              device's own screen (Home then Close, ADR 0048):
+                              a chip per item, and each chip's box in the frame
+                              file for the server to hit-test
     {"op": "cancel"}          the progress is over; nothing left to show
     {"op": "clear"}           whatever shows goes
 
@@ -83,9 +84,9 @@ import pill  # noqa: E402
 MAX_SECONDS = 60
 MAX_LETTERS = 12  # a multi-tap key's letters (padd's MULTI_TAP has at most 8)
 MAX_PROGRESS = 10
-# The join ring's menu (ADR 0033): at most four chips, and only these ids. The
-# frame format leaves room for four; the runner sends at most two for now.
-MENU_IDS = ("leave", "close")
+# The pill's menu (ADR 0033, ADR 0048): at most four chips, and only these ids.
+# The frame format leaves room for four; the runner sends at most two for now.
+MENU_IDS = ("leave", "close", "home")
 MAX_MENU_ITEMS = 4
 MAX_MENU_TEXT = 40
 MAX_LISTEN_LABEL = 40  # a take's words: Listening…, Writing…, then the words
@@ -718,13 +719,15 @@ def menu_boxes(notice, w, h):
 
 
 def draw_menu(cr, notice, scale, dx, w, h):
-    """The join ring's menu: the block, the ring in its badge place, and one
-    chip per item with its words fitted inside. The boxes come from
-    menu_boxes, the same arithmetic the frame writes."""
+    """The pill's menu: the block, its badge glyph, and one chip per item with
+    its words fitted inside. The join menu keeps the ring; the touch-only menu
+    (Home first, ADR 0048) uses the menu bars, the badge it grew from. The boxes
+    come from menu_boxes, the same arithmetic the frame writes."""
     box = pill.tab_box()
     fill_pill(cr, box, scale, dx)
     size = pill.glyph_px(box) * scale
-    draw_glyph(cr, pill.BADGE_GLYPH, pill.BADGE_CX * scale - size / 2 + dx,
+    glyph = pill.MENU_GLYPH if any(item_id == "home" for item_id, _ in notice.items) else pill.BADGE_GLYPH
+    draw_glyph(cr, glyph, pill.BADGE_CX * scale - size / 2 + dx,
                pill.BADGE_CY * scale - size / 2, size)
     for (_item_id, text), (_box_id, x, y, chip_w, chip_h) in zip(notice.items,
                                                                 menu_boxes(notice, w, h)):

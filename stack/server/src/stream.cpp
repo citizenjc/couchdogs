@@ -256,7 +256,8 @@ void Stream::stop() {
 
 void Stream::request_idr() { idr_requested_.store(true, std::memory_order_release); }
 
-bool Stream::switch_source(const std::filesystem::path &pipewire_socket, bool joined, bool on_tv) {
+bool Stream::switch_source(const std::filesystem::path &pipewire_socket, bool joined, bool on_tv,
+                           bool app_front) {
   std::lock_guard serial(switch_mutex_);
   bool moved = false;
   {
@@ -320,7 +321,7 @@ bool Stream::switch_source(const std::filesystem::path &pipewire_socket, bool jo
   // way it was (still its own screen). Also when the socket did not change: the
   // runner can answer the same socket with another screen id, and the three
   // seconds of words must still start.
-  set_shown(joined, on_tv);
+  set_shown(joined, on_tv, app_front);
   return moved;
 }
 
@@ -342,6 +343,7 @@ Tap Stream::tap_at(double fx, double fy) {
   int ring_width = 0;
   int ring_height = 0;
   bool joined = false;
+  bool menu = false;
   {
     std::lock_guard lock(marker_mutex_);
     items = menu_items_;
@@ -351,6 +353,7 @@ Tap Stream::tap_at(double fx, double fy) {
     ring_width = ring_width_;
     ring_height = ring_height_;
     joined = joined_;
+    menu = touch_menu_locked();
   }
   // A shown menu's file can be gone before the next frame notices: poll() runs
   // only per captured frame, and a still screen repeats the same one. The stat is
@@ -379,7 +382,7 @@ Tap Stream::tap_at(double fx, double fy) {
       tap.kind = Tap::Kind::dismiss;
       return tap;
     }
-    if (ring && joined && x >= 0 && y >= 0 && x < ring_width && y < ring_height) {
+    if (ring && (joined || menu) && x >= 0 && y >= 0 && x < ring_width && y < ring_height) {
       Tap tap;
       tap.kind = Tap::Kind::open_menu;
       return tap;
@@ -388,23 +391,54 @@ Tap Stream::tap_at(double fx, double fy) {
   return Tap{};
 }
 
-void Stream::set_shown(bool joined, bool on_tv) {
+bool Stream::touch_menu_locked() const {
+  // ADR 0048: a touch-only device (no Moonlight pad) on its own screen with an
+  // app in front. Its own Home takes taps, so it needs no way out.
+  return !joined_ && app_front_ && pads_ == 0;
+}
+
+void Stream::restart_marker_clock_locked() {
+  shown_at_ = std::chrono::steady_clock::now();
+  ring_at_ = shown_at_ + settings_.marker_words;
+  leave_hold_ = false;
+}
+
+void Stream::set_shown(bool joined, bool on_tv, bool app_front) {
   std::lock_guard lock(marker_mutex_);
-  if (joined != joined_ || on_tv != on_tv_) {
+  const bool had_menu = touch_menu_locked();
+  const bool moved = joined != joined_ || on_tv != on_tv_;
+  joined_ = joined;
+  on_tv_ = on_tv;
+  app_front_ = app_front;
+  if (moved) {
     // A different screen: the words start again, and a hold that was filling as
     // the device left has done its job.
-    shown_at_ = std::chrono::steady_clock::now();
-    ring_at_ = shown_at_ + settings_.marker_words;
-    leave_hold_ = false;
+    restart_marker_clock_locked();
     // Another screen has its own pointer somewhere this stream never saw: the
     // drawn one waits for the device's next mouse input there.
     pointer_shown_ = false;
     pointer_synced_ = false;
     pointer_x_ = 0.5;
     pointer_y_ = 0.5;
+  } else if (had_menu != touch_menu_locked()) {
+    // The badge appeared or went: its words and its dim wait start again.
+    restart_marker_clock_locked();
   }
-  joined_ = joined;
-  on_tv_ = on_tv;
+}
+
+void Stream::set_pad(int pad, bool present) {
+  if (pad < 0 || pad > 7) {
+    return;
+  }
+  std::lock_guard lock(marker_mutex_);
+  const bool had_menu = touch_menu_locked();
+  const auto bit = static_cast<std::uint8_t>(1u << pad);
+  pads_ = present ? static_cast<std::uint8_t>(pads_ | bit) : static_cast<std::uint8_t>(pads_ & ~bit);
+  if (had_menu != touch_menu_locked()) {
+    // A pad arriving hides the badge and one leaving brings it back, words and
+    // all, exactly as the badge's first appearance did.
+    restart_marker_clock_locked();
+  }
 }
 
 void Stream::show_pointer_locked() {
@@ -495,7 +529,7 @@ Frame Stream::marked(const Frame &frame, std::chrono::steady_clock::time_point n
       pointer_y = std::min(frame.height - 1, static_cast<int>(pointer_y_ * frame.height));
     }
     const auto since = std::chrono::duration_cast<std::chrono::milliseconds>(now - shown_at_);
-    state = marker_state(joined_, on_tv_, since, settings_.marker_words);
+    state = marker_state(joined_, on_tv_, since, settings_.marker_words, touch_menu_locked());
     fade = marker_fade_step(since, settings_.marker_words);
     const auto held = std::chrono::duration_cast<std::chrono::milliseconds>(now - leave_at_);
     if (leave_hold_ && held > leave_duration_ + kLeaveHoldGrace) {
