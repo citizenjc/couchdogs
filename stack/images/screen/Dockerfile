@@ -3,7 +3,7 @@
 # and the PipeWire every app on that screen plays through. The service that
 # runs it (compose `screen-tv`) supplies the command.
 
-# Gamescope 3.16.29 rebuilt from Fedora's own source package with three patches.
+# Gamescope 3.16.29 rebuilt from Fedora's own source package with four patches.
 # gamescope/pipewire-dequeue-lock.patch (ADR 0035): unpatched, a capture
 # consumer leaving or renegotiating can free the buffer Gamescope is about to
 # paint, and Gamescope crashes in radv (seen on device screens, core dumps
@@ -14,27 +14,33 @@
 # gamescope/pipewire-still-screen.patch (ADR 0035): a reader that connects to
 # a still screen gets a frame at once (unpatched it waited for the next change,
 # so a TV joining an idle device showed nothing for seconds).
+# gamescope/xtest-pointer-focus.patch (ADR 0035): a focus change or a popup
+# (a tooltip, a menu) leaves X's pointer where XTest put it (unpatched it
+# moved back to where Gamescope last saw it, so a device's clicks landed away
+# from the pointer its stream draws).
 # The dist tag marks the build as ours.
 FROM couchdogs-base:local AS gamescope
 RUN dnf -y install rpm-build dnf5-plugins && dnf clean all
 WORKDIR /build
-COPY gamescope/pipewire-dequeue-lock.patch gamescope/capture-without-overlay.patch gamescope/pipewire-still-screen.patch /build/
+COPY gamescope/pipewire-dequeue-lock.patch gamescope/capture-without-overlay.patch gamescope/pipewire-still-screen.patch gamescope/xtest-pointer-focus.patch /build/
 RUN set -eu; \
     dnf -y download --source --enablerepo=fedora-source gamescope-3.16.29-1.fc45; \
     rpm -i --define "_topdir /build/rpm" gamescope-3.16.29-1.fc45.src.rpm; \
     cp pipewire-dequeue-lock.patch rpm/SOURCES/couchdogs-pipewire-dequeue-lock.patch; \
     cp capture-without-overlay.patch rpm/SOURCES/couchdogs-capture-without-overlay.patch; \
     cp pipewire-still-screen.patch rpm/SOURCES/couchdogs-pipewire-still-screen.patch; \
-    sed -i '0,/^%description/s//Patch9001:      couchdogs-pipewire-dequeue-lock.patch\nPatch9002:      couchdogs-capture-without-overlay.patch\nPatch9003:      couchdogs-pipewire-still-screen.patch\n\n%description/' rpm/SPECS/gamescope.spec; \
+    cp xtest-pointer-focus.patch rpm/SOURCES/couchdogs-xtest-pointer-focus.patch; \
+    sed -i '0,/^%description/s//Patch9001:      couchdogs-pipewire-dequeue-lock.patch\nPatch9002:      couchdogs-capture-without-overlay.patch\nPatch9003:      couchdogs-pipewire-still-screen.patch\nPatch9004:      couchdogs-xtest-pointer-focus.patch\n\n%description/' rpm/SPECS/gamescope.spec; \
     grep -q '^Patch9001:' rpm/SPECS/gamescope.spec; \
     grep -q '^Patch9002:' rpm/SPECS/gamescope.spec; \
     grep -q '^Patch9003:' rpm/SPECS/gamescope.spec; \
+    grep -q '^Patch9004:' rpm/SPECS/gamescope.spec; \
     dnf -y builddep --define "dist .fc45" rpm/SPECS/gamescope.spec; \
-    rpmbuild --define "_topdir /build/rpm" --define "dist .fc45.couchdogs3" --nocheck -bb rpm/SPECS/gamescope.spec; \
+    rpmbuild --define "_topdir /build/rpm" --define "dist .fc45.couchdogs4" --nocheck -bb rpm/SPECS/gamescope.spec; \
     mkdir /rpms; \
     find rpm/RPMS -name '*.rpm' ! -name '*debug*' -exec cp {} /rpms/ \;; \
     ls /rpms; \
-    ls /rpms | grep -q '^gamescope-3.16.29-1.fc45.couchdogs3'
+    ls /rpms | grep -q '^gamescope-3.16.29-1.fc45.couchdogs4'
 
 FROM couchdogs-base:local
 
