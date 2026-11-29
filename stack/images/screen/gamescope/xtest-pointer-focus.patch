@@ -1,0 +1,94 @@
+Subject: xwm: keep X's pointer where it is on a focus change
+
+Couchdogs patch on Gamescope 3.16.29 (BSD-2-Clause, Valve), applied by
+stack/images/screen/Dockerfile when it rebuilds Fedora's source package.
+Draft for upstream: docs/upstream-drafts/gamescope-xtest-pointer-focus.md.
+
+On every input focus change, and every time an override-redirect window
+(a tooltip, a menu) comes or goes, determine_and_apply_focus re-enters the
+focus surface at the position wlserver keeps. A client that moves the
+pointer with XTest moves it inside Xwayland only, so that position is
+stale, and the enter moves X's pointer back to it: on a screen whose pointer
+only XTest drives, with an app in front, a popup jumped X's pointer from
+(680, 270) to (960, 540) on a 1920x1080 screen, and the next hover and click
+landed there instead of under the pointer the user saw. Gamescope now reads X's own pointer before it
+re-enters the surface, here and where a focus window's surface arrives late.
+
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -5072,6 +5072,41 @@
+ 	}
+ }
+ 
++// Where X's pointer is, relative to `w`, read from X itself. A client that
++// moves the pointer with XTest moves it inside Xwayland only, so the position
++// wlserver keeps (and re-sends to Xwayland on every focus change) goes stale,
++// and a focus change or a popup would move X's pointer back to it. Called
++// without the wlserver lock: XQueryPointer waits for Xwayland.
++static std::optional<std::pair<int, int>>
++x_pointer_in_window( steamcompmgr_win_t *w )
++{
++	if ( !w || w->type != steamcompmgr_win_type_t::XWAYLAND )
++		return std::nullopt;
++	xwayland_ctx_t *ctx = w->xwayland().ctx;
++	Window root, child;
++	int nRootX, nRootY, nWinX, nWinY;
++	unsigned int uMask;
++	if ( !XQueryPointer( ctx->dpy, ctx->root, &root, &child, &nRootX, &nRootY, &nWinX, &nWinY, &uMask ) )
++		return std::nullopt;
++	return std::make_pair( nRootX - w->GetGeometry().nX, nRootY - w->GetGeometry().nY );
++}
++
++// Re-enter `surface` at X's own pointer when it is known, so the enter does
++// not move X's pointer. wlserver lock held.
++static void
++mousefocus_at_x_pointer( struct wlr_surface *surface, std::optional<std::pair<int, int>> xPointer, int nX, int nY )
++{
++	if ( xPointer )
++	{
++		nX = xPointer->first;
++		nY = xPointer->second;
++		// wlserver_mousefocus keeps its own position when the surface is unchanged.
++		wlserver.mouse_surface_cursorx = nX;
++		wlserver.mouse_surface_cursory = nY;
++	}
++	wlserver_mousefocus( surface, nX, nY );
++}
++
+ static void
+ determine_and_apply_focus( global_focus_t *pFocus )
+ {
+@@ -5319,6 +5354,7 @@
+ 		{
+ 			if ( win_surface(pFocus->inputFocusWindow) != nullptr )
+ 			{
++				auto xPointer = x_pointer_in_window( pFocus->inputFocusWindow );
+ 				wlserver_lock();
+ 
+ 				wlserver_clear_dropdowns();
+@@ -5353,7 +5389,7 @@
+ 
+ 				if ( win_surface(pFocus->inputFocusWindow) != nullptr && pFocus->cursor )
+ 				{
+-					wlserver_mousefocus( pFocus->inputFocusWindow->main_surface(), pFocus->cursor->x(), pFocus->cursor->y() );
++					mousefocus_at_x_pointer( pFocus->inputFocusWindow->main_surface(), xPointer, pFocus->cursor->x(), pFocus->cursor->y() );
+ 					focus_log.debugf( "Setting mouse focus to: %s (%x)", pFocus->inputFocusWindow->debug_name(), pFocus->inputFocusWindow->id() );
+ 				}
+ 
+@@ -6389,6 +6425,7 @@
+ 	struct wlr_surface *current_surface = NULL;
+ 	struct wlr_surface *main_surface = NULL;
+ 
++	auto xPointer = x_pointer_in_window( w );
+ 	wlserver_lock();
+ 
+ 	if ( surfaceID )
+@@ -6414,7 +6451,7 @@
+ 		// If we already focused on our side and are handling this late,
+ 		// let wayland know now.
+ 		if ( w == pCurrentFocus->inputFocusWindow )
+-			wlserver_mousefocus( main_surface, INT32_MAX, INT32_MAX );
++			mousefocus_at_x_pointer( main_surface, xPointer, INT32_MAX, INT32_MAX );
+ 
+ 		steamcompmgr_win_t *keyboardFocusWindow = pCurrentFocus->inputFocusWindow;
+ 
