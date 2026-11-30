@@ -704,11 +704,12 @@ class Screens:
         """The pill's menu on a device's own stream: open it, or carry out the
         item the server sends back.
 
-        Joined, it is the join ring's menu (ADR 0033): Leave, then Close the
-        app in front when there is one. On its own screen with an app in front
-        and no pad (ADR 0048), it is the touch-only way out: Home, which is the
-        same go_home a Guide press gives and leaves the app running, then Close
-        the app. A Home on its own screen needs no menu: the shell takes taps.
+        Joined, it is the join ring's menu (ADR 0033): Back, Leave, then Close
+        the app in front when there is one. On its own screen with an app in
+        front and no pad (ADR 0048), it is the touch-only way out: Back, then
+        Home, which is the same go_home a Guide press gives and leaves the app
+        running, then Close the app. A Home on its own screen needs no menu: the
+        shell takes taps.
 
         The note of what was in front when it opened is why Close stops only
         that app: the front may change while the menu shows, and whatever is in

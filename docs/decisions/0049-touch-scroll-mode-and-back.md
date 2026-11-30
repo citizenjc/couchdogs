@@ -1,7 +1,6 @@
 # 0049: Touch scroll mode and Back in the touch menus
 
-Status: Accepted (owner, 2026-11-30). Proposed (2026-11-30, from the owner's
-"universal controls that always work for touch screens")
+Status: Accepted (owner, 2026-11-30).
 
 ## Context
 

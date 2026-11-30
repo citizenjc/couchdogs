@@ -28,10 +28,10 @@ window updates.
                               a remote's multi-tap key: the letters it
                               cycles through, the one it would type marked
     {"op": "menu", "items": [{"id": "leave", "text": "Leave"}], "seconds": 6}
-                              the join ring's menu, or the touch-only one on a
-                              device's own screen (Home then Close, ADR 0048):
-                              a chip per item, and each chip's box in the frame
-                              file for the server to hit-test
+                              the join ring's menu, or the touch menu on a
+                              device's own screen (Back, Home, Close; ADR 0048,
+                              ADR 0049): a chip per item, and each chip's box in
+                              the frame file for the server to hit-test
     {"op": "cancel"}          the progress is over; nothing left to show
     {"op": "clear"}           whatever shows goes
 

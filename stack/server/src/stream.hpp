@@ -154,7 +154,7 @@ StreamFactory real_stream_factory();
 /// or dismissed the shown menu (which also passes to the app).
 struct Tap {
   enum class Kind { pass, open_menu, item, dismiss } kind = Kind::pass;
-  /// The item id for Kind::item ("leave" or "close").
+  /// The item id for Kind::item ("back", "leave" or "close").
   std::string item;
 };
 
