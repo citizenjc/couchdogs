@@ -33,3 +33,6 @@ A mode applies from the next finger down, never mid-gesture, and a mode change
 stops any glide. Back is a single tap because a lone Escape held 1 s is Home.
 The badge menu keeps its rule (no pad, not joined; ADR 0048). Amends ADR 0028
 and ADR 0048.
+
+Amended by ADR 0051: in scroll mode an absolute pointer's left button stands in
+for one finger, because Moonlight Android sends swipes as `abs` with button 1.
