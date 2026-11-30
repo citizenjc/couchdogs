@@ -668,6 +668,127 @@ def test_scroll_mode_a_second_finger_lets_go_of_a_held_drag(x, clock):
     assert x.calls == [("button", 1, False)]
 
 
+# --- pointer as a finger: Moonlight Android --------------------------------
+
+def abs_down(inp, x=0.5, y=0.5, dev=None):
+    """Moonlight Android's one-finger swipe: abs, then button 1 down."""
+    extra = {} if dev is None else {"dev": dev}
+    feed(inp, op="abs", x=x, y=y, **extra)
+    feed(inp, op="button", button=1, down=True, **extra)
+
+
+def test_scroll_mode_abs_swipe_scrolls_and_never_presses(x, clock):
+    # Moonlight Android sends no touch ops: a swipe is abs moves with button 1
+    # held. In scroll mode that stands in for a finger, so no button is held.
+    inp = make(x, clock=clock)
+    feed(inp, op="touch-mode", mode="scroll")
+    abs_down(inp)
+    x.calls.clear()
+    feed(inp, op="abs", x=0.5, y=0.45)  # 5% up: one notch down
+    assert ("button", 1, True) not in x.calls
+    assert ("button", 5, True) in x.calls
+    feed(inp, op="button", button=1, down=False)
+
+
+def test_scroll_mode_abs_tap_clicks_at_the_landing_point(x, clock):
+    inp = make(x, clock=clock)
+    feed(inp, op="touch-mode", mode="scroll")
+    abs_down(inp)
+    x.calls.clear()
+    feed(inp, op="button", button=1, down=False)
+    assert x.calls == [("move_abs", 640, 360), ("button", 1, True), ("button", 1, False)]
+
+
+def test_scroll_mode_abs_hold_then_move_drags(x, clock):
+    # A slider is grabbed by holding still, exactly as with a real finger.
+    inp = make(x, clock=clock)
+    feed(inp, op="touch-mode", mode="scroll")
+    abs_down(inp)
+    x.calls.clear(); clock.now += 0.41; inp.tick()
+    assert x.calls == [("move_abs", 640, 360), ("button", 1, True)]
+    x.calls.clear(); feed(inp, op="abs", x=0.7, y=0.5)
+    assert x.calls == [("move_abs", 896, 360)]
+    feed(inp, op="button", button=1, down=False)
+
+
+def test_a_relative_pointer_keeps_its_button_in_scroll_mode(x, clock):
+    # A laptop mouse, or Moonlight's trackpad mode: rel means a real pointer, so
+    # its button stays a button even in a watch app.
+    inp = make(x, clock=clock)
+    feed(inp, op="touch-mode", mode="scroll")
+    feed(inp, op="rel", dx=5, dy=0)
+    x.calls.clear()
+    feed(inp, op="button", button=1, down=True)
+    feed(inp, op="rel", dx=5, dy=0)
+    feed(inp, op="button", button=1, down=False)
+    assert x.calls == [("button", 1, True), ("move_rel", 5, 0), ("button", 1, False)]
+
+
+def test_an_absolute_pointer_in_drag_mode_is_unchanged(x, clock):
+    # Games keep the plain held button, whatever the pointer kind.
+    inp = make(x, clock=clock)
+    feed(inp, op="touch-mode", mode="drag")
+    abs_down(inp)
+    x.calls.clear()
+    feed(inp, op="abs", x=0.5, y=0.6)
+    feed(inp, op="button", button=1, down=False)
+    assert x.calls == [("move_abs", 640, 432), ("button", 1, False)]
+
+
+def test_release_ends_a_pointer_finger(x, clock):
+    inp = make(x, clock=clock)
+    feed(inp, op="touch-mode", mode="scroll")
+    abs_down(inp)
+    feed(inp, op="abs", x=0.5, y=0.6)  # a scroll
+    x.calls.clear()
+    feed(inp, op="release")
+    assert not any(call == ("button", 1, True) for call in x.calls)
+    # The finger is gone: a later abs is a plain move, and a button up is not
+    # sent because the press never reached X.
+    x.calls.clear()
+    feed(inp, op="abs", x=0.2, y=0.2)
+    feed(inp, op="button", button=1, down=False)
+    assert x.calls == [("move_abs", 256, 144)]
+
+
+def test_release_lets_go_of_a_pointer_finger_drag(x, clock):
+    inp = make(x, clock=clock)
+    feed(inp, op="touch-mode", mode="scroll")
+    abs_down(inp)
+    clock.now += 0.41; inp.tick()  # the hold: the button is really down now
+    x.calls.clear()
+    feed(inp, op="release")
+    assert ("button", 1, False) in x.calls
+
+
+def test_a_pointer_swipe_glides_like_a_finger(x, clock):
+    inp = make(x, clock=clock)
+    feed(inp, op="touch-mode", mode="scroll")
+    abs_down(inp)
+    for step in range(3):
+        clock.now += 0.01
+        feed(inp, op="abs", x=0.5, y=0.5 - 0.05 * (step + 1))
+    feed(inp, op="button", button=1, down=False)
+    x.calls.clear()
+    for _ in range(5):
+        clock.now += screen_input.GLIDE_STEP_S
+        inp.tick()
+    assert any(call == ("button", 5, True) for call in x.calls)
+
+
+def test_two_devices_keep_their_own_pointer_fingers(x, clock):
+    # A release of one device must not end the other's pointer-finger.
+    inp = make(x, clock=clock)
+    feed(inp, op="touch-mode", mode="scroll")
+    abs_down(inp, dev="phone")
+    abs_down(inp, dev="handheld")
+    feed(inp, op="release", dev="phone")
+    x.calls.clear()
+    feed(inp, op="abs", x=0.5, y=0.45, dev="handheld")
+    assert ("button", 5, True) in x.calls
+    assert ("button", 1, True) not in x.calls
+
+
 def test_drag_mode_never_fires_the_hold_on_a_tick(x, clock):
     # Drag mode has no hold timer: a still finger is neither a click nor a drag
     # until the finger moves or lifts.

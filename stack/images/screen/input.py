@@ -23,6 +23,14 @@ cancel the other's drag. A datagram without `dev` is the empty device, which is
 what a test or an older server sends. `touch-mode` is the screen's, not a
 device's: one app is in front of all of them.
 
+Moonlight Android sends no `touch` ops: its native touch passthrough is off, so
+a one-finger swipe arrives as `abs` moves with button 1 held. In scroll mode an
+absolute pointer's left button therefore stands in for one finger: button 1 down
+at the device's last `abs` position is a finger down, `abs` while held is a
+finger move, and button 1 up is a finger up (ADR 0051). A device whose most
+recent pointer op was `rel` (a laptop mouse, Moonlight's trackpad mode) keeps
+its plain buttons.
+
 Events are injected with XTest into the screen's Xwayland, because device
 screens run Gamescope's headless backend, which has no libinput: a uinput mouse
 or touchscreen never reaches the X apps there. The whole point of touch is
@@ -142,6 +150,9 @@ QUEUE_LIMIT = 512
 # a stale one is worse than none. Everything else (button, key, text, touch,
 # release) is state, and dropping it leaves it held in the app.
 MOVE_OPS = frozenset({"rel", "abs", "scroll", "hscroll"})
+# The one finger an absolute pointer's left button stands in for in scroll mode.
+# A string, so it cannot be confused with a touchscreen's integer pointer id.
+POINTER_FINGER = "pointer"
 
 # An app with its own compositor inside (Steam's nested Gamescope, ADR 0021)
 # names that compositor's X display in this property on its window here. The
@@ -848,23 +859,56 @@ class Input:
         x, y = number(op.get("x")), number(op.get("y"))
         if x is None or y is None:
             return
+        device = self.device(op.get("dev"))
+        # Remembered per device: two devices share the one X pointer, but a
+        # pointer-finger must land where its own device's last abs was.
+        device.pointer_absolute = True
         self.refresh_size()
-        self.move_abs(min(max(x, 0.0), 1.0) * self.width, min(max(y, 0.0), 1.0) * self.height)
+        x = min(max(x, 0.0), 1.0) * self.width
+        y = min(max(y, 0.0), 1.0) * self.height
+        device.pointer_at = (x, y)
+        if device.pointer_finger:
+            # While the button is held it is a finger, so this moves the finger
+            # (which scrolls, drags or glides) instead of the plain pointer.
+            device.touch.move(POINTER_FINGER, x, y)
+        else:
+            self.move_abs(x, y)
 
     def _op_rel(self, op):
         dx, dy = integer(op.get("dx")), integer(op.get("dy"))
         if dx is None or dy is None:
             return
+        # A relative pointer is a real mouse or Moonlight's trackpad mode: its
+        # button stays a button, even in scroll mode (ADR 0051).
+        device = self.device(op.get("dev"))
+        device.pointer_absolute = False
         self.backend.move_rel(dx, dy)
         x = min(max(self.pointer[0] + dx, 0.0), self.width - 1.0)
         y = min(max(self.pointer[1] + dy, 0.0), self.height - 1.0)
         self.pointer = (x, y)
+        device.pointer_at = (x, y)
 
     def _op_button(self, op):
         device = self.device(op.get("dev"))
         button = integer(op.get("button"))
         down = op.get("down")
         if button not in BUTTONS or not isinstance(down, bool):
+            return
+        # A pointer-finger ends even if the mode changed under it: its gesture
+        # keeps the mode it started in.
+        if button == 1 and device.pointer_finger:
+            if down:
+                return  # a duplicate press is not a second finger
+            device.pointer_finger = False
+            device.touch.up(POINTER_FINGER)
+            return
+        if button == 1 and down and self.touch_mode == "scroll" and device.pointer_absolute:
+            # The press waits for the gesture to decide: a swipe must scroll with
+            # no button held, and a tap still clicks where the finger landed.
+            device.pointer_finger = True
+            for other in self.devices.values():
+                other.touch.stop_glide()
+            device.touch.down(POINTER_FINGER, *device.pointer_at)
             return
         if down:
             device.press_button(BUTTONS[button])
@@ -958,6 +1002,11 @@ class Device:
         self.scroll_v = 0.0  # Moonlight scroll units held back
         self.scroll_h = 0.0
         self.touch = Touch(self)
+        # Whether the most recent pointer op was abs, and where it put the
+        # pointer: in scroll mode button 1 then stands in for a finger there.
+        self.pointer_absolute = False
+        self.pointer_at = (0.0, 0.0)
+        self.pointer_finger = False
 
     @property
     def width(self):
@@ -998,6 +1047,7 @@ class Device:
     def release(self) -> None:
         """This device's buttons and keys, and its gesture: what a device that
         leaves or switches screen must not leave held in an app."""
+        self.pointer_finger = False
         self.touch.cancel()
         for button in sorted(self.buttons):
             self.release_button(button)
