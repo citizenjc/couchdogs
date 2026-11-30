@@ -573,6 +573,99 @@ def test_a_second_down_for_a_finger_restarts_the_gesture(inp, x):
     assert x.calls == [("move_abs", 1024, 576), ("button", 1, True), ("button", 1, False)]
 
 
+# --- touch modes: one-finger scroll in watch apps ---------------------------
+
+def test_touch_mode_starts_as_drag(inp):
+    assert inp.touch_mode == "drag"
+
+def test_touch_mode_takes_scroll_and_drag_only(inp):
+    feed(inp, op="touch-mode", mode="scroll")
+    assert inp.touch_mode == "scroll"
+    feed(inp, op="touch-mode", mode="swipe")
+    assert inp.touch_mode == "scroll"  # ignored
+    feed(inp, op="touch-mode", mode="drag")
+    assert inp.touch_mode == "drag"
+
+def test_a_touch_mode_datagram_is_never_dropped():
+    assert not screen_input.droppable(b'{"op":"touch-mode","mode":"scroll"}')
+
+def test_scroll_mode_one_finger_swipe_scrolls_and_never_presses(x, clock):
+    inp = make(x, clock=clock)
+    feed(inp, op="touch-mode", mode="scroll")
+    feed(inp, op="touch", id=1, event="down", x=0.5, y=0.5)
+    x.calls.clear()
+    feed(inp, op="touch", id=1, event="move", x=0.5, y=0.45)  # 5% up: one notch down
+    assert ("button", 1, True) not in x.calls
+    assert ("button", 5, True) in x.calls
+
+def test_scroll_mode_tap_is_a_click_at_the_landing_point(x, clock):
+    inp = make(x, clock=clock)
+    feed(inp, op="touch-mode", mode="scroll")
+    feed(inp, op="touch", id=1, event="down", x=0.5, y=0.5)
+    x.calls.clear()
+    feed(inp, op="touch", id=1, event="up", x=0.5, y=0.5)
+    assert x.calls == [("move_abs", 640, 360), ("button", 1, True), ("button", 1, False)]
+
+def test_scroll_mode_hold_then_drag_presses_on_time(x, clock):
+    inp = make(x, clock=clock)
+    feed(inp, op="touch-mode", mode="scroll")
+    feed(inp, op="touch", id=1, event="down", x=0.5, y=0.5)
+    x.calls.clear(); clock.now += 0.41; inp.tick()
+    assert x.calls == [("move_abs", 640, 360), ("button", 1, True)]
+    x.calls.clear(); feed(inp, op="touch", id=1, event="move", x=0.7, y=0.5)
+    assert x.calls == [("move_abs", 896, 360)]
+
+def test_a_hold_then_lift_is_one_click(x, clock):
+    inp = make(x, clock=clock)
+    feed(inp, op="touch-mode", mode="scroll")
+    feed(inp, op="touch", id=1, event="down", x=0.5, y=0.5)
+    x.calls.clear(); clock.now += 0.41; inp.tick()
+    feed(inp, op="touch", id=1, event="up", x=0.5, y=0.5)
+    assert x.calls.count(("button", 1, True)) == 1
+    assert x.calls.count(("button", 1, False)) == 1
+
+def test_a_mode_change_applies_from_the_next_gesture(x, clock):
+    inp = make(x, clock=clock)
+    feed(inp, op="touch", id=1, event="down", x=0.5, y=0.5)  # a gesture in drag mode
+    feed(inp, op="touch-mode", mode="scroll")
+    x.calls.clear()
+    feed(inp, op="touch", id=1, event="move", x=0.5, y=0.6)  # past the slop: still a drag
+    assert ("button", 1, True) in x.calls
+
+def test_drag_mode_is_unchanged(x, clock):
+    inp = make(x, clock=clock)
+    feed(inp, op="touch-mode", mode="drag")
+    feed(inp, op="touch", id=1, event="down", x=0.5, y=0.5)
+    x.calls.clear()
+    feed(inp, op="touch", id=1, event="move", x=0.5, y=0.6)  # 72 px: past the slop
+    assert x.calls == [("move_abs", 640, 360), ("button", 1, True), ("move_abs", 640, 432)]
+    x.calls.clear()
+    feed(inp, op="touch", id=1, event="move", x=0.5, y=0.7)
+    assert x.calls == [("move_abs", 640, 504)]  # follows, still held
+    x.calls.clear()
+    feed(inp, op="touch", id=1, event="up", x=0.5, y=0.7)
+    assert x.calls == [("button", 1, False)]
+
+def test_scroll_mode_two_fingers_still_scroll(x, clock):
+    inp = make(x, clock=clock)
+    feed(inp, op="touch-mode", mode="scroll")
+    feed(inp, op="touch", id=1, event="down", x=0.5, y=0.5)
+    feed(inp, op="touch", id=2, event="down", x=0.6, y=0.5)
+    x.calls.clear()
+    feed(inp, op="touch", id=1, event="move", x=0.5, y=0.45)
+    feed(inp, op="touch", id=2, event="move", x=0.6, y=0.45)
+    assert ("button", 1, True) not in x.calls
+    assert ("button", 5, True) in x.calls
+
+def test_scroll_mode_a_second_finger_lets_go_of_a_held_drag(x, clock):
+    inp = make(x, clock=clock)
+    feed(inp, op="touch-mode", mode="scroll")
+    feed(inp, op="touch", id=1, event="down", x=0.5, y=0.5)
+    clock.now += 0.41; inp.tick()
+    x.calls.clear()
+    feed(inp, op="touch", id=2, event="down", x=0.7, y=0.5)
+    assert x.calls == [("button", 1, False)]
+
 # --- one screen, two devices -------------------------------------------------
 
 def test_two_devices_keep_their_own_fingers(inp, x):

@@ -13,13 +13,15 @@ watching (beside that screen's `pipewire-0`):
     {"op":"key","vk":65,"down":true}              a Windows virtual-key code
     {"op":"text","text":"hello"}                  up to 32 characters
     {"op":"touch","id":1,"event":"down","x":0.5,"y":0.5}
+    {"op":"touch-mode","mode":"scroll"}           one-finger swipes scroll, not drag
     {"op":"release"}                              let go of that device's buttons and keys
 
-Every datagram also carries `"dev":"<device id>"` (M1): one screen can have two
+Every device's datagram also carries `"dev":"<device id>"` (M1): one screen can have two
 devices on it (a handheld and a phone joined to the TV), and each keeps its own
 gesture, held keys, held buttons and scroll remainder, so one leaving does not
 cancel the other's drag. A datagram without `dev` is the empty device, which is
-what a test or an older server sends.
+what a test or an older server sends. `touch-mode` is the screen's, not a
+device's: one app is in front of all of them.
 
 Events are injected with XTest into the screen's Xwayland, because device
 screens run Gamescope's headless backend, which has no libinput: a uinput mouse
@@ -71,6 +73,9 @@ NOTCH = 120
 SLOP = 0.015
 # Scrolling: one notch per this fraction of the screen's height (and width).
 SCROLL_STEP = 0.05
+# In scroll mode a finger held still this long before it moves starts a drag
+# instead of a scroll, so a slider (a player's seek bar) can be grabbed.
+HOLD_S = 0.4
 # How long a spare keycode keeps its keysym after the last text: clients fetch the
 # keymap asynchronously, so reverting in the same burst as the press lost the
 # character (I2).
@@ -563,13 +568,15 @@ class Input:
     that is a device's own is per dev: buttons, held keys, scroll remainders and
     the touch gesture (M1). Two devices on one screen (a handheld and a phone
     joined to the TV) must not share a gesture, and one leaving must not let go of
-    the other's drag.
+    the other's drag. The touch mode is the screen's too: one app is in front of
+    every device, and a gesture keeps the mode it started with.
     """
 
     def __init__(self, backend, clock=None, sleep=None):
         self.backend = backend
         self.clock = clock or time.monotonic
         self.sleep = sleep or time.sleep
+        self.touch_mode = "drag"
         self.width, self.height = backend.screen_size()
         self.size_checked = -math.inf
         self.pointer = (self.width / 2.0, self.height / 2.0)
@@ -770,7 +777,8 @@ class Input:
     def tick(self) -> None:
         """Work that is due with no datagram: the spare mappings go back after
         SPARE_HOLD_S without text, never in the same burst as the press, and a
-        dead key a new keymap dropped is mapped again before anyone types."""
+        dead key a new keymap dropped is mapped again before anyone types. A
+        finger held still in scroll mode starts its drag here, on time."""
         now = self.clock()
         if self.spare_deadline is not None and now >= self.spare_deadline:
             self.clear_spares()
@@ -778,6 +786,8 @@ class Input:
             self.dead_checked = now
             for mark, code in self.dead_keycodes.items():
                 self.ensure_dead_key(mark, code)
+        for device in list(self.devices.values()):
+            device.touch.tick(now)
 
     def clear_spares(self) -> None:
         self.spare_deadline = None
@@ -791,7 +801,10 @@ class Input:
         """One datagram as a JSON object: True when it was understood."""
         self.tick()
         name = op.get("op")
-        handler = getattr(self, "_op_" + name, None) if isinstance(name, str) else None
+        # A handler name cannot hold a hyphen, so touch-mode maps to _op_touch_mode.
+        handler = None
+        if isinstance(name, str):
+            handler = getattr(self, "_op_" + name.replace("-", "_"), None)
         if handler is None:
             return False
         handler(op)
@@ -855,6 +868,13 @@ class Input:
         device = self.device(op.get("dev"))
         for char in text[:MAX_TEXT]:
             self.type_char(device, char)
+
+    def _op_touch_mode(self, op):
+        # Anything but the two modes is ignored, so a newer runner cannot put the
+        # daemon into a gesture it does not know.
+        mode = op.get("mode")
+        if mode in ("scroll", "drag"):
+            self.touch_mode = mode
 
     def _op_touch(self, op):
         device = self.device(op.get("dev"))
@@ -951,13 +971,17 @@ class Device:
 class Touch:
     """Fingers on the screen as a click, a drag or a scroll.
 
-    One finger: the pointer goes where it lands and nothing is pressed. If it
-    moves more than SLOP of the diagonal the button goes down at the landing
-    point and the pointer follows (a drag). If it lifts first, that point is a
-    click. A second finger makes the gesture a scroll: two fingers' average
-    movement turns into wheel notches, natural direction (fingers up scroll
-    down), and a button already down goes up first. So a scroll never starts
-    with a click in the app.
+    One finger: the pointer goes where it lands and nothing is pressed. What a
+    move past SLOP of the diagonal does depends on the mode the gesture started
+    in (the screen's touch mode, fixed at the first finger down). In drag mode the
+    button goes down at the landing point and the pointer follows (a drag); in
+    scroll mode the movement turns into wheel notches through the same conversion
+    two fingers use. If the finger lifts before it moves, that point is a click.
+    In scroll mode a finger held still for HOLD_S starts a drag at the landing
+    point instead, so a slider can be grabbed. A second finger makes the gesture
+    a scroll in either mode: two fingers' average movement turns into wheel
+    notches, natural direction (fingers up scroll down), and a button already
+    down goes up first. So a scroll never starts with a click in the app.
     """
 
     def __init__(self, owner):
@@ -968,6 +992,8 @@ class Touch:
         self.anchor = (0.0, 0.0)
         self.pressed = False
         self.scrolling = False
+        self.mode = "drag"  # the screen's touch mode when this gesture started
+        self.landed = 0.0
 
     def _diagonal(self):
         return math.hypot(self.owner.width, self.owner.height)
@@ -988,6 +1014,10 @@ class Touch:
         if self.primary is None:
             self.primary = finger
             self.start = (x, y)
+            # The mode is the screen's, and it is read once: a touch-mode change
+            # applies to the next gesture, never to one already in progress.
+            self.mode = self.owner.owner.touch_mode
+            self.landed = self.owner.owner.clock()
             self.owner.move_abs(x, y)
             return
         # Second finger: a scroll, never a click, and whatever the first finger
@@ -1014,10 +1044,31 @@ class Touch:
             return
         if math.hypot(x - self.start[0], y - self.start[1]) < SLOP * self._diagonal():
             return
+        if self.mode == "scroll":
+            # The swipe scrolls from where the finger landed, so the movement that
+            # crossed the slop counts too; no button is pressed.
+            self.scrolling = True
+            self.anchor = self.start
+            return self._scroll()
         self.owner.move_abs(*self.start)
         self.owner.press_button(1)
         self.pressed = True
         self.owner.move_abs(x, y)
+
+    def tick(self, now: float) -> None:
+        """A still finger in scroll mode becomes a drag after HOLD_S: the button
+        goes down at the landing point without waiting for a move, so a slider
+        grabs where the finger is. Drag mode has no hold timer."""
+        if self.mode != "scroll" or self.pressed or self.scrolling:
+            return
+        if self.primary is None or now - self.landed < HOLD_S:
+            return
+        x, y = self.fingers.get(self.primary, self.start)
+        if math.hypot(x - self.start[0], y - self.start[1]) >= SLOP * self._diagonal():
+            return
+        self.owner.move_abs(*self.start)
+        self.owner.press_button(1)
+        self.pressed = True
 
     def up(self, finger):
         if finger not in self.fingers:
