@@ -133,6 +133,21 @@ TYPE_SEND_TIMEOUT = 2.0
 # The keys the page offers, as Windows virtual-key codes (the daemon's map).
 TYPE_KEYS = {"enter": 0x0D, "backspace": 0x08, "tab": 0x09, "escape": 0x1B,
              "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28}
+
+
+def screen_run_dir(env: Mapping[str, str], root: Path, screen: str) -> Path:
+    """The run directory the runner shares with `screen`'s container.
+
+    The TV's is tv-run (or TV_RUN_DIR), mounted into the runner; a device
+    screen's is under SCREENS_DIR. One rule for every socket beside it."""
+    return Path(env.get("TV_RUN_DIR") or TV_RUN_DIR) if screen == "tv" else root / screen / "run"
+
+
+def input_socket(env: Mapping[str, str], root: Path, screen: str) -> Path:
+    """The screen's couchdogs-input socket (ADR 0028), beside its pill."""
+    return screen_run_dir(env, root, screen) / INPUT_SOCKET
+
+
 # Settings > Resolution (ADR 0034), in the TV's run directory: the runner
 # writes the picked size, the screen writes the size it runs and the TV's modes.
 PICTURE_FILE = "picture-size"
@@ -1280,7 +1295,8 @@ class Screens:
             return found
         runner = Runner(self.env, self.docker, self._screen(device), self.padd,
                         clock=self.clock, screen_id=device, budget_lock=self.budget_lock,
-                        installer=self.installer)
+                        installer=self.installer,
+                        input_socket=input_socket(self.env, self.root, device))
         runner.join_ok = lambda on, d=device: self._join_ok(d, on)
         runner.on_shown = lambda d=device: self.hint(d)
         runner.notify = lambda text, d=device: self.toast(d, text)
@@ -1561,9 +1577,7 @@ class Screens:
         """The pill daemon's socket for `screen`: in the run directory the runner
         shares with that screen's container (SCREENS_DIR for a device screen,
         tv-run for the TV)."""
-        run_dir = (Path(self.env.get("TV_RUN_DIR") or TV_RUN_DIR) if screen == "tv"
-                   else self.root / screen / "run")
-        return run_dir / PILL_SOCKET
+        return screen_run_dir(self.env, self.root, screen) / PILL_SOCKET
 
     def notify(self, screen: str, message: dict) -> bool:
         """Draw one notice on `screen` (its own output only, never the picture
@@ -1625,9 +1639,7 @@ class Screens:
                 raise NoSuchScreen("that screen is not open")
         elif not self.tv_present:
             raise NoSuchScreen("this install has no TV")
-        run_dir = (Path(self.env.get("TV_RUN_DIR") or TV_RUN_DIR) if screen == "tv"
-                   else self.root / screen / "run")
-        path = str(run_dir / INPUT_SOCKET)
+        path = str(input_socket(self.env, self.root, screen))
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
         sock.settimeout(TYPE_SEND_TIMEOUT)
         try:

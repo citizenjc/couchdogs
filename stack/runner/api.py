@@ -225,6 +225,7 @@ import threading
 import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 from dockerapi import Docker, DockerError
 from focus import Screen
@@ -233,8 +234,8 @@ from bluetooth import ADDRESS as BT_ADDRESS, Bluetooth
 from install import DEFAULT_STATE_DIR, InstallError, Installer
 from runner import (APPS_DIR, HouseholdConflict, PaddClient, Runner, RunnerBusy, RunnerError, StoreBusy,
                     WrongCode, log, tv_on)
-from screens import (TV_SCREEN, NoSuchScreen, ScreenError, ScreenNotReady, Screens,
-                     ScreenUnavailable)
+from screens import (SCREENS_DIR, TV_SCREEN, NoSuchScreen, ScreenError, ScreenNotReady, Screens,
+                     ScreenUnavailable, input_socket)
 
 MIN_TOKEN = 16
 SCREEN_CONTAINER = TV_SCREEN
@@ -838,7 +839,9 @@ def main():
     installer = Installer(env, docker, store=store)
     try:
         runner = Runner(env, docker, Screen(env.get("DISPLAY") or ":0"), padd,
-                        budget_lock=budget_lock, installer=installer, store=store)
+                        budget_lock=budget_lock, installer=installer, store=store,
+                        input_socket=input_socket(
+                            env, Path(env.get("SCREENS_DIR") or SCREENS_DIR), "tv"))
         screens = Screens(env, docker, padd, budget_lock=budget_lock, tv=runner,
                           installer=installer)
     except RunnerError as e:
