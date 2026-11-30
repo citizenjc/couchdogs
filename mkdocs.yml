@@ -25,6 +25,11 @@ theme:
     - search.suggest
     - content.code.copy
 
+# Visit counter (ADR 0054): GoatCounter, no cookies, no personal data.
+# The site code is public by design (it is in every page's script tag).
+extra:
+  goatcounter: couchdogs
+
 extra_css:
   - assets/site.css
 

@@ -448,7 +448,7 @@ cd ~/couchdogs &amp;&amp; docker compose up -d</span></div>
 
 <footer>
   <div class="wrap">
-    <span>Couchdogs · GPL-3.0-or-later</span>
+    <span>Couchdogs · GPL-3.0-or-later · <a href="faq/#before-you-install">Visits counted without cookies</a></span>
     <nav>
       <a href="install/">Docs</a>
       <a href="faq/">FAQ</a>
@@ -477,5 +477,7 @@ cd ~/couchdogs &amp;&amp; docker compose up -d</span></div>
     });
   });
 </script>
+{#- Visit counter (ADR 0054); main.html carries the same tag. -#}
+{% if config.extra.goatcounter %}<script data-goatcounter="https://{{ config.extra.goatcounter }}.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>{% endif %}
 </body>
 </html>

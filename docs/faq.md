@@ -20,6 +20,9 @@ Not in the store. On Linux these play only in a browser, mostly at reduced quali
 **What does it cost?**
 Nothing. Couchdogs is free software ([GPL-3.0-or-later](https://github.com/citizenjc/couchdogs/blob/main/LICENSE)). If it is useful to you, you can [sponsor it](https://github.com/sponsors/citizenjc).
 
+**Does this website count visits?**
+Yes, with [GoatCounter](https://www.goatcounter.com/): a count of page views, where visitors came from, and screen size. No cookies, no personal data, nothing shared with advertisers. Couchdogs itself, on your server, tracks nothing.
+
 ## Everyday use
 
 **How do I get back home?**

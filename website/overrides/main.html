@@ -12,3 +12,8 @@
   <meta property="og:image:height" content="640">
   <meta name="twitter:card" content="summary_large_image">
 {% endblock %}
+{#- Visit counter (ADR 0054); home.html carries the same tag. -#}
+{% block scripts %}
+  {{ super() }}
+  {% if config.extra.goatcounter %}<script data-goatcounter="https://{{ config.extra.goatcounter }}.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>{% endif %}
+{% endblock %}
