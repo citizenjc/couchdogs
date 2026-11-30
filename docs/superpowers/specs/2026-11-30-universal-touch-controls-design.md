@@ -61,7 +61,7 @@ Choosing it sends one Escape press and release to the front app through that scr
 - **Back in the shell.** Shown there too: it does what a remote's Back does in the shell, so every screen has the same menu.
 - **Timers.** The hold and the glide run off the daemon's own worker loop (`tick()`), waiting a short step instead of `WORKER_TICK_S` while one is pending. No extra thread: XTest stays on one connection.
 - **The hold fires on time.** After the hold the button goes down at the landing point, without waiting for a move, so a slider grabs where the finger is. A hold that ends in a lift with no move is still a click.
-- **Mode changes.** A `touch-mode` message stops any glide, and is never dropped when the queue is full (added to the non-droppable set). The mode is per screen, shared by every device on it. An app with no recipe gets `drag`.
+- **Mode changes.** A `touch-mode` message that changes the mode stops any glide (the runner repeats the mode on every reconcile pass, so an unchanged mode must not), and is never dropped when the queue is full (added to the non-droppable set). The mode is per screen, shared by every device on it. An app with no recipe gets `drag`.
 
 ## Left to the builder
 
