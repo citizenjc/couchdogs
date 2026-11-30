@@ -81,7 +81,7 @@ def test_touch_mode_starts_as_drag(inp):
 
 def test_touch_mode_takes_scroll_and_drag_only(inp):
     feed(inp, op="touch-mode", mode="scroll"); assert inp.touch_mode == "scroll"
-    assert feed(inp, op="touch-mode", mode="swipe") in (False, None) or inp.touch_mode == "scroll"
+    feed(inp, op="touch-mode", mode="swipe"); assert inp.touch_mode == "scroll"  # ignored
 
 def test_a_touch_mode_datagram_is_never_dropped():
     assert not screen_input.droppable(b'{"op":"touch-mode","mode":"scroll"}')
