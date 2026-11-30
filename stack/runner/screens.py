@@ -165,12 +165,12 @@ TV_HINT_TEXT = "Hold Guide for Home"
 HINT_SECONDS = 6
 # The notice's own bound, as the daemon checks it too.
 NOTICE_SECONDS = 60
-# The pill's menu on a device's own stream (ADR 0033, 0048): the same bounds
-# the daemon takes in overlay.message. A joined device gets Leave then Close
-# <App>; a touch-only one on its own screen gets Home then Close <App>. The
-# format leaves room for four.
+# The pill's menu on a device's own stream (ADR 0033, 0048, 0049): the same
+# bounds the daemon takes in overlay.message. Back is always first; a joined
+# device gets Leave, then Close <App> when an app is in front; a touch-only one
+# on its own screen gets Home then Close <App>. The format leaves room for four.
 MENU_SECONDS = 6
-MENU_IDS = ("leave", "close", "home")
+MENU_IDS = ("back", "leave", "close", "home")
 MAX_MENU_ITEMS = 4
 MAX_MENU_TEXT = 40
 CLOSE_PREFIX = "Close "
@@ -731,7 +731,8 @@ class Screens:
                     app_id, title = None, None
                 if app_id is None or app_id == VIEWER_APP:
                     raise ScreenError("nothing is in front of this device's screen")
-                items = [{"id": "home", "text": "Home"},
+                items = [{"id": "back", "text": "Back"},
+                         {"id": "home", "text": "Home"},
                          {"id": "close", "text": close_text(title or app_id)}]
                 with self._lock:
                     self._menus[device] = {"screen": device, "app_id": app_id}
@@ -747,15 +748,15 @@ class Screens:
             if app_id == VIEWER_APP:
                 # Another device's picture is not this screen's app to close.
                 app_id = None
-            items = [{"id": "leave", "text": "Leave"}]
+            items = [{"id": "back", "text": "Back"}, {"id": "leave", "text": "Leave"}]
             if app_id is not None:
                 items.append({"id": "close", "text": close_text(title or app_id)})
             with self._lock:
                 self._menus[device] = {"screen": screen, "app_id": app_id}
             self.notify(device, {"op": "menu", "items": items, "seconds": MENU_SECONDS})
             return self.home(device)
-        if item not in ("leave", "close", "home", "dismiss"):
-            raise ScreenError('item must be "leave", "close", "home" or "dismiss"')
+        if item not in ("back", "leave", "close", "home", "dismiss"):
+            raise ScreenError('item must be "back", "leave", "close", "home" or "dismiss"')
         with self._lock:
             note = self._menus.pop(device, None)
             joined = self._joins.get(device)
@@ -770,6 +771,16 @@ class Screens:
             # ADR 0048: exactly a Guide press on the device's own screen, so the
             # app keeps running and only the shell comes back.
             return self.go_home(device)
+        if item == "back":
+            # ADR 0049: one Escape tap, the remote's Back key, to the screen the
+            # menu was opened for. No note (a runner restart) means no screen to
+            # tap, so only the clear above happens.
+            if note is not None:
+                try:
+                    self._send_input(note["screen"], _typing({"key": "escape"}))
+                except ScreenUnavailable:
+                    pass  # already logged by _send_input; Back must not fail
+            return self.home(device)
         if note is None:
             return self.home(device)
         if item == "close" and note["app_id"] is not None:
@@ -1639,6 +1650,12 @@ class Screens:
                 raise NoSuchScreen("that screen is not open")
         elif not self.tv_present:
             raise NoSuchScreen("this install has no TV")
+        return {"sent": self._send_input(screen, datagrams)}
+
+    def _send_input(self, screen: str, datagrams: list[dict]) -> int:
+        """Sends the datagrams to `screen`'s couchdogs-input socket and answers
+        how many. Shared by typing and the menu's Back, so both take the same
+        path and dev name."""
         path = str(input_socket(self.env, self.root, screen))
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
         sock.settimeout(TYPE_SEND_TIMEOUT)
@@ -1651,7 +1668,7 @@ class Screens:
             raise ScreenUnavailable("that screen is not taking typing right now") from None
         finally:
             sock.close()
-        return {"sent": len(datagrams)}
+        return len(datagrams)
 
     def volume(self, change) -> dict:
         """POST /volume {change: up|down|mute}: the TV's own volume, from a

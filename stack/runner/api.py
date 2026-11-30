@@ -178,11 +178,12 @@ A remote device's own screen (M6a, screens.py; the server calls these):
                                       household change also toasts the TV
   POST /screens/<device>/notify       as the bare /notify, for that screen
   POST /screens/<device>/menu         {} opens the menu on that device: the
-                                      join ring's (Leave, then Close <App>
+                                      join ring's (Back, Leave, then Close <App>
                                       when the joined screen has one in front),
                                       or on its own screen the touch-only one
-                                      (Home, then Close <App>; ADR 0048);
-                                      {"item": "leave"|"close"|"home"|"dismiss"}
+                                      (Back, Home, then Close <App>; ADR 0048,
+                                      0049); {"item":
+                                      "back"|"leave"|"close"|"home"|"dismiss"}
                                       does that item or clears the menu, and
                                       answers that device's home (ADR 0033)
   GET  /screens/<device>/source       {"screen", "pipewire", "front"} the

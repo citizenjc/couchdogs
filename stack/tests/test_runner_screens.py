@@ -2873,17 +2873,19 @@ def joined_pair(screens, front=None, app="es-de"):
     screens.join(DEVICE, OTHER)
 
 
-def test_menu_open_leave_only(screens, pills):
+def test_joined_menu_on_the_shell_offers_back_and_leave(screens, pills):
     joined_pair(screens)
     pills.clear()
     screens.menu(DEVICE)
     assert pills.wait(DEVICE)[-1] == (
-        DEVICE, {"op": "menu", "items": [{"id": "leave", "text": "Leave"}],
+        DEVICE, {"op": "menu",
+                 "items": [{"id": "back", "text": "Back"},
+                           {"id": "leave", "text": "Leave"}],
                  "seconds": screens_mod.MENU_SECONDS})
     assert screens._menus[DEVICE] == {"screen": OTHER, "app_id": None}
 
 
-def test_menu_open_with_close(env, screens, docker, pills):
+def test_joined_menu_offers_back_leave_and_close(env, screens, docker, pills):
     add_recipe(env, "youtube",
                "id: youtube\ntitle: YouTube\nimage: couchdogs-tube:local\nmem_limit: 1g\n")
     docker.images.add("couchdogs-tube:local")
@@ -2892,7 +2894,8 @@ def test_menu_open_with_close(env, screens, docker, pills):
     screens.menu(DEVICE)
     assert pills.wait(DEVICE)[-1] == (
         DEVICE, {"op": "menu",
-                 "items": [{"id": "leave", "text": "Leave"},
+                 "items": [{"id": "back", "text": "Back"},
+                           {"id": "leave", "text": "Leave"},
                            {"id": "close", "text": "Close YouTube"}],
                  "seconds": screens_mod.MENU_SECONDS})
     assert screens._menus[DEVICE] == {"screen": OTHER, "app_id": "youtube"}
@@ -2905,16 +2908,18 @@ def test_menu_not_joined(screens, pills):
     assert pills.wait(DEVICE, count=0, timeout=0.1) == []
 
 
-def test_touch_menu_on_its_own_screen_offers_home_and_close(screens, pills):
-    # ADR 0048: no pad, not joined, an app in front: the menu is the way out,
-    # the same one a Guide press or the join ring's menu gives.
+def test_touch_menu_on_its_own_screen_offers_back_home_and_close(screens, pills):
+    # ADR 0048, 0049: no pad, not joined, an app in front: the menu is the way
+    # out and Back goes first, the same one a Guide press or the join ring's
+    # menu gives.
     screens.open(DEVICE, 1280, 720, 60)
     screens.runner(DEVICE).launch("es-de")
     pills.clear()
     screens.menu(DEVICE)
     assert pills.wait(DEVICE)[-1] == (
         DEVICE, {"op": "menu",
-                 "items": [{"id": "home", "text": "Home"},
+                 "items": [{"id": "back", "text": "Back"},
+                           {"id": "home", "text": "Home"},
                            {"id": "close", "text": "Close EmulationStation"}],
                  "seconds": screens_mod.MENU_SECONDS})
     assert screens._menus[DEVICE] == {"screen": DEVICE, "app_id": "es-de"}
@@ -2941,6 +2946,55 @@ def test_touch_menu_close_stops_the_app_in_front(screens, docker, pills):
     screens.menu(DEVICE, "close")
     assert f"couchdogs-{DEVICE}-es-de" not in docker.containers
     assert screens.runner(DEVICE).front() is None
+    assert DEVICE not in screens._menus
+    assert pills.wait(DEVICE)[-1] == (DEVICE, {"op": "clear"})
+
+
+def test_menu_back_sends_one_escape_tap_to_that_screen(screens, inputs, pills):
+    # ADR 0049: Back is the remote's Back key, one Escape tap to the screen the
+    # menu was opened for. Joined, that is the joined screen, not the device's
+    # own one, and the join stays.
+    joined_pair(screens, "es-de")
+    inputs.open(OTHER)
+    inputs.open(DEVICE)
+    screens.menu(DEVICE)
+    pills.clear()
+    home = screens.menu(DEVICE, "back")
+    assert inputs.read(OTHER) == [
+        {"op": "key", "vk": 0x1B, "down": True, "dev": "web"},
+        {"op": "key", "vk": 0x1B, "down": False, "dev": "web"},
+    ]
+    assert inputs.read(DEVICE) == []
+    assert home["joined"] == OTHER
+    assert DEVICE not in screens._menus
+    assert pills.wait(DEVICE)[-1] == (DEVICE, {"op": "clear"})
+
+
+def test_touch_menu_back_sends_escape_to_its_own_screen(screens, inputs, pills):
+    screens.open(DEVICE, 1280, 720, 60)
+    screens.runner(DEVICE).launch("es-de")
+    inputs.open(DEVICE)
+    screens.menu(DEVICE)
+    pills.clear()
+    home = screens.menu(DEVICE, "back")
+    assert inputs.read(DEVICE) == [
+        {"op": "key", "vk": 0x1B, "down": True, "dev": "web"},
+        {"op": "key", "vk": 0x1B, "down": False, "dev": "web"},
+    ]
+    # Back does not stop the app, and the shell does not come back.
+    assert screens.runner(DEVICE).front() == "es-de"
+    assert home["joined"] is None
+    assert DEVICE not in screens._menus
+
+
+def test_menu_back_without_a_note_does_nothing_but_clear(screens, inputs, pills):
+    # A runner restart drops the note: Back cannot know which screen to tap, so
+    # it only clears the pill and changes nothing.
+    screens.open(DEVICE, 1280, 720, 60)
+    inputs.open(DEVICE)
+    home = screens.menu(DEVICE, "back")
+    assert inputs.read(DEVICE) == []
+    assert home["joined"] is None
     assert DEVICE not in screens._menus
     assert pills.wait(DEVICE)[-1] == (DEVICE, {"op": "clear"})
 
