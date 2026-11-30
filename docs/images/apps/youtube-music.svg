@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Couchdogs' own icon for the YouTube Music app (VacuumTube at
+     music.youtube.com/tv): a TV with a music note, drawn for Couchdogs so it
+     carries none of YouTube's or YouTube Music's logo. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4a5372"/>
+      <stop offset="1" stop-color="#13203d"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <!-- the TV: a rounded screen on two short legs -->
+  <rect x="96" y="132" width="320" height="220" rx="36" fill="none" stroke="#fff" stroke-width="28"/>
+  <path d="M186 386 L170 414 M326 386 L342 414" stroke="#fff" stroke-width="26" stroke-linecap="round"/>
+  <!-- a beamed pair of eighth notes, centred on the screen -->
+  <g fill="#fff">
+    <path d="M226 192 Q274 176 322 176 L322 200 Q274 200 226 216 Z"/>
+    <rect x="226" y="192" width="12" height="98" rx="6"/>
+    <rect x="310" y="176" width="12" height="98" rx="6"/>
+    <ellipse cx="216" cy="290" rx="22" ry="16" transform="rotate(-20 216 290)"/>
+    <ellipse cx="300" cy="274" rx="22" ry="16" transform="rotate(-20 300 274)"/>
+  </g>
+</svg>
