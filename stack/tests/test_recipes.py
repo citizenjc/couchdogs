@@ -203,6 +203,25 @@ def test_no_store_block():
     assert recipes_mod.parse_recipe(BASE, "demo.yaml").store is None
 
 
+def test_touch_defaults_from_the_store_kind():
+    watch = with_key('store: {about: "x", kind: watch, size: 1g}')
+    assert recipes_mod.parse_recipe(watch, "demo.yaml").touch == "scroll"
+    play = with_key('store: {about: "x", kind: play, size: 1g}')
+    assert recipes_mod.parse_recipe(play, "demo.yaml").touch == "drag"
+    assert recipes_mod.parse_recipe(BASE, "demo.yaml").touch == "drag"
+
+
+def test_touch_can_be_set():
+    text = with_key('store: {about: "x", kind: watch, size: 1g}') + "touch: drag\n"
+    assert recipes_mod.parse_recipe(text, "demo.yaml").touch == "drag"
+
+
+def test_touch_rejects_other_values():
+    text = with_key('store: {about: "x", kind: watch, size: 1g}') + "touch: swipe\n"
+    with pytest.raises(recipes_mod.RecipeError, match="touch"):
+        recipes_mod.parse_recipe(text, "demo.yaml")
+
+
 def test_store_without_build_is_allowed():
     # A registry image pinned by digest is pulled, not built. No catalogue
     # entry does this today, but the parser must not invent a build folder.
