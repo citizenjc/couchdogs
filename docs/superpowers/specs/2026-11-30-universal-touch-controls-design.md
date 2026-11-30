@@ -1,6 +1,6 @@
 # Universal touch controls: design
 
-Status: draft, waiting for the owner's approval.
+Status: approved by the owner, 2026-11-30.
 
 ## Intent
 
