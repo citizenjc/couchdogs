@@ -89,6 +89,16 @@ GLIDE_MIN = 2
 # The finger's speed comes from its moves within this long before the lift; a
 # finger that rested longer than this does not glide.
 GLIDE_WINDOW_S = 0.1
+# Moves can arrive bunched (Wi-Fi aggregation, or the worker briefly busy), so the
+# span between the samples the worker processed can be far shorter than the finger
+# actually took. No touchscreen reports faster than 60 Hz, so a shorter span is
+# treated as one frame: otherwise a near-zero span makes the speed, and the glide,
+# run away.
+GLIDE_MIN_SPAN_S = 1 / 60
+# A glide's release speed is capped at this many notches per second. A fast real
+# flick reaches about this, and with GLIDE_HALF_LIFE_S it sends a page or two of
+# notches over the glide, so a bunched burst cannot fling the list to the bottom.
+GLIDE_MAX_SPEED = 80
 # How long a spare keycode keeps its keysym after the last text: clients fetch the
 # keymap asynchronously, so reverting in the same burst as the press lost the
 # character (I2).
@@ -915,6 +925,11 @@ class Input:
         x = min(max(x, 0.0), 1.0) * self.width
         y = min(max(y, 0.0), 1.0) * self.height
         if event == "down":
+            # The design says "as soon as any finger lands": a finger on one device
+            # stops every device's glide on this screen, so a glide cannot keep
+            # sending notches into another device's tap or a slider it holds.
+            for other in self.devices.values():
+                other.touch.stop_glide()
             device.touch.down(finger, x, y)
         elif event == "move":
             device.touch.move(finger, x, y)
@@ -1193,9 +1208,10 @@ class Touch:
             return None
         first_at, first = recent[0]
         last_at, last = recent[-1]
-        span = last_at - first_at
-        if span <= 0:
-            return None
+        # The samples are when the worker handled the moves, not when the finger
+        # moved, so a bunched burst would divide by a near-zero span and invent a
+        # huge speed. Treat a shorter span as one frame (GLIDE_MIN_SPAN_S).
+        span = max(last_at - first_at, GLIDE_MIN_SPAN_S)
         dx = last[0] - first[0]
         dy = last[1] - first[1]
         # The same conversion _scroll uses, divided by time.
@@ -1205,8 +1221,16 @@ class Touch:
 
     def _begin_glide(self, now: float, velocity) -> None:
         vertical, horizontal = velocity
-        if math.hypot(vertical, horizontal) < GLIDE_MIN * NOTCH:
+        speed = math.hypot(vertical, horizontal)
+        if speed < GLIDE_MIN * NOTCH:
             return
+        # Cap the release speed: even with the span floor a bunched burst can still
+        # measure faster than any real flick, and the glide must stay a page or two
+        # of notches rather than running to the bottom of the list.
+        cap = GLIDE_MAX_SPEED * NOTCH
+        if speed > cap:
+            vertical *= cap / speed
+            horizontal *= cap / speed
         self.gliding = True
         self.glide_v = vertical
         self.glide_h = horizontal

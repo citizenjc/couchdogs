@@ -3,6 +3,7 @@
 There is no X server and no GTK here: the backend is a fake keyboard that records
 what would be injected."""
 import json
+import math
 import socket
 import stat
 import sys
@@ -738,6 +739,34 @@ def test_a_slow_lift_does_not_glide(x, clock):
     assert not any(call[0] == "button" for call in x.calls)
 
 
+def test_bunched_moves_cannot_fling_the_page(x, clock):
+    # A busy worker or Wi-Fi aggregation can hand the moves over together, so the
+    # span between the samples the worker processed is far shorter than the finger
+    # actually took. The speed is floored and capped, so one flick stays a page or
+    # two of notches rather than running to the bottom of the list.
+    inp = make(x, clock=clock)
+    feed(inp, op="touch-mode", mode="scroll")
+    feed(inp, op="touch", id=1, event="down", x=0.5, y=0.5)
+    clock.now += 0.01
+    feed(inp, op="touch", id=1, event="move", x=0.5, y=0.45)
+    clock.now += 0.001
+    # Two moves at the same clock time: a span of 1 ms for 72 px of movement.
+    feed(inp, op="touch", id=1, event="move", x=0.5, y=0.40)
+    feed(inp, op="touch", id=1, event="move", x=0.5, y=0.35)
+    feed(inp, op="touch", id=1, event="up", x=0.5, y=0.35)
+    x.calls.clear()
+    start = clock.now
+    for step in range(50):
+        clock.now = start + (step + 1) * screen_input.GLIDE_STEP_S
+        inp.tick()
+    notches = sum(1 for call in x.calls
+                  if call in (("button", 4, True), ("button", 5, True)))
+    cap = (screen_input.GLIDE_MAX_SPEED * screen_input.GLIDE_HALF_LIFE_S
+           / math.log(2)
+           * (1 - 2 ** (-screen_input.GLIDE_MAX_S / screen_input.GLIDE_HALF_LIFE_S)))
+    assert 0 < notches <= cap + 1
+
+
 def test_a_finger_landing_stops_the_glide(x, clock):
     inp = make(x, clock=clock)
     swipe(inp, clock)
@@ -823,6 +852,30 @@ def test_two_devices_keep_their_own_fingers(inp, x):
     feed(inp, op="touch", id=0, event="down", x=0.5, y=0.5, dev="handheld")
     feed(inp, op="touch", id=0, event="down", x=0.2, y=0.2, dev="phone")
     assert x.calls == [("move_abs", 640, 360), ("move_abs", 256, 144)]
+
+
+def test_a_finger_on_another_device_stops_the_glide(x, clock):
+    # The design says "as soon as any finger lands": with a phone and a handheld
+    # on one screen, a tap on one must stop the other's glide, or the glide keeps
+    # sending notches into the new tap or a slider being held.
+    inp = make(x, clock=clock)
+    feed(inp, op="touch-mode", mode="scroll")
+    feed(inp, op="touch", id=1, event="down", x=0.5, y=0.5, dev="handheld")
+    for step in range(3):
+        clock.now += 0.01
+        feed(inp, op="touch", id=1, event="move", x=0.5, y=0.5 - 0.05 * (step + 1),
+             dev="handheld")
+    feed(inp, op="touch", id=1, event="up", x=0.5, y=0.35, dev="handheld")
+    for _ in range(3):
+        clock.now += screen_input.GLIDE_STEP_S
+        inp.tick()
+    # The handheld's glide is running; a finger on the phone ends it.
+    feed(inp, op="touch", id=1, event="down", x=0.2, y=0.2, dev="phone")
+    x.calls.clear()
+    for _ in range(10):
+        clock.now += screen_input.GLIDE_STEP_S
+        inp.tick()
+    assert not any(call[0] == "button" for call in x.calls)
 
 
 def test_one_device_leaving_keeps_the_others_key_and_drag(inp, x):
