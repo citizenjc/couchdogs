@@ -1,6 +1,6 @@
 # 0051: An absolute pointer stands in for one finger in scroll mode
 
-Status: Proposed.
+Status: Accepted.
 
 ## Context
 
