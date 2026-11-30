@@ -6,7 +6,7 @@
 
 Couchdogs turns a Linux machine with a GPU into the thing under your TV: turn the TV on, pick up a controller or a remote, and you are on a home screen with your games, Plex, YouTube and the rest. The same machine gives every phone, tablet, laptop and handheld in the house a home of its own over Moonlight, and any screen can join another one. Apps keep running when you walk away: start a game on the TV, pick it up later on the handheld.
 
-<p align="center"><img src="docs/images/home.png" alt="The Couchdogs home screen: EmulationStation, Plex, RTP Play, Spotify, Steam, YouTube and YouTube Music, then Join, Store and Settings" width="860"></p>
+<p align="center"><img src="docs/images/home.png" alt="The Couchdogs home screen: EmulationStation, Plex, Spotify, Steam and YouTube, then Join, Store and Settings" width="860"></p>
 
 > **Status: early.** Couchdogs runs one household's TV every day and 0.1.0 is its first release. Some hardware has never been tried (see [What you need](#what-you-need)); the [roadmap](docs/roadmap.md) lists what is done and what is not.
 
