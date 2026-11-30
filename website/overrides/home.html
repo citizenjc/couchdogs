@@ -152,9 +152,9 @@ section.feature + section.feature { padding-top: 40px; }
 .detail img { width: 100%; }
 
 /* The store's apps, as tiles in the TV's navy. */
-/* The store's visual: the app card, then the apps in one row under it, so
+/* The store's visual: the app card, then the apps in two rows under it, so
    the two columns are about as tall as each other. */
-.store-visual .apps { display: grid; grid-template-columns: repeat(7, 1fr); gap: 12px; margin-top: 22px; }
+.store-visual .apps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-top: 22px; }
 .apps .app { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
              aspect-ratio: 1; border-radius: var(--r); background: var(--navy); font: 700 13px Quicksand, system-ui, sans-serif; }
 .apps .app img { width: 42%; aspect-ratio: 1; object-fit: contain; }
@@ -233,7 +233,7 @@ footer a:hover { color: var(--text); }
   .trio { grid-template-columns: 1fr; gap: 36px; }
   .phone { right: 0; }
 }
-@media (max-width: 560px) { .tiles { grid-template-columns: 1fr; } .store-visual .apps { grid-template-columns: repeat(4, 1fr); } }
+@media (max-width: 560px) { .tiles { grid-template-columns: 1fr; } .store-visual .apps { grid-template-columns: repeat(3, 1fr); } }
 </style>
 </head>
 <body>
@@ -280,7 +280,7 @@ footer a:hover { color: var(--text); }
         </ul>
       </div>
       <div class="flow reveal">
-        <div class="row-shot"><img src="images/home-row.png" alt="The home screen's apps, EmulationStation highlighted"></div>
+        <div class="row-shot"><img src="images/home-row.png" alt="The home screen's apps and Join, Store and Settings, EmulationStation highlighted"></div>
         <div class="step-key"><span class="chip">A</span> opens it
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16M5 13l7 7 7-7"/></svg></div>
         <div class="tv">
@@ -348,8 +348,10 @@ footer a:hover { color: var(--text); }
           <div class="app"><img src="images/apps/plex.png" alt="">Plex</div>
           <div class="app"><img src="images/apps/jellyfin.svg" alt="">Jellyfin</div>
           <div class="app"><img src="images/apps/youtube.svg" alt="">YouTube</div>
+          <div class="app"><img src="images/apps/youtube-music.svg" alt="">YouTube Music</div>
           <div class="app"><img src="images/apps/spotify.svg" alt="">Spotify</div>
           <div class="app"><img src="images/apps/steam.png" alt="">Steam</div>
+          <div class="app"><img src="images/apps/rtp-play.svg" alt="">RTP Play</div>
           <a class="app more" href="https://github.com/citizenjc/couchdogs-store">More on<br>the way</a>
         </div>
       </div>
