@@ -39,8 +39,12 @@ COPY tests ./tests
 # The app icon is baked into the binary at configure time (CMakeLists.txt), so
 # the runtime image needs no asset file.
 COPY brand ./brand
+# Each compile takes about 1 GB, and Ninja runs one per CPU, so a host whose
+# memory is shared with other services can see the OOM killer stop cc1plus.
+# `--build-arg JOBS=3` caps them; empty keeps Ninja's own count.
+ARG JOBS=
 RUN cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-    && cmake --build build
+    && cmake --build build ${JOBS:+-j "$JOBS"}
 
 # The C++ test suite. No network: the tests use fixtures, never a socket.
 FROM build AS test

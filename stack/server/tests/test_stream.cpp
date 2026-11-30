@@ -855,6 +855,47 @@ TEST_CASE("a capture asks for the stream's size and a shrunk frame keeps the poi
   stream.stop();
 }
 
+TEST_CASE("a touch device's finger-as-mouse draws no pointer, its trackpad does (ADR 0052)", "[stream][pointer]") {
+  couchdogs::RtpPorts ports(0, 0);
+  fake::Parts parts;
+  parts.frame_width = 640;
+  parts.frame_height = 360;
+  auto stream_settings = settings();
+  stream_settings.pointer_idle = 10s;
+  stream_settings.touch_screen = true;
+  couchdogs::Stream stream(stream_settings, ports, parts.factory());
+  fake::ClientSocket client;
+
+  stream.start();
+  stream.on_ping(couchdogs::RtpChannel::video, client.endpoint());
+  require_first_idr(client);
+
+  // Moonlight Android's tap: an absolute move, then a click (ADR 0051).
+  stream.pointer_to(0.5, 0.5);
+  stream.pointer_used();
+  auto before = parts.video->calls();
+  REQUIRE(parts.video->wait_for_calls(before + 2, 2s));
+  CHECK_FALSE(drawn_near(*parts.video->picture(), 320, 180));
+  // The tap still put the pointer there, for a click that asks where it is.
+  CHECK(stream.pointer_position() == std::pair{0.5, 0.5});
+
+  // Trackpad mode sends relative moves: that pointer has to be seen.
+  stream.pointer_by(-110, -40);
+  before = parts.video->calls();
+  REQUIRE(parts.video->wait_for_calls(before + 2, 2s));
+  CHECK(drawn_near(*parts.video->picture(), 210, 140));
+
+  // A finger again hides it, and its click does not bring it back.
+  stream.pointer_to(0.25, 0.25);
+  stream.pointer_used();
+  before = parts.video->calls();
+  REQUIRE(parts.video->wait_for_calls(before + 2, 2s));
+  CHECK_FALSE(drawn_near(*parts.video->picture(), 160, 90));
+  CHECK_FALSE(drawn_near(*parts.video->picture(), 210, 140));
+  CHECK_FALSE(stream.failed());
+  stream.stop();
+}
+
 TEST_CASE("the pointer waits for new mouse input after a switch", "[stream][pointer]") {
   couchdogs::RtpPorts ports(0, 0);
   fake::Parts parts;

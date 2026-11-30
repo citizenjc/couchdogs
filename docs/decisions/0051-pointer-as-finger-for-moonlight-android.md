@@ -29,3 +29,6 @@ A watch app scrolls from Moonlight Android without any touch packets. An
 absolute mouse also swipes to scroll in a watch app, for example Moonlight PC
 without mouse capture; a real mouse drag there needs trackpad (relative) mode.
 Amends ADR 0049.
+
+Amended by ADR 0052: on a device paired as a Handheld, Phone or Tablet, that
+finger also draws no pointer.

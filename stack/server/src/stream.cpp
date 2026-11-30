@@ -451,7 +451,13 @@ void Stream::pointer_to(double x, double y) {
   pointer_x_ = std::clamp(x, 0.0, 1.0);
   pointer_y_ = std::clamp(y, 0.0, 1.0);
   pointer_synced_ = true;
-  show_pointer_locked();
+  pointer_absolute_ = true;
+  if (settings_.touch_screen) {
+    // A phone's finger, sent as a mouse (ADR 0052): the finger is the pointer.
+    pointer_shown_ = false;
+  } else {
+    show_pointer_locked();
+  }
 }
 
 void Stream::pointer_by(int dx, int dy) {
@@ -464,6 +470,7 @@ void Stream::pointer_by(int dx, int dy) {
   const double screen_height = std::max(1.0, frame_height_ / static_cast<double>(frame_scale_));
   pointer_x_ = std::clamp(pointer_x_ + dx / screen_width, 0.0, 1.0);
   pointer_y_ = std::clamp(pointer_y_ + dy / screen_height, 0.0, 1.0);
+  pointer_absolute_ = false;
   show_pointer_locked();
 }
 
@@ -488,6 +495,9 @@ std::optional<std::pair<double, double>> Stream::pointer_sync() {
 
 void Stream::pointer_used() {
   std::lock_guard lock(marker_mutex_);
+  if (settings_.touch_screen && pointer_absolute_) {
+    return; // a finger's tap or swipe (ADR 0052)
+  }
   show_pointer_locked();
 }
 
