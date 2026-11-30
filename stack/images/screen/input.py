@@ -13,13 +13,15 @@ watching (beside that screen's `pipewire-0`):
     {"op":"key","vk":65,"down":true}              a Windows virtual-key code
     {"op":"text","text":"hello"}                  up to 32 characters
     {"op":"touch","id":1,"event":"down","x":0.5,"y":0.5}
+    {"op":"touch-mode","mode":"scroll"}           one-finger swipes scroll, not drag
     {"op":"release"}                              let go of that device's buttons and keys
 
-Every datagram also carries `"dev":"<device id>"` (M1): one screen can have two
+Every device's datagram also carries `"dev":"<device id>"` (M1): one screen can have two
 devices on it (a handheld and a phone joined to the TV), and each keeps its own
 gesture, held keys, held buttons and scroll remainder, so one leaving does not
 cancel the other's drag. A datagram without `dev` is the empty device, which is
-what a test or an older server sends.
+what a test or an older server sends. `touch-mode` is the screen's, not a
+device's: one app is in front of all of them.
 
 Events are injected with XTest into the screen's Xwayland, because device
 screens run Gamescope's headless backend, which has no libinput: a uinput mouse
@@ -71,6 +73,32 @@ NOTCH = 120
 SLOP = 0.015
 # Scrolling: one notch per this fraction of the screen's height (and width).
 SCROLL_STEP = 0.05
+# In scroll mode a finger held still this long before it moves starts a drag
+# instead of a scroll, so a slider (a player's seek bar) can be grabbed.
+HOLD_S = 0.4
+# A swipe in scroll mode keeps scrolling after the finger lifts, slowing down
+# like a phone's list. While a hold or a glide is due the worker waits this
+# short step, so both happen on time instead of at the next half-second tick.
+GLIDE_STEP_S = 0.02
+# A glide lasts at most this long after the lift.
+GLIDE_MAX_S = 1.0
+# The glide's speed halves every this long.
+GLIDE_HALF_LIFE_S = 0.25
+# A glide starts only above, and stops below, this many notches per second.
+GLIDE_MIN = 2
+# The finger's speed comes from its moves within this long before the lift; a
+# finger that rested longer than this does not glide.
+GLIDE_WINDOW_S = 0.1
+# Moves can arrive bunched (Wi-Fi aggregation, or the worker briefly busy), so the
+# span between the samples the worker processed can be far shorter than the finger
+# actually took. No touchscreen reports faster than 60 Hz, so a shorter span is
+# treated as one frame: otherwise a near-zero span makes the speed, and the glide,
+# run away.
+GLIDE_MIN_SPAN_S = 1 / 60
+# A glide's release speed is capped at this many notches per second. A fast real
+# flick reaches about this, and with GLIDE_HALF_LIFE_S it sends a page or two of
+# notches over the glide, so a bunched burst cannot fling the list to the bottom.
+GLIDE_MAX_SPEED = 80
 # How long a spare keycode keeps its keysym after the last text: clients fetch the
 # keymap asynchronously, so reverting in the same burst as the press lost the
 # character (I2).
@@ -563,13 +591,15 @@ class Input:
     that is a device's own is per dev: buttons, held keys, scroll remainders and
     the touch gesture (M1). Two devices on one screen (a handheld and a phone
     joined to the TV) must not share a gesture, and one leaving must not let go of
-    the other's drag.
+    the other's drag. The touch mode is the screen's too: one app is in front of
+    every device, and a gesture keeps the mode it started with.
     """
 
     def __init__(self, backend, clock=None, sleep=None):
         self.backend = backend
         self.clock = clock or time.monotonic
         self.sleep = sleep or time.sleep
+        self.touch_mode = "drag"
         self.width, self.height = backend.screen_size()
         self.size_checked = -math.inf
         self.pointer = (self.width / 2.0, self.height / 2.0)
@@ -767,10 +797,22 @@ class Input:
         self.spare_pressed[keycode] = self.clock()
         self.spare_deadline = self.clock() + SPARE_HOLD_S
 
+    def wait_s(self) -> float:
+        """How long the worker may wait for a datagram: a short step while a hold
+        or a glide is due on any device, so both happen on time instead of at the
+        next WORKER_TICK_S. The design keeps these timers on the worker, not on a
+        thread of their own, so XTest stays on one connection."""
+        for device in self.devices.values():
+            if device.touch.busy():
+                return GLIDE_STEP_S
+        return WORKER_TICK_S
+
     def tick(self) -> None:
         """Work that is due with no datagram: the spare mappings go back after
         SPARE_HOLD_S without text, never in the same burst as the press, and a
-        dead key a new keymap dropped is mapped again before anyone types."""
+        dead key a new keymap dropped is mapped again before anyone types. A
+        finger held still in scroll mode starts its drag here, on time, and a
+        running glide sends its next notches."""
         now = self.clock()
         if self.spare_deadline is not None and now >= self.spare_deadline:
             self.clear_spares()
@@ -778,6 +820,8 @@ class Input:
             self.dead_checked = now
             for mark, code in self.dead_keycodes.items():
                 self.ensure_dead_key(mark, code)
+        for device in list(self.devices.values()):
+            device.touch.tick(now)
 
     def clear_spares(self) -> None:
         self.spare_deadline = None
@@ -791,7 +835,10 @@ class Input:
         """One datagram as a JSON object: True when it was understood."""
         self.tick()
         name = op.get("op")
-        handler = getattr(self, "_op_" + name, None) if isinstance(name, str) else None
+        # A handler name cannot hold a hyphen, so touch-mode maps to _op_touch_mode.
+        handler = None
+        if isinstance(name, str):
+            handler = getattr(self, "_op_" + name.replace("-", "_"), None)
         if handler is None:
             return False
         handler(op)
@@ -856,6 +903,17 @@ class Input:
         for char in text[:MAX_TEXT]:
             self.type_char(device, char)
 
+    def _op_touch_mode(self, op):
+        # Anything but the two modes is ignored, so a newer runner cannot put the
+        # daemon into a gesture it does not know.
+        mode = op.get("mode")
+        if mode in ("scroll", "drag") and mode != self.touch_mode:
+            # A real change ends every device's glide; the runner repeats the mode
+            # on every reconcile pass, so the same mode again must not stop one.
+            self.touch_mode = mode
+            for device in self.devices.values():
+                device.touch.stop_glide()
+
     def _op_touch(self, op):
         device = self.device(op.get("dev"))
         finger = integer(op.get("id"))
@@ -867,6 +925,11 @@ class Input:
         x = min(max(x, 0.0), 1.0) * self.width
         y = min(max(y, 0.0), 1.0) * self.height
         if event == "down":
+            # The design says "as soon as any finger lands": a finger on one device
+            # stops every device's glide on this screen, so a glide cannot keep
+            # sending notches into another device's tap or a slider it holds.
+            for other in self.devices.values():
+                other.touch.stop_glide()
             device.touch.down(finger, x, y)
         elif event == "move":
             device.touch.move(finger, x, y)
@@ -951,13 +1014,17 @@ class Device:
 class Touch:
     """Fingers on the screen as a click, a drag or a scroll.
 
-    One finger: the pointer goes where it lands and nothing is pressed. If it
-    moves more than SLOP of the diagonal the button goes down at the landing
-    point and the pointer follows (a drag). If it lifts first, that point is a
-    click. A second finger makes the gesture a scroll: two fingers' average
-    movement turns into wheel notches, natural direction (fingers up scroll
-    down), and a button already down goes up first. So a scroll never starts
-    with a click in the app.
+    One finger: the pointer goes where it lands and nothing is pressed. What a
+    move past SLOP of the diagonal does depends on the mode the gesture started
+    in (the screen's touch mode, fixed at the first finger down). In drag mode the
+    button goes down at the landing point and the pointer follows (a drag); in
+    scroll mode the movement turns into wheel notches through the same conversion
+    two fingers use. If the finger lifts before it moves, that point is a click.
+    In scroll mode a finger held still for HOLD_S starts a drag at the landing
+    point instead, so a slider can be grabbed. A second finger makes the gesture
+    a scroll in either mode: two fingers' average movement turns into wheel
+    notches, natural direction (fingers up scroll down), and a button already
+    down goes up first. So a scroll never starts with a click in the app.
     """
 
     def __init__(self, owner):
@@ -968,6 +1035,21 @@ class Touch:
         self.anchor = (0.0, 0.0)
         self.pressed = False
         self.scrolling = False
+        self.mode = "drag"  # the screen's touch mode when this gesture started
+        self.landed = 0.0
+        # Whether a second finger ever joined this gesture. A two-finger scroll is
+        # unchanged in both modes, so only a one-finger swipe glides.
+        self.multiple = False
+        # Recent scroll positions and their times, for the speed at the lift.
+        self.trace = collections.deque(maxlen=64)
+        self.gliding = False
+        self.glide_v = 0.0
+        self.glide_h = 0.0
+        self.glide_started = 0.0
+        self.glide_last = 0.0
+
+    def _now(self):
+        return self.owner.owner.clock()
 
     def _diagonal(self):
         return math.hypot(self.owner.width, self.owner.height)
@@ -979,6 +1061,9 @@ class Touch:
         return (x, y)
 
     def down(self, finger, x, y):
+        # A finger landing ends a glide at once, so it cannot keep scrolling under
+        # the new gesture (the design: as soon as any finger lands).
+        self.stop_glide()
         if finger in self.fingers:
             # Clients reuse pointer ids: a down for a finger still held is a new
             # gesture (its old up was lost), not a move from the old start. The old
@@ -988,10 +1073,17 @@ class Touch:
         if self.primary is None:
             self.primary = finger
             self.start = (x, y)
+            # The mode is the screen's, and it is read once: a touch-mode change
+            # applies to the next gesture, never to one already in progress.
+            self.mode = self.owner.owner.touch_mode
+            self.landed = self.owner.owner.clock()
+            self.multiple = False
+            self.trace.clear()
             self.owner.move_abs(x, y)
             return
         # Second finger: a scroll, never a click, and whatever the first finger
         # already pressed is let go first.
+        self.multiple = True
         if self.pressed:
             self.owner.release_button(1)
             self.pressed = False
@@ -1014,10 +1106,42 @@ class Touch:
             return
         if math.hypot(x - self.start[0], y - self.start[1]) < SLOP * self._diagonal():
             return
+        if self.mode == "scroll":
+            # The swipe scrolls from where the finger landed, so the movement that
+            # crossed the slop counts too; no button is pressed.
+            self.scrolling = True
+            self.anchor = self.start
+            return self._scroll()
         self.owner.move_abs(*self.start)
         self.owner.press_button(1)
         self.pressed = True
         self.owner.move_abs(x, y)
+
+    def tick(self, now: float) -> None:
+        """A running glide sends its next notches, slowing down; a still finger in
+        scroll mode becomes a drag after HOLD_S, so a slider grabs where the
+        finger is. Drag mode has no hold timer."""
+        if self.gliding:
+            self._glide_tick(now)
+        if self.mode != "scroll" or self.pressed or self.scrolling:
+            return
+        if self.primary is None or now - self.landed < HOLD_S:
+            return
+        x, y = self.fingers.get(self.primary, self.start)
+        if math.hypot(x - self.start[0], y - self.start[1]) >= SLOP * self._diagonal():
+            return
+        self.owner.move_abs(*self.start)
+        self.owner.press_button(1)
+        self.pressed = True
+
+    def busy(self) -> bool:
+        """Whether a timer is due on this device: a glide running, or a scroll-mode
+        finger down that has not yet scrolled or become a hold. Input.wait_s keeps
+        the worker's wait short while this is true."""
+        if self.gliding:
+            return True
+        return (self.mode == "scroll" and self.primary is not None
+                and not self.pressed and not self.scrolling)
 
     def up(self, finger):
         if finger not in self.fingers:
@@ -1029,7 +1153,11 @@ class Touch:
                 # scroll, so the anchor starts again from the fingers left.
                 self.anchor = self._average()
             else:
+                now = self._now()
+                velocity = self._glide_velocity(now) if self._may_glide() else None
                 self._end()
+                if velocity is not None:
+                    self._begin_glide(now, velocity)
             return
         if finger != self.primary:
             return
@@ -1055,19 +1183,91 @@ class Touch:
         self._end()
 
     def _end(self):
+        self.stop_glide()
         self.fingers.clear()
         self.primary = None
         self.pressed = False
         self.scrolling = False
+        self.multiple = False
+        self.trace.clear()
         # A remainder from the last gesture must not push the next scroll or the
         # app's first notch the wrong way (M3).
         self.owner.scroll_v = self.owner.scroll_h = 0.0
+
+    def _may_glide(self) -> bool:
+        """A one-finger scroll-mode swipe glides; a two-finger scroll and a drag do
+        not (two fingers are unchanged in both modes)."""
+        return self.mode == "scroll" and not self.multiple and not self.pressed
+
+    def _glide_velocity(self, now: float):
+        """The finger's speed as Moonlight scroll units per second, from its moves
+        in the last GLIDE_WINDOW_S. None when it moved too little to measure, which
+        includes a finger that rested before the lift."""
+        recent = [sample for sample in self.trace if now - sample[0] <= GLIDE_WINDOW_S]
+        if len(recent) < 2:
+            return None
+        first_at, first = recent[0]
+        last_at, last = recent[-1]
+        # The samples are when the worker handled the moves, not when the finger
+        # moved, so a bunched burst would divide by a near-zero span and invent a
+        # huge speed. Treat a shorter span as one frame (GLIDE_MIN_SPAN_S).
+        span = max(last_at - first_at, GLIDE_MIN_SPAN_S)
+        dx = last[0] - first[0]
+        dy = last[1] - first[1]
+        # The same conversion _scroll uses, divided by time.
+        vertical = dy / span / (SCROLL_STEP * self.owner.height) * NOTCH
+        horizontal = -dx / span / (SCROLL_STEP * self.owner.width) * NOTCH
+        return (vertical, horizontal)
+
+    def _begin_glide(self, now: float, velocity) -> None:
+        vertical, horizontal = velocity
+        speed = math.hypot(vertical, horizontal)
+        if speed < GLIDE_MIN * NOTCH:
+            return
+        # Cap the release speed: even with the span floor a bunched burst can still
+        # measure faster than any real flick, and the glide must stay a page or two
+        # of notches rather than running to the bottom of the list.
+        cap = GLIDE_MAX_SPEED * NOTCH
+        if speed > cap:
+            vertical *= cap / speed
+            horizontal *= cap / speed
+        self.gliding = True
+        self.glide_v = vertical
+        self.glide_h = horizontal
+        self.glide_started = now
+        self.glide_last = now
+
+    def stop_glide(self) -> None:
+        """A finger landing, a release or a real mode change ends a glide, and its
+        scroll remainder goes with it so it cannot push the next gesture (M3)."""
+        if not self.gliding:
+            return
+        self.gliding = False
+        self.glide_v = self.glide_h = 0.0
+        self.owner.scroll_v = self.owner.scroll_h = 0.0
+
+    def _glide_tick(self, now: float) -> None:
+        if now - self.glide_started >= GLIDE_MAX_S:
+            self.stop_glide()
+            return
+        dt = now - self.glide_last
+        if dt <= 0:
+            return
+        self.glide_last = now
+        decay = 0.5 ** ((now - self.glide_started) / GLIDE_HALF_LIFE_S)
+        vertical = self.glide_v * decay
+        horizontal = self.glide_h * decay
+        if math.hypot(vertical, horizontal) < GLIDE_MIN * NOTCH:
+            self.stop_glide()
+            return
+        self.owner.scroll_units(vertical=vertical * dt, horizontal=horizontal * dt)
 
     def _scroll(self):
         average = self._average()
         dx = average[0] - self.anchor[0]
         dy = average[1] - self.anchor[1]
         self.anchor = average
+        self.trace.append((self._now(), average))
         if not dx and not dy:
             return
         # Fingers up (y down) push the content up, which is Moonlight's scroll
@@ -1206,7 +1406,7 @@ class Daemon:
         """Apply what the reader queued, and tick when nothing comes."""
         while True:
             try:
-                data = self.queue.get(timeout=WORKER_TICK_S)
+                data = self.queue.get(timeout=self.input.wait_s())
             except queue.Empty:
                 self.input.tick()  # the spare keycode's 2 s, with no op to notice
                 continue

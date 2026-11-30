@@ -1,6 +1,7 @@
 import copy
 import json
 import shutil
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -342,6 +343,75 @@ def test_go_home_sets_shell_baselayer(r):
     assert r.padd.calls[-1] == ("front", "tv", "couchdogs-tv-shell", "short")
     assert r.front() is None
     assert {a["id"]: a["running"] for a in state["apps"]}["plex"] is True
+
+
+def input_daemon(tmp_path):
+    """A real input daemon socket: what the runner sends is what a test reads."""
+    path = tmp_path / "input.sock"
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    sock.bind(str(path))
+    sock.settimeout(2)
+    return path, sock
+
+
+def touch_runner(r, path):
+    run = runner_mod.Runner(r.env, r.docker, r.screen, r.padd, clock=r.clock,
+                            input_socket=path)
+    run.installer = r.installer
+    return run
+
+
+def touch_message(sock):
+    return json.loads(sock.recv(4096))
+
+
+def test_the_shell_in_front_is_scroll(r, tmp_path):
+    path, sock = input_daemon(tmp_path)
+    touch_runner(r, path)
+    assert touch_message(sock) == {"op": "touch-mode", "mode": "scroll"}
+
+
+def test_a_watch_app_in_front_is_scroll(r, tmp_path):
+    path, sock = input_daemon(tmp_path)
+    run = touch_runner(r, path)
+    touch_message(sock)  # the start tells the shell
+    run.launch("plex")
+    assert touch_message(sock) == {"op": "touch-mode", "mode": "scroll"}
+
+
+def test_a_play_app_in_front_is_drag(r, tmp_path):
+    path, sock = input_daemon(tmp_path)
+    run = touch_runner(r, path)
+    touch_message(sock)  # the start tells the shell
+    run.launch("es-de")
+    assert touch_message(sock) == {"op": "touch-mode", "mode": "drag"}
+
+
+def test_the_mode_follows_home(r, tmp_path):
+    path, sock = input_daemon(tmp_path)
+    run = touch_runner(r, path)
+    touch_message(sock)  # the start tells the shell
+    run.launch("es-de")
+    assert touch_message(sock)["mode"] == "drag"
+    run.go_home()
+    assert touch_message(sock)["mode"] == "scroll"
+
+
+def test_no_input_socket_sends_nothing_and_does_not_fail(r):
+    assert r.input_socket is None
+    r.launch("es-de")
+    r.go_home()  # no socket, no error
+
+
+def test_a_missing_daemon_is_not_an_error(env, tmp_path, capsys):
+    # Nobody bound there: the runner says it once and never raises or repeats.
+    path = tmp_path / "nobody.sock"
+    run = runner_mod.Runner(env, FakeDocker(), FakeScreen(), FakePadd(),
+                            clock=Clock(), input_socket=path)
+    assert "input daemon" in capsys.readouterr().err
+    run.reconcile()
+    run.reconcile()
+    assert "input daemon" not in capsys.readouterr().err
 
 
 def test_state_has_no_side_effects(r):

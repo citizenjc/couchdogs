@@ -29,3 +29,5 @@ dismiss it, and opening or item taps are eaten as the join menu's are.
 - The runner's source answer carries the front app id and the control channel
   tells the stream its pads: both are already polled or seen, so no new traffic.
 - Joined devices keep the ring and its menu unchanged.
+
+Amended by ADR 0049: the menu is now Back, Home, Close, and a joined device's menu gains Back too.

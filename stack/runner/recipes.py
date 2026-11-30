@@ -36,8 +36,10 @@ HOME_GESTURES = ("short", "long")
 PADS = ("all", "one")
 # Store rows: what the app is for, and a rough disk size for the free-space check.
 STORE_KINDS = ("watch", "play")
+# A one-finger swipe scrolls the page (watch apps) or drags (games).
+TOUCH_MODES = ("scroll", "drag")
 KEYS = {"id", "title", "icon", "image", "command", "env", "mem_limit", "devices",
-        "mounts", "copies", "home_gesture", "pads", "security", "store"}
+        "mounts", "copies", "home_gesture", "pads", "security", "store", "touch"}
 MOUNT_KEYS = {"folder", "target", "read_only", "systems", "optional"}
 STORE_KEYS = {"about", "kind", "size", "build", "redistribute"}
 SECURITY_KEYS = {"cap_add", "security_opt", "why"}
@@ -97,6 +99,7 @@ class Recipe:
     security_why: str = ""
     store: Store | None = None
     pads: str = "all"
+    touch: str = "drag"
 
 
 def _str(data: dict, key: str, default: str | None = None) -> str:
@@ -301,6 +304,16 @@ def _parse(data) -> Recipe:
 
     cap_add, security_opt, security_why = _security(data)
     image = _image(data)
+    store = _store(data, image)
+
+    # Watch apps scroll one-finger: Chromium does not scroll on a mouse drag,
+    # so a swipe has to be wheel notches there. Games want the drag.
+    if "touch" in data:
+        touch = _choice(data, "touch", TOUCH_MODES)
+    elif store is not None and store.kind == "watch":
+        touch = "scroll"
+    else:
+        touch = "drag"
 
     return Recipe(
         id=rid,
@@ -317,8 +330,9 @@ def _parse(data) -> Recipe:
         cap_add=cap_add,
         security_opt=security_opt,
         security_why=security_why,
-        store=_store(data, image),
+        store=store,
         pads=_choice(data, "pads", PADS),
+        touch=touch,
     )
 
 

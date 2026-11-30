@@ -58,7 +58,7 @@ public:
   virtual std::optional<ScreenInfo> source(const std::string & /*device*/) { return std::nullopt; }
 
   /// The join ring's menu on a joined device (ADR 0033): an empty `item` opens
-  /// it, "leave", "close" or "dismiss" carries one out. Throws
+  /// it, "back", "leave", "close" or "dismiss" carries one out. Throws
   /// std::runtime_error when the runner refuses or does not answer; the caller
   /// runs it off its own thread, so nobody waits for the screen work behind it.
   /// The default is for runners and fakes without joins.

@@ -47,6 +47,7 @@ not to a screen.
 import json
 import mimetypes
 import os
+import socket
 import sys
 import threading
 import time
@@ -262,7 +263,8 @@ class Runner:
                  padd: PaddClient, clock=time.time, screen_id: str = SCREEN,
                  budget_lock: threading.Lock | None = None,
                  installer: Installer | None = None,
-                 store: storeindex.StoreIndex | None = None):
+                 store: storeindex.StoreIndex | None = None,
+                 input_socket: Path | None = None):
         self.env = env
         self.docker = docker
         self.screen = screen
@@ -317,6 +319,13 @@ class Runner:
         # Serializes telling padd the front: a reconcile pass that read the
         # front just before a switch cannot send the old one after the new.
         self._padd_lock = threading.Lock()
+        # The screen's couchdogs-input socket (ADR 0028): the runner tells its
+        # daemon the touch mode of the app in front. None for a bare Runner
+        # (tests, the household) or an install with no screen.
+        self.input_socket = input_socket
+        # Whether the last touch-mode send failed: a daemon that is down or
+        # restarting is one log line per failure streak, not one per pass.
+        self._input_warned = False
         self._launched: tuple[int, float] | None = None  # (appid, when)
         # Whether the app launched last was ever focused on this screen, and
         # whether the unshown watchdog already acted on it: together they stop
@@ -455,6 +464,43 @@ class Runner:
             with self._lock:
                 container, gesture, pads = self._front_pads
             self.padd.front(self.screen_id, container, gesture, pads)
+            self._send_touch_mode()
+
+    def touch_mode(self) -> str:
+        """The touch mode for the app in front: scroll in the shell and in
+        watch apps, drag everywhere else, including a front with no recipe
+        (the viewer) so games keep today's one-finger drag."""
+        front = self.front()
+        if front is None:
+            return "scroll"
+        recipes, _ = self._recipes()
+        recipe = recipes.get(front)
+        return recipe.touch if recipe is not None else "drag"
+
+    def _send_touch_mode(self):
+        """Tells the screen's input daemon the front's touch mode.
+
+        Re-sent on every _send_front (each reconcile pass too): a daemon that
+        restarted starts in drag and needs to hear the mode again. Never
+        blocks or raises: a missing or full daemon socket is one log line per
+        failure streak, not one per pass."""
+        if self.input_socket is None:
+            return
+        message = json.dumps({"op": "touch-mode", "mode": self.touch_mode()}).encode("utf-8")
+        try:
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            # Never wait: a hung daemon's full queue is a lost mode, not a
+            # runner thread stuck behind it.
+            sock.setblocking(False)
+            try:
+                sock.sendto(message, str(self.input_socket))
+            finally:
+                sock.close()
+            self._input_warned = False
+        except OSError as e:
+            if not self._input_warned:
+                self._input_warned = True
+                log(f"{self.screen_id}: no input daemon on {self.input_socket}: {e}")
 
     def front(self) -> str | None:
         with self._lock:

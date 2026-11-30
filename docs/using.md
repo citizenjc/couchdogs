@@ -20,7 +20,7 @@ Pick an app's tile to open it. Going home does not close it: its tile says **Run
 
 To close an app, highlight its tile, press Menu (Options on a PlayStation pad) and pick **Stop**. Anything you have not saved in the app is lost.
 
-On a phone or tablet with no controller, an app in front shows a small menu badge at the top left. Tap it for **Home** (the same as holding Guide, so the app keeps running) or **Close <app>**; tap anywhere else to dismiss it. It is there only when no controller is connected and you are not joined to another screen: connecting a pad hides it, and a join keeps the ring's own menu.
+On a phone or tablet with no controller, swipe to scroll in watch apps: a quick flick glides on and slows, a tap is a click, and to use a slider hold still for a moment then drag. Games keep the one-finger drag. An app in front shows a small menu badge at the top left: tap it for **Back** (the same as a remote's Back), **Home** (the same as holding Guide, so the app keeps running) or **Close <app>**, and tap anywhere else to dismiss it. It is there only when no controller is connected and you are not joined to another screen; connecting a pad hides it. A joined device's ring menu is **Back**, **Leave** and **Close <app>**.
 
 Each app runs once per household. If it is already open on another screen, Couchdogs offers to [join that screen](#join-another-screen) instead.
 

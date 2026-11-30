@@ -3,6 +3,7 @@
 There is no X server and no GTK here: the backend is a fake keyboard that records
 what would be injected."""
 import json
+import math
 import socket
 import stat
 import sys
@@ -573,6 +574,276 @@ def test_a_second_down_for_a_finger_restarts_the_gesture(inp, x):
     assert x.calls == [("move_abs", 1024, 576), ("button", 1, True), ("button", 1, False)]
 
 
+# --- touch modes: one-finger scroll in watch apps ---------------------------
+
+def test_touch_mode_starts_as_drag(inp):
+    assert inp.touch_mode == "drag"
+
+def test_touch_mode_takes_scroll_and_drag_only(inp):
+    feed(inp, op="touch-mode", mode="scroll")
+    assert inp.touch_mode == "scroll"
+    feed(inp, op="touch-mode", mode="swipe")
+    assert inp.touch_mode == "scroll"  # ignored
+    feed(inp, op="touch-mode", mode="drag")
+    assert inp.touch_mode == "drag"
+
+def test_a_touch_mode_datagram_is_never_dropped():
+    assert not screen_input.droppable(b'{"op":"touch-mode","mode":"scroll"}')
+
+def test_scroll_mode_one_finger_swipe_scrolls_and_never_presses(x, clock):
+    inp = make(x, clock=clock)
+    feed(inp, op="touch-mode", mode="scroll")
+    feed(inp, op="touch", id=1, event="down", x=0.5, y=0.5)
+    x.calls.clear()
+    feed(inp, op="touch", id=1, event="move", x=0.5, y=0.45)  # 5% up: one notch down
+    assert ("button", 1, True) not in x.calls
+    assert ("button", 5, True) in x.calls
+
+def test_scroll_mode_tap_is_a_click_at_the_landing_point(x, clock):
+    inp = make(x, clock=clock)
+    feed(inp, op="touch-mode", mode="scroll")
+    feed(inp, op="touch", id=1, event="down", x=0.5, y=0.5)
+    x.calls.clear()
+    feed(inp, op="touch", id=1, event="up", x=0.5, y=0.5)
+    assert x.calls == [("move_abs", 640, 360), ("button", 1, True), ("button", 1, False)]
+
+def test_scroll_mode_hold_then_drag_presses_on_time(x, clock):
+    inp = make(x, clock=clock)
+    feed(inp, op="touch-mode", mode="scroll")
+    feed(inp, op="touch", id=1, event="down", x=0.5, y=0.5)
+    x.calls.clear(); clock.now += 0.41; inp.tick()
+    assert x.calls == [("move_abs", 640, 360), ("button", 1, True)]
+    x.calls.clear(); feed(inp, op="touch", id=1, event="move", x=0.7, y=0.5)
+    assert x.calls == [("move_abs", 896, 360)]
+
+def test_a_hold_then_lift_is_one_click(x, clock):
+    inp = make(x, clock=clock)
+    feed(inp, op="touch-mode", mode="scroll")
+    feed(inp, op="touch", id=1, event="down", x=0.5, y=0.5)
+    x.calls.clear(); clock.now += 0.41; inp.tick()
+    feed(inp, op="touch", id=1, event="up", x=0.5, y=0.5)
+    assert x.calls.count(("button", 1, True)) == 1
+    assert x.calls.count(("button", 1, False)) == 1
+
+def test_a_mode_change_applies_from_the_next_gesture(x, clock):
+    inp = make(x, clock=clock)
+    feed(inp, op="touch", id=1, event="down", x=0.5, y=0.5)  # a gesture in drag mode
+    feed(inp, op="touch-mode", mode="scroll")
+    x.calls.clear()
+    feed(inp, op="touch", id=1, event="move", x=0.5, y=0.6)  # past the slop: still a drag
+    assert ("button", 1, True) in x.calls
+
+def test_drag_mode_is_unchanged(x, clock):
+    inp = make(x, clock=clock)
+    feed(inp, op="touch-mode", mode="drag")
+    feed(inp, op="touch", id=1, event="down", x=0.5, y=0.5)
+    x.calls.clear()
+    feed(inp, op="touch", id=1, event="move", x=0.5, y=0.6)  # 72 px: past the slop
+    assert x.calls == [("move_abs", 640, 360), ("button", 1, True), ("move_abs", 640, 432)]
+    x.calls.clear()
+    feed(inp, op="touch", id=1, event="move", x=0.5, y=0.7)
+    assert x.calls == [("move_abs", 640, 504)]  # follows, still held
+    x.calls.clear()
+    feed(inp, op="touch", id=1, event="up", x=0.5, y=0.7)
+    assert x.calls == [("button", 1, False)]
+
+def test_scroll_mode_two_fingers_still_scroll(x, clock):
+    inp = make(x, clock=clock)
+    feed(inp, op="touch-mode", mode="scroll")
+    feed(inp, op="touch", id=1, event="down", x=0.5, y=0.5)
+    feed(inp, op="touch", id=2, event="down", x=0.6, y=0.5)
+    x.calls.clear()
+    feed(inp, op="touch", id=1, event="move", x=0.5, y=0.45)
+    feed(inp, op="touch", id=2, event="move", x=0.6, y=0.45)
+    assert ("button", 1, True) not in x.calls
+    assert ("button", 5, True) in x.calls
+
+def test_scroll_mode_a_second_finger_lets_go_of_a_held_drag(x, clock):
+    inp = make(x, clock=clock)
+    feed(inp, op="touch-mode", mode="scroll")
+    feed(inp, op="touch", id=1, event="down", x=0.5, y=0.5)
+    clock.now += 0.41; inp.tick()
+    x.calls.clear()
+    feed(inp, op="touch", id=2, event="down", x=0.7, y=0.5)
+    assert x.calls == [("button", 1, False)]
+
+
+def test_drag_mode_never_fires_the_hold_on_a_tick(x, clock):
+    # Drag mode has no hold timer: a still finger is neither a click nor a drag
+    # until the finger moves or lifts.
+    inp = make(x, clock=clock)
+    feed(inp, op="touch", id=1, event="down", x=0.5, y=0.5)
+    x.calls.clear()
+    clock.now += screen_input.HOLD_S + 0.01
+    inp.tick()
+    assert ("button", 1, True) not in x.calls
+
+
+def test_a_scroll_that_already_started_is_never_pressed_by_a_tick(x, clock):
+    # Once the movement crossed the slop the gesture is a scroll; the hold timer
+    # must not turn it into a drag afterwards.
+    inp = make(x, clock=clock)
+    feed(inp, op="touch-mode", mode="scroll")
+    feed(inp, op="touch", id=1, event="down", x=0.5, y=0.5)
+    feed(inp, op="touch", id=1, event="move", x=0.5, y=0.4)
+    x.calls.clear()
+    clock.now += screen_input.HOLD_S + 0.01
+    inp.tick()
+    assert ("button", 1, True) not in x.calls
+
+
+# --- glide: a swipe keeps scrolling after the lift -------------------------
+
+def swipe(inp, clock, *, rest=0.0):
+    """A one-finger scroll-mode swipe: down, three moves 10 ms apart 5% up each,
+    then the up, after `rest` seconds with the finger still."""
+    feed(inp, op="touch-mode", mode="scroll")
+    feed(inp, op="touch", id=1, event="down", x=0.5, y=0.5)
+    for step in range(3):
+        clock.now += 0.01
+        feed(inp, op="touch", id=1, event="move", x=0.5, y=0.5 - 0.05 * (step + 1))
+    clock.now += rest
+    feed(inp, op="touch", id=1, event="up", x=0.5, y=0.35)
+
+
+def test_a_fast_swipe_glides_after_the_lift(x, clock):
+    inp = make(x, clock=clock)
+    swipe(inp, clock)
+    start = clock.now
+    halves = [0, 0]
+    for step in range(50):
+        clock.now = start + (step + 1) * screen_input.GLIDE_STEP_S
+        x.calls.clear()
+        inp.tick()
+        presses = sum(1 for call in x.calls if call == ("button", 5, True))
+        halves[0 if clock.now - start < screen_input.GLIDE_MAX_S / 2 else 1] += presses
+    # Notches keep coming, and fewer of them per second as the glide slows.
+    assert halves[0] > 0 and halves[1] > 0
+    assert halves[0] > halves[1]
+    # Nothing at or after the glide's longest life.
+    x.calls.clear()
+    clock.now = start + screen_input.GLIDE_MAX_S
+    inp.tick()
+    clock.now = start + screen_input.GLIDE_MAX_S + 1.0
+    inp.tick()
+    assert not any(call == ("button", 5, True) for call in x.calls)
+
+
+def test_a_slow_lift_does_not_glide(x, clock):
+    inp = make(x, clock=clock)
+    swipe(inp, clock, rest=0.2)
+    x.calls.clear()
+    for _ in range(20):
+        clock.now += screen_input.GLIDE_STEP_S
+        inp.tick()
+    assert not any(call[0] == "button" for call in x.calls)
+
+
+def test_bunched_moves_cannot_fling_the_page(x, clock):
+    # A busy worker or Wi-Fi aggregation can hand the moves over together, so the
+    # span between the samples the worker processed is far shorter than the finger
+    # actually took. The speed is floored and capped, so one flick stays a page or
+    # two of notches rather than running to the bottom of the list.
+    inp = make(x, clock=clock)
+    feed(inp, op="touch-mode", mode="scroll")
+    feed(inp, op="touch", id=1, event="down", x=0.5, y=0.5)
+    clock.now += 0.01
+    feed(inp, op="touch", id=1, event="move", x=0.5, y=0.45)
+    clock.now += 0.001
+    # Two moves at the same clock time: a span of 1 ms for 72 px of movement.
+    feed(inp, op="touch", id=1, event="move", x=0.5, y=0.40)
+    feed(inp, op="touch", id=1, event="move", x=0.5, y=0.35)
+    feed(inp, op="touch", id=1, event="up", x=0.5, y=0.35)
+    x.calls.clear()
+    start = clock.now
+    for step in range(50):
+        clock.now = start + (step + 1) * screen_input.GLIDE_STEP_S
+        inp.tick()
+    notches = sum(1 for call in x.calls
+                  if call in (("button", 4, True), ("button", 5, True)))
+    cap = (screen_input.GLIDE_MAX_SPEED * screen_input.GLIDE_HALF_LIFE_S
+           / math.log(2)
+           * (1 - 2 ** (-screen_input.GLIDE_MAX_S / screen_input.GLIDE_HALF_LIFE_S)))
+    assert 0 < notches <= cap + 1
+
+
+def test_a_finger_landing_stops_the_glide(x, clock):
+    inp = make(x, clock=clock)
+    swipe(inp, clock)
+    for _ in range(5):
+        clock.now += screen_input.GLIDE_STEP_S
+        inp.tick()
+    feed(inp, op="touch", id=1, event="down", x=0.2, y=0.2)
+    x.calls.clear()
+    for _ in range(10):
+        clock.now += screen_input.GLIDE_STEP_S
+        inp.tick()
+    assert not any(call[0] == "button" for call in x.calls)
+    x.calls.clear()
+    feed(inp, op="touch", id=1, event="up", x=0.2, y=0.2)
+    assert x.calls == [("move_abs", 256, 144), ("button", 1, True), ("button", 1, False)]
+
+
+def test_a_tap_after_a_glide_is_still_a_click(x, clock):
+    inp = make(x, clock=clock)
+    swipe(inp, clock)
+    start = clock.now
+    clock.now = start + screen_input.GLIDE_MAX_S
+    inp.tick()  # the glide stops and drops its remainder
+    clock.now += screen_input.GLIDE_STEP_S
+    inp.tick()
+    x.calls.clear()
+    feed(inp, op="touch", id=1, event="down", x=0.5, y=0.5)
+    feed(inp, op="touch", id=1, event="up", x=0.5, y=0.5)
+    assert x.calls == [("move_abs", 640, 360), ("move_abs", 640, 360),
+                       ("button", 1, True), ("button", 1, False)]
+
+
+def test_a_changed_mode_stops_the_glide(x, clock):
+    inp = make(x, clock=clock)
+    swipe(inp, clock)
+    for _ in range(5):
+        clock.now += screen_input.GLIDE_STEP_S
+        inp.tick()
+    feed(inp, op="touch-mode", mode="drag")
+    x.calls.clear()
+    for _ in range(20):
+        clock.now += screen_input.GLIDE_STEP_S
+        inp.tick()
+    assert not any(call[0] == "button" for call in x.calls)
+
+
+def test_an_unchanged_mode_keeps_the_glide(x, clock):
+    inp = make(x, clock=clock)
+    swipe(inp, clock)
+    for _ in range(5):
+        clock.now += screen_input.GLIDE_STEP_S
+        inp.tick()
+    feed(inp, op="touch-mode", mode="scroll")
+    x.calls.clear()
+    for _ in range(20):
+        clock.now += screen_input.GLIDE_STEP_S
+        inp.tick()
+    assert any(call == ("button", 5, True) for call in x.calls)
+
+
+def test_wait_is_short_only_while_something_is_due(x, clock):
+    inp = make(x, clock=clock)
+    assert inp.wait_s() == screen_input.WORKER_TICK_S
+    feed(inp, op="touch-mode", mode="scroll")
+    feed(inp, op="touch", id=1, event="down", x=0.5, y=0.5)
+    assert inp.wait_s() == screen_input.GLIDE_STEP_S
+    clock.now += 0.41
+    inp.tick()  # the hold fires
+    assert inp.wait_s() == screen_input.WORKER_TICK_S
+    feed(inp, op="touch", id=1, event="up", x=0.5, y=0.5)
+    # A fast swipe leaves a glide waiting for its next step.
+    swipe(inp, clock)
+    assert inp.wait_s() == screen_input.GLIDE_STEP_S
+    clock.now += screen_input.GLIDE_MAX_S
+    inp.tick()
+    assert inp.wait_s() == screen_input.WORKER_TICK_S
+
 # --- one screen, two devices -------------------------------------------------
 
 def test_two_devices_keep_their_own_fingers(inp, x):
@@ -581,6 +852,30 @@ def test_two_devices_keep_their_own_fingers(inp, x):
     feed(inp, op="touch", id=0, event="down", x=0.5, y=0.5, dev="handheld")
     feed(inp, op="touch", id=0, event="down", x=0.2, y=0.2, dev="phone")
     assert x.calls == [("move_abs", 640, 360), ("move_abs", 256, 144)]
+
+
+def test_a_finger_on_another_device_stops_the_glide(x, clock):
+    # The design says "as soon as any finger lands": with a phone and a handheld
+    # on one screen, a tap on one must stop the other's glide, or the glide keeps
+    # sending notches into the new tap or a slider being held.
+    inp = make(x, clock=clock)
+    feed(inp, op="touch-mode", mode="scroll")
+    feed(inp, op="touch", id=1, event="down", x=0.5, y=0.5, dev="handheld")
+    for step in range(3):
+        clock.now += 0.01
+        feed(inp, op="touch", id=1, event="move", x=0.5, y=0.5 - 0.05 * (step + 1),
+             dev="handheld")
+    feed(inp, op="touch", id=1, event="up", x=0.5, y=0.35, dev="handheld")
+    for _ in range(3):
+        clock.now += screen_input.GLIDE_STEP_S
+        inp.tick()
+    # The handheld's glide is running; a finger on the phone ends it.
+    feed(inp, op="touch", id=1, event="down", x=0.2, y=0.2, dev="phone")
+    x.calls.clear()
+    for _ in range(10):
+        clock.now += screen_input.GLIDE_STEP_S
+        inp.tick()
+    assert not any(call[0] == "button" for call in x.calls)
 
 
 def test_one_device_leaving_keeps_the_others_key_and_drag(inp, x):

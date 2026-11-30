@@ -133,6 +133,21 @@ TYPE_SEND_TIMEOUT = 2.0
 # The keys the page offers, as Windows virtual-key codes (the daemon's map).
 TYPE_KEYS = {"enter": 0x0D, "backspace": 0x08, "tab": 0x09, "escape": 0x1B,
              "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28}
+
+
+def screen_run_dir(env: Mapping[str, str], root: Path, screen: str) -> Path:
+    """The run directory the runner shares with `screen`'s container.
+
+    The TV's is tv-run (or TV_RUN_DIR), mounted into the runner; a device
+    screen's is under SCREENS_DIR. One rule for every socket beside it."""
+    return Path(env.get("TV_RUN_DIR") or TV_RUN_DIR) if screen == "tv" else root / screen / "run"
+
+
+def input_socket(env: Mapping[str, str], root: Path, screen: str) -> Path:
+    """The screen's couchdogs-input socket (ADR 0028), beside its pill."""
+    return screen_run_dir(env, root, screen) / INPUT_SOCKET
+
+
 # Settings > Resolution (ADR 0034), in the TV's run directory: the runner
 # writes the picked size, the screen writes the size it runs and the TV's modes.
 PICTURE_FILE = "picture-size"
@@ -150,12 +165,12 @@ TV_HINT_TEXT = "Hold Guide for Home"
 HINT_SECONDS = 6
 # The notice's own bound, as the daemon checks it too.
 NOTICE_SECONDS = 60
-# The pill's menu on a device's own stream (ADR 0033, 0048): the same bounds
-# the daemon takes in overlay.message. A joined device gets Leave then Close
-# <App>; a touch-only one on its own screen gets Home then Close <App>. The
-# format leaves room for four.
+# The pill's menu on a device's own stream (ADR 0033, 0048, 0049): the same
+# bounds the daemon takes in overlay.message. Back is always first; a joined
+# device gets Leave, then Close <App> when an app is in front; a touch-only one
+# on its own screen gets Home then Close <App>. The format leaves room for four.
 MENU_SECONDS = 6
-MENU_IDS = ("leave", "close", "home")
+MENU_IDS = ("back", "leave", "close", "home")
 MAX_MENU_ITEMS = 4
 MAX_MENU_TEXT = 40
 CLOSE_PREFIX = "Close "
@@ -689,11 +704,12 @@ class Screens:
         """The pill's menu on a device's own stream: open it, or carry out the
         item the server sends back.
 
-        Joined, it is the join ring's menu (ADR 0033): Leave, then Close the
-        app in front when there is one. On its own screen with an app in front
-        and no pad (ADR 0048), it is the touch-only way out: Home, which is the
-        same go_home a Guide press gives and leaves the app running, then Close
-        the app. A Home on its own screen needs no menu: the shell takes taps.
+        Joined, it is the join ring's menu (ADR 0033): Back, Leave, then Close
+        the app in front when there is one. On its own screen with an app in
+        front and no pad (ADR 0048), it is the touch-only way out: Back, then
+        Home, which is the same go_home a Guide press gives and leaves the app
+        running, then Close the app. A Home on its own screen needs no menu: the
+        shell takes taps.
 
         The note of what was in front when it opened is why Close stops only
         that app: the front may change while the menu shows, and whatever is in
@@ -716,7 +732,8 @@ class Screens:
                     app_id, title = None, None
                 if app_id is None or app_id == VIEWER_APP:
                     raise ScreenError("nothing is in front of this device's screen")
-                items = [{"id": "home", "text": "Home"},
+                items = [{"id": "back", "text": "Back"},
+                         {"id": "home", "text": "Home"},
                          {"id": "close", "text": close_text(title or app_id)}]
                 with self._lock:
                     self._menus[device] = {"screen": device, "app_id": app_id}
@@ -732,15 +749,15 @@ class Screens:
             if app_id == VIEWER_APP:
                 # Another device's picture is not this screen's app to close.
                 app_id = None
-            items = [{"id": "leave", "text": "Leave"}]
+            items = [{"id": "back", "text": "Back"}, {"id": "leave", "text": "Leave"}]
             if app_id is not None:
                 items.append({"id": "close", "text": close_text(title or app_id)})
             with self._lock:
                 self._menus[device] = {"screen": screen, "app_id": app_id}
             self.notify(device, {"op": "menu", "items": items, "seconds": MENU_SECONDS})
             return self.home(device)
-        if item not in ("leave", "close", "home", "dismiss"):
-            raise ScreenError('item must be "leave", "close", "home" or "dismiss"')
+        if item not in ("back", "leave", "close", "home", "dismiss"):
+            raise ScreenError('item must be "back", "leave", "close", "home" or "dismiss"')
         with self._lock:
             note = self._menus.pop(device, None)
             joined = self._joins.get(device)
@@ -755,6 +772,16 @@ class Screens:
             # ADR 0048: exactly a Guide press on the device's own screen, so the
             # app keeps running and only the shell comes back.
             return self.go_home(device)
+        if item == "back":
+            # ADR 0049: one Escape tap, the remote's Back key, to the screen the
+            # menu was opened for. No note (a runner restart) means no screen to
+            # tap, so only the clear above happens.
+            if note is not None:
+                try:
+                    self._send_input(note["screen"], _typing({"key": "escape"}))
+                except ScreenUnavailable:
+                    pass  # already logged by _send_input; Back must not fail
+            return self.home(device)
         if note is None:
             return self.home(device)
         if item == "close" and note["app_id"] is not None:
@@ -1280,7 +1307,8 @@ class Screens:
             return found
         runner = Runner(self.env, self.docker, self._screen(device), self.padd,
                         clock=self.clock, screen_id=device, budget_lock=self.budget_lock,
-                        installer=self.installer)
+                        installer=self.installer,
+                        input_socket=input_socket(self.env, self.root, device))
         runner.join_ok = lambda on, d=device: self._join_ok(d, on)
         runner.on_shown = lambda d=device: self.hint(d)
         runner.notify = lambda text, d=device: self.toast(d, text)
@@ -1561,9 +1589,7 @@ class Screens:
         """The pill daemon's socket for `screen`: in the run directory the runner
         shares with that screen's container (SCREENS_DIR for a device screen,
         tv-run for the TV)."""
-        run_dir = (Path(self.env.get("TV_RUN_DIR") or TV_RUN_DIR) if screen == "tv"
-                   else self.root / screen / "run")
-        return run_dir / PILL_SOCKET
+        return screen_run_dir(self.env, self.root, screen) / PILL_SOCKET
 
     def notify(self, screen: str, message: dict) -> bool:
         """Draw one notice on `screen` (its own output only, never the picture
@@ -1625,9 +1651,13 @@ class Screens:
                 raise NoSuchScreen("that screen is not open")
         elif not self.tv_present:
             raise NoSuchScreen("this install has no TV")
-        run_dir = (Path(self.env.get("TV_RUN_DIR") or TV_RUN_DIR) if screen == "tv"
-                   else self.root / screen / "run")
-        path = str(run_dir / INPUT_SOCKET)
+        return {"sent": self._send_input(screen, datagrams)}
+
+    def _send_input(self, screen: str, datagrams: list[dict]) -> int:
+        """Sends the datagrams to `screen`'s couchdogs-input socket and answers
+        how many. Shared by typing and the menu's Back, so both take the same
+        path and dev name."""
+        path = str(input_socket(self.env, self.root, screen))
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
         sock.settimeout(TYPE_SEND_TIMEOUT)
         try:
@@ -1639,7 +1669,7 @@ class Screens:
             raise ScreenUnavailable("that screen is not taking typing right now") from None
         finally:
             sock.close()
-        return {"sent": len(datagrams)}
+        return len(datagrams)
 
     def volume(self, change) -> dict:
         """POST /volume {change: up|down|mute}: the TV's own volume, from a

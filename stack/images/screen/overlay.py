@@ -28,10 +28,10 @@ window updates.
                               a remote's multi-tap key: the letters it
                               cycles through, the one it would type marked
     {"op": "menu", "items": [{"id": "leave", "text": "Leave"}], "seconds": 6}
-                              the join ring's menu, or the touch-only one on a
-                              device's own screen (Home then Close, ADR 0048):
-                              a chip per item, and each chip's box in the frame
-                              file for the server to hit-test
+                              the join ring's menu, or the touch menu on a
+                              device's own screen (Back, Home, Close; ADR 0048,
+                              ADR 0049): a chip per item, and each chip's box in
+                              the frame file for the server to hit-test
     {"op": "cancel"}          the progress is over; nothing left to show
     {"op": "clear"}           whatever shows goes
 
@@ -84,9 +84,10 @@ import pill  # noqa: E402
 MAX_SECONDS = 60
 MAX_LETTERS = 12  # a multi-tap key's letters (padd's MULTI_TAP has at most 8)
 MAX_PROGRESS = 10
-# The pill's menu (ADR 0033, ADR 0048): at most four chips, and only these ids.
-# The frame format leaves room for four; the runner sends at most two for now.
-MENU_IDS = ("leave", "close", "home")
+# The pill's menu (ADR 0033, ADR 0048, ADR 0049): at most four chips, and only
+# these ids. The frame format leaves room for four; the runner sends at most
+# three.
+MENU_IDS = ("back", "leave", "close", "home")
 MAX_MENU_ITEMS = 4
 MAX_MENU_TEXT = 40
 MAX_LISTEN_LABEL = 40  # a take's words: Listening…, Writing…, then the words

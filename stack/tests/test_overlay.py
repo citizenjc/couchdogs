@@ -486,9 +486,10 @@ def test_a_menu_datagram_keeps_its_items():
     assert overlay.parse(data)["items"] == [{"id": "leave", "text": "Leave"}]
 
 
-def test_the_touch_menu_takes_home_then_close():
-    # ADR 0048: on its own screen the menu is Home (a Guide press) and Close.
-    items = [{"id": "home", "text": "Home"},
+def test_the_touch_menu_takes_back_home_then_close():
+    # ADR 0049: Back goes first; on its own screen the menu is Back, Home, Close.
+    items = [{"id": "back", "text": "Back"},
+             {"id": "home", "text": "Home"},
              {"id": "close", "text": "Close YouTube"}]
     assert overlay.message("menu", seconds=6, items=items)["items"] == items
 
