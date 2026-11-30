@@ -2,6 +2,7 @@
 // and why it is ours rather than Wolf's event-driven version.
 
 #include <session_manager.hpp>
+#include <state.hpp>
 
 #include <algorithm>
 #include <format>
@@ -398,6 +399,9 @@ StreamSettings SessionManager::stream_settings(const Launch &launch, const Strea
   settings.screen_node = settings_.screen_node;
   settings.render_node = settings_.render_node;
   settings.backend = settings_.backend;
+  // The PIN card's kind is the name (ADR 0029): a phone's finger draws no
+  // pointer (ADR 0052).
+  settings.touch_screen = touch_device_name(launch.name);
   // A screen whose Gamescope died (a GPU reset takes it down) is started again
   // by the runner's open_screen, at the same socket path (ADR 0016). No device
   // lock here: cancel holds it while it joins this stream's threads.

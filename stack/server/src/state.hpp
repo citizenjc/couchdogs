@@ -56,6 +56,12 @@ std::string clean_device_name(const std::string &raw);
 std::string unique_device_name(const std::vector<ClientCert> &clients, const std::string &wanted,
                                const std::string &except_pem = {});
 
+/// Whether a device's name says it has a touch screen (ADR 0052): the PIN
+/// card's Handheld, Phone or Tablet, alone or numbered ("Phone 2"), any case.
+/// Laptop, PC, a DNS name and any other text say no. The shell's Join icons read
+/// the kind from the name the same way (`screenIcon` in shell.js).
+bool touch_device_name(const std::string &name);
+
 /// Moonlight's client id: `d` followed by the first 12 hex characters of the
 /// sha256 of the certificate's DER encoding. Stable per certificate.
 /// Throws std::runtime_error when the string is not a certificate.

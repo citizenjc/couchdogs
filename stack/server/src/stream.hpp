@@ -131,6 +131,12 @@ struct StreamSettings {
   /// How long the drawn mouse pointer stays after the device's last mouse move,
   /// click or scroll (marker.hpp); a test shortens it.
   std::chrono::milliseconds pointer_idle{kPointerIdle};
+  /// The device was paired as a Handheld, Phone or Tablet (ADR 0052,
+  /// touch_device_name). Moonlight's Android client sends a finger as an
+  /// absolute move and a left click (ADR 0051), so on such a device an absolute
+  /// move, and a click or scroll after one, is a finger and draws no pointer.
+  /// A relative move (Moonlight's trackpad mode) still shows it.
+  bool touch_screen = false;
 };
 
 /// Creates the machine-backed parts of a stream. Four functions rather than a
@@ -255,7 +261,9 @@ public:
   /// an absolute move sets it (fractions of the screen), a relative one adds
   /// screen pixels and stops at the edges the way X does, a finger moves it
   /// without showing it, and a click or scroll shows it where it is. It shows
-  /// for StreamSettings::pointer_idle after the last move, click or scroll.
+  /// for StreamSettings::pointer_idle after the last move, click or scroll. On a
+  /// touch screen (StreamSettings::touch_screen) an absolute move is a finger
+  /// too, and so is a click or scroll whose last move was absolute.
   /// Called from the control thread.
   void pointer_to(double x, double y);
   void pointer_by(int dx, int dy);
@@ -425,6 +433,9 @@ private:
   double pointer_y_ = 0.5;
   bool pointer_shown_ = false;
   bool pointer_synced_ = false;
+  /// The device's last move was absolute: on a touch screen that is a finger,
+  /// so a click or scroll after it shows no pointer (ADR 0052).
+  bool pointer_absolute_ = true;
   std::chrono::steady_clock::time_point pointer_at_{};
   int frame_width_ = 1920;
   int frame_height_ = 1080;

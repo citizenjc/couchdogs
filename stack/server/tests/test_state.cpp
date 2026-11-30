@@ -271,6 +271,25 @@ TEST_CASE("a picked name already in use gets a number", "[State]") {
   REQUIRE(longest == std::string(30, 'x') + " 2");
 }
 
+TEST_CASE("a Handheld, Phone or Tablet name is a touch device (ADR 0052)", "[State]") {
+  using couchdogs::touch_device_name;
+  CHECK(touch_device_name("Phone"));
+  CHECK(touch_device_name("Handheld"));
+  CHECK(touch_device_name("Tablet"));
+  CHECK(touch_device_name("Phone 2"));
+  CHECK(touch_device_name("tablet 12"));
+  CHECK(touch_device_name(" Phone "));
+
+  CHECK_FALSE(touch_device_name("Laptop"));
+  CHECK_FALSE(touch_device_name("PC 2"));
+  CHECK_FALSE(touch_device_name(""));
+  CHECK_FALSE(touch_device_name("Phone 2b"));
+  CHECK_FALSE(touch_device_name("Phone 2 3"));
+  CHECK_FALSE(touch_device_name("My Phone"));
+  CHECK_FALSE(touch_device_name("Phones"));
+  CHECK_FALSE(touch_device_name("Device at 192.0.2.20"));
+}
+
 TEST_CASE("save_clients writes the list load_state reads", "[State]") {
   TempDir dir;
   std::filesystem::create_directories(dir.path);

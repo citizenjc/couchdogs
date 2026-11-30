@@ -253,6 +253,30 @@ std::string clean_device_name(const std::string &raw) {
   return cut_name(name, kMaxDeviceName);
 }
 
+bool touch_device_name(const std::string &name) {
+  // The kind is the name, as the PIN card stores it: "Phone", or "Phone 2" when
+  // one is taken (unique_device_name's number after one space).
+  std::string_view rest = name;
+  while (!rest.empty() && std::isspace(static_cast<unsigned char>(rest.front()))) {
+    rest.remove_prefix(1);
+  }
+  while (!rest.empty() && std::isspace(static_cast<unsigned char>(rest.back()))) {
+    rest.remove_suffix(1);
+  }
+  if (const auto space = rest.rfind(' '); space != std::string_view::npos) {
+    const auto number = rest.substr(space + 1);
+    if (number.empty() || !std::all_of(number.begin(), number.end(),
+                                       [](unsigned char c) { return std::isdigit(c) != 0; })) {
+      return false;
+    }
+    rest = rest.substr(0, space);
+  }
+  std::string kind(rest);
+  std::transform(kind.begin(), kind.end(), kind.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return kind == "handheld" || kind == "phone" || kind == "tablet";
+}
+
 std::string unique_device_name(const std::vector<ClientCert> &clients, const std::string &wanted,
                                const std::string &except_pem) {
   const auto taken = [&clients, &except_pem](const std::string &name) {
