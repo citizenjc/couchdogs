@@ -5,7 +5,7 @@
 # the runner and the web page read: recipes, the app image folders the store
 # builds from, rom-aliases, web, shell):
 # `docker build -f runner/Dockerfile stack/`.
-ARG PYTHON=python:3.13-slim@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90
+ARG PYTHON=python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 FROM ${PYTHON}
 # xprop and xwininfo (x11-utils) and xdotool: focus on the screen's Gamescope.
 # docker-cli and docker-buildx: the store's installs are buildx builds driven

@@ -10,7 +10,7 @@
 # The entrypoint model and the device-group hook follow Wildlife's base image
 # (Games on Whales, MIT, github.com/games-on-whales/gow images/base at
 # c6f3f3d), rewritten for Fedora without gosu.
-FROM registry.fedoraproject.org/fedora:45@sha256:ea6d638d83c7bf2f4dd082e804c4a125feee764ba82e3e7798148673e445a496
+FROM registry.fedoraproject.org/fedora:45@sha256:39f697f9b73c464b15200cc4bdd541440724a4c7b9b4322df337a9d6e6f51f91
 
 # Graphics: Mesa for GL, EGL, Vulkan and VA (VA drivers are in
 # mesa-dri-drivers on Fedora 45) through the GLVND and Vulkan loaders. NVIDIA

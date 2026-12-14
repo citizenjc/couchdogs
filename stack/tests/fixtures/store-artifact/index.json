@@ -119,7 +119,7 @@
       },
       "icon": "plex.png",
       "redistribute": false,
-      "source": "d0b55baada2e7fb651ddebca67f6bae072b0a4e58aaf84fe19577cfc3b5a07e5",
+      "source": "e17f6f33f307df2b1f5cbe4b94c85ffd99012fd763f53e23528c35eb0934b8ae",
       "image": null,
       "size": null
     },
@@ -154,7 +154,7 @@
       },
       "icon": "spotify.svg",
       "redistribute": false,
-      "source": "0284c7810495e8b0d780d6aa4e2023d57c05b5b4d34b823eecf1f1f2fc580fc0",
+      "source": "ad60dc22863e9ff68fb26a2ec781efbe2b77339cc29362f7b55fda7fc131b713",
       "image": null,
       "size": null
     },
@@ -198,7 +198,7 @@
       },
       "icon": "steam.png",
       "redistribute": false,
-      "source": "7704f779b0d3b596802128e760c8ca5d7c181e922b7b4a6e44a1b4f31973ead5",
+      "source": "9c06d805ce77e79c81f7eec50505b65e92bc6c435a17f8bf2fc306c749a04682",
       "image": null,
       "size": null
     },
