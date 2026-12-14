@@ -20,7 +20,7 @@
 #   to reach the host's BlueZ; its remote voice protocol (ATVV) is Google's,
 #   spoken from the wire, not copied.
 ARG WOLF=ghcr.io/games-on-whales/wolf@sha256:47ce7a0b67ee6645d2c6fefd8fdda7fee49a00e327c39597a04e84a0cd052910
-ARG PYTHON=python:3.13-slim@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90
+ARG PYTHON=python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
 FROM ${WOLF} AS wolf
 
