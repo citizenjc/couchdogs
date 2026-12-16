@@ -332,6 +332,24 @@ def test_a_dead_screen_answers_503_at_once(env, screens, docker, clock):
     assert len(polls) == 1
 
 
+def test_startup_removes_exited_leftover_screens_but_not_running_ones(env, docker, padd, clock):
+    device = DEVICE
+    other = "d00000000beef"
+    screen, shell = f"couchdogs-screen-{device}", f"couchdogs-{device}-shell"
+    old_screen, old_shell = f"couchdogs-screen-{other}", f"couchdogs-{other}-shell"
+    docker.add(screen, {"couchdogs.screen": device, "couchdogs.role": "screen"})
+    docker.add(shell, {"couchdogs.screen": device, "couchdogs.role": "shell"})
+    docker.add(old_screen, {"couchdogs.screen": other, "couchdogs.role": "screen"}, state="exited")
+    docker.add(old_shell, {"couchdogs.screen": other, "couchdogs.role": "shell"}, state="exited")
+    docker.add("couchdogs-screen-tv-1", {}, state="exited")
+    docker.add(f"couchdogs-{device}-es-de", app_labels("es-de", 1000), state="exited")
+    screens_mod.Screens(env, docker, padd, clock=clock, sleep=clock.sleep, spawn=lambda fn: fn())
+    assert screen in docker.containers and shell in docker.containers
+    assert old_screen not in docker.containers and old_shell not in docker.containers
+    assert "couchdogs-screen-tv-1" in docker.containers
+    assert f"couchdogs-{device}-es-de" in docker.containers
+
+
 def test_a_failed_start_removes_the_created_container(screens, docker):
     # create() then start() fails (a missing device or a daemon error): the
     # half-made container must not be left behind as an exited orphan.

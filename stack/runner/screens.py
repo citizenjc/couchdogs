@@ -401,6 +401,7 @@ class Screens:
         self.env = env
         self.settings = settings or Settings(Path(env.get("STATE_DIR") or STATE_DIR) / "settings.json")
         self.docker = docker
+        self._sweep_leftovers()
         self.padd = padd
         self.clock = clock
         # Freshness runs on a monotonic clock: a forward NTP step at boot must
@@ -1802,6 +1803,39 @@ class Screens:
         """Device screens whose screen container runs (found in Docker, so a
         runner restart picks them up again)."""
         return list(self._live_entries())
+
+    def _sweep_leftovers(self):
+        """Remove exited device screen/shell containers left by an earlier run.
+
+        Only exact device-screen names (never the TV's compose containers or
+        app containers) and never a running or paused one, so a live screen is
+        untouched. Containers left by a crash, a failed start or an old runner
+        that kept stopped screens would otherwise pile up for ever.
+        """
+        try:
+            entries = self.docker.list({})
+        except DockerError as e:
+            log(f"screen cleanup skipped: {e}")
+            return
+        for entry in entries:
+            if entry.get("State") in RUNNING_STATES:
+                continue
+            name = _name(entry)
+            device = None
+            if name.startswith("couchdogs-screen-"):
+                device = name.removeprefix("couchdogs-screen-")
+            elif name.startswith("couchdogs-") and name.endswith("-shell"):
+                device = name[len("couchdogs-"):-len("-shell")]
+            if not device or not DEVICE_RE.fullmatch(device):
+                continue
+            labels = entry.get("Labels") or {}
+            if labels.get("couchdogs.role") not in ("screen", "shell"):
+                continue
+            try:
+                self.docker.remove(name)
+                log(f"removed leftover {name}")
+            except DockerError as e:
+                log(f"could not remove leftover {name}: {e}")
 
     def _live_entries(self) -> dict[str, dict]:
         """_live() with each screen container's labels."""
