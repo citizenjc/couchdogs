@@ -332,6 +332,21 @@ def test_a_dead_screen_answers_503_at_once(env, screens, docker, clock):
     assert len(polls) == 1
 
 
+def test_a_failed_start_removes_the_created_container(screens, docker):
+    # create() then start() fails (a missing device or a daemon error): the
+    # half-made container must not be left behind as an exited orphan.
+    real_start = docker.start
+
+    def failing(name):
+        if name == f"couchdogs-screen-{DEVICE}":
+            raise runner_mod.DockerError(500, "cannot start")
+        return real_start(name)
+    docker.start = failing
+    with pytest.raises(runner_mod.DockerError, match="cannot start"):
+        screens.open(DEVICE, 1280, 720, 60)
+    assert f"couchdogs-screen-{DEVICE}" not in docker.containers
+
+
 def test_open_screen_reuses_running(env, screens, docker, padd, clock):
     # Review Focus 4: a restarted runner (or server) finds the screen in
     # Docker by its name and labels, not in memory.
@@ -343,13 +358,12 @@ def test_open_screen_reuses_running(env, screens, docker, padd, clock):
     assert docker.containers[f"couchdogs-{DEVICE}-es-de"]["state"] == "running"
     assert ("front", DEVICE, f"couchdogs-{DEVICE}-shell", "short") in padd.calls
 
-    # A screen that was idle-stopped is started again, never recreated.
-    docker.stop(f"couchdogs-screen-{DEVICE}")
-    docker.stop(f"couchdogs-{DEVICE}-shell")
+    # A screen that was idle-stopped (removed) is made again on the next open.
+    del docker.containers[f"couchdogs-screen-{DEVICE}"]
+    del docker.containers[f"couchdogs-{DEVICE}-shell"]
     docker.calls.clear()
     assert fresh.open(DEVICE, 1280, 720, 60)["screen"] == DEVICE
-    assert docker.named("create") == []
-    assert [c[1] for c in docker.calls if c[0] == "start"] == [
+    assert [c[1] for c in docker.named("create")] == [
         f"couchdogs-screen-{DEVICE}", f"couchdogs-{DEVICE}-shell"]
 
 
@@ -367,13 +381,13 @@ def test_release_stops_after_idle(screens, docker, clock):
                           f"couchdogs-screen-{DEVICE}")
     ops = [c[:2] for c in docker.calls if c[0] in ("stop", "remove")]
     # Apps first (15 s to write their config), then the shell, then the screen.
-    assert ops == [("stop", app), ("remove", app), ("stop", shell), ("stop", screen)]
+    assert ops == [("stop", app), ("remove", app), ("stop", shell), ("remove", shell),
+                   ("stop", screen), ("remove", screen)]
     assert ("stop", app, 15) in docker.calls
     assert ("stop", shell, 15) in docker.calls and ("stop", screen, 15) in docker.calls
-    # Stopped and kept, never removed: the next launch starts them again and
-    # the volume's files (saves, the socket dir) stay.
-    assert screen in docker.containers and shell in docker.containers
-    assert docker.named("remove") == [("remove", app, {})]
+    # Removed after stopping, without volumes: the volume's files stay.
+    assert screen not in docker.containers and shell not in docker.containers
+    assert app not in docker.containers
     assert (Path(screens.root) / DEVICE / "run/pipewire-0").exists()
 
 
@@ -523,7 +537,7 @@ def test_idle_armed_for_screens_found_at_start(env, screens, docker, clock):
     fresh.reconcile()
     clock.now += 31 * 60
     fresh.reconcile()
-    assert docker.containers[f"couchdogs-screen-{DEVICE}"]["state"] == "exited"
+    assert f"couchdogs-screen-{DEVICE}" not in docker.containers
 
 
 def test_open_clears_the_idle_deadline_of_a_running_screen(env, screens, docker, clock):
@@ -551,7 +565,7 @@ def test_idle_armed_after_503(screens, docker, clock):    # The screen is left r
     docker.exec_output = 'node.name = "gamescope"\n'
     clock.now += 31 * 60
     screens.reconcile()
-    assert docker.containers[f"couchdogs-screen-{DEVICE}"]["state"] == "exited"
+    assert f"couchdogs-screen-{DEVICE}" not in docker.containers
 
 
 def test_open_during_idle_stop_ends_with_a_running_screen(screens, docker, clock):
@@ -1186,7 +1200,7 @@ def test_a_watched_screen_is_not_stopped_idle(screens, tv, docker, clock):
     screens.tv_go_home()
     clock.now += 31 * 60
     screens.reconcile()
-    assert docker.containers[f"couchdogs-screen-{DEVICE}"]["state"] == "exited"
+    assert f"couchdogs-screen-{DEVICE}" not in docker.containers
 
 
 def test_a_missing_viewer_image_leaves_the_tv_home(screens, tv, docker):
@@ -1287,7 +1301,7 @@ def test_a_rename_lands_after_an_idle_stop(screens, docker, clock):
     deadline = screens._idle_at[DEVICE]
     clock.now += screens.idle_seconds + 1
     screens._stop_if_still_idle(DEVICE, deadline)
-    assert docker.containers[screen]["state"] == "exited"
+    assert screen not in docker.containers
 
     screens.open(DEVICE, 1280, 720, 60, name="Second")
     assert len(created()) == 2
@@ -1662,7 +1676,7 @@ def test_a_screen_someone_joined_does_not_stop_under_them(screens, docker, clock
     assert docker.containers[f"couchdogs-screen-{OTHER}"]["state"] == "running"
     clock.now += 2 * 60
     screens.reconcile()
-    assert docker.containers[f"couchdogs-screen-{OTHER}"]["state"] == "exited"
+    assert f"couchdogs-screen-{OTHER}" not in docker.containers
 
 
 def test_away_minutes_count_from_the_release_while_the_tv_watches(screens, clock):
@@ -2488,9 +2502,9 @@ def test_a_released_or_idle_stopped_screen_is_not_started_again(screens, docker,
     clock.now += 31 * 60
     screens.reconcile()  # the idle stop
     screen = f"couchdogs-screen-{DEVICE}"
-    assert docker.containers[screen]["state"] == "exited"
+    assert screen not in docker.containers
     screens.reconcile()
-    assert docker.containers[screen]["state"] == "exited"
+    assert screen not in docker.containers
 
 
 # --- Freezing the apps nobody can see (ADR 0037) ----------------------------
