@@ -10,12 +10,18 @@ An emulator or browser can eat memory faster than Linux reacts, and on a shared 
 2. In `/etc/default/earlyoom`, set:
 
    ```
-   EARLYOOM_ARGS="-m 8 -s 15 -r 3600 --prefer ^(firefox|couchdogs-kiosk|dolphin-emu|chdman|es-de|ES-DE)$ --avoid ^(dockerd|containerd|containerd-shim|sshd|qemu-ga|systemd|systemd-journal|init)$"
+   EARLYOOM_ARGS="-m 8 -s 15 -r 3600 --prefer ^(firefox|chdman)$ --avoid ^(dockerd|containerd|containerd-shim|sshd|qemu-ga|systemd|systemd-journal|init|plex-bin|QtWebEngineProc|vacuumtube|electron|spotify|steam|steamwebhelper|es-de|ES-DE|dolphin-emu|pcsx2-qt|Cemu|retroarch|jellyfin-deskto)$"
    ```
 
 3. `sudo systemctl restart earlyoom`
 
-It steps in when free memory drops under 8 % and free swap under 15 %. It stops games and browsers first, and never Docker, SSH or the system itself.
+It steps in when free memory drops under 8 % and free swap under 15 %. It prefers Firefox and chdman, and never Docker, SSH, the system itself or the Couchdogs app processes listed below.
+
+### Keep the TV apps from being killed first
+
+Chromium and QtWebEngine children inside the Couchdogs apps (the renderer, GPU and network processes of VacuumTube, YouTube Music, RTP Play, Spotify, Plex and Jellyfin) set their own `oom_score_adj` to 300. A user-space OOM killer such as earlyoom trusts that value, so when memory pressure comes from something else it kills an app's browser helper first and the TV app closes or goes black.
+
+The `--avoid` list above exempts the apps' process names, which Linux cuts to 15 bytes: Plex (`plex-bin`, `QtWebEngineProc`), Jellyfin (`jellyfin-deskto`, `QtWebEngineProc`), VacuumTube and YouTube Music (`vacuumtube`), RTP Play (`electron`), Spotify (`spotify`), Steam (`steam`, `steamwebhelper`), ES-DE and its emulators (`es-de`, `ES-DE`, `dolphin-emu`, `pcsx2-qt`, `Cemu`, `retroarch`). dopeIPTV runs as `python`, which is too generic to match by name. Keep the app names out of `--prefer` for the same reason.
 
 ## If Docker runs in a VM
 
