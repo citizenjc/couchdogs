@@ -16,8 +16,8 @@ started again rather than recreated.
 A released screen keeps running until nobody has launched it for
 SCREEN_IDLE_MINUTES (default 30): then its apps are stopped with the grace
 they get on a normal stop, and then the shell and the screen are stopped and
-kept (never removed, so no volume data can go with them). The next launch
-starts them again.
+removed (without their volumes, which live outside the containers). The next
+launch makes them again.
 
 A join targets a screen, not what a person sees (ADR 0025). A device joins the
 TV (M6c step 1) or another device's screen: its stream then shows that screen
@@ -401,6 +401,7 @@ class Screens:
         self.env = env
         self.settings = settings or Settings(Path(env.get("STATE_DIR") or STATE_DIR) / "settings.json")
         self.docker = docker
+        self._sweep_leftovers()
         self.padd = padd
         self.clock = clock
         # Freshness runs on a monotonic clock: a forward NTP step at boot must
@@ -1803,6 +1804,39 @@ class Screens:
         runner restart picks them up again)."""
         return list(self._live_entries())
 
+    def _sweep_leftovers(self):
+        """Remove exited device screen/shell containers left by an earlier run.
+
+        Only exact device-screen names (never the TV's compose containers or
+        app containers) and never a running or paused one, so a live screen is
+        untouched. Containers left by a crash, a failed start or an old runner
+        that kept stopped screens would otherwise pile up for ever.
+        """
+        try:
+            entries = self.docker.list({})
+        except DockerError as e:
+            log(f"screen cleanup skipped: {e}")
+            return
+        for entry in entries:
+            if entry.get("State") in RUNNING_STATES:
+                continue
+            name = _name(entry)
+            device = None
+            if name.startswith("couchdogs-screen-"):
+                device = name.removeprefix("couchdogs-screen-")
+            elif name.startswith("couchdogs-") and name.endswith("-shell"):
+                device = name[len("couchdogs-"):-len("-shell")]
+            if not device or not DEVICE_RE.fullmatch(device):
+                continue
+            labels = entry.get("Labels") or {}
+            if labels.get("couchdogs.role") not in ("screen", "shell"):
+                continue
+            try:
+                self.docker.remove(name)
+                log(f"removed leftover {name}")
+            except DockerError as e:
+                log(f"could not remove leftover {name}: {e}")
+
     def _live_entries(self) -> dict[str, dict]:
         """_live() with each screen container's labels."""
         out = {}
@@ -2120,7 +2154,14 @@ class Screens:
             info = None
         if info is None:
             self.docker.create(name, body)
-            self.docker.start(name)
+            try:
+                self.docker.start(name)
+            except DockerError:
+                try:
+                    self.docker.remove(name)
+                except DockerError:
+                    pass
+                raise
             log(f"started {name}")
         elif not running:
             self.docker.start(name)
@@ -2154,8 +2195,9 @@ class Screens:
     def _stop(self, device: str):
         """Apps first (their 15 s grace), then the shell and the screen.
 
-        Stopped, not removed: the next launch starts the same containers and
-        nothing in the volume can be lost.
+        Stopped and removed: sockets and state live in the shared volume, not
+        in the container, and keeping them left exited containers piling up
+        for every device that ever connected.
         """
         apps = self.docker.list({"couchdogs.screen": device})
         for entry in apps:
@@ -2178,6 +2220,8 @@ class Screens:
         for name in (shell, f"couchdogs-screen-{device}"):
             if self.docker.inspect(name) is not None:
                 self.docker.stop(name, 15)
+                self.docker.remove(name)
+                self.padd.forget(name)
         with self._lock:
             self._runners.pop(device, None)
             self._seen.discard(device)
