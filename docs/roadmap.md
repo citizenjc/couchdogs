@@ -35,6 +35,7 @@ Runs one household's TV every day: the home screen on the TV, a home on every pa
 - **More apps in the store.** Spotify joined in [store PR #2](https://github.com/citizenjc/couchdogs-store/pull/2); requests go through the store's [app request form](https://github.com/citizenjc/couchdogs-store/issues/new?template=app-request.yml).
 - **Emulator settings from the couch.** ES-DE starts emulators without their settings window, so per-game emulator settings need SSH today. Options: good defaults per emulator, a hotkey that opens the emulator's own settings, or a settings page in the shell.
 - **Tests in CI.** The test suite runs locally only; pull requests here get no automatic check yet.
+- **Short freezes in Plex.** Playback stopped for a quarter to two thirds of a second, several times an hour, each time with "Audio device underrun detected" in Plex's log. Not the disk or the network: plenty of video was loaded ahead. Likely cause, not proven: too little sound kept ready, made worse by a busy CPU. With larger buffers there were no underruns in 51 minutes (15 in 38 minutes before), but on a stereo stream. [Store PR #36](https://github.com/citizenjc/couchdogs-store/pull/36) adds them for everyone; a long 5.1 film on a busy host without underruns would confirm it. Priority for all apps: [ADR 0055](decisions/0055-cpu-weight-for-what-is-on-screen.md).
 - **Trademark check** of the name with the USPTO and EUIPO (ADR 0002).
 
 ## Needs a tester
