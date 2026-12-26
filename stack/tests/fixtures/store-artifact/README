@@ -4,7 +4,7 @@ These are the files the store repo's CI pushes as the signed index, built
 from couchdogs-store at commit 83e33a2 (2026-11-28), whose BASE_REF is the
 Couchdogs commit e6a5b38b28f7677fd7c916c8d09b8edf4e962d28. The three
 built-app source labels were recomputed with the repository's catalogue hash
-for the newer Couchdogs base digest; the rest of the artifact is unchanged.
+for the newer Couchdogs base folder; the rest of the artifact is unchanged.
 Re-pin the whole fixture after the store vendors the new base.
 
 The command, run in the store repo (its three pullable apps were not actually

@@ -21,14 +21,25 @@ FROM registry.fedoraproject.org/fedora:45@sha256:39f697f9b73c464b15200cc4bdd5414
 # device that server too.
 # util-linux gives setpriv (the drop to retro), shadow-utils the group tools
 # the device hook uses.
-RUN dnf -y install \
+#
+# Mesa comes only from Fedora's release repo (26.2.3 on Fedora 45), here and in
+# every image built on this one, 32-bit packages included. Mesa 26.3 turned on
+# DRM format modifiers for older AMD cards (GFX6 to GFX8, such as Polaris): a
+# screen on 26.3.2 misread the pictures of apps on 26.2 (jagged output and
+# amdgpu GPU faults), and Steam's nested Gamescope did not start (2026-12-25).
+# The check makes a build fail rather than pick up another version quietly.
+# To move it, look at Home and every app on an AMD card of that age first.
+RUN mkdir -p /etc/dnf/repos.override.d \
+    && printf '[updates]\nexcludepkgs=mesa-*\n' > /etc/dnf/repos.override.d/50-couchdogs-mesa.repo \
+    && dnf -y install \
         util-linux shadow-utils procps-ng findutils ca-certificates \
         mesa-dri-drivers mesa-vulkan-drivers mesa-libGL mesa-libEGL mesa-libgbm \
         libglvnd-glx libglvnd-egl vulkan-loader libva \
         pipewire-libs pulseaudio-libs alsa-plugins-pulseaudio \
         libX11 libXext libXrandr libXcursor libXi libXinerama libxkbcommon-x11 \
         dejavu-sans-fonts \
-    && dnf clean all
+    && dnf clean all \
+    && [ "$(rpm -qa --qf '%{VERSION}-%{RELEASE}\n' 'mesa-*' | sort -u)" = 26.2.3-1.fc45 ]
 
 # The app user. Fixed ids: the runner and the profile folders on the host use
 # 1000, and setpriv needs the passwd entry for --init-groups.
